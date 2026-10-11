@@ -3,7 +3,8 @@
 產出兩份：
   dashboard.html           完整 HTML 文件，直接用瀏覽器開
   dashboard.artifact.html  只有頁面內容（無 doctype/head/body），發佈成 Artifact 用
-公開版（--public）另外產出 docs/index.html 與 docs/data/*.json，並把預測帳本的三份 CSV（forecast.csv、forecast_rules.csv、forecast_columns.csv）複製到 docs/data/（Google 試算表用 IMPORTDATA 讀）。
+公開版（--public）另外產出 docs/index.html 與 docs/data/*.json，並把預測帳本的四份 CSV（forecast.csv、forecast_rules.csv、forecast_columns.csv、
+forecast_results.csv）與每週 xlsx（forecast_<ISO週>.xlsx）複製到 docs/data/（Google 試算表用 IMPORTDATA 讀；網頁有下載連結）。
 
 載入速度（2026-10-02）：開頁只需要總覽與各市場分頁的資料，事件衝擊、訊號劇本、沙盤推演、完整日線、歷史每日
 占了頁面資料的八成以上。這幾塊拆出來（LAZY_KEYS），用到才拿：
@@ -27,9 +28,12 @@ OUT = ROOT / "dashboard.html"
 OUT_ARTIFACT = ROOT / "dashboard.artifact.html"
 OUT_PUBLIC = ROOT / "docs" / "index.html"
 OUT_PUBLIC_DATA = ROOT / "docs" / "data"
-# gfd/forecast.py 產出的三份 CSV：公開版原樣複製到 docs/data/（試算表 IMPORTDATA 讀）。
-# forecast.csv＝預測帳本（只有即時列）；forecast_rules.csv＝判斷條件；forecast_columns.csv＝欄位說明
-FORECAST_CSVS = ("forecast.csv", "forecast_rules.csv", "forecast_columns.csv")
+# gfd/forecast.py 產出的四份 CSV：公開版原樣複製到 docs/data/（試算表 IMPORTDATA 讀）。
+# forecast.csv＝預測帳本（只有即時列）；forecast_rules.csv＝判斷條件；forecast_columns.csv＝欄位說明；
+# forecast_results.csv＝系統到期結果（列順序與 forecast.csv 相同，v4）
+FORECAST_CSVS = ("forecast.csv", "forecast_rules.csv", "forecast_columns.csv", "forecast_results.csv")
+# 每週一份 xlsx（data/forecast/weekly/forecast_<ISO週>.xlsx）：公開版複製到 docs/data/，檔名不變
+FORECAST_WEEKLY = ROOT / "data" / "forecast" / "weekly"
 LAZY_KEYS = ("cascade", "playbook", "scenario", "detail", "daily_latest", "daily")
 # 總覽 KPI 用到的日線尾巴：走勢小圖取日線最後 120 點（留 130）；「12 月」漲跌往回找「最新收盤日 − 365 天」以前
 # 最後一個週收盤，所以週線依日期截：最後一週往前 450 天，再多留一點在那之前（週線有缺口也找得到同一點）
@@ -92,14 +96,18 @@ def run(log=print, public=False):
         for stale in OUT_PUBLIC_DATA.glob("*.json"):  # docs/data 是產物目錄：不再產出的舊檔不留著被部署出去
             if stale.stem not in LAZY_KEYS:
                 stale.unlink()
-        # 預測帳本的三份 CSV 原樣複製（位元組不動：試算表靠列位置對齊）；上面只清 *.json，不會動到這些 csv
-        for name in FORECAST_CSVS:
-            src = ROOT / "data" / "forecast" / name
+        # 預測帳本的四份 CSV 與每週 xlsx 原樣複製（位元組不動：試算表靠列位置對齊）；上面只清 *.json，不會動到這些檔
+        weekly = sorted(FORECAST_WEEKLY.glob("forecast_*.xlsx")) if FORECAST_WEEKLY.exists() else []
+        for src in [ROOT / "data" / "forecast" / n for n in FORECAST_CSVS] + weekly:
             if src.exists():
-                dest = OUT_PUBLIC_DATA / name
-                tmp = dest.with_suffix(".csv.tmp")
+                dest = OUT_PUBLIC_DATA / src.name
+                tmp = dest.with_name(dest.name + ".tmp")
                 shutil.copyfile(src, tmp)
                 tmp.replace(dest)
+        keep = {p.name for p in weekly}
+        for stale in OUT_PUBLIC_DATA.glob("forecast_*.xlsx"):   # 來源已經沒有的週檔不留著被部署出去
+            if stale.name not in keep:
+                stale.unlink()
         lazy_tags = ""
     else:
         lazy_src = {k: f"#gfd-lazy-{k}" for k in LAZY_KEYS}

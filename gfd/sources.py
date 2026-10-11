@@ -8,6 +8,7 @@ import html
 import io
 import itertools
 import json
+import math
 import re
 import time
 import urllib.parse
@@ -50,7 +51,9 @@ def _f(v):
 def yahoo_chart(symbol, *, interval, start=None, rng=None, adjusted=True, completed_only=False, with_raw=False):
     """completed_only=True：交易時段還沒結束的最後一根（盤中價，期貨晚盤價）不算收盤，捨棄。
     with_raw=True：每列多回一個未還原收盤（Yahoo quote close，只調整分割，不調整配息；人工查價用），
-    回傳 [(日期, 還原價, 未還原收盤)]——同一次請求的同一份回應，不多打請求；預設回傳形狀不變。"""
+    回傳 ([(日期, 還原價, 未還原收盤)], meta, events)；events＝dict(dividends=[[YYYY-MM-DD, 每股金額], ...]、
+    splits=[[YYYY-MM-DD, "分子:分母"], ...])，依日期排序，日期用 meta 的 gmtoffset 換成當地日期（和收盤日期同口徑）。
+    同一次請求的同一份回應，不多打請求；預設（with_raw=False）回傳形狀不變：(列, meta)。"""
     q = {"interval": interval, "events": "div,split"}
     if rng:
         q["range"] = rng
@@ -84,7 +87,32 @@ def yahoo_chart(symbol, *, interval, start=None, rng=None, adjusted=True, comple
     if completed_only and out and reg.get("start") and reg.get("end") \
             and last_t >= reg["start"] and time.time() < reg["end"]:
         out.pop()
+    if with_raw:
+        return out, r["meta"], _yahoo_events(r.get("events") or {}, off)
     return out, r["meta"]
+
+
+def _yahoo_events(ev, off):
+    """Yahoo 回應的 events（已帶 events=div,split）→ 配息與分割，依日期排序；壞掉的單筆略過。"""
+    day = lambda t: dt.datetime.fromtimestamp(int(t) + off, dt.timezone.utc).date().isoformat()  # noqa: E731
+    num = lambda x: str(int(x)) if float(x) == int(float(x)) else f"{float(x):g}"  # noqa: E731
+    divs, splits = [], []
+    for k, v in (ev.get("dividends") or {}).items():
+        try:
+            a = float(v.get("amount"))
+            if math.isfinite(a):
+                divs.append([day(v.get("date", k)), float(f"{a:.6g}")])
+        except (TypeError, ValueError, AttributeError):
+            continue
+    for k, v in (ev.get("splits") or {}).items():
+        try:
+            n, d_ = v.get("numerator"), v.get("denominator")
+            ratio = f"{num(n)}:{num(d_)}" if n and d_ else str(v.get("splitRatio") or "").replace("/", ":")
+            if ratio:
+                splits.append([day(v.get("date", k)), ratio])
+        except (TypeError, ValueError, AttributeError):
+            continue
+    return dict(dividends=sorted(divs), splits=sorted(splits))
 
 
 def yahoo_monthly(symbol, start, adjusted=True):

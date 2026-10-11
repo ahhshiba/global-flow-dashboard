@@ -14,6 +14,12 @@ v2 與 v1 的差別：期間從 2 個擴成 6 個；每個判斷條件拆成獨�
 試算表 v3（2026-10-10）：驗證者的手填欄從「預測帳本」分頁的 AZ～BI 移到新的「填寫」分頁 A～W（自動帶入 A～I、手填 J～O、計算 P～W），
 「預測帳本」分頁只剩 IMPORTDATA 讀進來的 A～AY（唯讀）。欄位與第 2 列公式見 SHEET_COLS，forecast_columns.csv 的後 23 列（填寫!A～W）與規則 V-1 由它產生。
 
+v4（2026-10-11）：到期時系統直接填結果，人工改為選填抽查。到期對答案多記 settle_raw（到期日未還原收盤）、div_sum（期間內每股配息）、
+split_in_window（期間內分割）、settled_on（系統寫入結果的那天）；已結算但缺這些欄位的列（含補登）每次執行補上（只補缺的）。
+系統結果另外輸出 forecast_results.csv（11 欄 A～K，列順序與列數＝forecast.csv；forecast.csv 本身 51 欄與內容不變），
+並每個 ISO 週產生一份 weekly/forecast_<週>.xlsx（該週即時列的預測與結果、判斷條件明細、本週統計、規則、欄位說明、說明；
+gfd/xlsx.py 自己寫，不依賴第三方套件；每次執行重產、內容沒變就不重寫）。
+
 狀態機：S0 資料檢查 → S1 波動 → S2 趨勢（記錄）→ S3 動能（記錄）→ S4 VIX（記錄）→ S5 查表 → S6 判定 → S7 輸出。
 
 批次節奏（台北時間、ISO 週）：5、10 日每週第一次執行建一批；21、63 日每月「第一週」（該週週一落在當月 1～7 日）建一批；
@@ -28,7 +34,8 @@ v2 與 v1 的差別：期間從 2 個擴成 6 個；每個判斷條件拆成獨�
   5. 失敗不拖垮既有分析：build() 由呼叫端包 try/except；寫檔都是先寫暫存檔再 os.replace，寫前留一份 ledger.prev.json。
 
 檔案（data/forecast/）：ledger.json（帳本）、forecast.csv（51 欄，只有即時列，試算表 IMPORTDATA 用）、
-forecast_rules.csv（判斷條件）、forecast_columns.csv（欄位說明）、backtest.json（走步回測快取）、archive/（舊版封存）。
+forecast_rules.csv（判斷條件）、forecast_columns.csv（欄位說明）、forecast_results.csv（系統到期結果，11 欄）、
+weekly/forecast_<ISO週>.xlsx（每週一份）、backtest.json（走步回測快取）、archive/（舊版封存）。
 自我測試：python3 -m gfd.forecast --selftest
 """
 import copy
@@ -44,6 +51,7 @@ import shutil
 import sys
 import tempfile
 import time
+import zipfile
 from bisect import bisect_left, bisect_right
 from contextlib import contextmanager
 
@@ -51,6 +59,7 @@ import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view as _swv
 
 from . import config as C
+from . import xlsx as X
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 RAW = ROOT / "data" / "raw"
@@ -84,7 +93,9 @@ COLS = [
     ("monthly_verdict", "月度沙盤推演同期間回測判定"), ("code", "狀態代碼"), ("flow", "判斷流程"), ("reason", "判斷原因"),
 ]
 CSV_KEYS = [k for k, _ in COLS]
-SETTLE_KEYS = ("status", "settled", "actual", "in_band", "dir_ok")   # 只在 ledger.json／網頁：系統自動對答案，不進 CSV
+SETTLE_KEYS = ("status", "settled", "actual", "in_band", "dir_ok")   # 系統自動對答案：不進 forecast.csv（在 ledger.json／網頁／結果 CSV／每週 xlsx）
+# v4：到期時另外記的欄位（結果 CSV 與每週 xlsx 用）。值是 None＝當時資料缺，之後資料補齊會再補；有值就不再改
+RESULT_KEYS = ("settle_raw", "div_sum", "split_in_window", "settled_on")
 EXTRA_KEYS = ("asset_id", "week", "bt_nall", "steps")               # 帳本裡有、CSV 沒有的欄位（同樣寫入後不改）
 ALL_KEYS = CSV_KEYS + list(SETTLE_KEYS) + list(EXTRA_KEYS)
 F2_KEYS = {"vol_ann", "vol_q1", "vol_q2", "vol_pct", "dist200", "r20", "mom_pct", "vix", "vix_pct", "pred", "lo", "hi",
@@ -123,11 +134,11 @@ MOM_LO, MOM_HI = 33.33, 66.67          # S3 動能、S4 VIX 分位的三等分�
 # ───────────────────────── 序列與指標（全部是「只看過去」的滾動量） ─────────────────────────
 
 class Ser:
-    """一條日線：dates（升冪）、closes（還原權息收盤）、raw（未還原收盤，可沒有）。
+    """一條日線：dates（升冪）、closes（還原權息收盤）、raw（未還原收盤，可沒有）、divs／splits（配息與分割，可沒有）。
     va／sma／r20 在 index t 只用到 ≤ t 的資料。va＝20 日年化波動（%），四捨五入到 2 位：
     波動狀態、分位、樣本分群全部用這個 2 位數，第三方用欄位上的值就能重算同一個狀態。"""
 
-    def __init__(self, dates, closes, raw=None):
+    def __init__(self, dates, closes, raw=None, divs=None, splits=None):
         d, c, rw = [], [], []
         for i, (x, y) in enumerate(zip(dates, closes)):
             if y is None:
@@ -159,6 +170,9 @@ class Ser:
         if n > 20:
             self.r20[20:] = self.c[20:] / self.c[:-20] - 1
         self._wk = None
+        # 配息 [(除息日, 每股金額)]、分割 [(日期, "分子:分母")]；None＝快取裡沒有這個欄位（舊快取），和「沒有配息」（空陣列）不同
+        self.divs = None if divs is None else sorted((str(x[0]), float(x[1])) for x in divs)
+        self.splits = None if splits is None else sorted((str(x[0]), str(x[1])) for x in splits)
 
     @property
     def wk(self):
@@ -567,9 +581,10 @@ def _make_row(asset, h, s, vix, cut, created, source, mon, bt, p):
     return base
 
 
-def _settle_row(row, s):
-    """到期對答案（只記在 ledger.json／網頁，不進 CSV）：起始日之後已有 h 根收盤 → 填實際漲跌%、落在區間、方向對錯。
-    回傳是否有改。實際漲跌％用「同一份還原權息序列」的起始日收盤當分母（和預測用的樣本同口徑，除息不會讓分母錯位），
+def _settle_row(row, s, today=None):
+    """到期對答案（不進 forecast.csv；在 ledger.json／網頁／結果 CSV／每週 xlsx）：起始日之後已有 h 根收盤 → 填實際漲跌%、
+    落在區間、方向對錯，以及 RESULT_KEYS（見 _settle_extra）。回傳是否有改。
+    實際漲跌％用「同一份還原權息序列」的起始日收盤當分母（和預測用的樣本同口徑，除息不會讓分母錯位），
     不用帳本記的起始收盤（那是寫入當時的還原基準，之後除息會被往下調整）。"""
     if row["status"] != PENDING or s is None:
         return False
@@ -581,7 +596,50 @@ def _settle_row(row, s):
     inb, ok = _grade(row["verdict"], row["lo"], row["hi"], act)
     row.update(status=DONE, settled=s.d[i + h], actual=act, in_band="是" if inb else "否",
                dir_ok="不判" if ok is None else "對" if ok else "錯")
+    _settle_extra(row, s, today)
     return True
+
+
+def _window_divs(s, start, end):
+    """除息日在 (start, end] 之間的每股配息合計（4 位小數）；序列沒有配息欄位（舊快取）→ None（不是 0）。"""
+    if s is None or s.divs is None:
+        return None
+    return round(sum(a for d, a in s.divs if start < d <= end), 4) + 0.0
+
+
+def _window_splits(s, start, end):
+    """(start, end] 之間的分割，例 "2026-11-03 4:1"（多筆用「；」分隔）；沒有分割＝空字串；序列沒有分割欄位 → None。"""
+    if s is None or s.splits is None:
+        return None
+    return "；".join(f"{d} {r}" for d, r in s.splits if start < d <= end)
+
+
+def _settle_raw(s, date):
+    """date 那天的未還原收盤（和 settled 同日期對齊；序列裡沒有那天或缺值 → None）。"""
+    if s is None or not date:
+        return None
+    i = bisect_left(s.d, date)
+    return s.raw_at(i) if i < s.n and s.d[i] == date else None
+
+
+def _settle_extra(row, s, today=None):
+    """已結算的列補上 RESULT_KEYS（冪等）：缺欄位或值是 None（當時資料缺）才補，有值的不改；settled_on＝執行日。
+    回傳是否有改。只動結果欄位，不碰任何預測欄位。"""
+    if row.get("status") != DONE:
+        return False
+    today = today or dt.datetime.now(TPE).date()
+    want = dict(settle_raw=lambda: _settle_raw(s, row["settled"]),
+                div_sum=lambda: _window_divs(s, row["start_date"], row["settled"]),
+                split_in_window=lambda: _window_splits(s, row["start_date"], row["settled"]),
+                settled_on=lambda: today.isoformat())
+    changed = False
+    for k in RESULT_KEYS:
+        if row.get(k) is None:
+            v = want[k]()
+            if v is not None or k not in row:
+                changed |= row.get(k, ...) != v
+                row[k] = v
+    return changed
 
 
 # ───────────────────────── 帳本與 CSV ─────────────────────────
@@ -608,8 +666,36 @@ def _csv(header, body):
 
 
 def csv_text(rows):
-    """forecast.csv：只放「即時」列（回測補登與系統自動對答案的欄位都不放，第三方驗證不能被系統答案影響）。"""
+    """forecast.csv：只放「即時」列、只有預測欄位（回測補登與系統自動對答案的欄位都不放；系統結果在 forecast_results.csv，列順序相同）。"""
     return _csv([h for _, h in COLS], ([_cell(k, r.get(k)) for k, _ in COLS] for r in rows if r["source"] == LIVE))
+
+
+# ── forecast_results.csv：系統到期結果（v4）。列順序與列數＝forecast.csv（只有即時列），固定 11 欄 A～K，以後永遠不加欄 ──
+RESULTS_HEADER = ["預測編號", "實際到期日", "到期收盤（未還原）", "期間內每股配息", "實際漲跌%（還原權息，含息）", "落在區間",
+                  "方向對錯", "預測誤差（百分點）", "查價來源", "驗證人", "驗證日期"]
+RESULT_SOURCE, RESULT_WHO, RESULT_SKIP = "系統：Yahoo Finance 日線", "系統", "跳過，不對答案"
+
+
+def _err_pt(r):
+    """預測誤差（百分點）＝實際漲跌% − 預測中位數；任一缺值 → None。"""
+    return _r2(r["actual"] - r["pred"]) if r.get("actual") is not None and r.get("pred") is not None else None
+
+
+def _result_vals(r):
+    """一列的 B～K（已結算才有值；跳過的列只有查價來源欄寫「跳過，不對答案」）。值是原始型別，給 CSV 與 xlsx 共用。"""
+    if r["status"] == SKIPPED:
+        return [None] * 7 + [RESULT_SKIP, None, None]
+    if r["status"] != DONE:
+        return [None] * 10
+    return [r["settled"], r.get("settle_raw"), r.get("div_sum"), r["actual"], r["in_band"], r["dir_ok"], _err_pt(r),
+            RESULT_SOURCE, RESULT_WHO, r.get("settled_on")]
+
+
+def results_csv_text(rows):
+    """forecast_results.csv：每一列對應 forecast.csv 同一列（同順序、同列數），系統到期結果 11 欄。"""
+    fmt = ("txt", "px", "px", "f2", "txt", "txt", "f2", "txt", "txt", "txt")
+    cell = lambda f, v: "" if v is None or v == "" else _cell("start_raw", v) if f == "px" else _cell("pred", v) if f == "f2" else str(v)  # noqa: E731
+    return _csv(RESULTS_HEADER, ([r["id"]] + [cell(f, v) for f, v in zip(fmt, _result_vals(r))] for r in rows if r["source"] == LIVE))
 
 
 def _load_ledger(path):
@@ -634,7 +720,7 @@ def _write_ledger(path, led):
 
 def _check_append_only(old, rows):
     """寫檔前的最後防線：舊列的預測欄位（CSV 的 A～AY 與附加欄位）一個字都不能變，列的位置也不能動；
-    已結案的列連對答案欄位也不能變。"""
+    已結案的列連對答案欄位也不能變；RESULT_KEYS 只能從缺（None）補成有值，有值後不能變。"""
     if len(rows) < len(old):
         raise RuntimeError("帳本列數變少，拒絕寫入")
     frozen = CSV_KEYS + list(EXTRA_KEYS)
@@ -645,6 +731,8 @@ def _check_append_only(old, rows):
                 raise RuntimeError(f"帳本第 {i + 1} 列（{o.get('id')}）的 {k} 被改動，拒絕寫入")
         if o["status"] != PENDING and any(o.get(k) != r.get(k) for k in SETTLE_KEYS):
             raise RuntimeError(f"帳本第 {i + 1} 列（{o.get('id')}）已結案卻被改動，拒絕寫入")
+        if any(o.get(k) is not None and o.get(k) != r.get(k) for k in RESULT_KEYS):
+            raise RuntimeError(f"帳本第 {i + 1} 列（{o.get('id')}）已寫入的到期結果被改動，拒絕寫入")
 
 
 @contextmanager
@@ -683,7 +771,8 @@ def _archive_old(dirpath, old_version, log):
 
 
 def update(series, vix, today, dirpath, monthly=None, p=None, assets=None, log=print):
-    """主流程：（舊版封存）→ 回測快取 →（帳本第一次建立時）補登 → 本週即時批次 → 到期對答案 → 寫帳本與三份 CSV。
+    """主流程：（舊版封存）→ 回測快取 →（帳本第一次建立時）補登 → 本週即時批次 → 到期對答案（＋補缺的結果欄位）
+    → 寫帳本、四份 CSV（預測、判斷條件、欄位說明、系統結果）與每週 xlsx。
     series：{代號: Ser}；vix：Ser 或 None；today：台北時間的 date；
     monthly：{月數(3/6/12): dict(vals={asset_id: 期望超額%}, verdict=回測判定)}。"""
     p = p or _params()
@@ -739,7 +828,8 @@ def update(series, vix, today, dirpath, monthly=None, p=None, assets=None, log=p
             rows.extend(new_fill)
         new_live = batch(today, today, LIVE, _horizons_for(_monday(today), p))
         rows.extend(new_live)
-        settled = sum(_settle_row(r, series.get(r["symbol"])) for r in rows)
+        settled = sum(_settle_row(r, series.get(r["symbol"]), today) for r in rows)
+        filled = sum(_settle_extra(r, series.get(r["symbol"]), today) for r in rows)   # 之前結算、缺結果欄位的列（含補登）
         _check_append_only(old, rows)
         text = csv_text(rows)
         cp = dirpath / "forecast.csv"
@@ -747,20 +837,24 @@ def update(series, vix, today, dirpath, monthly=None, p=None, assets=None, log=p
         if prev is not None and not text.startswith(prev):     # 寫帳本之前先檢查，免得帳本寫了、CSV 卡住
             raise RuntimeError("forecast.csv 的舊列會被改動（只能在最後新增），拒絕寫入；"
                                "若是帳本重建造成的，請人工確認 CSV 與帳本哪個才對")
-        if new_fill or new_live or settled:
+        if new_fill or new_live or settled or filled:
             led["version"] = p["version"]
             led["updated"] = dt.datetime.now(TPE).isoformat(timespec="seconds")
             _write_ledger(lp, led)
         if prev != text:
             _atomic_write(cp, text)
-        for name, body in (("forecast_rules.csv", rules_csv_text(p)), ("forecast_columns.csv", columns_csv_text(p))):
+        for name, body in (("forecast_rules.csv", rules_csv_text(p)), ("forecast_columns.csv", columns_csv_text(p)),
+                           ("forecast_results.csv", results_csv_text(rows))):
             f = dirpath / name
             if not f.exists() or f.read_text(encoding="utf-8") != body:
                 _atomic_write(f, body)
+        weeks = _write_weekly(dirpath, rows, today, p)
         if deferred:
             log(f"[forecast] 警告：{len(deferred)} 列即時預測因沒有未還原收盤而暫不建立（下次執行再試）：{'、'.join(deferred[:4])}…")
-        log(f"[forecast] 帳本 {len(rows)} 列（新增補登 {len(new_fill)}、即時 {len(new_live)}，本次到期對答案 {settled}）")
-    return dict(rows=rows, bt=bt, new_fill=len(new_fill), new_live=len(new_live), settled=settled, deferred=len(deferred))
+        log(f"[forecast] 帳本 {len(rows)} 列（新增補登 {len(new_fill)}、即時 {len(new_live)}，本次到期對答案 {settled}"
+            + (f"，補上到期結果欄位 {filled}" if filled else "") + f"）；每週檔案 {len(weeks)} 份")
+    return dict(rows=rows, bt=bt, new_fill=len(new_fill), new_live=len(new_live), settled=settled, deferred=len(deferred),
+                filled=filled, weeks=weeks)
 
 
 # ───────────────────────── 判斷條件表與欄位說明表（單一來源：由本檔常數產生） ─────────────────────────
@@ -930,13 +1024,18 @@ def rules_rows(p):
          "AV 欄＝該月度模型的走步回測判定（ensemble 優先，沒有用 ridge）",
          "63→3 個月；126→6 個月；252→12 個月", "否（並排放，不併入預測）", "AU、AV",
          "月度模型是否有效看沙盤推演頁的回測判定；這裡只並排放，不當作本帳本的依據", v],
-        ["E-1", "對答案", "系統自動對答案",
-         "不在 forecast.csv：起始日之後第「期間」（預測帳本 F 欄）根收盤出現時，系統用同一份還原權息序列算實際漲跌%、是否落在 p25～p75、方向對錯，"
-         "只記在 ledger.json 與網頁。第三方驗證請在試算表「填寫」分頁的 J～O 人工查價與填寫，不看系統答案",
-         "實際漲跌% = c[起始+F]÷c[起始]−1", "否", "（ledger.json／網頁）",
-         "第三方驗證不能被系統答案影響，所以系統答案不進 CSV", v],
-        ["V-1", "驗證", "第三方驗證公式（試算表「填寫」分頁）",
-         "試算表分頁順序：填寫（打開就是它）、待填清單、填寫範例、統計、預測帳本、判斷條件、欄位說明。『填寫』分頁 A～W 欄與『預測帳本』分頁同列號對齊："
+        ["E-1", "對答案", "系統到期自動填結果",
+         "起始日之後第「期間」（預測帳本 F 欄）根收盤出現時，系統用同一份還原權息序列算實際漲跌%（含息）、是否落在 p25～p75、方向對錯，"
+         "另記實際到期日、到期日的未還原收盤、期間內每股配息（除息日在起始日之後（不含）到實際到期日（含）之間的合計；配息資料缺則留空）、"
+         "期間內分割、系統寫入日。結果寫在 ledger.json、網頁、forecast_results.csv（11 欄 A～K，列順序與列數和 forecast.csv 相同）"
+         "與每週檔案 forecast_<ISO週>.xlsx 的「預測與結果」分頁；forecast.csv 本身維持 51 欄、不放結果。人工改為選填抽查，見 V-1",
+         "實際漲跌% = c[起始+F]÷c[起始]×100−100（c＝還原權息收盤）；預測誤差＝實際漲跌% − 預測中位數", "否",
+         "結果!A～K；每週 xlsx「預測與結果」",
+         "系統到期直接填結果，減少人工查價；實際漲跌用還原權息價，和網頁、回測同口徑，和「(到期收盤＋配息)÷起始收盤」可能差一點點", v],
+        ["V-1", "驗證", "人工覆核（選填抽查）與試算表公式",
+         "到期結果由系統自動填（E-1），人工改為選填抽查：在每週檔案「預測與結果」分頁的「人工覆核收盤（選填）」填自己查到的實際到期日未還原收盤，"
+         f"「覆核結果」公式自動比對：人工覆核收盤空白→空白；系統到期收盤空白→系統尚未結算；|人工覆核收盤÷系統到期收盤−1| ≤ {REVIEW_TOL * 100:.1f}% → 一致，否則 不一致。"
+         "Google 試算表 v3 的「填寫」分頁同樣改為選填抽查（填了就自動計算）。試算表分頁順序：填寫（打開就是它）、待填清單、填寫範例、統計、預測帳本、判斷條件、欄位說明。『填寫』分頁 A～W 欄與『預測帳本』分頁同列號對齊："
          "A～I 自動帶入，J～O 由驗證者手填，P～W 自動計算；『待填清單』分頁會列出已到期、狀態（H 欄）為「可以填」的列"
          "（填寫的列號、預測編號、資產、期間、起始日、預計到期日、查價網址），到『填寫』分頁的那一列填 J～O。"
          "P 欄＝(J+K)÷F×100−100，不四捨五入、顯示 2 位小數（J 或 F 空白則空白；K 空白視為 0）；"
@@ -944,13 +1043,15 @@ def rules_rows(p):
          "V 欄＝T 偏漲且 P>0 或 偏跌且 P<0 → 對，偏漲且 P≤0 或 偏跌且 P≥0 → 錯，不確定／跳過 → 不判（P 空白則空白）；W 欄＝P−Q（百分點；P 或 Q 空白則空白）。"
          "F、Q、R、S、T 分別從『預測帳本』的 L、AJ、AK、AL、AO 欄帶入。公式放每欄第 2 列，一格陣列公式，見 forecast_columns.csv；"
          "若 A 欄顯示 #REF!，到『預測帳本』分頁點 A1 → 允許存取",
-         "J 用未還原到期收盤（到期日＝起始日之後第「期間」個交易日）；K 補上期間內每股配息（選填）", "否", "填寫!P、U、V、W",
-         "與系統自動對答案同一套判斷；差別是價格由人從外部查，且含配息（系統用還原權息價，兩者可能差一點）", v],
+         f"覆核：|覆核÷系統到期收盤−1| ≤ {REVIEW_TOL * 100:.1f}% 為一致；J 用未還原到期收盤（到期日＝起始日之後第「期間」個交易日）；K 補上期間內每股配息（選填）",
+         "否", "填寫!P、U、V、W",
+         "人工抽查用來核對系統抓到的到期收盤；試算表公式與系統對答案同一套判斷，差別是價格由人從外部查，且含配息（系統用還原權息價，兩者可能差一點）", v],
     ]
 
 
 def columns_rows(p):
-    """欄位說明表：A～AY（forecast.csv，51 列）＋ 填寫!A～W（試算表「填寫」分頁，23 列：自動帶入／手填／公式）。"""
+    """欄位說明表：A～AY（forecast.csv，51 列）＋ 填寫!A～W（試算表「填寫」分頁，23 列：自動帶入／手填／公式）
+    ＋ 結果!A～K（forecast_results.csv，11 列，v4）。"""
     L_ = LETTER
     d = {
         "id": ("ISO 週-代號-H期間，例 2026-W41-SPY-H10；整個帳本唯一，同一週重跑不重複建", "文字", "B-1"),
@@ -1016,6 +1117,22 @@ def columns_rows(p):
         if formula:   # 自動帶入與計算欄：把第 2 列的公式字串寫進定義，第三方可以逐字核對
             df = f"{df}公式（放在 {SHEET_TAB}!{letter}2，一格陣列公式，勿手動輸入）：{formula}"
         out.append([f"{SHEET_TAB}!{letter}", header, df, unit, "V-1", SHEET_WHO[kind]])
+    res = [
+        ("預測編號，和 forecast.csv 同一列的 A 欄相同（列順序與列數和 forecast.csv 相同，只有即時列）", "文字"),
+        ("起始日之後第「期間」個交易日（該標的自己的交易日）；未到期或跳過的列空白", "YYYY-MM-DD"),
+        ("實際到期日的未還原收盤（Yahoo Finance 日線 Close，只調整分割、不調整配息）；資料缺時空白", "價格，最多 4 位小數"),
+        ("除息日在起始日之後（不含）到實際到期日（含）之間的每股配息合計；沒有配息＝0；配息資料缺時空白", "價格（每股），最多 4 位小數"),
+        ("同一份還原權息序列的 到期日收盤÷起始日收盤×100−100（含息，和網頁、回測同口徑）；"
+         "和「(C＋D)÷起始收盤（未還原）」可能差一點點", "%，2 位小數"),
+        (f"E 在預測區間 {LETTER['lo']}～{LETTER['hi']}（forecast.csv）之間（含邊界）→ 是，否則 否", "文字：是／否"),
+        (f"{LETTER['verdict']} 偏漲且 E>0 或偏跌且 E<0 → 對；偏漲且 E≤0 或偏跌且 E≥0 → 錯；不確定 → 不判", "文字：對／錯／不判"),
+        (f"E − {LETTER['pred']}（實際漲跌減預測中位數）", "百分點，2 位小數"),
+        (f"已結算＝「{RESULT_SOURCE}」；跳過的列寫「{RESULT_SKIP}」，其餘空白", "文字"),
+        (f"已結算＝「{RESULT_WHO}」", "文字"),
+        ("系統寫入到期結果的那天（之前結算的列補欄位時記補上的那天）", "YYYY-MM-DD"),
+    ]
+    for i, (df, unit) in enumerate(res):
+        out.append([f"結果!{_col(i)}", RESULTS_HEADER[i], df, unit, "E-1", "系統"])
     return out
 
 
@@ -1025,6 +1142,209 @@ def rules_csv_text(p):
 
 def columns_csv_text(p):
     return _csv(COLUMNS_HEADER, columns_rows(p))
+
+
+# ───────────────────────── 每週一份 xlsx（v4）：weekly/forecast_<ISO週>.xlsx ─────────────────────────
+
+WEEKLY_DIR = "weekly"
+WEEKLY_TABS = ["預測與結果", "判斷條件明細", "本週統計", "判斷條件規則", "欄位說明", "說明"]
+STATUS_TEXT = {PENDING: "未到期", DONE: "已結算", SKIPPED: "跳過"}
+REVIEW_TOL = 0.005                      # 人工覆核收盤和系統到期收盤相差 ≤ 0.5% → 一致
+WHO_TEXT = {"sys": "系統", "manual": "人工選填", "formula": "公式"}
+# 「預測與結果」分頁的欄：(標題, 誰填 sys／manual／formula, 欄寬, 單位／格式, 定義)。定義裡的 {X} 換成該欄的欄字母
+WEEKLY_COLS = [
+    ("預測編號", "sys", 24, "文字", "預測的唯一編號（ISO 週-代號-H期間）；和 forecast.csv、forecast_results.csv 的 A 欄相同"),
+    ("資產", "sys", 16, "文字", "資產名稱"),
+    ("代號", "sys", 10, "文字", "Yahoo Finance 代號，預測與查價都用這個"),
+    ("台股可買", "sys", 18, "文字", "台灣可買的對應標的；「無」或空白＝沒有對應"),
+    ("期間", "sys", 16, "文字", "約略期間＋交易日數，例 1週（5 交易日）；交易日是該標的自己的交易日"),
+    ("期間層級", "sys", 8, "文字：短線／中線／長線", "短線＝5、10 日；中線＝21、63 日；長線＝126、252 日"),
+    ("起始日", "sys", 11, "YYYY-MM-DD", "建立日（含）以前該標的最後一筆收盤的日期"),
+    ("起始收盤（未還原）", "sys", 12, "價格，最多 4 位小數", "起始日的未還原收盤（只調整分割、不調整配息；查價網站看到的數字）"),
+    ("預計到期日", "sys", 11, "YYYY-MM-DD", "估計值：起始日往後數「期間」個工作日（週一～週五），沒扣休市；實際到期日見 {settled} 欄"),
+    ("預測漲跌%（中位數）", "sys", 11, "%，2 位小數", "同一波動狀態下，歷史上同樣天數報酬的中位數"),
+    ("區間下緣%（p25）", "sys", 11, "%，2 位小數", "同上樣本報酬的第 25 百分位"),
+    ("區間上緣%（p75）", "sys", 11, "%，2 位小數", "同上樣本報酬的第 75 百分位"),
+    ("歷史上漲機率%", "sys", 11, "%，2 位小數", "同上樣本中報酬 > 0 的比例"),
+    ("方向判定", "sys", 9, "文字：偏漲／偏跌／不確定／跳過", "歷史上漲機率 ≥ 55 → 偏漲；≤ 45 → 偏跌；其餘不確定；資料檢查未通過 → 跳過"),
+    ("狀態", "sys", 8, "文字：未到期／已結算／跳過", "已結算＝系統已填入到期結果；未到期＝起始日之後還沒有「期間」根收盤；跳過＝不出預測、不對答案"),
+    ("實際到期日", "sys", 11, "YYYY-MM-DD", "起始日之後第「期間」個交易日；系統到期時填"),
+    ("到期收盤（未還原）", "sys", 12, "價格，最多 4 位小數", "實際到期日的未還原收盤（Yahoo Finance 日線 Close）；資料缺時空白並在備註註明"),
+    ("期間內每股配息", "sys", 11, "價格（每股）", "除息日在起始日之後（不含）到實際到期日（含）之間的每股配息合計；配息資料缺時空白並在備註註明"),
+    ("實際漲跌%（還原權息，含息）", "sys", 13, "%，2 位小數",
+     "同一份還原權息序列的 到期日收盤÷起始日收盤×100−100（含息，和網頁、回測同口徑）；和「(到期收盤＋配息)÷起始收盤」可能差一點點"),
+    ("落在區間", "sys", 8, "文字：是／否", "{actual} 欄在 {lo}～{hi} 欄之間（含邊界）→ 是，否則 否"),
+    ("方向對錯", "sys", 8, "文字：對／錯／不判", "偏漲且 {actual}>0 或偏跌且 {actual}<0 → 對；偏漲且 {actual}≤0 或偏跌且 {actual}≥0 → 錯；不確定 → 不判"),
+    ("預測誤差（百分點）", "sys", 11, "百分點，2 位小數", "{actual} − {pred}（實際漲跌減預測中位數）"),
+    ("查價來源", "sys", 18, "文字", "已結算＝「系統：Yahoo Finance 日線」；跳過的列寫「跳過，不對答案」"),
+    ("驗證人", "sys", 8, "文字", "已結算＝「系統」"),
+    ("驗證日期", "sys", 11, "YYYY-MM-DD", "系統寫入到期結果的那天"),
+    ("人工覆核收盤（選填）", "manual", 12, "價格（未還原）", "選填抽查：自己查到的實際到期日未還原收盤；填了 {review} 欄會自動和 {close} 欄比對"),
+    ("覆核人（選填）", "manual", 10, "文字", "選填：覆核者姓名"),
+    ("覆核日期（選填）", "manual", 11, "YYYY-MM-DD", "選填：覆核的日期"),
+    ("覆核結果（公式）", "formula", 12, "文字：一致／不一致／系統尚未結算",
+     "{manual} 空白 → 空白；{close} 空白 → 系統尚未結算；|{manual}÷{close}−1| ≤ 0.5% → 一致，否則 不一致"),
+    ("備註", "sys", 30, "文字", "系統自動寫：期間內有分割、配息資料缺、到期收盤資料缺、預計到期日已過仍未結算（資料延遲）、跳過原因；沒有就空白"),
+    ("判斷原因", "sys", 60, "文字", "白話的判斷原因（和 forecast.csv 的判斷原因欄相同）"),
+    ("查價網址", "sys", 40, "網址", "Yahoo Finance 該代號的歷史價格頁"),
+]
+_WL = {k: X.col_name(i) for k, i in dict(settled=15, close=16, actual=18, pred=9, lo=10, hi=11, manual=25, review=28).items()}
+WEEKLY_NUM2 = {9, 10, 11, 12, 18, 21}     # 「預測與結果」裡兩位小數的欄（0 起算）
+WEEKLY_STATS_HEAD = ["期間", "筆數", "已結算", "落在區間「是」比例%（目標約 50%）", "方向對", "方向錯", "方向不判", "判定數（對＋錯）",
+                     "方向命中率%", "永遠猜漲命中%", "多數方向基準%", "命中率減多數方向（百分點）", "平均預測誤差（百分點）",
+                     "平均絕對誤差（百分點）", "提醒"]
+
+
+def _lag_days(h):
+    """預計到期日沒扣休市：超過這麼多日曆天仍未結算才在備註寫資料延遲（期間越長、中間的休市越多）。"""
+    return 7 + h // 12
+
+
+def _weekly_note(r, today):
+    if r["status"] == SKIPPED:
+        return "資料檢查未通過（S0 跳過），不出預測、不對答案"
+    if r["status"] == DONE:
+        parts = []
+        if r.get("split_in_window"):
+            parts.append(f"期間內有分割 {r['split_in_window']}")
+        if r.get("settle_raw") is None:
+            parts.append("到期收盤（未還原）資料缺")
+        if r.get("div_sum") is None:
+            parts.append("配息資料缺")
+        return "；".join(parts)
+    if r.get("due_est"):
+        late = (today - dt.date.fromisoformat(r["due_est"])).days
+        if late > _lag_days(r["horizon"]):
+            return f"資料延遲：預計到期日已過 {late} 天仍未結算（預計到期日沒扣休市，也可能是連假）"
+    return ""
+
+
+def _weekly_main(rows, today):
+    """「預測與結果」分頁：標題列＋每筆一列。系統欄是值（淺灰底）、人工覆核三欄淺黃底空白、覆核結果是公式。"""
+    head = [(c[0], "head_manual" if c[1] == "manual" else "head") for c in WEEKLY_COLS]
+    out = [head]
+    for n, r in enumerate(rows, start=2):
+        res = _result_vals(r)
+        vals = [r["id"], r["asset"], r["symbol"], r.get("tw_buy"), f"{r['h_label']}（{r['horizon']} 交易日）", r["tier"],
+                r["start_date"], r.get("start_raw"), r.get("due_est"), r.get("pred"), r.get("lo"), r.get("hi"), r.get("p_up"),
+                r["verdict"], STATUS_TEXT.get(r["status"], r["status"])] + res
+        m, q = f"{_WL['manual']}{n}", f"{_WL['close']}{n}"
+        f = X.Formula(f'IF({m}="","",IF({q}="","系統尚未結算",IF(ABS({m}/{q}-1)<={REVIEW_TOL},"一致","不一致")))')
+        vals += [("", "manual"), ("", "manual"), ("", "manual"), f, _weekly_note(r, today), r.get("reason"), r.get("url")]
+        line = []
+        for i, v in enumerate(vals):
+            if isinstance(v, (tuple, X.Formula)):
+                line.append(v)
+            else:
+                line.append((None if v is None or v == "" else v, "sys_num2" if i in WEEKLY_NUM2 else "sys"))
+        out.append(line)
+    return out
+
+
+def _weekly_detail(rows):
+    """「判斷條件明細」分頁：forecast.csv 同標題、同值（數字欄寫成數字，值＝CSV 上的字串）。"""
+    out = [[(h, "head") for _, h in COLS]]
+    for r in rows:
+        line = []
+        for k in CSV_KEYS:
+            t = _cell(k, r.get(k))
+            if t == "":
+                line.append(None)
+            elif k in INT_KEYS:
+                line.append((int(t), "int"))
+            elif k in F2_KEYS:
+                line.append((float(t), "num2"))
+            elif k in PX_KEYS:
+                line.append(float(t))
+            else:
+                line.append(t)
+        out.append(line)
+    return out
+
+
+def _week_stats(rs):
+    done = [r for r in rs if r["status"] == DONE]
+    good = sum(1 for r in done if r["dir_ok"] == "對")
+    bad = sum(1 for r in done if r["dir_ok"] == "錯")
+    jd = good + bad
+    up = _rate(sum(1 for r in done if r["dir_ok"] in ("對", "錯") and r["actual"] > 0), jd)
+    maj = None if up is None else _r2(max(up, 100 - up))
+    hit = _rate(good, jd)
+    errs = [e for e in (_err_pt(r) for r in done) if e is not None]
+    return [len(rs), len(done), _rate(sum(1 for r in done if r["in_band"] == "是"), len(done)), good, bad,
+            sum(1 for r in done if r["dir_ok"] == "不判"), jd, hit, up, maj,
+            _r2(hit - maj) if hit is not None and maj is not None else None,
+            _r2(sum(errs) / len(errs)) if errs else None, _r2(sum(abs(e) for e in errs) / len(errs)) if errs else None,
+            "判定數 < 30 勿過度解讀" if jd < 30 else ""]
+
+
+def _weekly_stats(rows, p):
+    out = [[(h, "head") for h in WEEKLY_STATS_HEAD]]
+    num2 = {3, 7, 8, 9, 10, 11, 12}
+    groups = [(f"{p['info'][h][1]}（{h} 交易日）", [r for r in rows if r["horizon"] == h]) for h in p["horizons"]]
+    for label, rs in [g for g in groups if g[1]] + [("合計", rows)]:
+        vals = _week_stats(rs)
+        out.append([(label, "bold")] + [(v, "num2" if i in num2 else None) if v is not None and v != "" else v for i, v in enumerate(vals)])
+    out += [[], [("說明", "bold")]] + [[t] for t in (
+        "只算這一週建立的即時列；值由系統計算（不是公式），每天重新產生。",
+        "落在區間「是」比例＝已結算列中「是」的比例（區間為 p25～p75，目標約 50%）。",
+        "方向命中率＝對÷(對＋錯)，「不判」不算。永遠猜漲命中＝對／錯的列中實際漲跌 > 0 的比例；多數方向基準＝max(永遠猜漲, 100−永遠猜漲)；"
+        "命中率減多數方向 > 0 才算贏過「永遠猜多數方向」。",
+        "平均預測誤差＝(實際漲跌% − 預測中位數) 的平均；平均絕對誤差＝其絕對值的平均（百分點）。判定數（對＋錯）< 30 勿過度解讀。")]
+    return out
+
+
+def _weekly_columns():
+    out = [[(h, "head") for h in ("欄", "欄位名稱", "定義", "單位／格式", "誰填")]]
+    for i, (name, who, _w, unit, df) in enumerate(WEEKLY_COLS):
+        out.append([X.col_name(i), name, (df.format(**_WL), "wrap"), unit, WHO_TEXT[who]])
+    return out
+
+
+def _weekly_readme(wk, rows):
+    n_done = sum(1 for r in rows if r["status"] == DONE)
+    return [[(f"預測帳本 {wk}：預測與到期結果", "bold")]] + [[t] for t in (
+        f"這份檔案是 {wk} 建立的即時預測（{len(rows)} 筆，目前已結算 {n_done} 筆），系統每天自動重新產生；預測到期後，系統自動填入實際結果。",
+        "到期＝起始日之後第「期間」個交易日（該標的自己的交易日）的收盤。「預計到期日」是估計值、沒扣休市，實際到期日可能晚幾天。",
+        "系統結果的資料來源是 Yahoo Finance 日線。實際漲跌% 用還原權息價（含息），和網頁、回測同口徑，"
+        "所以和「(到期收盤＋期間內每股配息)÷起始收盤−1」可能差一點點。",
+        f"人工只需選填抽查：在「人工覆核收盤（選填）」填自己查到的實際到期日未還原收盤（可一併填覆核人、覆核日期），"
+        f"「覆核結果」會自動比對：和系統的到期收盤相差在 ±{REVIEW_TOL * 100:.1f}% 內為「一致」，否則為「不一致」；系統還沒結算時顯示「系統尚未結算」。",
+        "淺灰底＝系統填的值；淺黃底＝人工選填；覆核結果是公式。檔案每天重新產生，人工填的內容請另存一份，或填在 Google 試算表。",
+        "分頁：預測與結果（每列一筆）、判斷條件明細（和 forecast.csv 同 51 欄）、本週統計、判斷條件規則、欄位說明、說明。",
+        "預測欄位寫入後不再修改；同一份系統結果也在 forecast_results.csv（列順序與 forecast.csv 相同）。全部是歷史統計，不是投資建議。")]
+
+
+def weekly_xlsx(rows, wk, today, p):
+    """一個 ISO 週的即時列 → xlsx 位元組（決定性：同內容 → 同位元組）。"""
+    rules = [[(h, "head") for h in RULES_HEADER]] + [[c if i not in (3, 7) else (c, "wrap") for i, c in enumerate(x)] for x in rules_rows(p)]
+    return X.workbook([
+        dict(name=WEEKLY_TABS[0], rows=_weekly_main(rows, today), widths=[c[2] for c in WEEKLY_COLS], freeze=(1, 1), autofilter=True),
+        dict(name=WEEKLY_TABS[1], rows=_weekly_detail(rows), widths=[22] + [12] * (len(COLS) - 2) + [60], freeze=(1, 1), autofilter=True),
+        dict(name=WEEKLY_TABS[2], rows=_weekly_stats(rows, p), widths=[18] + [11] * 13 + [24], freeze=(1, 1)),
+        dict(name=WEEKLY_TABS[3], rows=rules, widths=[8, 6, 18, 70, 24, 16, 14, 50, 8], freeze=(1, 0)),
+        dict(name=WEEKLY_TABS[4], rows=_weekly_columns(), widths=[5, 26, 70, 22, 10], freeze=(1, 0)),
+        dict(name=WEEKLY_TABS[5], rows=_weekly_readme(wk, rows), widths=[120]),
+    ])
+
+
+def _write_weekly(dirpath, rows, today, p):
+    """每個有即時列的 ISO 週各一份 xlsx，每次重產、內容沒變就不重寫。回傳週清單（新到舊）。"""
+    wd = dirpath / WEEKLY_DIR
+    weeks = sorted({r["week"] for r in rows if r["source"] == LIVE}, reverse=True)
+    if weeks:
+        wd.mkdir(exist_ok=True)
+    for wk in weeks:
+        data = weekly_xlsx([r for r in rows if r["source"] == LIVE and r["week"] == wk], wk, today, p)
+        f = wd / f"forecast_{wk}.xlsx"
+        if not f.exists() or f.read_bytes() != data:
+            tmp = f.with_suffix(".xlsx.tmp")
+            with open(tmp, "wb") as fh:
+                fh.write(data)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, f)
+    return weeks
 
 
 # ───────────────────────── 給網頁用的摘要 ─────────────────────────
@@ -1042,8 +1362,9 @@ METHOD = [
     "S7 輸出：寫入帳本（只增不改），附同資產同期間的走步回測成績（方向命中、永遠猜漲、多數方向、落在區間比例，只算起始日前已到期的決策）。"
     "每週決策的 h 日報酬互相重疊，期間越長等效獨立次數越少，隨機誤差也越大。",
     "起始收盤有兩種：未還原（人工查價用，預測帳本 L 欄，帶入填寫分頁 F 欄）與還原權息（模型用）。到期對答案用同一份還原權息序列，除息不會讓分母錯位。",
-    "系統自動對答案：起始日之後有 h 根收盤就填實際漲跌%、是否落在區間、方向對錯，只記在帳本與網頁，不放進給試算表的 CSV；"
-    "試算表「填寫」分頁的實際結果（J～O 欄）由人工查價填寫，是獨立的第三方驗證。",
+    "系統到期自動填結果：起始日之後有 h 根收盤就填實際漲跌%（還原權息，含息）、是否落在區間、方向對錯，另記實際到期日、到期收盤（未還原）、"
+    "期間內每股配息與分割；寫在帳本、網頁、forecast_results.csv（列順序和 forecast.csv 相同）與每週 xlsx。forecast.csv 本身維持 51 欄、不放結果。"
+    "人工改為選填抽查：在每週 xlsx 或試算表填自己查到的到期收盤，和系統到期收盤相差在 ±0.5% 內為一致。",
     "補登：帳本第一次建立時，用截至當時的資料補 12 週（5、10 日）、12 個月（21、63 日）、8 季（126、252 日）；補登與即時的成績分開統計，補登列不進 CSV。"
     "補登是事後用同一套程式補算，只防得了資料偷看，防不了「設計看過這段歷史」，不能當成當時公布過的預測。",
     "月度沙盤推演銜接：63／126／252 日的即時列並排放月度模型 3／6／12 個月的期望超額與它的回測判定；只是並排，不併入預測。",
@@ -1105,6 +1426,8 @@ def summarize(rows, bt, today, p, assets):
         recent=[_lean(rows[i]) for _, i in done[:40]],
         backtest=dict(_bt_pooled(bt, assets, p), start=p["bt_start"]),
         csv="data/forecast.csv", rules_csv="data/forecast_rules.csv", columns_csv="data/forecast_columns.csv",
+        results_csv="data/forecast_results.csv",
+        weekly=sorted({r["week"] for r in rows if r["source"] == LIVE}, reverse=True),
         method=list(METHOD),
         rules=[dict(zip(RULES_HEADER, r)) for r in rules_rows(p)],
         columns=[dict(zip(COLUMNS_HEADER, r)) for r in columns_rows(p)],
@@ -1145,9 +1468,13 @@ def _mk_ser(v, sym, p):
     raw = v.get("raw_closes")
     if raw is not None and len(raw) != len(v["dates"]):
         raw = None
-    if raw is None and sym in p["no_div"]:
-        raw = v["closes"]                      # 沒有配息的代號：未還原＝還原
-    return Ser(v["dates"], v["closes"], raw)
+    divs, splits = v.get("dividends"), v.get("splits")
+    if sym in p["no_div"]:
+        if raw is None:
+            raw = v["closes"]                  # 沒有配息的代號：未還原＝還原
+        divs = [] if divs is None else divs    # 沒有配息的代號：期間內配息＝0（不是資料缺）
+        splits = [] if splits is None else splits
+    return Ser(v["dates"], v["closes"], raw, divs, splits)
 
 
 def build(scen=None, log=print, today=None, dirpath=None):
@@ -1195,6 +1522,40 @@ SHEET_HEADERS_V3 = [   # 「填寫」分頁 A～W 的標題（和 sheet_v3_contr
     "實際漲跌%（含配息）", "預測漲跌%", "區間下緣%", "區間上緣%", "方向判定", "落在區間", "方向對錯", "預測誤差（百分點）"]
 
 
+RESULTS_HEADER_SPEC = [   # forecast_results.csv 的 A～K（和 SPEC_v4 逐字對照；故意不從 RESULTS_HEADER 產生）
+    "預測編號", "實際到期日", "到期收盤（未還原）", "期間內每股配息", "實際漲跌%（還原權息，含息）", "落在區間", "方向對錯",
+    "預測誤差（百分點）", "查價來源", "驗證人", "驗證日期"]
+WEEKLY_TABS_SPEC = ["預測與結果", "判斷條件明細", "本週統計", "判斷條件規則", "欄位說明", "說明"]
+WEEKLY_HEADER_SPEC = [   # 每週 xlsx「預測與結果」標題列（SPEC_v4；舉例與列舉選項的括號不放進標題）
+    "預測編號", "資產", "代號", "台股可買", "期間", "期間層級", "起始日", "起始收盤（未還原）", "預計到期日",
+    "預測漲跌%（中位數）", "區間下緣%（p25）", "區間上緣%（p75）", "歷史上漲機率%", "方向判定", "狀態", "實際到期日",
+    "到期收盤（未還原）", "期間內每股配息", "實際漲跌%（還原權息，含息）", "落在區間", "方向對錯", "預測誤差（百分點）",
+    "查價來源", "驗證人", "驗證日期", "人工覆核收盤（選填）", "覆核人（選填）", "覆核日期（選填）", "覆核結果（公式）",
+    "備註", "判斷原因", "查價網址"]
+
+
+def _xl_read(data):
+    """測試用：只用 zipfile＋xml.etree 讀回 xlsx（不依賴 openpyxl）。回傳 (分頁名稱, {分頁序: [ {欄字母: 文字或 =公式} ]})。"""
+    import re as _re
+    import xml.etree.ElementTree as ET
+    ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    z = zipfile.ZipFile(io.BytesIO(data))
+    trees = {n: ET.fromstring(z.read(n)) for n in z.namelist()}          # 每個 XML 都要能解析
+    names = [x.get("name") for x in trees["xl/workbook.xml"].find("m:sheets", ns)]
+    sheets = {}
+    for i in range(len(names)):
+        out = []
+        for r in trees[f"xl/worksheets/sheet{i + 1}.xml"].find("m:sheetData", ns):
+            line = {}
+            for c in r:
+                col = _re.match("[A-Z]+", c.get("r")).group()
+                f, t, v = c.find("m:f", ns), c.find("m:is/m:t", ns), c.find("m:v", ns)
+                line[col] = "=" + f.text if f is not None else t.text if t is not None else v.text if v is not None else None
+            out.append(line)
+        sheets[i] = out
+    return names, sheets, trees
+
+
 def _synth(n, seed, drift=0.0004, base_sig=0.010):
     rng = np.random.default_rng(seed)
     days = np.busday_offset(np.datetime64("2012-01-02"), np.arange(n), roll="forward")
@@ -1210,7 +1571,8 @@ def _cut_date(series, date):
     out = {}
     for sym, s in series.items():
         k = bisect_right(s.d, iso)
-        out[sym] = Ser(s.d[:k], s.c[:k].tolist(), None if s.raw is None else s.raw[:k].tolist())
+        cut = lambda xs: None if xs is None else [x for x in xs if x[0] <= iso]  # noqa: E731
+        out[sym] = Ser(s.d[:k], s.c[:k].tolist(), None if s.raw is None else s.raw[:k].tolist(), cut(s.divs), cut(s.splits))
     return out
 
 
@@ -1395,15 +1757,15 @@ def _selftest():
         cr = list(csv.reader(io.StringIO((A / "forecast_columns.csv").read_text(encoding="utf-8"))))
         letters = [x[0] for x in cr[1:]]
         sheet_letters = [f"填寫!{_col(i)}" for i in range(23)]
-        check("(e) 欄位說明 CSV：表頭 6 欄、涵蓋 A～AY 共 51 列＋填寫!A～W 共 23 列＝74 列且依序", cr[0] == ["欄位代號", "欄位名稱", "定義", "單位／格式", "對應步驟", "誰填"]
-              and len(cr) == 75 and letters == [_col(i) for i in range(51)] + sheet_letters and letters[50] == "AY"
-              and letters[51] == "填寫!A" and letters[-1] == "填寫!W", f"{len(cr)}")
+        check("(e) 欄位說明 CSV：表頭 6 欄、涵蓋 A～AY 共 51 列＋填寫!A～W 共 23 列＋結果!A～K 共 11 列＝85 列且依序", cr[0] == ["欄位代號", "欄位名稱", "定義", "單位／格式", "對應步驟", "誰填"]
+              and len(cr) == 86 and letters == [_col(i) for i in range(51)] + sheet_letters + [f"結果!{_col(i)}" for i in range(11)] and letters[50] == "AY"
+              and letters[51] == "填寫!A" and letters[73] == "填寫!W" and letters[-1] == "結果!K", f"{len(cr)}")
         check("(e) 欄位說明 CSV：A～AY 的欄名＝forecast.csv 表頭；填寫!A～W 的欄名、誰填（自動帶入 9／手填 6／公式 8）、對應步驟 V-1",
-              [x[1] for x in cr[1:52]] == SPEC_HEADER and [x[1] for x in cr[52:]] == SHEET_HEADERS_V3 and
+              [x[1] for x in cr[1:52]] == SPEC_HEADER and [x[1] for x in cr[52:75]] == SHEET_HEADERS_V3 and
               [x[5] for x in cr[1:52]] == ["系統"] * 51 and [x[5] for x in cr[52:61]] == ["試算表自動帶入"] * 9
-              and [x[5] for x in cr[61:67]] == ["手填"] * 6 and [x[5] for x in cr[67:]] == ["試算表公式"] * 8 and
-              all(x[4] == "V-1" for x in cr[52:]) and all(all(c_.strip() for c_ in x) for x in cr[1:]))
-        sc = {x[0].split("!")[1]: x for x in cr[52:]}     # 填寫 欄字母 → 欄位說明列
+              and [x[5] for x in cr[61:67]] == ["手填"] * 6 and [x[5] for x in cr[67:75]] == ["試算表公式"] * 8 and
+              all(x[4] == "V-1" for x in cr[52:75]) and all(all(c_.strip() for c_ in x) for x in cr[1:]))
+        sc = {x[0].split("!")[1]: x for x in cr[52:75]}     # 填寫 欄字母 → 欄位說明列
         check("(e) 欄位說明：填寫 A～I、P～W 的第 2 列公式字串放在定義裡（逐字＝SHEET_FORMULAS），手填 J～O 沒有公式，且公式只引用該引用的欄",
               all(SHEET_FORMULAS[c_] in sc[c_][2] and f"填寫!{c_}2" in sc[c_][2] for c_ in "ABCDEFGHIPQRSTUVW")
               and all("ARRAYFORMULA" not in sc[c_][2] for c_ in "JKLMNO") and set(SHEET_FORMULAS) == set("ABCDEFGHIPQRSTUVW")
@@ -1558,6 +1920,124 @@ def _selftest():
         check("(g) 到期：偏漲／偏跌／不確定 × 區間內外 單元測試", good)
         sk = dict(base_row, status=SKIPPED)
         check("(g) 到期：跳過的列不碰", _settle_row(sk, s_u) is False and sk["status"] == SKIPPED)
+
+        # (k) v4 到期結果欄位：配息視窗、分割、未還原到期收盤、補欄位、防線
+        dk = s_u.d
+        rawk = [1000.0 + i for i in range(40)]
+        rawk[17] = None
+        ck = np.full(40, 100.0)
+        ck[15] = 104.0
+        divk = [[dk[5], 1.0], [dk[6], 0.5], [dk[15], 0.25], [dk[16], 9.0]]          # 除息日＝起始日不算、＝到期日算、到期後不算
+        sk_ = Ser(dk, ck.tolist(), rawk, divk, [[dk[10], "4:1"], [dk[30], "1:2"]])
+        rk = dict(base_row, verdict="偏漲", pred=1.5)
+        today_k = dt.date(2020, 3, 1)
+        _settle_row(rk, sk_, today_k)
+        check("(k) 配息視窗 (起始日, 到期日]：除息日＝起始日不算、＝到期日算、到期日後不算（1.0 不算、0.5＋0.25＝0.75）",
+              rk["div_sum"] == 0.75 and rk["settled"] == dk[15], str(rk.get("div_sum")))
+        check("(k) 分割偵測：期間內的分割寫成「日期 比例」，期間外的不算", rk["split_in_window"] == f"{dk[10]} 4:1", str(rk.get("split_in_window")))
+        check("(k) settle_raw＝到期日（settled）同一天的未還原收盤；settled_on＝執行日",
+              rk["settle_raw"] == 1015.0 and rk["settled_on"] == "2020-03-01", f"{rk.get('settle_raw')} {rk.get('settled_on')}")
+        r_none = dict(base_row, verdict="偏漲")
+        _settle_row(r_none, Ser(dk, ck.tolist(), rawk))
+        r_no = dict(base_row, verdict="偏漲", start_date=dk[2], horizon=15)
+        _settle_row(r_no, Ser(dk, ck.tolist(), rawk, [], []))
+        check("(k) 序列沒有 dividends／splits 欄位（舊快取）→ div_sum／split_in_window 是 None（不是 0）；空陣列 → 0 與空字串；到期日未還原缺值 → None",
+              r_none["div_sum"] is None and r_none["split_in_window"] is None and r_no["div_sum"] == 0 and r_no["split_in_window"] == ""
+              and r_no["settled"] == dk[17] and r_no["settle_raw"] is None)
+        old_done = dict(base_row, status=DONE, settled=dk[15], actual=4.0, in_band="否", dir_ok="對", settle_raw=999.0)
+        ch1 = _settle_extra(old_done, sk_, today_k)
+        snap_k = dict(old_done)
+        ch2 = _settle_extra(old_done, sk_, dt.date(2020, 4, 1))
+        check("(k) 補欄位：之前結算、缺欄位的列補上（已有的 settle_raw 不改），第二次（隔天）不再變（冪等，settled_on 不更新）",
+              ch1 and not ch2 and old_done == snap_k and old_done["settle_raw"] == 999.0 and old_done["div_sum"] == 0.75
+              and old_done["settled_on"] == "2020-03-01")
+        pend = dict(base_row)
+        check("(k) 補欄位：待到期與跳過的列不碰", not _settle_extra(pend, sk_, today_k) and not any(k in pend for k in RESULT_KEYS)
+              and not _settle_extra(dict(base_row, status=SKIPPED), sk_, today_k))
+        g_old = [dict(old_done, id="x", settle_raw=None)]
+        g_ok = True
+        try:
+            _check_append_only(g_old, [dict(g_old[0], settle_raw=1.0)])          # None → 有值：允許
+        except RuntimeError:
+            g_ok = False
+        for kk, vv in (("settle_raw", 2.0), ("div_sum", 0.1), ("settled_on", "2099-01-01"), ("split_in_window", "x")):
+            try:
+                _check_append_only([dict(old_done, id="x")], [dict(old_done, id="x", **{kk: vv})])
+                g_ok = False
+            except RuntimeError:
+                pass
+        check("(k) 防線：到期結果欄位只能從缺補成有值，有值後被改就拒絕寫入", g_ok)
+
+        # (l) forecast_results.csv：和 forecast.csv 同列數、同 A 欄、固定 11 欄
+        rres = list(csv.reader(io.StringIO((A / "forecast_results.csv").read_text(encoding="utf-8"))))
+        rfc = list(csv.reader(io.StringIO((A / "forecast.csv").read_text(encoding="utf-8"))))
+        check("(l) 結果 CSV：表頭＝規格 11 欄、每列 11 欄、列數與 forecast.csv 相同、A 欄逐列相同",
+              rres[0] == RESULTS_HEADER_SPEC and all(len(x) == 11 for x in rres) and len(rres) == len(rfc)
+              and [x[0] for x in rres] == [x[0] for x in rfc][:1] + [x[0] for x in rfc[1:]] and [x[0] for x in rres[1:]] == [x[0] for x in rfc[1:]])
+        byid = {x["id"]: x for x in rowsA}
+        res_ok, n_done_live = True, 0
+        for x in rres[1:]:
+            r_ = byid[x[0]]
+            if r_["status"] == DONE:
+                n_done_live += 1
+                res_ok &= (x[1] == r_["settled"] and x[4] == f"{r_['actual']:.2f}" and x[5] == r_["in_band"] and x[6] == r_["dir_ok"]
+                           and x[7] == f"{r_['actual'] - r_['pred']:.2f}" and x[8] == "系統：Yahoo Finance 日線" and x[9] == "系統"
+                           and x[10] == r_["settled_on"] and x[2] == _cell("start_raw", r_["settle_raw"]))
+            elif r_["status"] == SKIPPED:
+                res_ok &= x[1:] == [""] * 7 + ["跳過，不對答案", "", ""]
+            else:
+                res_ok &= x[1:] == [""] * 10
+        check("(l) 結果 CSV：已結算列 B～K＝帳本（I 系統：Yahoo Finance 日線、J 系統、K settled_on）；未到期列 B～K 全空；跳過列只有 I",
+              res_ok and n_done_live > 0, str(n_done_live))
+        check("(l) 結果 CSV：期間內每股配息 None → 空白、0 → \"0\"；到期收盤用價格格式",
+              results_csv_text([dict(rk, id="q1", source=LIVE, status=DONE, div_sum=None)]).splitlines()[1].split(",")[3] == ""
+              and results_csv_text([dict(rk, id="q2", source=LIVE, status=DONE, div_sum=0.0)]).splitlines()[1].split(",")[3] == "0"
+              and results_csv_text([dict(rk, id="q3", source=LIVE, status=DONE, settle_raw=12.5)]).splitlines()[1].split(",")[2] == "12.5")
+
+        # (m) 每週 xlsx
+        wks = sorted({x["week"] for x in rowsA if x["source"] == LIVE})
+        wfiles = sorted(x.name for x in (A / "weekly").iterdir())
+        check("(m) 每週 xlsx：每個有即時列的 ISO 週一份 forecast_<週>.xlsx", wfiles == sorted(f"forecast_{w}.xlsx" for w in wks), str(wfiles))
+        wk0 = wks[-1]
+        rows_wk = [x for x in rowsA if x["source"] == LIVE and x["week"] == wk0]
+        t_last = weeks[-1] + dt.timedelta(days=2)
+        b1, b2 = weekly_xlsx(rows_wk, wk0, t_last, p), weekly_xlsx(json.loads(json.dumps(rows_wk)), wk0, t_last, p)
+        check("(m) 每週 xlsx：同輸入產生兩次位元組相同，且等於檔案（決定性）", b1 == b2 == (A / "weekly" / f"forecast_{wk0}.xlsx").read_bytes())
+        try:
+            names_x, sheets_x, trees_x = _xl_read(b1)
+            parse_ok = True
+        except Exception:  # noqa: BLE001
+            names_x, sheets_x, parse_ok = [], {}, False
+        check("(m) 每週 xlsx：每個 XML 都能被 xml.etree 解析、分頁名稱與順序照規格、workbook 設 fullCalcOnLoad",
+              parse_ok and names_x == WEEKLY_TABS_SPEC and 'fullCalcOnLoad="1"' in zipfile.ZipFile(io.BytesIO(b1)).read("xl/workbook.xml").decode())
+        main = sheets_x.get(0, [])
+        hdr = [main[0].get(_col(i)) for i in range(len(WEEKLY_HEADER_SPEC))] if main else []
+        check("(m) 每週 xlsx「預測與結果」：標題列照規格（32 欄）、列數＝該週即時列數、A 欄＝預測編號",
+              hdr == WEEKLY_HEADER_SPEC and len(main) == len(rows_wk) + 1 and [x.get("A") for x in main[1:]] == [x["id"] for x in rows_wk],
+              f"{len(main)} vs {len(rows_wk) + 1}")
+        rc = _col(WEEKLY_HEADER_SPEC.index("覆核結果（公式）"))
+        mc = _col(WEEKLY_HEADER_SPEC.index("人工覆核收盤（選填）"))
+        qc = _col(WEEKLY_HEADER_SPEC.index("到期收盤（未還原）"))
+        check("(m) 每週 xlsx：每列都有覆核結果公式（引用同列的人工覆核收盤與到期收盤、0.5%、一致／不一致／系統尚未結算）",
+              all((x.get(rc) or "").startswith("=IF(") and f"{mc}{i}" in x[rc] and f"{qc}{i}" in x[rc] and "0.005" in x[rc]
+                  and all(t in x[rc] for t in ("一致", "不一致", "系統尚未結算")) for i, x in enumerate(main[1:], start=2)))
+        det = sheets_x.get(1, [])
+        check("(m) 每週 xlsx「判斷條件明細」：標題＝forecast.csv 的 51 欄、列數＝該週即時列數",
+              [det[0].get(_col(i)) for i in range(51)] == SPEC_HEADER and len(det) == len(rows_wk) + 1)
+        st = sheets_x.get(2, [])
+        tot = next((x for x in st if x.get("A") == "合計"), {})
+        check("(m) 每週 xlsx「本週統計」：每個期間一列＋合計列，合計筆數＝該週即時列數",
+              tot.get("B") == str(len(rows_wk)) and sum(1 for x in st if (x.get("A") or "").endswith("交易日）")) == len({x["horizon"] for x in rows_wk}))
+        trick = X.workbook([dict(name="a&b", rows=[["x & y < z > \"q\" \x01\x0b end _x0041_", X.Formula('IF(1<2,"&","")')]])])
+        tn, ts, _ = _xl_read(trick)
+        check("(m) xlsx 寫入器：& < > \" 與控制字元正確跳脫（XML 可解析、控制字元拿掉、_xHHHH_ 原文保留）",
+              tn == ["a&b"] and ts[0][0]["A"] == 'x & y < z > "q"  end _x005F_x0041_' and ts[0][0]["B"] == '=IF(1<2,"&","")', str(ts))
+        bytes_before = {n: (A / n).read_bytes() for n in ("forecast_results.csv", f"weekly/forecast_{wk0}.xlsx")}
+        update(_cut_date(full, t_last), vfull, t_last, A, p=p, assets=assets, log=quiet)
+        check("(m) 冪等：同一天重跑，結果 CSV 與每週 xlsx 位元組不變", all((A / n).read_bytes() == b for n, b in bytes_before.items()))
+        sm_w = summarize(rowsA, r["bt"], t_last, p, assets)
+        check("(m) 摘要：weekly＝所有週（新到舊）、results_csv 相對路徑", sm_w["weekly"] == sorted(wks, reverse=True)
+              and sm_w["results_csv"] == "data/forecast_results.csv")
 
         # (h) 資料過舊 → 跳過；沒有未還原收盤 → 暫不建立（同週補建）；缺 raw 不能建新帳本
         stale = _cut_date(full, dt.date(2023, 10, 4))

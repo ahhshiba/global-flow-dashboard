@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 把 docs/index.html 與 docs/data/*.json、docs/data/*.csv（短期預測帳本，試算表 IMPORTDATA 用）推到 gh-pages 分支（每次都是單一 commit，覆蓋舊的，repo 不會愈長愈大）。
+# 把 docs/index.html 與 docs/data/*.json、docs/data/*.csv（短期預測帳本，試算表 IMPORTDATA 用）、docs/data/*.xlsx（預測帳本每週檔案）推到 gh-pages 分支（每次都是單一 commit，覆蓋舊的，repo 不會愈長愈大）。
 # 需要 python3 gfd.py build --public 的產物與已設定的 origin。
 # docs/data/ 是頁面用到才下載的大塊資料（事件衝擊、訊號劇本、沙盤推演、完整日線、鉅亨每日），頁面裡的網址帶內容雜湊。
 set -euo pipefail
@@ -20,7 +20,7 @@ PAGE=$(git hash-object -w docs/index.html)
 NOJEKYLL=$(printf '' | git hash-object -w --stdin)
 ENTRIES=$(printf '100644 blob %s\tindex.html\n100644 blob %s\t.nojekyll' "$PAGE" "$NOJEKYLL")
 shopt -s nullglob
-DATA_FILES=(docs/data/*.json docs/data/*.csv)   # csv 不在頁面引用的雜湊檢查範圍內（上面的檢查只對 json）
+DATA_FILES=(docs/data/*.json docs/data/*.csv docs/data/*.xlsx)   # csv、xlsx 不在頁面引用的雜湊檢查範圍內（上面的檢查只對 json）
 shopt -u nullglob
 if [ "${#DATA_FILES[@]}" -gt 0 ]; then
   DATA_TREE=$(for f in "${DATA_FILES[@]}"; do printf '100644 blob %s\t%s\n' "$(git hash-object -w "$f")" "$(basename "$f")"; done | git mktree)

@@ -3,13 +3,15 @@
    資料在 gfd/forecast.py 算好，存在 scenario.forecast（跟著沙盤推演那包延後下載）；欄位意義與規格見該檔與 forecast_columns.csv。
    版面（數字先、說明點開；會改變結論的限制常駐，不收進點開）：
    開頭一行重點 → 常駐可信度（橫幅＋每期間一列的回測表）→ 期間切換與本週預測表（每列點開：判斷條件表、原因、回測、起始價與查價）
-   → 系統自動對答案成績（即時與補登分開）→ 最近到期 → 判斷條件（規則表）收合卡 → 下載與試算表。
-   試算表的實際結果由人工填寫（第三方驗證），系統自己對的答案只在網站上，不進 CSV。
+   → 系統自動對答案成績（即時與補登分開）→ 最近到期 → 判斷條件（規則表）收合卡 → 下載（四份 CSV、每週 xlsx）與試算表。
+   v4（2026-10-11）：到期後系統自動填結果（網站、forecast_results.csv、每週 xlsx 同一份）；試算表與每週檔案的人工欄改為選填抽查。
+   forecast.csv 仍然只有預測欄位（51 欄），系統結果在另一份 forecast_results.csv（列順序相同）。
    回測補登是事後用同一套程式重跑，只供看格式，不是證據，標題就寫出來。 */
 
 // 給第三方人工填寫驗證的 Google 試算表（v3；用 IMPORTDATA 讀公開 CSV）；空字串＝不顯示按鈕
 const FC_SHEET_URL = "https://docs.google.com/spreadsheets/d/1LLi42aFHTqOYmUWxeBJzZEHu260pzptKtopSphHHA0s/edit";
 const FC_LOCAL_DIR = "data/forecast/";                  // 本機單檔版旁邊沒有這些檔，只顯示路徑文字
+const FC_WEEKLY_LOCAL = "data/forecast/weekly/";         // 每週 xlsx 在本機的位置（公開版複製到 data/，檔名不變）
 const FC_VERDICT_CLASS = { "偏漲": "pill-up", "偏跌": "pill-down", "跳過": "pill-warn" };   // 不確定＝灰色 fc-flat（台股慣例：漲紅跌綠）
 const FC_WIDE = 63;                                     // 這個期間（含）以上，區間落入率逐年擺盪大，要加註
 const FC_CSV_COLS = 51;                                 // CSV 欄數（A～AY），forecast_columns.csv 讀不到時用這個
@@ -102,7 +104,7 @@ function fcEntry(S) {
       h("span", { class: "sub" }, `從 ${F.horizons[0].label || F.horizons[0].h + " 日"}到 ${F.horizons[F.horizons.length - 1].label || F.horizons[F.horizons.length - 1].h + " 日"}共 ${F.horizons.length} 個期間，每筆列出判斷條件與回測可信度${cred ? `；${cred.brief}` : ""}`)));
 }
 
-/* ── 系統自動對答案的成績（網站自己的，不在試算表）。sc＝{ "5": {due, pending, skipped, band, dir, dir_n, up, maj}, ... } ── */
+/* ── 系統自動對答案的成績（系統到期自動填的結果算出來的）。sc＝{ "5": {due, pending, skipped, band, dir, dir_n, up, maj}, ... } ── */
 function fcScoreTable(F, sc, live) {
   const th = (t, n, title) => h("th", { class: n ? "n" : null, title: title || null }, t);
   return h("div", { class: "tbl-wrap" }, h("table", { class: "data fc-score-tbl" },
@@ -123,7 +125,7 @@ function fcScoreTable(F, sc, live) {
 function fcLiveCard(F) {
   const due = fcLiveDue(F);
   const c = card({ title: "即時成績：建立當下寫下的預測，到期後系統對答案", span: 6,
-    sub: "這是網站自己對的答案，不在 Google 試算表（試算表的結果由人工填寫）。只算「即時」那一批；落在區間的理想值約 50%，方向命中要贏過「多數方向」才算有本事。" });
+    sub: "到期後系統自動填結果，網站、系統結果 CSV 與每週 xlsx 是同一份；試算表與每週檔案的人工欄改為選填抽查。只算「即時」那一批；落在區間的理想值約 50%，方向命中要贏過「多數方向」才算有本事。" });
   if (!due) {
     const firsts = F.horizons.map((x) => fcEarliest(F, x.h)).filter(Boolean).sort();
     c.body.append(h("p", { class: "sc-banner t-neutral fc-wait" }, h("b", {}, "目前還沒有到期的即時預測。"),
@@ -213,7 +215,11 @@ function fcDetail(r) {
     ...fcStart(r),
   ];
   if (r.status === "已到期") out.push(h("h5", {}, "系統對答案"),
-    h("p", {}, `${r.settled} 到期，實際 ${fmtSigned(r.actual, 2, "%")}（還原權息價）；落在區間：${r.in_band || "—"}；方向：${r.dir_ok || "—"}。`));
+    h("p", { class: "fc-settled" }, `${r.settled} 到期，實際 ${fmtSigned(r.actual, 2, "%")}（還原權息價，含息）；落在區間：${r.in_band || "—"}；方向：${r.dir_ok || "—"}。`
+      + (fin(r.settle_raw) ? `到期收盤（未還原）${r.settle_raw}` : "")
+      + (r.div_sum == null ? "" : `${fin(r.settle_raw) ? "、" : ""}期間內每股配息 ${r.div_sum}`)
+      + (r.split_in_window ? `；期間內有分割 ${r.split_in_window}` : "")
+      + (fin(r.settle_raw) || r.div_sum != null || r.split_in_window ? "。" : "")));
   out.push(h("p", { class: "muted fc-meta" }, `預測編號 ${r.id}・${r.source}・模型 ${r.version}・建立 ${r.created}`));
   return h("div", { class: "fc-detail" }, out);
 }
@@ -283,7 +289,7 @@ function fcBatchCard(F) {
 function fcRecentCard(F) {
   const rec = F.recent || [];
   const c = card({ title: `最近到期（${rec.length} 筆）：預測 vs 實際`, span: 12,
-    sub: "系統對的答案，不在試算表。落在區間＝實際漲跌落在 25%～75% 區間內（理想約一半）。方向：偏漲且實際 > 0、偏跌且實際 < 0 算對，反過來算錯，「不確定」不判。「補登」是事後重跑的、不是證據，「即時」才是當時寫下的。" });
+    sub: "系統到期自動填的結果（同一份也在系統結果 CSV 與每週 xlsx）。落在區間＝實際漲跌落在 25%～75% 區間內（理想約一半）。方向：偏漲且實際 > 0、偏跌且實際 < 0 算對，反過來算錯，「不確定」不判。「補登」是事後重跑的、不是證據，「即時」才是當時寫下的。" });
   if (!rec.length) { c.body.append(h("p", { class: "empty" }, "還沒有到期的紀錄。")); return c; }
   const th = (t, n) => h("th", { class: n ? "n" : null }, t);
   const tone = { "是": "ok", "對": "ok", "否": "meh", "錯": "meh" };
@@ -324,21 +330,31 @@ function fcRulesCard(F) {
     } });
 }
 
-/* ── 下載與試算表 ── */
+/* ── 下載與試算表：四份 CSV、每週 xlsx（新到舊）、試算表 ── */
 function fcLinksCard(F) {
   const c = card({ title: "下載與試算表", span: 12 });
-  const files = [[F.csv || "data/forecast.csv", "預測"], [F.rules_csv || "data/forecast_rules.csv", "判斷條件"], [F.columns_csv || "data/forecast_columns.csv", "欄位說明"]];
+  const files = [[F.csv || "data/forecast.csv", "預測"], [F.rules_csv || "data/forecast_rules.csv", "判斷條件"], [F.columns_csv || "data/forecast_columns.csv", "欄位說明"],
+    [F.results_csv || "data/forecast_results.csv", "系統結果"]];
+  const weeks = Array.isArray(F.weekly) ? F.weekly : [];
   const base = (p) => String(p).split("/").pop();
+  const wname = (wk) => `forecast_${wk}.xlsx`;
   const csvs = GFD.public
     ? files.map(([p, label]) => h("a", { class: "tool fc-csv", href: p, download: base(p), "data-kind": label }, `下載 CSV：${label}`))
     : [h("span", { class: "fc-localcsv" }, "本機檔案（在專案資料夾，公開版才有下載連結）：",
       ...files.map(([p]) => h("code", {}, FC_LOCAL_DIR + base(p))))];
+  const xl = weeks.length ? [h("div", { class: "fc-weekly" }, h("b", {}, "每週檔案（xlsx）："),
+    ...(GFD.public
+      ? weeks.map((wk) => h("a", { class: "tool fc-xlsx", href: `data/${wname(wk)}`, download: wname(wk), "data-week": wk }, `${wk}（xlsx）`))
+      : [h("span", { class: "fc-localxlsx" }, "本機檔案：", ...weeks.map((wk) => h("code", { "data-week": wk }, FC_WEEKLY_LOCAL + wname(wk))))]))] : [];
   const sheet = FC_SHEET_URL ? [h("a", { class: "tool fc-sheet", href: FC_SHEET_URL, target: "_blank", rel: "noopener" }, "Google 試算表"),
-    h("span", { class: "fc-sheet-note" }, "試算表的實際結果由人工填寫（第三方驗證），系統答案不會進試算表")] : [];
-  const nCols = (F.columns || []).filter((q) => q["誰填"] === "系統").length || FC_CSV_COLS;
-  c.body.append(h("div", { class: "fc-links" }, ...csvs, ...sheet),
+    h("span", { class: "fc-sheet-note" }, "到期後系統自動填結果；試算表與每週檔案的人工欄改為選填抽查")] : [];
+  const nCols = (F.columns || []).filter((q) => q["誰填"] === "系統" && !/!/.test(q["欄位代號"] || "")).length || FC_CSV_COLS;
+  c.body.append(h("div", { class: "fc-links" }, ...csvs, ...sheet), ...xl,
     h("p", { class: "note" }, `預測 CSV 共 ${F.live_rows ?? "—"} 列（只有即時列；帳本另有 ${F.rows != null && F.live_rows != null ? F.rows - F.live_rows : "—"} 列補登，只在網站上）、固定 ${nCols} 欄，`
-      + "只會在最後面新增列，舊列的位置與內容不會改；請不要排序或刪列，試算表「填寫」分頁的列靠列位置和預測帳本對齊。判斷條件與欄位說明兩份由程式常數產生，試算表用 IMPORTDATA 自動讀入。"));
+      + "只會在最後面新增列，舊列的位置與內容不會改；請不要排序或刪列，試算表「填寫」分頁的列靠列位置和預測帳本對齊。"
+      + "系統結果 CSV（forecast_results.csv）的列順序與列數和預測 CSV 相同、固定 11 欄，到期後系統自動填入結果。判斷條件與欄位說明兩份由程式常數產生，試算表用 IMPORTDATA 自動讀入。"),
+    weeks.length ? h("p", { class: "note fc-weekly-note" }, "每週檔案：一個 ISO 週一份，只放該週建立的即時預測；系統每天重新產生，到期後自動填入實際結果。"
+      + "人工欄（人工覆核收盤、覆核人、覆核日期）為選填抽查，填了會自動和系統的到期收盤比對（相差 ±0.5% 內為一致）。") : null);
   return c;
 }
 
@@ -356,7 +372,7 @@ const LEDGER_VIEW = lazyTab("scenario", (root) => {
   root.replaceChildren(tabHead("預測帳本：從 1 週到 12 個月，每筆都寫出判斷條件",
     "沙盤推演的結果是月資料、看 3～12 個月，要很久才能對答案；這裡另外用日線做預測，從短線（1、2 週）到中線（1、3 個月）到長線（6、12 個月）都有：每個資產各寫一筆，"
     + "把每一步的判斷條件（波動、均線、動能、VIX、樣本數）連同實際數值與門檻拆開記下，並附上同期間的走步回測成績，方便之後量化與檢驗。預測欄位一旦寫入就不再修改。"
-    + "系統到期後自己對答案（只顯示在網站）；另外有一份 Google 試算表，實際結果由人工查價填寫，是獨立的第三方驗證。全部是歷史統計，不是投資建議。", false, null, lead));
+    + "到期後系統自動填結果（網站、系統結果 CSV、每週 xlsx 同一份）；Google 試算表與每週檔案的人工欄改為選填抽查。全部是歷史統計，不是投資建議。", false, null, lead));
   const g = h("div", { class: "grid" });
   root.append(g);
   const cred = fcCredCard(F);
