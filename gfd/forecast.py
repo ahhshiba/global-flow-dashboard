@@ -854,7 +854,12 @@ def update(series, vix, today, dirpath, monthly=None, p=None, assets=None, log=p
             f = dirpath / name
             if not f.exists() or f.read_text(encoding="utf-8") != body:
                 _atomic_write(f, body)
-        weeks = _write_weekly(dirpath, rows, today, p)
+        try:
+            weeks = _write_weekly(dirpath, rows, today, p)
+        except Exception as e:  # noqa: BLE001  週 xlsx 只是附檔：失敗不能拖垮帳本與網頁，沿用上次產生的檔案
+            log(f"[forecast] 警告：每週 xlsx 產生失敗，沿用舊檔：{type(e).__name__}: {e}")
+            weeks = sorted((f.stem.removeprefix("forecast_") for f in (dirpath / WEEKLY_DIR).glob("forecast_*.xlsx")),
+                           reverse=True)
         if deferred:
             log(f"[forecast] 警告：{len(deferred)} 列即時預測因沒有未還原收盤而暫不建立（下次執行再試）：{'、'.join(deferred[:4])}…")
         log(f"[forecast] 帳本 {len(rows)} 列（新增補登 {len(new_fill)}、即時 {len(new_live)}，本次到期對答案 {settled}"
