@@ -7,8 +7,8 @@
    試算表的實際結果由人工填寫（第三方驗證），系統自己對的答案只在網站上，不進 CSV。
    回測補登是事後用同一套程式重跑，只供看格式，不是證據，標題就寫出來。 */
 
-// 給第三方人工填寫驗證的 Google 試算表（v2；用 IMPORTDATA 讀公開 CSV）；空字串＝不顯示按鈕
-const FC_SHEET_URL = "https://docs.google.com/spreadsheets/d/1p-5VhmfO9gDPwpbapXTr07dsEDofkM5AFaJzlzCUEEw/edit";
+// 給第三方人工填寫驗證的 Google 試算表（v3；用 IMPORTDATA 讀公開 CSV）；空字串＝不顯示按鈕
+const FC_SHEET_URL = "https://docs.google.com/spreadsheets/d/1LLi42aFHTqOYmUWxeBJzZEHu260pzptKtopSphHHA0s/edit";
 const FC_LOCAL_DIR = "data/forecast/";                  // 本機單檔版旁邊沒有這些檔，只顯示路徑文字
 const FC_VERDICT_CLASS = { "偏漲": "pill-up", "偏跌": "pill-down", "跳過": "pill-warn" };   // 不確定＝灰色 fc-flat（台股慣例：漲紅跌綠）
 const FC_WIDE = 63;                                     // 這個期間（含）以上，區間落入率逐年擺盪大，要加註
@@ -338,7 +338,7 @@ function fcLinksCard(F) {
   const nCols = (F.columns || []).filter((q) => q["誰填"] === "系統").length || FC_CSV_COLS;
   c.body.append(h("div", { class: "fc-links" }, ...csvs, ...sheet),
     h("p", { class: "note" }, `預測 CSV 共 ${F.live_rows ?? "—"} 列（只有即時列；帳本另有 ${F.rows != null && F.live_rows != null ? F.rows - F.live_rows : "—"} 列補登，只在網站上）、固定 ${nCols} 欄，`
-      + "只會在最後面新增列，舊列的位置與內容不會改；請不要排序或刪列，試算表的手填欄靠列位置對齊。判斷條件與欄位說明兩份由程式常數產生，試算表用 IMPORTDATA 自動讀入。"));
+      + "只會在最後面新增列，舊列的位置與內容不會改；請不要排序或刪列，試算表「填寫」分頁的列靠列位置和預測帳本對齊。判斷條件與欄位說明兩份由程式常數產生，試算表用 IMPORTDATA 自動讀入。"));
   return c;
 }
 

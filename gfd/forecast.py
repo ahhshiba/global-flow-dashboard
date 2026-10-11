@@ -11,6 +11,9 @@ v2 與 v1 的差別：期間從 2 個擴成 6 個；每個判斷條件拆成獨�
 不放回測補登、不放系統自己對答案的欄位（第三方人工驗證不能被系統答案影響）；另外匯出判斷條件與欄位說明兩份 CSV
 （由本檔常數產生，單一來源）。v1 帳本封存在 data/forecast/archive/。
 
+試算表 v3（2026-10-10）：驗證者的手填欄從「預測帳本」分頁的 AZ～BI 移到新的「填寫」分頁 A～W（自動帶入 A～I、手填 J～O、計算 P～W），
+「預測帳本」分頁只剩 IMPORTDATA 讀進來的 A～AY（唯讀）。欄位與第 2 列公式見 SHEET_COLS，forecast_columns.csv 的後 23 列（填寫!A～W）與規則 V-1 由它產生。
+
 狀態機：S0 資料檢查 → S1 波動 → S2 趨勢（記錄）→ S3 動能（記錄）→ S4 VIX（記錄）→ S5 查表 → S6 判定 → S7 輸出。
 
 批次節奏（台北時間、ISO 週）：5、10 日每週第一次執行建一批；21、63 日每月「第一週」（該週週一落在當月 1～7 日）建一批；
@@ -18,7 +21,7 @@ v2 與 v1 的差別：期間從 2 個擴成 6 個；每個判斷條件拆成獨�
 
 五條底線（遇到岔路的優先序）：
   1. 不偷看未來：每一列只用「起始日（含）以前」的資料；查表樣本的到期日也 ≤ 起始日；走步回測成績只算「到期日 ≤ 起始日」的決策。
-  2. 帳本只增不改：CSV 的 A～AY 與附加欄位寫入後不再動，舊列位置與內容永不改變（試算表手填欄靠列位置對齊）；
+  2. 帳本只增不改：CSV 的 A～AY 與附加欄位寫入後不再動，舊列位置與內容永不改變（試算表「填寫」分頁的列靠列位置與「預測帳本」分頁對齊）；
      只有 ledger.json 裡的到期對答案欄位（狀態／到期日／實際漲跌／落在區間／方向對錯）會從「待到期」變成「已到期」。
   3. 條件可被機器重算：每個數值都有獨立欄位與門檻；狀態用欄位上顯示的值（2 位小數）判定，第三方照規則表能重算出同一個狀態。
   4. 誠實：輸出不宣稱比回測更強的預測力；補登的列是「事後用同一套程式補算」，只防資料偷看，防不了設計偷看。
@@ -91,7 +94,7 @@ INT_KEYS = {"horizon", "n_hist", "age", "n_days", "n_eff", "bt_n"}
 
 
 def _col(i):
-    """0 起算的欄位序號 → 試算表欄名（0→A、26→AA、60→BI）。"""
+    """0 起算的欄位序號 → 試算表欄名（0→A、26→AA、50→AY）。"""
     s = ""
     i += 1
     while i:
@@ -102,9 +105,6 @@ def _col(i):
 
 LETTER = {k: _col(i) for i, (k, _) in enumerate(COLS)}
 LAST_CSV_COL = _col(len(COLS) - 1)         # AY
-SHEET_MANUAL = [("AZ", "到期收盤（未還原，手填）"), ("BA", "期間內每股配息（選填，未還原價口徑；不知道就留空）"), ("BB", "查價來源（手填，例 Yahoo／券商）"),
-                ("BC", "驗證人（手填）"), ("BD", "驗證日期（手填）"), ("BE", "備註（手填）")]
-SHEET_FORMULA = [("BF", "實際漲跌%（含配息）"), ("BG", "落在區間"), ("BH", "方向對錯"), ("BI", "預測誤差（百分點）")]
 
 
 def _params():
@@ -768,13 +768,85 @@ def update(series, vix, today, dirpath, monthly=None, p=None, assets=None, log=p
 RULES_HEADER = ["規則代碼", "步驟", "名稱", "定義", "門檻或參數", "是否參與預測", "輸出到哪一欄", "研究依據", "模型版本"]
 COLUMNS_HEADER = ["欄位代號", "欄位名稱", "定義", "單位／格式", "對應步驟", "誰填"]
 
-# 試算表公式（每欄第 2 列放一格陣列公式；L／AJ／AK／AL／AO 是 CSV 的欄位）
-SHEET_FORMULAS = {   # 與已上傳的試算表（scratchpad/sf/sheet2/forecast_ledger_v2.xlsx）逐字相同；改這裡要重做並重新上傳試算表
-    "BF": '=ARRAYFORMULA(IF((AZ2:AZ20000="")+(L2:L20000="")>0,"",(AZ2:AZ20000+BA2:BA20000)/L2:L20000*100-100))',
-    "BG": '=ARRAYFORMULA(IF((BF2:BF20000="")+(AK2:AK20000="")+(AL2:AL20000="")>0,"",IF((BF2:BF20000>=AK2:AK20000)*(BF2:BF20000<=AL2:AL20000),"是","否")))',
-    "BH": '=ARRAYFORMULA(IF(BF2:BF20000="","",IF(AO2:AO20000="偏漲",IF(BF2:BF20000>0,"對","錯"),IF(AO2:AO20000="偏跌",IF(BF2:BF20000<0,"對","錯"),"不判"))))',
-    "BI": '=ARRAYFORMULA(IF((BF2:BF20000="")+(AJ2:AJ20000="")>0,"",BF2:BF20000-AJ2:AJ20000))',
-}
+# 試算表 v3（2026-10-10）「填寫」分頁 A～W：A～I 自動帶入（灰底）、J～O 驗證者手填（淺黃底）、P～W 自動計算（淺灰底）。
+# 手填欄不再放在「預測帳本」分頁（那一頁只有 IMPORTDATA 讀進來的 A～AY，唯讀）；「填寫」分頁的列與「預測帳本」同列號對齊。
+# 每列＝(欄, 標題, 種類 auto／manual／formula, 第 2 列的一格陣列公式（手填欄為 None）, 定義, 單位)。
+# 與已上傳的試算表（scratchpad/sf/sheet3/forecast_ledger_v3.xlsx，契約 sheet3/sheet_v3_contract.json）逐字相同；改這裡要重做並重新上傳試算表。
+SHEET_TAB = "填寫"
+SHEET_COLS = [
+    ("A", "預測編號", "auto",
+     "=ARRAYFORMULA(IF('預測帳本'!A2:A20000=\"\",\"\",'預測帳本'!A2:A20000))",
+     "預測的唯一編號（ISO 週-代號-H期間，例 2026-W41-SPY-H5），從『預測帳本』A 欄自動帶入。", "文字"),
+    ("B", "資產", "auto",
+     "=ARRAYFORMULA(IF('預測帳本'!H2:H20000=\"\",\"\",'預測帳本'!H2:H20000))",
+     "資產名稱，從『預測帳本』H 欄自動帶入。", "文字"),
+    ("C", "代號", "auto",
+     "=ARRAYFORMULA(IF('預測帳本'!I2:I20000=\"\",\"\",'預測帳本'!I2:I20000))",
+     "查價用的 Yahoo Finance 代號，從『預測帳本』I 欄自動帶入。", "文字"),
+    ("D", "期間", "auto",
+     "=ARRAYFORMULA(IF(A2:A20000=\"\",\"\",'預測帳本'!G2:G20000&\"（\"&'預測帳本'!F2:F20000&\" 交易日）\"))",
+     "預測期間（約略時間＋交易日數，例 1週（5 交易日）），由『預測帳本』G、F 欄組合。", "文字"),
+    ("E", "起始日", "auto",
+     "=ARRAYFORMULA(IF('預測帳本'!K2:K20000=\"\",\"\",'預測帳本'!K2:K20000))",
+     "預測的起始日（建立日以前該標的最後一筆收盤的日期），從『預測帳本』K 欄自動帶入。", "YYYY-MM-DD"),
+    ("F", "起始收盤（未還原）", "auto",
+     "=ARRAYFORMULA(IF('預測帳本'!L2:L20000=\"\",\"\",'預測帳本'!L2:L20000))",
+     "起始日當天的未還原收盤（只調整分割、不調整配息），從『預測帳本』L 欄自動帶入。", "價格（未還原）"),
+    ("G", "預計到期日", "auto",
+     "=ARRAYFORMULA(IF('預測帳本'!N2:N20000=\"\",\"\",'預測帳本'!N2:N20000))",
+     "預計到期日，是估計值、沒扣休市；實際到期日是起始日之後第「期間」個交易日，從『預測帳本』N 欄自動帶入。", "YYYY-MM-DD"),
+    ("H", "狀態", "auto",
+     '=ARRAYFORMULA(IF(A2:A20000="","",IF(J2:J20000<>"","已填",IF(TODAY()>=VALUE(IF(G2:G20000="",0,G2:G20000))+1,"可以填","未到期"))))',
+     "這一列能不能填：A 空白→空白；J 有值→已填；今天 ≥ 預計到期日（G）＋1 天→可以填；否則→未到期。", "文字：已填／可以填／未到期"),
+    ("I", "查價網址", "auto",
+     "=ARRAYFORMULA(IF('預測帳本'!O2:O20000=\"\",\"\",'預測帳本'!O2:O20000))",
+     "查到期收盤用的網址（Yahoo Finance 歷史價格頁），從『預測帳本』O 欄自動帶入。", "網址"),
+    ("J", "到期收盤（未還原）", "manual",
+     None,
+     "到期日當天的未還原收盤價，由驗證者手填；到期日＝起始日之後第「期間」個交易日。", "價格（未還原），≥ 0"),
+    ("K", "期間內每股配息（選填）", "manual",
+     None,
+     "起始日之後到到期日（含）之間每股實際配發的現金股利合計；選填，不知道就留空（留空視為 0，含息報酬會略偏低）。", "價格（未還原口徑，每股），≥ 0"),
+    ("L", "查價來源", "manual",
+     None,
+     "J 欄的查價來源，從下拉選單選：Yahoo Finance、券商軟體、TradingView、其他。", "文字：下拉選單"),
+    ("M", "驗證人", "manual",
+     None,
+     "驗證者姓名，手填。", "文字"),
+    ("N", "驗證日期", "manual",
+     None,
+     "驗證者填寫的日期，手填（例 2026-10-16）。", "YYYY-MM-DD"),
+    ("O", "備註", "manual",
+     None,
+     "備註，手填；停牌、分割、資料異常等特殊情況寫在這裡。", "文字"),
+    ("P", "實際漲跌%（含配息）", "formula",
+     '=ARRAYFORMULA(IF((J2:J20000="")+(F2:F20000="")>0,"",(J2:J20000+K2:K20000)/F2:F20000*100-100))',
+     "實際漲跌（含配息）＝(J＋K)÷F×100−100；J 或 F 空白則空白，K 空白視為 0。", "%，2 位小數"),
+    ("Q", "預測漲跌%", "formula",
+     "=ARRAYFORMULA(IF('預測帳本'!AJ2:AJ20000=\"\",\"\",'預測帳本'!AJ2:AJ20000))",
+     "預測的漲跌幅中位數（同條件歷史樣本），從『預測帳本』AJ 欄自動帶入。", "%，2 位小數"),
+    ("R", "區間下緣%", "formula",
+     "=ARRAYFORMULA(IF('預測帳本'!AK2:AK20000=\"\",\"\",'預測帳本'!AK2:AK20000))",
+     "預測區間下緣（p25，歷史樣本的第 25 百分位），從『預測帳本』AK 欄自動帶入。", "%，2 位小數"),
+    ("S", "區間上緣%", "formula",
+     "=ARRAYFORMULA(IF('預測帳本'!AL2:AL20000=\"\",\"\",'預測帳本'!AL2:AL20000))",
+     "預測區間上緣（p75，歷史樣本的第 75 百分位），從『預測帳本』AL 欄自動帶入。", "%，2 位小數"),
+    ("T", "方向判定", "formula",
+     "=ARRAYFORMULA(IF('預測帳本'!AO2:AO20000=\"\",\"\",'預測帳本'!AO2:AO20000))",
+     "系統對方向的判定（偏漲／偏跌／不確定／跳過），從『預測帳本』AO 欄自動帶入。", "文字：偏漲／偏跌／不確定／跳過"),
+    ("U", "落在區間", "formula",
+     '=ARRAYFORMULA(IF((P2:P20000="")+(R2:R20000="")+(S2:S20000="")>0,"",IF((P2:P20000>=R2:R20000)*(P2:P20000<=S2:S20000),"是","否")))',
+     "P 在 R～S 之間（含邊界）→ 是，否則 否；P、R、S 任一空白則空白。", "文字：是／否"),
+    ("V", "方向對錯", "formula",
+     '=ARRAYFORMULA(IF(P2:P20000="","",IF(T2:T20000="偏漲",IF(P2:P20000>0,"對","錯"),IF(T2:T20000="偏跌",IF(P2:P20000<0,"對","錯"),"不判"))))',
+     "T 偏漲且 P>0 或 T 偏跌且 P<0 → 對；偏漲且 P≤0 或偏跌且 P≥0 → 錯；不確定／跳過 → 不判；P 空白則空白。", "文字：對／錯／不判"),
+    ("W", "預測誤差（百分點）", "formula",
+     '=ARRAYFORMULA(IF((P2:P20000="")+(Q2:Q20000="")>0,"",P2:P20000-Q2:Q20000))',
+     "預測誤差＝P−Q（實際漲跌減預測漲跌）；P 或 Q 空白則空白。", "百分點，2 位小數"),
+]
+SHEET_WHO = {"auto": "試算表自動帶入", "manual": "手填", "formula": "試算表公式"}     # 欄位說明 CSV「誰填」欄
+SHEET_MANUAL = [(c[0], c[1]) for c in SHEET_COLS if c[2] == "manual"]            # J～O：驗證者手填
+SHEET_FORMULAS = {c[0]: c[3] for c in SHEET_COLS if c[3]}                         # A～I、P～W：第 2 列的公式字串
 
 
 def rules_rows(p):
@@ -860,21 +932,25 @@ def rules_rows(p):
          "月度模型是否有效看沙盤推演頁的回測判定；這裡只並排放，不當作本帳本的依據", v],
         ["E-1", "對答案", "系統自動對答案",
          "不在 forecast.csv：起始日之後第 F 根收盤出現時，系統用同一份還原權息序列算實際漲跌%、是否落在 p25～p75、方向對錯，"
-         "只記在 ledger.json 與網頁。第三方驗證請在試算表用 AZ～BI 人工查價，不看系統答案",
+         "只記在 ledger.json 與網頁。第三方驗證請在試算表「填寫」分頁的 J～O 人工查價與填寫，不看系統答案",
          "實際漲跌% = c[起始+F]÷c[起始]−1", "否", "（ledger.json／網頁）",
          "第三方驗證不能被系統答案影響，所以系統答案不進 CSV", v],
-        ["V-1", "驗證", "第三方驗證公式（試算表）",
-         "BF 欄＝(AZ+BA)÷L×100−100，不四捨五入、顯示 2 位小數（AZ 或 L 空白則空白；BA 空白視為 0）；"
-         "BG 欄＝BF 在 AK～AL 之間（含邊界）→ 是，否則 否（BF、AK、AL 任一空白則空白）；"
-         "BH 欄＝AO 偏漲且 BF>0 或 偏跌且 BF<0 → 對，偏漲且 BF≤0 或 偏跌且 BF≥0 → 錯，不確定／跳過 → 不判；BI 欄＝BF−AJ（百分點）。"
-         "公式放每欄第 2 列，一格陣列公式，見 forecast_columns.csv",
-         "AZ 用未還原到期收盤；BA 補上期間內每股配息", "否", "BF、BG、BH、BI",
+        ["V-1", "驗證", "第三方驗證公式（試算表「填寫」分頁）",
+         "試算表分頁順序：填寫（打開就是它）、待填清單、填寫範例、統計、預測帳本、判斷條件、欄位說明。『填寫』分頁 A～W 欄與『預測帳本』分頁同列號對齊："
+         "A～I 自動帶入，J～O 由驗證者手填，P～W 自動計算；『待填清單』分頁會列出已到期、狀態（H 欄）為「可以填」的列"
+         "（填寫的列號、預測編號、資產、期間、起始日、預計到期日、查價網址），到『填寫』分頁的那一列填 J～O。"
+         "P 欄＝(J+K)÷F×100−100，不四捨五入、顯示 2 位小數（J 或 F 空白則空白；K 空白視為 0）；"
+         "U 欄＝P 在 R～S 之間（含邊界）→ 是，否則 否（P、R、S 任一空白則空白）；"
+         "V 欄＝T 偏漲且 P>0 或 偏跌且 P<0 → 對，偏漲且 P≤0 或 偏跌且 P≥0 → 錯，不確定／跳過 → 不判（P 空白則空白）；W 欄＝P−Q（百分點；P 或 Q 空白則空白）。"
+         "F、Q、R、S、T 分別從『預測帳本』的 L、AJ、AK、AL、AO 欄帶入。公式放每欄第 2 列，一格陣列公式，見 forecast_columns.csv；"
+         "若 A 欄顯示 #REF!，到『預測帳本』分頁點 A1 → 允許存取",
+         "J 用未還原到期收盤（到期日＝起始日之後第「期間」個交易日）；K 補上期間內每股配息（選填）", "否", "填寫!P、U、V、W",
          "與系統自動對答案同一套判斷；差別是價格由人從外部查，且含配息（系統用還原權息價，兩者可能差一點）", v],
     ]
 
 
 def columns_rows(p):
-    """欄位說明表：A～AY（forecast.csv）＋ AZ～BI（試算表手填欄與公式欄）。"""
+    """欄位說明表：A～AY（forecast.csv，51 列）＋ 填寫!A～W（試算表「填寫」分頁，23 列：自動帶入／手填／公式）。"""
     L_ = LETTER
     d = {
         "id": ("ISO 週-代號-H期間，例 2026-W41-SPY-H10；整個帳本唯一，同一週重跑不重複建", "文字", "B-1"),
@@ -888,7 +964,7 @@ def columns_rows(p):
         "symbol": ("Yahoo Finance 代號，預測與查價都用這個", "文字", "—"),
         "tw_buy": ("台灣可買的對應標的；「無」＝沒有對應", "文字", "—"),
         "start_date": ("起始日＝建立日（含）以前該標的最後一筆收盤的日期；S1～S6 的數字只用到這天（含）為止的資料", "YYYY-MM-DD", "S0-2"),
-        "start_raw": ("起始日當天的未還原收盤（Yahoo 歷史頁的 Close：只調整分割，不調整配息），人工查價與計算實際報酬的分母（試算表 L）。"
+        "start_raw": ("起始日當天的未還原收盤（Yahoo 歷史頁的 Close：只調整分割，不調整配息），人工查價與計算實際報酬的分母（預測帳本 L；試算表「填寫」分頁 F 欄自動帶入）。"
                       "TWD=X 沒有配息，與 M 相同", "價格，最多 4 位小數", "S0"),
         "start_adj": ("起始日當天的還原權息收盤（Yahoo Adj Close，寫入當時的值），模型用。之後除息時 Yahoo 會把歷史價往下調，帳本不回頭改", "價格，最多 4 位小數", "S0"),
         "due_est": ("起始日往後數 F 個工作日（週一～週五，未扣休市）估的到期日，只供查價參考；系統對答案用實際第 F 根收盤", "YYYY-MM-DD", "B-1"),
@@ -936,21 +1012,10 @@ def columns_rows(p):
     for k, name in COLS:
         df, unit, step = d[k]
         out.append([LETTER[k], name, df, unit, step, "系統"])
-    man = {
-        "AZ": ("起始日後第 F 個交易日（N 欄只是估計；遇休市以實際第 F 個交易日為準）的未還原收盤，從 O 欄網址或券商查", "價格（未還原）", "V-1", "手填"),
-        "BA": ("起始日之後到到期日（含）之間，每股實際配發的現金股利合計（未還原價口徑）；不知道就留空（留空視為 0，含息報酬會偏低）", "價格", "V-1", "手填"),
-        "BB": ("AZ 的查價來源，例 Yahoo／券商", "文字", "V-1", "手填"),
-        "BC": ("驗證人", "文字", "V-1", "手填"),
-        "BD": ("驗證日期", "YYYY-MM-DD", "V-1", "手填"),
-        "BE": ("備註", "文字", "V-1", "手填"),
-        "BF": (f"實際漲跌（含配息）＝(AZ+BA)÷L×100−100，AZ 空白則空白。公式（放 BF2，勿手動輸入）：{SHEET_FORMULAS['BF']}", "%，2 位小數", "V-1", "公式"),
-        "BG": (f"BF 在 AK～AL 之間（含邊界）→ 是，否則 否。公式（放 BG2）：{SHEET_FORMULAS['BG']}", "文字：是／否", "V-1", "公式"),
-        "BH": (f"AO 偏漲且 BF>0 或 偏跌且 BF<0 → 對；相反 → 錯；不確定／跳過 → 不判。公式（放 BH2）：{SHEET_FORMULAS['BH']}", "文字：對／錯／不判", "V-1", "公式"),
-        "BI": (f"預測誤差＝BF−AJ（實際減預測中位數）。公式（放 BI2）：{SHEET_FORMULAS['BI']}", "百分點，2 位小數", "V-1", "公式"),
-    }
-    for code, name in SHEET_MANUAL + SHEET_FORMULA:
-        df, unit, step, who = man[code]
-        out.append([code, name, df, unit, step, who])
+    for letter, header, kind, formula, df, unit in SHEET_COLS:
+        if formula:   # 自動帶入與計算欄：把第 2 列的公式字串寫進定義，第三方可以逐字核對
+            df = f"{df}公式（放在 {SHEET_TAB}!{letter}2，一格陣列公式，勿手動輸入）：{formula}"
+        out.append([f"{SHEET_TAB}!{letter}", header, df, unit, "V-1", SHEET_WHO[kind]])
     return out
 
 
@@ -976,9 +1041,9 @@ METHOD = [
     "S6 判定：上漲機率 ≥55% 偏漲、≤45% 偏跌，其餘不確定。這主要是資產的長期傾向，不是當下訊號。",
     "S7 輸出：寫入帳本（只增不改），附同資產同期間的走步回測成績（方向命中、永遠猜漲、多數方向、落在區間比例，只算起始日前已到期的決策）。"
     "每週決策的 h 日報酬互相重疊，期間越長等效獨立次數越少，隨機誤差也越大。",
-    "起始收盤有兩種：未還原（人工查價用，試算表 L 欄）與還原權息（模型用）。到期對答案用同一份還原權息序列，除息不會讓分母錯位。",
+    "起始收盤有兩種：未還原（人工查價用，預測帳本 L 欄，帶入填寫分頁 F 欄）與還原權息（模型用）。到期對答案用同一份還原權息序列，除息不會讓分母錯位。",
     "系統自動對答案：起始日之後有 h 根收盤就填實際漲跌%、是否落在區間、方向對錯，只記在帳本與網頁，不放進給試算表的 CSV；"
-    "試算表的實際結果由人工查價填寫，是獨立的第三方驗證。",
+    "試算表「填寫」分頁的實際結果（J～O 欄）由人工查價填寫，是獨立的第三方驗證。",
     "補登：帳本第一次建立時，用截至當時的資料補 12 週（5、10 日）、12 個月（21、63 日）、8 季（126、252 日）；補登與即時的成績分開統計，補登列不進 CSV。"
     "補登是事後用同一套程式補算，只防得了資料偷看，防不了「設計看過這段歷史」，不能當成當時公布過的預測。",
     "月度沙盤推演銜接：63／126／252 日的即時列並排放月度模型 3／6／12 個月的期望超額與它的回測判定；只是並排，不併入預測。",
@@ -1124,8 +1189,10 @@ SPEC_HEADER = [
     "S5 區間上緣%（p75）", "S5 歷史上漲機率%", "S6 判定規則", "S6 方向判定",
     "回測判定次數", "回測方向命中%", "回測永遠猜漲%", "回測多數方向%", "回測落在區間%",
     "月度沙盤推演同期間期望超額%", "月度沙盤推演同期間回測判定", "狀態代碼", "判斷流程", "判斷原因"]
-SHEET_HEADERS_REST = ["到期收盤（未還原，手填）", "期間內每股配息（選填，未還原價口徑；不知道就留空）", "查價來源（手填，例 Yahoo／券商）", "驗證人（手填）", "驗證日期（手填）",
-                      "備註（手填）", "實際漲跌%（含配息）", "落在區間", "方向對錯", "預測誤差（百分點）"]
+SHEET_HEADERS_V3 = [   # 「填寫」分頁 A～W 的標題（和 sheet_v3_contract.json 逐字對照；故意不從 SHEET_COLS 產生）
+    "預測編號", "資產", "代號", "期間", "起始日", "起始收盤（未還原）", "預計到期日", "狀態", "查價網址",
+    "到期收盤（未還原）", "期間內每股配息（選填）", "查價來源", "驗證人", "驗證日期", "備註",
+    "實際漲跌%（含配息）", "預測漲跌%", "區間下緣%", "區間上緣%", "方向判定", "落在區間", "方向對錯", "預測誤差（百分點）"]
 
 
 def _synth(n, seed, drift=0.0004, base_sig=0.010):
@@ -1327,17 +1394,32 @@ def _selftest():
               all(all(c_.strip() for c_ in x) for x in rr[1:]))
         cr = list(csv.reader(io.StringIO((A / "forecast_columns.csv").read_text(encoding="utf-8"))))
         letters = [x[0] for x in cr[1:]]
-        check("(e) 欄位說明 CSV：表頭 6 欄、涵蓋 A～BI 共 61 列且依序", cr[0] == ["欄位代號", "欄位名稱", "定義", "單位／格式", "對應步驟", "誰填"]
-              and len(cr) == 62 and letters == [_col(i) for i in range(61)] and letters[0] == "A" and letters[-1] == "BI", f"{len(cr)}")
-        check("(e) 欄位說明 CSV：A～AY 的欄名＝forecast.csv 表頭，AZ～BI 的欄名與誰填（手填／公式）",
-              [x[1] for x in cr[1:52]] == SPEC_HEADER and [x[1] for x in cr[52:]] == SHEET_HEADERS_REST and
-              [x[5] for x in cr[1:52]] == ["系統"] * 51 and [x[5] for x in cr[52:58]] == ["手填"] * 6 and [x[5] for x in cr[58:]] == ["公式"] * 4 and
-              all(all(c_.strip() for c_ in x) for x in cr[1:]))
-        check("(e) 欄位說明：BF～BI 的公式文字放在定義裡且引用的欄位字母正確",
-              cr[58][0] == "BF" and "AZ2:AZ" in cr[58][2] and "L2:L" in cr[58][2] and "BA2:BA" in cr[58][2]
-              and cr[59][0] == "BG" and "AK2:AK" in cr[59][2] and "AL2:AL" in cr[59][2] and "BF2:BF" in cr[59][2]
-              and cr[60][0] == "BH" and "AO2:AO" in cr[60][2] and "BF2:BF" in cr[60][2]
-              and cr[61][0] == "BI" and "AJ2:AJ" in cr[61][2] and "BF2:BF" in cr[61][2])
+        sheet_letters = [f"填寫!{_col(i)}" for i in range(23)]
+        check("(e) 欄位說明 CSV：表頭 6 欄、涵蓋 A～AY 共 51 列＋填寫!A～W 共 23 列＝74 列且依序", cr[0] == ["欄位代號", "欄位名稱", "定義", "單位／格式", "對應步驟", "誰填"]
+              and len(cr) == 75 and letters == [_col(i) for i in range(51)] + sheet_letters and letters[50] == "AY"
+              and letters[51] == "填寫!A" and letters[-1] == "填寫!W", f"{len(cr)}")
+        check("(e) 欄位說明 CSV：A～AY 的欄名＝forecast.csv 表頭；填寫!A～W 的欄名、誰填（自動帶入 9／手填 6／公式 8）、對應步驟 V-1",
+              [x[1] for x in cr[1:52]] == SPEC_HEADER and [x[1] for x in cr[52:]] == SHEET_HEADERS_V3 and
+              [x[5] for x in cr[1:52]] == ["系統"] * 51 and [x[5] for x in cr[52:61]] == ["試算表自動帶入"] * 9
+              and [x[5] for x in cr[61:67]] == ["手填"] * 6 and [x[5] for x in cr[67:]] == ["試算表公式"] * 8 and
+              all(x[4] == "V-1" for x in cr[52:]) and all(all(c_.strip() for c_ in x) for x in cr[1:]))
+        sc = {x[0].split("!")[1]: x for x in cr[52:]}     # 填寫 欄字母 → 欄位說明列
+        check("(e) 欄位說明：填寫 A～I、P～W 的第 2 列公式字串放在定義裡（逐字＝SHEET_FORMULAS），手填 J～O 沒有公式，且公式只引用該引用的欄",
+              all(SHEET_FORMULAS[c_] in sc[c_][2] and f"填寫!{c_}2" in sc[c_][2] for c_ in "ABCDEFGHIPQRSTUVW")
+              and all("ARRAYFORMULA" not in sc[c_][2] for c_ in "JKLMNO") and set(SHEET_FORMULAS) == set("ABCDEFGHIPQRSTUVW")
+              and all(SHEET_FORMULAS[c_].startswith("=ARRAYFORMULA(") and "2:" in SHEET_FORMULAS[c_] and "20000" in SHEET_FORMULAS[c_] for c_ in SHEET_FORMULAS)
+              and "'預測帳本'!L2:L" in SHEET_FORMULAS["F"] and "'預測帳本'!AJ2:AJ" in SHEET_FORMULAS["Q"] and "'預測帳本'!AK2:AK" in SHEET_FORMULAS["R"]
+              and "'預測帳本'!AL2:AL" in SHEET_FORMULAS["S"] and "'預測帳本'!AO2:AO" in SHEET_FORMULAS["T"] and "J2:J" in SHEET_FORMULAS["H"])
+        fp, fu, fv, fw = (SHEET_FORMULAS[c_] for c_ in "PUVW")
+        check("(e) 欄位說明：P／U／V／W 的公式引用的「填寫」欄字母正確（P＝J、K、F；U＝P、R、S；V＝T、P；W＝P、Q）",
+              all(t in fp for t in ("J2:J", "K2:K", "F2:F")) and all(t in fu for t in ("P2:P", "R2:R", "S2:S"))
+              and all(t in fv for t in ("T2:T", "P2:P")) and all(t in fw for t in ("P2:P", "Q2:Q"))
+              and not any(t in fp + fu + fv + fw for t in ("AZ", "BA2", "BF", "BG", "BH", "BI")))
+        v1 = next(x for x in rr[1:] if x[0] == "V-1")
+        old_letters = _re.compile(r"\b(AZ|BA|BB|BC|BD|BE|BF|BG|BH|BI)\b")
+        check("(e) 規則 V-1／E-1：描述「填寫」分頁 P／U／V／W 與分頁順序、待填清單，沒有舊的 AZ～BI 欄位字母",
+              all(t in v1[3] for t in ("填寫", "待填清單", "P 欄＝", "U 欄＝", "V 欄＝", "W 欄＝", "J～O", "預測帳本", "判斷條件", "欄位說明"))
+              and v1[6] == "填寫!P、U、V、W" and not any(old_letters.search(c_) for x in rr[1:] for c_ in x if x[0] in ("V-1", "E-1")))
         check("(e) 兩份定義檔由程式常數產生：重新產生的內容與檔案逐字相同",
               rules_csv_text(p) == (A / "forecast_rules.csv").read_text(encoding="utf-8") and columns_csv_text(p) == (A / "forecast_columns.csv").read_text(encoding="utf-8"))
 
