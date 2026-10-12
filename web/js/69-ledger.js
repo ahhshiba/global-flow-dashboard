@@ -9,8 +9,8 @@
    回測補登是事後用同一套程式重跑，只供看格式，不是證據，標題就寫出來。
    2026-10-12：下載卡最後面加沙盤推演帳本（月資料四面判斷）的四份 CSV（scLedgerLinks），推演總結「可能會發生什麼」下方的小字連到這裡。 */
 
-// 預測帳本的 Google 試算表（v4：系統自動填、人工選填抽查；用 IMPORTDATA 讀公開 CSV）；空字串＝不顯示按鈕
-const FC_SHEET_URL = "https://docs.google.com/spreadsheets/d/1xbm7FUQFjn9urO2PoLqY8BabpDNfz08tJ6hECqE_QFk/edit";
+// 預測帳本的 Google 試算表（v5：沙盤推演 4 分頁＋預測帳本；系統自動填、人工選填抽查；用 IMPORTDATA 讀公開 CSV）；空字串＝不顯示按鈕
+const FC_SHEET_URL = "https://docs.google.com/spreadsheets/d/1rrWAbLon80cihbFT5fTnVc7AUovhaFWtOb_zx3y4eZE/edit";
 const FC_LOCAL_DIR = "data/forecast/";                  // 本機單檔版旁邊沒有這些檔，只顯示路徑文字
 const FC_WEEKLY_LOCAL = "data/forecast/weekly/";         // 每週 xlsx 在本機的位置（公開版複製到 data/，檔名不變）
 const FC_VERDICT_CLASS = { "偏漲": "pill-up", "偏跌": "pill-down", "跳過": "pill-warn" };   // 不確定＝灰色 fc-flat（台股慣例：漲紅跌綠）
