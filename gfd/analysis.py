@@ -713,6 +713,16 @@ def run(log=print):
             import traceback
             log(f"[targets] 失敗，這次略過確切標的：{exc!r}\n{traceback.format_exc()}")
             scen["targets"] = None
+        # 沙盤推演帳本（2026-10-12）：四面判斷 → 漲／持平／跌＋幅度，每個資料月份一批、只增不改、到期自動對答案並診斷問題出在哪一面。
+        # 放在預測帳本之前：預測帳本的每週 xlsx 會接上它的 4 個分頁。任何例外只記警告，不影響其他部分
+        try:
+            from . import scenario_ledger as SL      # 在 try 裡載入：連模組本身壞掉也只記警告
+            scen["sc_ledger"] = SL.build(g, series, scen, cas, log=log)
+        except Exception as exc:      # noqa: BLE001
+            import traceback
+            tb = " ⏎ ".join(x for x in traceback.format_exc().strip().splitlines()[-6:] if x.strip())
+            log(f"[sc_ledger] 警告：沙盤推演帳本失敗，這次略過（其他分析不受影響）：{exc!r}｜{tb}")
+            scen["sc_ledger"] = None
         # 預測帳本 v2（2026-10-10）：日線 5／10／21／63／126／252 個交易日（週／月／季批次）、只增不改、到期自動對答案；失敗只略過這一塊
         try:
             scen["forecast"] = FC.build(scen=scen, log=log)

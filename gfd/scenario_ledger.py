@@ -1,0 +1,1256 @@
+"""沙盤推演帳本（2026-10-12）：把沙盤推演的推論記成只增不改的帳本，到期由系統自動對答案，並自動診斷「問題出在哪一面」。
+
+做法（規格見 SPEC_scenario_ledger；像看一檔股票的幾個面向再綜合判斷，只是換成總經與產業的角度）：
+1. 批次：每個新的資料月份（沙盤推演的 asof）建一批，編號 SC-<asof>，只建一次。預測欄位寫入後永不修改，結果欄位到期才寫。
+2. 資產推演（31 個資產 × 3／6／12 個月）：四面各自給一個預估值與判斷（漲／持平／跌／無訊號），有訊號的面投票得到綜合判斷；
+   另記幅度推演（平常＋集成超額）與 80% 區間。
+   - 持平帶＝±0.43×σ_h，σ_h＝該資產到起算月為止所有已知的 h 個月報酬的標準差（常態下漲／持平／跌各約三分之一）。
+   - 總經面＝平常＋校準後的模型超額（39 個總經訊號的 ridge 迴歸；沒有校準值用原始值並註明「未校準」）。
+   - 產業鏈面＝這個資產在傳導鏈的「未成立、上游已成立」節點（或跨鏈下一波訊號）比平常更可能／更不可能發生；方向從觸發條件的定義讀。
+   - 歷史類比面＝相似時點之後的中位報酬（確切標的的 similar；沒有確切標的的資產用 平常＋相似時點中位超額）。
+   - 位階面＝目前 10 年位階那一組的歷史中位報酬（確切標的的 lowbase；3 個月沿用 6 個月的表，和 targets.py 同口徑）。
+3. 事件推演（「可能會發生什麼」的每個候選節點 × 6／12 個月）：記錄機率、平常、分組；到期看事件有沒有發生、Brier。
+4. 到期對答案：實際報酬用和模型目標完全相同的定義與序列（chains.forward：第 t 個月月底之後 h 個月的對數報酬×100，
+   月均價序列從下個月的均價算起；scenario.py 的 F 就是它）；事件是否發生用 scenario.py 的 _masks（同一套觸發判斷）。
+5. 輸出：data/scenario/ 的 ledger.json（＋ledger.prev.json）、scenario_assets.csv、scenario_events.csv、scenario_stats.csv、
+   scenario_rules.csv、scenario_columns.csv；每週 xlsx（gfd/forecast.py）加四個分頁；build --public 複製 CSV 到 docs/data/。
+
+底線：
+- 不偷看：σ_h 只用起算月以前已經知道結果的報酬；各面的數字都來自當時的沙盤推演（同一包 analysis）。
+- 只增不改：寫檔前檢查舊列的預測欄位一個字都不能變、列的位置不能動；已結算的列結果欄位也不能變。
+- 失敗隔離：analysis 呼叫端包 try/except，這裡出錯只記警告，不影響沙盤推演、預測帳本與網頁。
+- 數字單位：報酬是對數報酬×100（%），和模型同口徑；全部是歷史統計，不是投資建議。
+
+自我測試：python3 -m gfd.scenario_ledger --selftest
+"""
+import copy
+import csv
+import datetime as dt
+import io
+import json
+import pathlib
+import re
+import shutil
+import sys
+import tempfile
+import time
+import traceback
+
+import numpy as np
+
+from . import chains as CH
+from . import config as C
+from . import forecast as FC
+from . import playbook as PB
+from . import scenario as SC
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+SDIR = ROOT / "data" / "scenario"
+TPE = dt.timezone(dt.timedelta(hours=8))
+VERSION = "sc1"
+HORIZONS = (3, 6, 12)               # 資產推演的期間（月）
+EV_HORIZONS = (6, 12)               # 事件推演的期限（月）
+FLAT_K = 0.43                       # 持平帶＝±FLAT_K×σ_h（常態下 P(|z|≤0.43)≈1/3）
+GAP = C.SCENARIO_LIFT_GAP           # 機率和平常差 ≥ 5 個百分點才算「比平常更可能／更不可能」
+MIN_EPIS = 3                        # 相似時點、位階：至少 3 段才算有訊號（和 targets._verdict 相同）
+FLAT_MISS_K = 2                     # FLAT_MISS：預測持平但 |實際| < 2 個持平帶
+UP, FLAT, DOWN, NONE = "漲", "持平", "跌", "無訊號"
+CLASSES = (UP, FLAT, DOWN)
+PENDING, DONE = "未到期", "已結算"
+OK_T, BAD_T, NA_T = "對", "錯", "不判"
+FACES = (("macro", "總經面"), ("chain", "產業鏈面"), ("analog", "歷史類比面"), ("level", "位階面"))
+G_MORE, G_LESS, G_NEAR, G_NONE = "比平常更可能", "比平常更不可能", "差距不到 5 點", "無資料"
+WEEKLY_TABS = ["沙盤推演-資產", "沙盤推演-事件", "沙盤推演-統計", "沙盤推演-規則"]
+CSV_FILES = ("scenario_assets.csv", "scenario_events.csv", "scenario_stats.csv", "scenario_rules.csv", "scenario_columns.csv")
+
+# 診斷代碼（資產推演）：代碼 → 白話定義
+ASSET_CODES = {
+    "OK": "綜合判斷對",
+    "FACE_SPLIT": "綜合判斷錯，但有面判對（投票方式或權重的問題）",
+    "ALL_WRONG": "有訊號的面全部判錯（四面都沒看到；四面都沒有訊號時也算）",
+    "CHAIN_BROKEN": "產業鏈面判錯，且它依賴的事件到期時沒有發生（傳導鏈在那一步斷了）",
+    "FLAT_MISS": "預測持平但實際漲／跌且 |實際| < 2 個持平帶（幅度判斷偏保守）；或預測漲／跌但實際持平（幅度高估）",
+    "MAG_ONLY": "綜合判斷對，但實際落在 80% 區間外（幅度錯）",
+}
+# 診斷代碼（事件推演）
+EVENT_CODES = {
+    "OK": "和提示一致（比平常更可能且發生，或比平常更不可能且沒發生）",
+    "CHAIN_BROKEN": "比平常更可能但沒有發生，且前導事件到期時已不成立（傳導鏈在前一步斷了）",
+    "TOO_EARLY_OR_WRONG": "比平常更可能但沒有發生，前導事件到期時仍成立（還沒傳導到，或推論錯了）",
+    "MISSED": "比平常更不可能但發生了（漏看）",
+    "NA": "差距不到 5 點或沒有機率資料：不判對錯，只計 Brier",
+}
+
+# ── 欄位（單一來源：CSV、xlsx、欄位說明都由這裡產生）。每欄＝(鍵, 標題, 格式 txt／f2／int, 誰填, 單位, 定義) ──
+# 欄數一旦公開就固定（試算表靠欄位字母）：只能在最後面加欄，不能改順序。
+_P = "%（對數報酬×100），2 位小數"
+ASSET_COLS = [
+    ("id", "推演編號", "txt", "系統", "文字", "SC-<資料月份>-<序列代號>-H<期間>，唯一"),
+    ("batch", "批次", "txt", "系統", "文字", "SC-<資料月份>；每個資料月份只建一批"),
+    ("created", "建立日期", "txt", "系統", "YYYY-MM-DD", "系統寫入這一批的日期（台北時間）"),
+    ("asof", "資料月份", "txt", "系統", "YYYY-MM", "沙盤推演的資料月份（亮燈訊號的最新資料月）"),
+    ("start", "起算月份", "txt", "系統", "YYYY-MM", "報酬從這個月月底起算（建批時最後一個完整月）"),
+    ("h", "期間（月）", "int", "系統", "整數", "3、6 或 12 個月"),
+    ("due", "到期月份", "txt", "系統", "YYYY-MM", "起算月份＋期間；月均價序列（世界銀行、央行月均匯率）再多一個月，和模型目標同口徑"),
+    ("name", "資產", "txt", "系統", "文字", "資產名稱"),
+    ("sid", "序列代號", "txt", "系統", "文字", "本站月資料序列代號"),
+    ("base", "平常%", "f2", "系統", _P, "這個資產歷史上所有 h 個月報酬的平均（沙盤推演的 base）"),
+    ("sigma", "σ_h%", "f2", "系統", _P, "到起算月為止已經知道結果的所有 h 個月報酬（同模型目標）的樣本標準差"),
+    ("sigma_n", "σ_h 樣本數", "int", "系統", "整數（月）", "算 σ_h 用了幾個 h 個月報酬（重疊樣本）"),
+    ("band", "持平帶%（±）", "f2", "系統", _P, "0.43×σ_h（用 2 位小數的 σ_h 算）；預估 > +帶＝漲、< −帶＝跌、其餘持平"),
+    ("f_macro", "總經面 預估%", "f2", "系統", _P, "平常＋模型超額（校準後；沒有校準值用原始值）"),
+    ("j_macro", "總經面 判斷", "txt", "系統", "漲／持平／跌／無訊號", "總經面預估套持平帶；模型沒有值＝無訊號"),
+    ("n_macro", "總經面 依據", "txt", "系統", "文字", "校準後／未校準，以及模型超額與平常"),
+    ("f_chain", "產業鏈面 機率減平常（百分點）", "f2", "系統", "百分點", "用到的事件：機率−平常"),
+    ("j_chain", "產業鏈面 判斷", "txt", "系統", "漲／持平／跌／無訊號",
+     "機率−平常 ≥ 5 → 事件方向（觸發條件 ≥ 為漲、≤ 為跌）；≤ −5 → 持平；其餘或沒有對應事件 → 無訊號"),
+    ("chain_name", "產業鏈面 鏈", "txt", "系統", "文字", "用到的傳導鏈（白話）；跨鏈下一波寫「跨鏈下一波」"),
+    ("chain_event", "產業鏈面 事件", "txt", "系統", "文字", "用到的事件（白話名稱）"),
+    ("chain_trigger", "產業鏈面 觸發代碼", "txt", "系統", "文字", "事件的觸發代碼（scenario.py 的訊號 id）"),
+    ("chain_prob", "產業鏈面 機率%", "f2", "系統", "%", "校準後（往平常收縮）的機率；3／6 個月用 6 個月內、12 個月用 12 個月內；下一波訊號是原始機率"),
+    ("chain_base", "產業鏈面 平常%", "f2", "系統", "%", "不看訊號、隨便挑一個月，同一期限內發生的比例"),
+    ("f_analog", "歷史類比面 預估%", "f2", "系統", _P, "相似時點之後 h 個月的中位報酬；沒有確切標的的資產用 平常＋相似時點中位超額"),
+    ("j_analog", "歷史類比面 判斷", "txt", "系統", "漲／持平／跌／無訊號", "預估套持平帶；相似時點少於 3 段＝無訊號"),
+    ("n_analog", "歷史類比面 依據", "txt", "系統", "文字", "相似時點段數與月數，或改用 平常＋相似時點超額"),
+    ("f_level", "位階面 預估%", "f2", "系統", _P, "目前 10 年位階那一組的歷史中位報酬（3 個月沿用 6 個月的表）"),
+    ("j_level", "位階面 判斷", "txt", "系統", "漲／持平／跌／無訊號", "預估套持平帶；沒有位階資料或該組少於 3 段＝無訊號"),
+    ("n_level", "位階面 依據", "txt", "系統", "文字", "目前位階、組別與該組段數"),
+    ("comp", "綜合判斷", "txt", "系統", "漲／持平／跌", "有訊號的面投票，最多票的類別；平手或全部無訊號＝持平"),
+    ("v_up", "漲票數", "int", "系統", "整數", "判漲的面數"),
+    ("v_flat", "持平票數", "int", "系統", "整數", "判持平的面數"),
+    ("v_down", "跌票數", "int", "系統", "整數", "判跌的面數"),
+    ("agree", "一致度", "txt", "系統", "文字", "例「3／4 面同向」（勝出票數／有訊號的面數）；平手或全部無訊號照寫"),
+    ("pred", "預測報酬%", "f2", "系統", _P, "平常＋集成超額（校準後；沒有校準值用原始值）"),
+    ("pred_src", "預測報酬依據", "txt", "系統", "文字", "校準後集成／未校準集成"),
+    ("lo", "80% 區間下緣%", "f2", "系統", _P, "平常＋模型超額自助法第 10 百分位（這是模型平均值的不確定，不是單一期間報酬的範圍）"),
+    ("hi", "80% 區間上緣%", "f2", "系統", _P, "平常＋模型超額自助法第 90 百分位"),
+    ("mag", "幅度推演分類", "txt", "系統", "漲／持平／跌", "預測報酬套持平帶"),
+    ("reason", "判斷原因", "txt", "系統", "文字", "白話一到三句：四面、投票、幅度"),
+    # ── 以下是到期才由系統填的結果欄 ──
+    ("status", "狀態", "txt", "系統（到期）", "未到期／已結算", "到期月份的資料可用時結算"),
+    ("settled_on", "結算日期", "txt", "系統（到期）", "YYYY-MM-DD", "系統寫入結果的那天"),
+    ("actual", "實際報酬%", "f2", "系統（到期）", _P, "和模型目標同一個定義與序列（chains.forward）"),
+    ("actual_cls", "實際分類", "txt", "系統（到期）", "漲／持平／跌", "實際報酬套同一列的持平帶"),
+    ("comp_ok", "綜合判斷對錯", "txt", "系統（到期）", "對／錯", "綜合判斷＝實際分類 → 對"),
+    ("mag_ok", "幅度推演對錯", "txt", "系統（到期）", "對／錯", "幅度推演分類＝實際分類 → 對"),
+    ("mag_err", "幅度誤差（百分點）", "f2", "系統（到期）", "百分點", "實際報酬 − 預測報酬"),
+    ("in_band", "落在 80% 區間", "txt", "系統（到期）", "是／否", "下緣 ≤ 實際報酬 ≤ 上緣"),
+    ("ok_macro", "總經面對錯", "txt", "系統（到期）", "對／錯／不判", "判斷＝實際分類 → 對；無訊號 → 不判"),
+    ("ok_chain", "產業鏈面對錯", "txt", "系統（到期）", "對／錯／不判", "同上"),
+    ("ok_analog", "歷史類比面對錯", "txt", "系統（到期）", "對／錯／不判", "同上"),
+    ("ok_level", "位階面對錯", "txt", "系統（到期）", "對／錯／不判", "同上"),
+    ("chain_hit", "產業鏈事件是否發生", "txt", "系統（到期）", "是／否／空白",
+     "產業鏈面有訊號時：它依賴的事件在起算月之後到 起算月＋期間 內有沒有成立（scenario.py 的觸發判斷）"),
+    ("codes", "問題代碼", "txt", "系統（到期）", "代碼，以 | 分隔", "OK、FACE_SPLIT、ALL_WRONG、CHAIN_BROKEN、FLAT_MISS、MAG_ONLY（定義見規則表）"),
+    ("diag", "問題出在哪", "txt", "系統（到期）", "文字，以；分隔", "每個成立的代碼一句白話"),
+]
+EVENT_COLS = [
+    ("id", "推演編號", "txt", "系統", "文字", "SC-<資料月份>-E-<觸發代碼>-H<期限>，唯一"),
+    ("batch", "批次", "txt", "系統", "文字", "SC-<資料月份>"),
+    ("created", "建立日期", "txt", "系統", "YYYY-MM-DD", "系統寫入這一批的日期"),
+    ("asof", "資料月份", "txt", "系統", "YYYY-MM", "沙盤推演的資料月份"),
+    ("start", "起算月份", "txt", "系統", "YYYY-MM", "從這個月之後開始看事件有沒有發生"),
+    ("H", "期限（月）", "int", "系統", "整數", "6 或 12 個月"),
+    ("due", "到期月份", "txt", "系統", "YYYY-MM", "起算月份＋期限"),
+    ("group", "分組", "txt", "系統", "文字", "比平常更可能（差距 ≥ 5）／比平常更不可能（≤ −5）／差距不到 5 點／無資料；全部記錄"),
+    ("plain", "事件", "txt", "系統", "文字", "白話名稱（和網頁「可能會發生什麼」相同）"),
+    ("label", "事件（門檻原文）", "txt", "系統", "文字", "傳導鏈節點的原文"),
+    ("trigger", "觸發代碼", "txt", "系統", "文字", "scenario.py 的訊號 id"),
+    ("sid", "序列代號", "txt", "系統", "文字", "觸發條件用的序列"),
+    ("cond", "觸發條件", "txt", "系統", "文字", "變換 比較 門檻，例 chg3 <= -3.0（chgN＝N 個月變動：價格 % 對數、殖利率 bp；level＝水準）"),
+    ("chain", "鏈", "txt", "系統", "文字", "所在的傳導鏈（白話）；同一事件在多條鏈只留和平常差最多的那條"),
+    ("after", "前導事件", "txt", "系統", "文字", "上游已成立的那一層（白話）"),
+    ("prob", "機率%", "f2", "系統", "%", "校準後（往平常收縮）的機率；沒有校準值用原始值"),
+    ("prob_src", "機率依據", "txt", "系統", "文字", "校準後／原始"),
+    ("prob_raw", "原始機率%", "f2", "系統", "%", "上游亮、這層沒亮的歷史月份，期限內真的發生的比例"),
+    ("base", "平常%", "f2", "系統", "%", "不看訊號、隨便挑一個月，期限內發生的比例"),
+    ("gap", "差距（百分點）", "f2", "系統", "百分點", "機率 − 平常"),
+    ("n_episodes", "段數", "int", "系統", "整數", "上游亮、這層沒亮的歷史段數（6 個月的樣本；12 個月期限的列留白，資料沒有提供）"),
+    ("n_months", "月數", "int", "系統", "整數", "同上的月數"),
+    ("wait", "中位等待月", "f2", "系統", "月", "真的發生時通常在第幾個月"),
+    ("status", "狀態", "txt", "系統（到期）", "未到期／已結算", "到期月份的資料可用時結算"),
+    ("settled_on", "結算日期", "txt", "系統（到期）", "YYYY-MM-DD", "系統寫入結果的那天"),
+    ("happened", "是否發生", "txt", "系統（到期）", "是／否", "起算月之後到到期月份內，觸發條件至少一個月成立（scenario.py 的 _masks）"),
+    ("hit_month", "發生月份", "txt", "系統（到期）", "YYYY-MM", "第一個成立的月份"),
+    ("brier", "Brier", "f2", "系統（到期）", "0～1，4 位小數以內", "(機率÷100 − 實際 0／1)²"),
+    ("brier_base", "平常 Brier", "f2", "系統（到期）", "0～1", "(平常÷100 − 實際 0／1)²"),
+    ("up_alive", "前導事件到期時仍成立", "txt", "系統（到期）", "是／否",
+     "到期月份往前 3 個月內（含到期月）前導條件至少一個月成立（和傳導鏈的分段規則相同：熄超過 3 個月才算這一段結束）"),
+    ("codes", "問題代碼", "txt", "系統（到期）", "代碼", "OK、CHAIN_BROKEN、TOO_EARLY_OR_WRONG、MISSED、NA（定義見規則表）"),
+    ("diag", "問題出在哪", "txt", "系統（到期）", "文字", "白話一句"),
+]
+CONF_HEAD = [f"預測{a}→實際{b}" for a in CLASSES for b in CLASSES]
+STATS_COLS = (["區塊", "期間", "對象", "判定數／次數", "命中數", "命中率%", "三類隨機基準%", "最常見類別基準%", "命中率減最常見類別（百分點）"]
+              + CONF_HEAD + ["平均幅度誤差（百分點）", "平均絕對誤差（百分點）", "落在 80% 區間比例%", "事件發生率%", "平均機率%",
+                             "平均 Brier", "平常 Brier", "技巧分數（1−Brier÷平常 Brier）", "已建立列數", "已結算列數", "提醒"])
+STAT_OBJS = (("comp", "綜合判斷"), ("macro", "總經面"), ("chain", "產業鏈面"), ("analog", "歷史類比面"), ("level", "位階面"), ("mag", "幅度推演"))
+A_PRED = [c[0] for c in ASSET_COLS[:ASSET_COLS.index(next(c for c in ASSET_COLS if c[0] == "status"))]]
+A_RES = [c[0] for c in ASSET_COLS if c[0] not in A_PRED]
+E_PRED = [c[0] for c in EVENT_COLS[:EVENT_COLS.index(next(c for c in EVENT_COLS if c[0] == "status"))]]
+E_RES = [c[0] for c in EVENT_COLS if c[0] not in E_PRED]
+A_EXTRA = ("lag", "chain_dir", "chain_window")      # 帳本裡有、CSV 沒有的預測欄（同樣寫入後不改）
+E_EXTRA = ("lag", "after_trigger", "dir")
+
+
+# ───────────────────────── 小工具 ─────────────────────────
+
+def _r2(x):
+    if x is None:
+        return None
+    x = float(x)
+    if not np.isfinite(x):
+        return None
+    r = round(x, 2)
+    return r + 0.0 if r == 0 else r
+
+
+def _madd(m, k):
+    """YYYY-MM 加 k 個月。"""
+    t = int(m[:4]) * 12 + int(m[5:7]) - 1 + k
+    return f"{t // 12:04d}-{t % 12 + 1:02d}"
+
+
+def _sg(v, nd=2):
+    return "—" if v is None else f"{v:+.{nd}f}"
+
+
+def cls(r, band):
+    """漲／持平／跌：r > +帶 → 漲；r < −帶 → 跌；其餘持平（等於邊界算持平）。r 或帶缺 → 無訊號。"""
+    if r is None or band is None:
+        return NONE
+    return UP if r > band else DOWN if r < -band else FLAT
+
+
+def plain(tid, label):
+    return (C.SCENARIO_PLAIN.get(tid) or [label])[0] if tid else label
+
+
+def chain_plain(cid, name):
+    return C.SCENARIO_CHAIN_PLAIN.get(cid, name)
+
+
+def trig_dir(t):
+    """觸發條件的方向（從定義讀，不從中文字猜）：chgN 且比較是 >= → 漲；<= → 跌；水準（level）不是報酬方向 → None。"""
+    if not t or not str(t.get("op", "")).startswith("chg"):
+        return None
+    return UP if t["cmp"] == ">=" else DOWN if t["cmp"] == "<=" else None
+
+
+def tb_summary(n=6):
+    """例外的 traceback 摘要（最後幾行），給警告用。"""
+    lines = [x for x in traceback.format_exc().strip().splitlines() if x.strip()]
+    return " ⏎ ".join(lines[-n:])
+
+
+# ───────────────────────── 持平帶與四面 ─────────────────────────
+
+def sigma_h(g, sid, kind, h, T):
+    """σ_h：第 T 個月月底已經知道結果的所有 h 個月報酬（chains.forward，和模型目標同一個定義與序列）的樣本標準差。
+    只用 t ≤ T − h − lag（月均價序列 lag＝1），所以就算 g 有更晚的資料也不偷看。回傳 (σ, 樣本數)。"""
+    f = CH.forward(g, sid, h, kind)
+    last = T - h - CH.lag_of(sid)
+    if last < 0:
+        return None, 0
+    v = f[:last + 1]
+    v = v[np.isfinite(v)]
+    if len(v) < 24:
+        return None, int(len(v))
+    return float(np.std(v, ddof=1)), int(len(v))
+
+
+def _chain_cands(S, tmap, sid, h):
+    """這個資產（觸發條件用的序列＝sid）在傳導鏈「未成立、上游已成立」的節點，以及跨鏈下一波（3、6 個月才用，它只有 6 個月內的機率）。"""
+    out = []
+    for p in S.get("paths") or []:
+        for n in p.get("nodes") or []:
+            if n.get("triggered") or not n.get("after"):
+                continue
+            t = tmap.get(n.get("trigger"))
+            if not t or t["sid"] != sid:
+                continue
+            if h == 12:
+                prob = n.get("prob12_adj") if n.get("prob12_adj") is not None else n.get("prob12")
+                base, win = n.get("base12"), 12
+            else:
+                prob = n.get("prob_adj") if n.get("prob_adj") is not None else n.get("prob")
+                base, win = n.get("base"), S.get("within", C.CHAIN_WITHIN)
+            if prob is None or base is None:
+                continue
+            out.append(dict(chain=chain_plain(p.get("id"), p.get("name", "")), trigger=t["id"], event=plain(t["id"], n.get("label")),
+                            prob=float(prob), base=float(base), window=win, t=t))
+    if h != 12:
+        for w in S.get("wave") or []:
+            t = tmap.get(w.get("id"))
+            if not t or t["sid"] != sid or w.get("prob") is None or w.get("base") is None:
+                continue
+            out.append(dict(chain="跨鏈下一波", trigger=t["id"], event=plain(t["id"], w.get("label")), prob=float(w["prob"]),
+                            base=float(w["base"]), window=S.get("within", C.CHAIN_WITHIN), t=t))
+    return out
+
+
+def face_macro(r, band):
+    base = r.get("base")
+    if base is None or (r.get("cal") is None and r.get("ev") is None):
+        return dict(est=None, j=NONE, note="模型沒有值")
+    cal = r.get("cal") is not None
+    ex = r["cal"] if cal else r["ev"]
+    est = _r2(base + ex)
+    return dict(est=est, j=cls(est, band), note=f"{'校準後' if cal else '未校準'}：平常 {_sg(base)}% ＋ 模型超額 {_sg(ex)}%")
+
+
+def face_chain(S, tmap, sid, h):
+    cands = _chain_cands(S, tmap, sid, h)
+    if not cands:
+        return dict(est=None, j=NONE, chain_name=None, chain_event=None, chain_trigger=None, chain_prob=None, chain_base=None,
+                    chain_dir=None, chain_window=None, note="沒有對應的傳導鏈節點或下一波訊號")
+    c = max(cands, key=lambda x: abs(x["prob"] - x["base"]))          # 同樣大取先出現的（穩定）
+    gap = _r2(c["prob"] - c["base"])
+    d = trig_dir(c["t"])
+    if gap >= GAP and d:
+        j = d
+    elif gap <= -GAP:
+        j = FLAT                                                        # 這個方向的大波動比平常更不可能發生 → 持平
+    else:
+        j = NONE
+    return dict(est=gap, j=j, chain_name=c["chain"], chain_event=c["event"], chain_trigger=c["trigger"], chain_prob=_r2(c["prob"]),
+                chain_base=_r2(c["base"]), chain_dir=d, chain_window=c["window"])
+
+
+def _tg_entry(S, sid):
+    """確切標的裡的這個資產；只有反向那一筆（例 fx_usdjpy~inv）時回 (資料, True)。"""
+    tg = ((S.get("targets") or {}).get("assets")) or {}
+    if sid in tg:
+        return tg[sid], False
+    if f"{sid}~inv" in tg:
+        return tg[f"{sid}~inv"], True
+    return None, False
+
+
+def face_analog(S, r, sid, h, band):
+    ent, inv = _tg_entry(S, sid)
+    if ent and ent.get("similar") is not None:
+        s = (ent.get("similar") or {}).get(str(h))
+        if not s or s.get("median") is None or (s.get("n_episodes") or 0) < MIN_EPIS:
+            k = (s or {}).get("n_episodes") or 0
+            return dict(est=None, j=NONE, note=f"相似時點只有 {k} 段（少於 {MIN_EPIS} 段）")
+        est = _r2(-s["median"] if inv else s["median"])                 # 反向那一筆的中位數取負號＝原序列的中位數
+        return dict(est=est, j=cls(est, band), note=f"相似時點 {s['n_episodes']} 段（{s.get('n')} 個月）之後 {h} 個月的中位報酬")
+    if r.get("knn") is not None and r.get("base") is not None:
+        est = _r2(r["base"] + r["knn"])
+        return dict(est=est, j=cls(est, band), note=f"沒有確切標的資料：平常 {_sg(r['base'])}% ＋ 相似時點中位超額 {_sg(r['knn'])}%")
+    return dict(est=None, j=NONE, note="沒有相似時點資料")
+
+
+def face_level(S, sid, h, band, lowbase_fn=None):
+    ent, inv = _tg_entry(S, sid)
+    lb = None
+    if ent is not None:
+        lb = ent.get("lowbase")
+        if inv and lowbase_fn is not None:
+            lb = lowbase_fn(sid)                                         # 只有反向那一筆：用 targets 同一個函式重算原序列（不反向）
+        elif inv:
+            lb = None
+    if not lb or not lb.get("bucket"):
+        return dict(est=None, j=NONE, note="沒有位階資料")
+    hh = "6" if h == 3 else str(h)
+    blk = (lb.get("hist") or {}).get(hh) or {}
+    row = next((b for b in blk.get("buckets") or [] if b.get("bucket") == lb["bucket"]), None)
+    if not row or row.get("median") is None or (row.get("n_episodes") or 0) < MIN_EPIS:
+        return dict(est=None, j=NONE, note=f"10 年位階 {lb.get('pct')}%（{lb['bucket']}）這一組只有 {(row or {}).get('n_episodes') or 0} 段（少於 {MIN_EPIS} 段）")
+    est = _r2(row["median"])
+    return dict(est=est, j=cls(est, band),
+                note=f"10 年位階 {lb.get('pct')}%（{lb['bucket']}），這一組歷史 {row['n_episodes']} 段之後 {hh} 個月的中位報酬"
+                     + ("（3 個月沿用 6 個月的表）" if h == 3 else ""))
+
+
+def vote(js):
+    """有訊號的面投票。回 (綜合, 漲票, 持平票, 跌票, 一致度, 說明)。平手或全部無訊號 → 持平。"""
+    cnt = {c: sum(1 for j in js if j == c) for c in CLASSES}
+    n = sum(cnt.values())
+    if not n:
+        return FLAT, 0, 0, 0, "四面都沒有訊號", "四面都沒有訊號，綜合記為持平"
+    top = max(cnt.values())
+    win = [c for c in CLASSES if cnt[c] == top]
+    txt = "、".join(f"{c} {cnt[c]}" for c in CLASSES if cnt[c])
+    if len(win) > 1:
+        return FLAT, cnt[UP], cnt[FLAT], cnt[DOWN], f"平手（{txt}）", f"投票 {txt} 平手，綜合記為持平"
+    return win[0], cnt[UP], cnt[FLAT], cnt[DOWN], f"{top}／{n} 面同向", f"投票 {txt}，綜合判斷{win[0]}（{top}／{n} 面同向）"
+
+
+# ───────────────────────── 建批 ─────────────────────────
+
+def _universe(S):
+    have = {r["sid"] for h in HORIZONS for r in (S.get("assets") or {}).get(str(h)) or []}
+    return [s for s in C.PLAYBOOK_UNIVERSE if s in have] + sorted(have - set(C.PLAYBOOK_UNIVERSE))
+
+
+def asset_row(g, series, S, tmap, sid, h, r, head, lowbase_fn=None):
+    kind = series[sid]["kind"]
+    lag = CH.lag_of(sid)
+    T = g.pos[head["start"]]
+    sig, n = sigma_h(g, sid, kind, h, T)
+    sig = _r2(sig)
+    band = _r2(FLAT_K * sig) if sig is not None else None
+    fm = face_macro(r, band)
+    fc = face_chain(S, tmap, sid, h)
+    fa = face_analog(S, r, sid, h, band)
+    fl = face_level(S, sid, h, band, lowbase_fn)
+    comp, vu, vf, vd, agree, vtxt = vote([fm["j"], fc["j"], fa["j"], fl["j"]])
+    cal = r.get("ens_cal") is not None
+    ens = r.get("ens_cal") if cal else r.get("ens")
+    base = r.get("base")
+    pred = _r2(base + ens) if base is not None and ens is not None else None
+    lo = _r2(base + r["lo"]) if base is not None and r.get("lo") is not None else None
+    hi = _r2(base + r["hi"]) if base is not None and r.get("hi") is not None else None
+    mag = cls(pred, band)
+    face_txt = lambda name, f: f"{name} {_sg(f['est'])}%（{f['j']}）" if f["est"] is not None else f"{name} 無訊號"   # noqa: E731
+    ch_txt = (f"產業鏈面「{fc['chain_event']}」機率 {fc['chain_prob']:.0f}%、平常 {fc['chain_base']:.0f}%（{fc['j']}）"
+              if fc["chain_trigger"] else "產業鏈面 無訊號")
+    reason = (f"{face_txt('總經面', fm)}、{ch_txt}、{face_txt('歷史類比面', fa)}、{face_txt('位階面', fl)}；"
+              f"持平帶 ±{band:.2f}%（σ_h {sig:.2f}%×{FLAT_K}）。" if band is not None else "σ_h 樣本不足，沒有持平帶。") + \
+        f"{vtxt}。幅度推演：預測報酬 {_sg(pred)}%（{mag}）。"
+    return dict(
+        id=f"{head['batch']}-{sid}-H{h}", batch=head["batch"], created=head["created"], asof=head["asof"], start=head["start"], h=h,
+        due=_madd(head["start"], h + lag), name=r.get("name") or series[sid].get("name"), sid=sid, base=_r2(base), sigma=sig, sigma_n=n, band=band,
+        f_macro=fm["est"], j_macro=fm["j"], n_macro=fm["note"],
+        f_chain=fc["est"], j_chain=fc["j"], chain_name=fc["chain_name"], chain_event=fc["chain_event"], chain_trigger=fc["chain_trigger"],
+        chain_prob=fc["chain_prob"], chain_base=fc["chain_base"],
+        f_analog=fa["est"], j_analog=fa["j"], n_analog=fa["note"], f_level=fl["est"], j_level=fl["j"], n_level=fl["note"],
+        comp=comp, v_up=vu, v_flat=vf, v_down=vd, agree=agree, pred=pred, pred_src="校準後集成" if cal else "未校準集成",
+        lo=lo, hi=hi, mag=mag, reason=reason, lag=lag, chain_dir=fc["chain_dir"], chain_window=fc["chain_window"],
+        status=PENDING, **{k: None for k in A_RES if k != "status"})
+
+
+def event_cands(S):
+    """「可能會發生什麼」的候選：所有鏈中未成立、有機率與平常的節點；同一個觸發代碼只留 |校準後機率−平常| 最大的（同網頁 storyNext）。"""
+    by = {}
+    for p in S.get("paths") or []:
+        for n in p.get("nodes") or []:
+            if n.get("triggered") or n.get("prob") is None or n.get("base") is None:
+                continue
+            key = n.get("trigger") or n.get("label")
+            pa = n["prob_adj"] if n.get("prob_adj") is not None else n["prob"]
+            lift = pa - n["base"]
+            if key not in by or abs(lift) > abs(by[key][2]):
+                by[key] = (p, n, lift)
+    return list(by.values())
+
+
+def event_rows(S, tmap, head):
+    out = []
+    cands = event_cands(S)
+    for H in EV_HORIZONS:
+        for p, n, _lift in cands:
+            tid = n.get("trigger")
+            t = tmap.get(tid)
+            up = next((m for m in p.get("nodes") or [] if m.get("label") == n.get("after")), None) or {}
+            if H == 12:
+                raw, adj, base, wait = n.get("prob12"), n.get("prob12_adj"), n.get("base12"), n.get("wait12")
+                ne, nm = None, None
+            else:
+                raw, adj, base, wait = n.get("prob"), n.get("prob_adj"), n.get("base"), n.get("wait")
+                ne, nm = n.get("n_episodes"), n.get("n_months")
+            prob = adj if adj is not None else raw
+            gap = _r2(prob - base) if prob is not None and base is not None else None
+            group = G_NONE if gap is None else G_MORE if gap >= GAP else G_LESS if gap <= -GAP else G_NEAR
+            lag = CH.lag_of(t["sid"]) if t else 0
+            out.append(dict(
+                id=f"{head['batch']}-E-{tid or n.get('label')}-H{H}", batch=head["batch"], created=head["created"], asof=head["asof"],
+                start=head["start"], H=H, due=_madd(head["start"], H), group=group, plain=plain(tid, n.get("label")), label=n.get("label"),
+                trigger=tid, sid=t["sid"] if t else n.get("sid"), cond=f"{t['op']} {t['cmp']} {t['thr']}" if t else None,
+                chain=chain_plain(p.get("id"), p.get("name", "")), after=plain(up.get("trigger"), n.get("after")),
+                prob=_r2(prob), prob_src=None if prob is None else "校準後" if adj is not None else "原始", prob_raw=_r2(raw), base=_r2(base),
+                gap=gap, n_episodes=ne, n_months=nm, wait=_r2(wait), lag=lag, after_trigger=up.get("trigger"), dir=trig_dir(t),
+                status=PENDING, **{k: None for k in E_RES if k != "status"}))
+    return out
+
+
+def make_batch(g, series, S, tmap, today, log=print, lowbase_fn=None):
+    """一批：31 資產 × 3／6／12 個月、候選事件 × 6／12 個月。起算月＝建批時最後一個完整月（g.end）。"""
+    start = g.months[g.end]
+    if S["asof"] != start:
+        log(f"[sc_ledger] 注意：資料月份 {S['asof']} 和最後一個完整月 {start} 不同；報酬從 {start} 月底起算（不偷看）")
+    head = dict(batch=f"SC-{S['asof']}", created=today.isoformat(), asof=S["asof"], start=start)
+    arows = []
+    for h in HORIZONS:
+        recs = {r["sid"]: r for r in (S.get("assets") or {}).get(str(h)) or []}
+        for sid in _universe(S):
+            if sid in recs and sid in series and sid in g.arr:
+                arows.append(asset_row(g, series, S, tmap, sid, h, recs[sid], head, lowbase_fn))
+    erows = event_rows(S, tmap, head)
+    return dict(id=head["batch"], asof=S["asof"], start=start, created=head["created"], n_assets=len(arows), n_events=len(erows)), arows, erows
+
+
+# ───────────────────────── 到期對答案 ─────────────────────────
+
+def _okj(j, actual_cls):
+    return NA_T if j == NONE else OK_T if j == actual_cls else BAD_T
+
+
+def diag_asset(row, actual, act_cls, chain_hit, events_txt=""):
+    """回 (代碼清單, 白話清單)。多個成立時全部列出。"""
+    codes, txt = [], []
+    oks = {k: _okj(row[f"j_{k}"], act_cls) for k, _ in FACES}
+    right = row["comp"] == act_cls
+    if right:
+        codes.append("OK")
+        txt.append("綜合判斷對")
+    else:
+        good = [nm for k, nm in FACES if oks[k] == OK_T]
+        if good:
+            codes.append("FACE_SPLIT")
+            txt.append(f"綜合判斷錯，但{'、'.join(good)}判對：投票方式或權重的問題")
+        else:
+            codes.append("ALL_WRONG")
+            sig = [nm for k, nm in FACES if oks[k] != NA_T]
+            txt.append((f"有訊號的{'、'.join(sig)}全部判錯" if sig else f"四面都沒有訊號（綜合記為持平），實際是{act_cls}")
+                       + "：四面都沒看到" + (f"；期間內事件衝擊有記錄的事件：{events_txt}" if events_txt else ""))
+    if oks["chain"] == BAD_T and chain_hit == "否":
+        codes.append("CHAIN_BROKEN")
+        txt.append(f"產業鏈面判錯，它依賴的「{row.get('chain_event')}」到期時沒有發生：傳導鏈在那一步斷了")
+    band = row.get("band")
+    if row["comp"] == FLAT and act_cls in (UP, DOWN) and band is not None and abs(actual) < FLAT_MISS_K * band:
+        codes.append("FLAT_MISS")
+        txt.append(f"預測持平但實際{act_cls} {_sg(actual)}%，只超出持平帶一點（|實際| 小於 {FLAT_MISS_K} 倍持平帶 {FLAT_MISS_K * band:.2f}%）：幅度判斷偏保守")
+    elif row["comp"] in (UP, DOWN) and act_cls == FLAT:
+        codes.append("FLAT_MISS")
+        txt.append(f"預測{row['comp']}但實際持平（{_sg(actual)}%）：幅度高估")
+    if right and row.get("lo") is not None and row.get("hi") is not None and not (row["lo"] <= actual <= row["hi"]):
+        codes.append("MAG_ONLY")
+        txt.append(f"方向對，但實際 {_sg(actual)}% 落在 80% 區間 {_sg(row['lo'])}～{_sg(row['hi'])}% 外：幅度錯")
+    return codes, txt, oks
+
+
+def diag_event(group, happened, up_alive, after=""):
+    if group == G_MORE:
+        if happened:
+            return "OK", "比平常更可能，也真的發生了"
+        if not up_alive:
+            return "CHAIN_BROKEN", f"比平常更可能但沒有發生，前導事件「{after}」到期時已不成立：傳導鏈在前一步就斷了"
+        return "TOO_EARLY_OR_WRONG", f"比平常更可能但沒有發生，前導事件「{after}」到期時仍成立：可能還沒傳導到，或推論錯了"
+    if group == G_LESS:
+        return ("MISSED", "比平常更不可能但發生了：漏看") if happened else ("OK", "比平常更不可能，也真的沒有發生")
+    return "NA", ("差距不到 5 點，不判對錯（只計 Brier）" if group == G_NEAR else "沒有機率資料，不判對錯")
+
+
+def _mask(g, series, t):
+    """scenario.py 自己的觸發判斷（_masks：chains.transform＋trigger_mask，未完成的當月不算）。"""
+    return SC._masks(g, series, [t], g.end)[:, 0]
+
+
+def _events_between(ev_list, a, b):
+    """事件衝擊有記錄、日期在 (a 月, b 月] 的事件。"""
+    return "、".join(f"{n}（{d}）" for d, n in ev_list if a < d[:7] <= b)
+
+
+def settle_asset(row, g, series, tmap, ev_list, today):
+    """到期月份的資料可用時結算（同一個 chains.forward，第 T 個月的值變成有限值就是資料到了）。已結算不重算。回傳有沒有結算。"""
+    if row["status"] == DONE or row["sid"] not in series or row["sid"] not in g.arr or row["start"] not in g.pos:
+        return False
+    T = g.pos[row["start"]]
+    f = CH.forward(g, row["sid"], row["h"], series[row["sid"]]["kind"])
+    if T >= len(f) or not np.isfinite(f[T]):
+        return False
+    actual = _r2(f[T])
+    act = cls(actual, row["band"])
+    if act == NONE:
+        return False
+    chain_hit = None
+    if row["j_chain"] != NONE and tmap.get(row.get("chain_trigger")):
+        m = _mask(g, series, tmap[row["chain_trigger"]])
+        chain_hit = "是" if m[T + 1:T + 1 + row["h"]].any() else "否"
+    codes, txt, oks = diag_asset(row, actual, act, chain_hit, _events_between(ev_list, row["start"], row["due"]))
+    row.update(status=DONE, settled_on=today.isoformat(), actual=actual, actual_cls=act, comp_ok=OK_T if row["comp"] == act else BAD_T,
+               mag_ok=OK_T if row["mag"] == act else BAD_T, mag_err=_r2(actual - row["pred"]) if row.get("pred") is not None else None,
+               in_band=None if row.get("lo") is None or row.get("hi") is None else ("是" if row["lo"] <= actual <= row["hi"] else "否"),
+               ok_macro=oks["macro"], ok_chain=oks["chain"], ok_analog=oks["analog"], ok_level=oks["level"], chain_hit=chain_hit,
+               codes="|".join(codes), diag="；".join(txt))
+    return True
+
+
+def settle_event(row, g, series, tmap, today):
+    if row["status"] == DONE or row["start"] not in g.pos:
+        return False
+    t = tmap.get(row.get("trigger"))
+    if not t:
+        return False
+    T, H = g.pos[row["start"]], row["H"]
+    if g.end < T + H:
+        return False
+    vals = CH.transform(g, t["sid"], t["op"], series[t["sid"]]["kind"])
+    if vals is None or not np.isfinite(vals[T + H]):
+        return False                                                    # 到期月份的資料還沒到
+    m = _mask(g, series, t)
+    win = m[T + 1:T + H + 1]
+    happened = bool(win.any())
+    hit_month = g.months[T + 1 + int(np.argmax(win))] if happened else None
+    ut = tmap.get(row.get("after_trigger"))
+    up_alive = None
+    if ut:
+        um = _mask(g, series, ut)
+        up_alive = bool(um[max(0, T + H - CH.GAP):T + H + 1].any())
+    y = 1.0 if happened else 0.0
+    code, txt = diag_event(row["group"], happened, up_alive if up_alive is not None else True, row.get("after") or "")
+    row.update(status=DONE, settled_on=today.isoformat(), happened="是" if happened else "否", hit_month=hit_month,
+               brier=round((row["prob"] / 100 - y) ** 2, 4) if row.get("prob") is not None else None,
+               brier_base=round((row["base"] / 100 - y) ** 2, 4) if row.get("base") is not None else None,
+               up_alive=None if up_alive is None else ("是" if up_alive else "否"), codes=code, diag=txt)
+    return True
+
+
+# ───────────────────────── 統計 ─────────────────────────
+
+def _rate(a, b):
+    return _r2(100 * a / b) if b else None
+
+
+def _mean(v):
+    return _r2(sum(v) / len(v)) if v else None
+
+
+def stats_rows(led):
+    """scenario_stats.csv 的列（固定順序：資產 3／6／12 × 六個對象 → 事件 6／12 → 問題代碼）。值是原始型別。"""
+    out = []
+    A, E = led.get("assets") or [], led.get("events") or []
+    for h in HORIZONS:
+        allh = [r for r in A if r["h"] == h]
+        done = [r for r in allh if r["status"] == DONE]
+        for key, nm in STAT_OBJS:
+            if key == "comp":
+                rs, pk, ok_k, err = done, "comp", "comp_ok", lambda r: r.get("mag_err")
+            elif key == "mag":
+                rs, pk, ok_k, err = done, "mag", "mag_ok", lambda r: r.get("mag_err")
+            else:
+                rs = [r for r in done if r[f"j_{key}"] != NONE]
+                pk, ok_k = f"j_{key}", f"ok_{key}"
+                err = (lambda r, k=key: None if r.get(f"f_{k}") is None else _r2(r["actual"] - r[f"f_{k}"])) if key != "chain" else (lambda r: None)
+            n = len(rs)
+            hit = sum(1 for r in rs if r[ok_k] == OK_T)
+            maj = _rate(max((sum(1 for r in rs if r["actual_cls"] == c) for c in CLASSES), default=0), n)
+            hr = _rate(hit, n)
+            conf = [sum(1 for r in rs if r[pk] == a and r["actual_cls"] == b) for a in CLASSES for b in CLASSES]
+            errs = [e for e in (err(r) for r in rs) if e is not None]
+            band = _rate(sum(1 for r in rs if r.get("in_band") == "是"), sum(1 for r in rs if r.get("in_band") in ("是", "否"))) \
+                if key in ("comp", "mag") else None
+            out.append(["資產推演", f"{h} 個月", nm, n, hit, hr, 33.33 if n else None, maj,
+                        _r2(hr - maj) if hr is not None and maj is not None else None] + conf
+                       + [_mean(errs), _mean([abs(e) for e in errs]), band, None, None, None, None, None, len(allh), len(done),
+                          "判定數 < 30 勿過度解讀" if n < 30 else ""])
+    for H in EV_HORIZONS:
+        allh = [r for r in E if r["H"] == H]
+        done = [r for r in allh if r["status"] == DONE]
+        jd = [r for r in done if r["group"] in (G_MORE, G_LESS)]
+        hit = sum(1 for r in jd if r["codes"] == "OK")
+        sc = [r for r in done if r.get("brier") is not None and r.get("brier_base") is not None]
+        b, bb = (sum(r["brier"] for r in sc) / len(sc), sum(r["brier_base"] for r in sc) / len(sc)) if sc else (None, None)
+        out.append(["事件推演", f"{H} 個月", "事件（比平常更可能／更不可能才判對錯）", len(jd), hit, _rate(hit, len(jd)), None, None, None]
+                   + [None] * 9 + [None, None, None, _rate(sum(1 for r in sc if r["happened"] == "是"), len(sc)),
+                                   _mean([r["prob"] for r in sc]), None if b is None else round(b, 4), None if bb is None else round(bb, 4),
+                                   None if b is None or not bb else _r2(1 - b / bb), len(allh), len(done),
+                                   "判定數 < 30 勿過度解讀" if len(jd) < 30 else ""])
+    for blk, rows, codes in (("問題代碼（資產推演）", A, ASSET_CODES), ("問題代碼（事件推演）", E, EVENT_CODES)):
+        done = [r for r in rows if r["status"] == DONE]
+        for code, desc in codes.items():
+            k = sum(1 for r in done if code in (r.get("codes") or "").split("|"))
+            out.append([blk, "全部", f"{code}：{desc}", k] + [None] * (len(STATS_COLS) - 7) + [None, len(done), ""])
+    return out
+
+
+# ───────────────────────── 規則與欄位說明（單一來源） ─────────────────────────
+
+def rules_rows():
+    v = VERSION
+    R = [
+        ["SC-0", "批次", "建批節奏", "每個新的資料月份（沙盤推演的 asof）建一批，編號 SC-<資料月份>；同一個月份重跑不重複建。預測欄位寫入後永不修改，結果欄位到期才寫。",
+         "每月一批", "是", "資產!B、事件!B", "沙盤推演的模型數字只在資料月份換月時變", v],
+        ["SC-1", "持平帶", "σ_h 與持平帶", "σ_h＝該資產到起算月為止已經知道結果的所有 h 個月報酬（chains.forward，和模型目標同一個定義與序列）的樣本標準差；"
+         "持平帶＝0.43×σ_h（σ_h 先取 2 位小數）。", "0.43；σ_h 至少 24 個樣本", "是", "資產!K～M",
+         "常態下 P(|z| ≤ 0.43) ≈ 1/3：漲、持平、跌各約三分之一", v],
+        ["SC-2", "分類", "漲／持平／跌", "預估值 > +持平帶 → 漲；< −持平帶 → 跌；其餘（含剛好等於邊界）→ 持平。用欄位上顯示的 2 位小數判定。",
+         "±持平帶", "是", "各面判斷、AD、AM、AR", "", v],
+        ["F-1", "四面", "總經面", "平常＋校準後的模型超額（39 個總經訊號的 ridge 迴歸，沙盤推演的 cal）；沒有校準值用原始值（ev）並在依據欄註明「未校準」。",
+         "", "是", "資產!N～P", "沙盤推演：校準斜率＝樣本外實際超額約是模型值的幾倍", v],
+        ["F-2", "四面", "產業鏈面", "這個資產（觸發條件用的序列＝它）在傳導鏈「未成立、上游已成立」的節點；3、6 個月另含跨鏈下一波訊號。"
+         "取 |機率−平常| 最大者：≥ 5 個百分點 → 事件方向（觸發條件的比較是 ≥ 為漲、≤ 為跌，從定義讀）；≤ −5 → 持平（這個方向的大波動比平常更不可能）；其餘 → 無訊號。"
+         "3、6 個月用 6 個月內的機率，12 個月用 12 個月內的機率；機率用校準後（往平常收縮），下一波訊號用原始機率。",
+         "差距 5 個百分點", "是", "資產!Q～W", "傳導鏈可信度計分板：「更可能」提示實際發生率比平常高幾個百分點", v],
+        ["F-3", "四面", "歷史類比面", "相似時點（亮燈組合和現在重疊 ≥ 0.25 的歷史月份）之後 h 個月的中位報酬（確切標的的 similar）；"
+         "少於 3 段 → 無訊號。沒有確切標的的資產用 平常＋相似時點中位超額（沙盤推演的 knn）。只有反向標的（例日圓）時中位數取負號。",
+         "相似度 0.25；至少 3 段", "是", "資產!X～Z", "targets.py 同口徑", v],
+        ["F-4", "四面", "位階面", "目前 10 年位階所在那一組（五組）的歷史中位報酬（確切標的的 lowbase）；3 個月沿用 6 個月的表（和 targets.py 相同）；"
+         "該組少於 3 段或沒有位階資料 → 無訊號。只有反向標的時用 targets.py 同一個函式重算原序列。", "五組；至少 3 段", "是", "資產!AA～AC",
+         "targets.py 同口徑", v],
+        ["V-1", "綜合", "投票", "有訊號的面各投一票，最多票的類別勝出；平手或四面都無訊號 → 持平（判斷原因寫明）。一致度＝勝出票數／有訊號的面數。",
+         "", "是", "資產!AD～AH", "", v],
+        ["M-1", "綜合", "幅度推演", "預測報酬＝平常＋集成超額（ens_cal；沒有就用 ens 並註明「未校準集成」）；80% 區間＝平常＋模型超額自助法的第 10／90 百分位；"
+         "幅度推演分類＝預測報酬套持平帶。注意：80% 區間是模型平均值的不確定，不是單一期間報酬的範圍，實際報酬落在區間內的比例預期遠低於 80%。",
+         "", "是", "資產!AI～AM", "", v],
+        ["R-1", "到期", "對答案", "到期月份（起算月份＋期間；月均價序列再多一個月）的資料可用時，實際報酬＝chains.forward 在起算月的值（第 t 個月月底之後 h 個月的對數報酬×100；"
+         "月均價序列從下個月的均價算起）——和模型目標 scenario.py 的 F 同一個函式、同一份序列。實際分類用同一列的持平帶。已結算的列不重算。",
+         "", "否", "資產!AO～BC", "", v],
+        ["R-2", "到期", "四面對錯", "各面判斷＝實際分類 → 對；不同 → 錯；無訊號 → 不判。產業鏈面有訊號時另記它依賴的事件在起算月之後到 起算月＋期間 內有沒有成立。",
+         "", "否", "資產!AW～BA", "", v],
+    ]
+    for code, desc in ASSET_CODES.items():
+        R.append([f"D-{code}", "診斷", code, desc + "。多個成立時全部列出（代碼以 | 分隔、白話以；分隔）。", "2 個持平帶" if code == "FLAT_MISS" else "",
+                  "否", "資產!BB～BC", "", v])
+    R += [
+        ["E-1", "事件", "候選", "所有傳導鏈中未成立、上游已成立、有機率與平常的節點；同一個觸發代碼出現在多條鏈只留 |校準後機率−平常| 最大的（和網頁「可能會發生什麼」相同）；"
+         "全部記錄，不只網頁顯示的幾個。每個候選 × 6／12 個月各一列。分組：差距 ≥ 5 比平常更可能、≤ −5 比平常更不可能、其餘差距不到 5 點。",
+         "差距 5 個百分點", "是", "事件!A～W", "", v],
+        ["E-2", "事件", "對答案", "到期月份的資料可用時：起算月之後到到期月份內，觸發條件（scenario.py 的 _masks）至少一個月成立＝發生；"
+         "Brier＝(機率÷100−實際)²，平常 Brier＝(平常÷100−實際)²；前導事件到期月份往前 3 個月內至少一個月成立＝仍成立。", "", "否", "事件!X～AF", "", v],
+    ]
+    for code, desc in EVENT_CODES.items():
+        R.append([f"ED-{code}", "診斷", code, desc + "。", "", "否", "事件!AE～AF", "", v])
+    R.append(["S-1", "統計", "命中率與基準", "每個期間 × 對象（綜合、四面、幅度推演）：判定數、命中率、三類隨機基準 33.33%、最常見類別基準（已結算列中實際最常見類別的比例）、"
+              "命中率減最常見類別、3×3 混淆矩陣、平均幅度誤差與平均絕對誤差（實際−預估）、落在 80% 區間比例；事件：發生率、平均機率、平均 Brier、平常 Brier、"
+              "技巧分數＝1−Brier÷平常 Brier。判定數 < 30 註明勿過度解讀。", "", "否", "統計!全部", "", v])
+    return R
+
+
+def columns_rows():
+    out = []
+    for tab, cols in (("資產", ASSET_COLS), ("事件", EVENT_COLS)):
+        for i, (_k, head, _f, who, unit, df) in enumerate(cols):
+            out.append([f"{tab}!{FC._col(i)}", head, df, unit, "到期對答案" if who.endswith("（到期）") else "推演", who])
+    for i, head in enumerate(STATS_COLS):
+        out.append([f"統計!{FC._col(i)}", head, "見規則 S-1", "", "統計", "系統"])
+    return out
+
+
+# ───────────────────────── 帳本與 CSV ─────────────────────────
+
+def _fmt(f, v):
+    if v is None or v == "":
+        return ""
+    if f == "f2":
+        return f"{float(v):.2f}"
+    if f == "int":
+        return str(int(v))
+    return str(v)
+
+
+def _stat_fmt(i, v):
+    if v is None or v == "":
+        return ""
+    if isinstance(v, bool):
+        return str(v)
+    if isinstance(v, int):
+        return str(v)
+    if isinstance(v, float):
+        return f"{v:.4f}".rstrip("0").rstrip(".") if STATS_COLS[i] in ("平均 Brier", "平常 Brier") else f"{v:.2f}"
+    return str(v)
+
+
+def assets_csv_text(led):
+    return FC._csv([c[1] for c in ASSET_COLS], ([_fmt(c[2], r.get(c[0])) for c in ASSET_COLS] for r in led["assets"]))
+
+
+def events_csv_text(led):
+    return FC._csv([c[1] for c in EVENT_COLS], ([_fmt(c[2], r.get(c[0])) for c in EVENT_COLS] for r in led["events"]))
+
+
+def stats_csv_text(led):
+    return FC._csv(STATS_COLS, ([_stat_fmt(i, v) for i, v in enumerate(row)] for row in stats_rows(led)))
+
+
+def rules_csv_text():
+    return FC._csv(FC.RULES_HEADER, rules_rows())
+
+
+def columns_csv_text():
+    return FC._csv(FC.COLUMNS_HEADER, columns_rows())
+
+
+def _load_ledger(path):
+    if not path.exists():
+        # 帳本不見但備份還在＝有東西出錯了：不能默默重建（會換掉已記錄的推演），要人工把 ledger.prev.json 改回來
+        if path.with_name("ledger.prev.json").exists():
+            raise FileNotFoundError(f"{path} 不見了但 ledger.prev.json 還在：請確認後把備份改名回 ledger.json，不自動重建")
+        return dict(version=VERSION, batches=[], assets=[], events=[])
+    led = json.loads(path.read_text(encoding="utf-8"))     # 壞檔就讓它報錯：不能在壞檔上覆寫
+    if not all(isinstance(led.get(k), list) for k in ("batches", "assets", "events")):
+        raise ValueError(f"{path} 格式不對（沒有 batches／assets／events）")
+    return led
+
+
+def _write_ledger(path, led):
+    if path.exists():
+        shutil.copy2(path, path.with_name("ledger.prev.json"))
+    head = json.dumps({k: v for k, v in led.items() if k not in ("assets", "events")}, ensure_ascii=False, separators=(",", ":"))
+    rows = lambda key: ",\n".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in led[key])   # noqa: E731
+    FC._atomic_write(path, head[:-1] + ',"assets":[\n' + rows("assets") + '\n],"events":[\n' + rows("events") + "\n]}\n")
+
+
+def check_append_only(old, led):
+    """寫檔前的最後防線：舊列的預測欄位一個字都不能變、列的位置不能動；已結算的列連結果欄位也不能變；批次清單只能在後面加。"""
+    if led["batches"][:len(old["batches"])] != old["batches"]:
+        raise RuntimeError("沙盤推演帳本的批次清單被改動，拒絕寫入")
+    for key, pred, res in (("assets", A_PRED + list(A_EXTRA), A_RES), ("events", E_PRED + list(E_EXTRA), E_RES)):
+        o_rows, n_rows = old[key], led[key]
+        if len(n_rows) < len(o_rows):
+            raise RuntimeError(f"沙盤推演帳本 {key} 列數變少，拒絕寫入")
+        for i, o in enumerate(o_rows):
+            r = n_rows[i]
+            for k in pred:
+                if o.get(k) != r.get(k):
+                    raise RuntimeError(f"沙盤推演帳本 {key} 第 {i + 1} 列（{o.get('id')}）的 {k} 被改動，拒絕寫入")
+            if o.get("status") == DONE and any(o.get(k) != r.get(k) for k in res):
+                raise RuntimeError(f"沙盤推演帳本 {key} 第 {i + 1} 列（{o.get('id')}）已結算卻被改動，拒絕寫入")
+
+
+def _csv_ids(path):
+    if not path.exists():
+        return None
+    rd = csv.reader(io.StringIO(path.read_text(encoding="utf-8")))
+    next(rd, None)
+    return [x[0] for x in rd if x]
+
+
+def update(g, series, scen, cascade, today, dirpath, log=print, lowbase_fn=None):
+    """主流程：（新資料月份時）建一批 → 到期對答案 → 寫帳本與五份 CSV。scen＝None 時只對答案。"""
+    dirpath.mkdir(parents=True, exist_ok=True)
+    trig = PB._triggers(series)
+    tmap = {t["id"]: t for t in trig}
+    ev_list = sorted((e["date"], e["name"]) for e in (cascade or {}).get("events", []) if e.get("date"))
+    with FC._flock(dirpath / ".lock"):
+        lp = dirpath / "ledger.json"
+        led = _load_ledger(lp)
+        old = copy.deepcopy(led)
+        new_batch = None
+        if scen and scen.get("asof") and scen.get("assets"):
+            bid = f"SC-{scen['asof']}"
+            if bid not in {b["id"] for b in led["batches"]}:
+                binfo, arows, erows = make_batch(g, series, scen, tmap, today, log=log, lowbase_fn=lowbase_fn)
+                if arows:
+                    led["batches"].append(binfo)
+                    led["assets"].extend(arows)
+                    led["events"].extend(erows)
+                    new_batch = binfo
+        sa = sum(settle_asset(r, g, series, tmap, ev_list, today) for r in led["assets"])
+        se = sum(settle_event(r, g, series, tmap, today) for r in led["events"])
+        check_append_only(old, led)
+        # CSV 只能在最後新增列：舊檔的編號欄必須是新內容的前段（寫帳本之前先檢查，免得帳本寫了、CSV 卡住）
+        for name, rows in (("scenario_assets.csv", led["assets"]), ("scenario_events.csv", led["events"])):
+            ids = _csv_ids(dirpath / name)
+            if ids is not None and ids != [r["id"] for r in rows][:len(ids)]:
+                raise RuntimeError(f"{name} 的舊列會被改動（只能在最後新增），拒絕寫入")
+        if new_batch or sa or se or not lp.exists():
+            led["version"] = VERSION
+            led["updated"] = dt.datetime.now(TPE).isoformat(timespec="seconds")
+            _write_ledger(lp, led)
+        for name, body in (("scenario_assets.csv", assets_csv_text(led)), ("scenario_events.csv", events_csv_text(led)),
+                           ("scenario_stats.csv", stats_csv_text(led)), ("scenario_rules.csv", rules_csv_text()),
+                           ("scenario_columns.csv", columns_csv_text())):
+            f = dirpath / name
+            if not f.exists() or f.read_text(encoding="utf-8") != body:
+                FC._atomic_write(f, body)
+    log(f"[sc_ledger] 帳本 {len(led['batches'])} 批、資產推演 {len(led['assets'])} 列、事件推演 {len(led['events'])} 列"
+        + (f"（新增 {new_batch['id']}：資產 {new_batch['n_assets']}、事件 {new_batch['n_events']}）" if new_batch else "（本次沒有新批）")
+        + f"；本次到期對答案 資產 {sa}、事件 {se}")
+    return dict(led=led, new_batch=new_batch, settled_assets=sa, settled_events=se)
+
+
+def summarize(led):
+    last = led["batches"][-1] if led["batches"] else None
+    return dict(
+        version=VERSION, batches=len(led["batches"]), batch=last and last["id"], asof=last and last["asof"], start=last and last["start"],
+        created=last and last["created"], n_assets=sum(1 for r in led["assets"] if last and r["batch"] == last["id"]),
+        n_events=sum(1 for r in led["events"] if last and r["batch"] == last["id"]),
+        settled_assets=sum(1 for r in led["assets"] if r["status"] == DONE), settled_events=sum(1 for r in led["events"] if r["status"] == DONE),
+        csv=[dict(kind="資產推演", path="data/scenario_assets.csv"), dict(kind="事件推演", path="data/scenario_events.csv"),
+             dict(kind="統計", path="data/scenario_stats.csv"), dict(kind="規則", path="data/scenario_rules.csv")],
+        columns_csv="data/scenario_columns.csv", local_dir="data/scenario/")
+
+
+def build(g, series, scen, cascade=None, log=print, today=None, dirpath=None):
+    """analysis.run() 呼叫：更新帳本與 CSV，回傳給網頁的摘要。出錯就丟例外，由呼叫端記警告。"""
+    from . import targets as TG
+    today = today or dt.datetime.now(TPE).date()
+    lowbase_fn = lambda sid: TG._lowbase_hist(g, sid, series[sid]["kind"], False)     # noqa: E731
+    res = update(g, series, scen, cascade, today, dirpath or SDIR, log=log, lowbase_fn=lowbase_fn)
+    out = summarize(res["led"])
+    json.dumps(out, ensure_ascii=False)
+    return out
+
+
+# ───────────────────────── 每週 xlsx 的四個分頁（gfd/forecast.py 呼叫） ─────────────────────────
+
+def _xl_rows(cols, rows):
+    out = [[(c[1], "head") for c in cols]]
+    for r in rows:
+        line = []
+        for k, _h, f, *_ in cols:
+            v = r.get(k)
+            if v is None or v == "":
+                line.append(None)
+            elif f == "f2":
+                line.append((float(_fmt("f2", v)), "num2"))
+            elif f == "int":
+                line.append((int(v), "int"))
+            else:
+                line.append(str(v))
+        out.append(line)
+    return out
+
+
+def tabs_for_week(led, wk):
+    """一個 ISO 週的四個分頁：當週有效批次（該週星期日以前建立的最新一批）的列＋所有已結算列。"""
+    y, w = int(wk[:4]), int(wk.split("W")[1])
+    sunday = dt.date.fromisocalendar(y, w, 7).isoformat()
+    eff = [b for b in led["batches"] if b["created"] <= sunday]
+    bid = eff[-1]["id"] if eff else None
+    pick = lambda rows: [r for r in rows if r["batch"] == bid or r["status"] == DONE]   # noqa: E731
+    raw4 = {STATS_COLS.index("平均 Brier"), STATS_COLS.index("平常 Brier")}          # Brier 保留 4 位小數，不套兩位小數格式
+    stats = [[(h, "head") for h in STATS_COLS]] + [[(v, "num2") if isinstance(v, float) and i not in raw4 else v for i, v in enumerate(row)]
+                                                    for row in stats_rows(led)]
+    rules = [[(h, "head") for h in FC.RULES_HEADER]] + [[c if i not in (3, 7) else (c, "wrap") for i, c in enumerate(x)] for x in rules_rows()]
+    return [
+        dict(name=WEEKLY_TABS[0], rows=_xl_rows(ASSET_COLS, pick(led["assets"])), widths=[24, 11, 11, 9, 9, 6, 9, 14, 11] + [10] * 30 + [60] + [10] * 13 + [60],
+             freeze=(1, 1), autofilter=True),
+        dict(name=WEEKLY_TABS[1], rows=_xl_rows(EVENT_COLS, pick(led["events"])), widths=[30] + [10] * 30 + [50], freeze=(1, 1), autofilter=True),
+        dict(name=WEEKLY_TABS[2], rows=stats, widths=[18, 10, 30] + [10] * (len(STATS_COLS) - 4) + [22], freeze=(1, 3)),
+        dict(name=WEEKLY_TABS[3], rows=rules, widths=[10, 6, 14, 80, 18, 10, 16, 40, 6], freeze=(1, 0)),
+    ]
+
+
+def weekly_tabs(wk, dirpath=None):
+    """給 forecast 的每週 xlsx：讀帳本（唯讀；寫入是原子替換，不必上鎖）。帳本還不存在 → None（只有原本 6 個分頁）。"""
+    lp = (dirpath or SDIR) / "ledger.json"
+    if not lp.exists():
+        return None
+    return tabs_for_week(_load_ledger(lp), wk)
+
+
+# ───────────────────────── 自我測試（合成資料） ─────────────────────────
+
+class _G:
+    """測試用的月格（和 analysis.Grid 同樣的欄位：months、end、pos、arr）。"""
+
+    def __init__(self, months, arr, end):
+        self.months, self.arr, self.end = months, arr, end
+        self.pos = {m: i for i, m in enumerate(months)}
+
+
+def _js_objects():
+    """讀 web/js/64-story.js 的 SC_PLAIN、SC_CHAIN_PLAIN、SC_CHAIN_WHY（逐字）。"""
+    src = (ROOT / "web" / "js" / "64-story.js").read_text(encoding="utf-8")
+    out = {}
+    for name in ("SC_PLAIN", "SC_CHAIN_PLAIN", "SC_CHAIN_WHY"):
+        m = re.search(r"const " + name + r" = \{(.*?)\n?\};", src, re.S)
+        out[name] = {k: json.loads(v) for k, v in re.findall(r'(\w+):\s*(\[[^\]]*\]|"(?:[^"\\]|\\.)*")', m.group(1))} if m else None
+    return out
+
+
+def _synth_world(n_months=380, seed=3):
+    """合成月資料：美股（一般序列）、黃金與日圓（月均價序列，lag 1）；回 (月份, 價格表, series)。"""
+    rng = np.random.default_rng(seed)
+    months = [_madd("1995-01", i) for i in range(n_months)]
+    arr = {}
+    for k, sid in enumerate(("eq_spx", "c_gold", "fx_usdjpy")):
+        arr[sid] = 100 * np.exp(np.cumsum(0.004 + 0.045 * rng.standard_normal(n_months)))
+    series = {"eq_spx": dict(kind="price", name="S&P 500"), "c_gold": dict(kind="price", name="黃金"),
+              "fx_usdjpy": dict(kind="price", name="美元/日圓")}
+    return months, arr, series
+
+
+def _synth_scen(asof, **over):
+    """合成的沙盤推演摘要（只放帳本用得到的鍵）。"""
+    row = lambda sid, name, **k: dict(dict(sid=sid, name=name, ev=1.0, cal=0.5, knn=0.3, ens=0.8, ens_cal=0.4, base=1.0, lo=-2.0, hi=3.0), **k)  # noqa: E731
+    S = dict(asof=asof, within=6,
+             assets={str(h): [row("eq_spx", "S&P 500"), row("c_gold", "黃金"), row("fx_usdjpy", "美元/日圓")] for h in HORIZONS},
+             paths=[dict(id="carry", name="日圓套利平倉", nodes=[
+                 dict(label="日圓 3 個月升值 ≥ 2%", trigger="carry_jpy", sid="fx_usdjpy", triggered=True),
+                 dict(label="S&P 500 3 個月跌 ≥ 3%", trigger="carry_spx", sid="eq_spx", triggered=False, after="日圓 3 個月升值 ≥ 2%",
+                      prob=40.0, prob_adj=45.0, base=30.0, prob12=60.0, prob12_adj=58.0, base12=50.0, wait=3.0, wait12=4.0, n_episodes=12, n_months=40)])],
+             wave=[], targets=dict(assets={}))
+    S.update(over)
+    return S
+
+
+def _selftest():
+    ok = []
+
+    def check(name, cond, info=""):
+        ok.append((name, bool(cond)))
+        print(("  PASS " if cond else "  FAIL ") + name + (f"  {info}" if info and not cond else ""))
+
+    t0 = time.time()
+    quiet = lambda *_a, **_k: None   # noqa: E731
+    tmp = pathlib.Path(tempfile.mkdtemp(prefix="sc_selftest_"))
+    try:
+        # (a) 持平帶分類邊界
+        check("(a) 分類邊界：等於 +帶／−帶 是持平、超過 0.01 才是漲／跌；帶或值缺 → 無訊號",
+              cls(2.15, 2.15) == FLAT and cls(2.16, 2.15) == UP and cls(-2.15, 2.15) == FLAT and cls(-2.16, 2.15) == DOWN
+              and cls(0.0, 2.15) == FLAT and cls(None, 2.15) == NONE and cls(1.0, None) == NONE)
+        check("(a) 0.43 的由來：標準常態 P(|z| ≤ 0.43) 約三分之一（0.33±0.01）",
+              abs(float(np.mean(np.abs(np.random.default_rng(1).standard_normal(200000)) <= FLAT_K)) - 1 / 3) < 0.01)
+
+        months, arr, series = _synth_world()
+        E = 300
+        g = _G(months, {k: v.copy() for k, v in arr.items()}, E)
+        # (b) σ_h 不偷看、和模型目標同一個定義
+        sig, n = sigma_h(g, "eq_spx", "price", 6, E)
+        a = arr["eq_spx"]
+        hand = [100 * np.log(a[t + 6] / a[t]) for t in range(0, E - 6 + 1)]
+        check("(b) σ_h＝t ≤ T−h 的 h 個月對數報酬×100 的樣本標準差（手算對照）", abs(sig - float(np.std(hand, ddof=1))) < 1e-9 and n == len(hand), f"{sig} {n}")
+        sig_g, n_g = sigma_h(g, "c_gold", "price", 6, E)
+        ag = arr["c_gold"]
+        hand_g = [100 * np.log(ag[t + 1 + 6] / ag[t + 1]) for t in range(0, E - 6 - 1 + 1)]
+        check("(b) σ_h 月均價序列（lag 1）：從下個月的均價算起、樣本少一個月", abs(sig_g - float(np.std(hand_g, ddof=1))) < 1e-9 and n_g == len(hand_g))
+        g_future = _G(months, {k: v.copy() for k, v in arr.items()}, len(months) - 1)       # 有更晚的資料
+        arr_mess = {k: v.copy() for k, v in arr.items()}
+        arr_mess["eq_spx"][E + 1:] *= np.exp(np.random.default_rng(9).standard_normal(len(months) - E - 1))
+        g_mess = _G(months, arr_mess, len(months) - 1)
+        check("(b) σ_h 不偷看：起算月之後的資料存在或被換成亂數，σ_h 都不變",
+              sigma_h(g_future, "eq_spx", "price", 6, E) == (sig, n) == sigma_h(g_mess, "eq_spx", "price", 6, E))
+
+        trig = PB._triggers(series)
+        tmap = {t["id"]: t for t in trig}
+        # (c) 四面方向
+        band = 2.0
+        fm = [face_macro(dict(base=1.0, cal=c, ev=9.0), band)["j"] for c in (2.0, 0.0, -4.0)]
+        check("(c) 總經面：平常＋校準後超額 → 漲／持平／跌；ev、cal 都沒有 → 無訊號；沒有 cal 用 ev 並註明未校準",
+              fm == [UP, FLAT, DOWN] and face_macro(dict(base=1.0, cal=None, ev=None), band)["j"] == NONE
+              and "未校準" in face_macro(dict(base=1.0, cal=None, ev=5.0), band)["note"] and face_macro(dict(base=1.0, cal=None, ev=5.0), band)["est"] == 6.0)
+        S0 = _synth_scen(months[E])
+        fc_up = face_chain(S0, tmap, "eq_spx", 6)
+        check("(c) 產業鏈面：carry_spx（eq_spx chg3 <= -3）校準後 45 對平常 30 → 差 15 → 跌（方向從觸發定義讀）",
+              fc_up["j"] == DOWN and fc_up["est"] == 15.0 and fc_up["chain_prob"] == 45.0 and fc_up["chain_trigger"] == "carry_spx", str(fc_up))
+        tmap_flip = dict(tmap, carry_spx=dict(tmap["carry_spx"], cmp=">="))
+        check("(c) 產業鏈面：同一筆資料把觸發定義的比較改成 >= → 漲（證明方向來自定義、不是中文字）",
+              face_chain(S0, tmap_flip, "eq_spx", 6)["j"] == UP)
+        S_less = _synth_scen(months[E])
+        S_less["paths"][0]["nodes"][1].update(prob_adj=20.0)
+        S_near = _synth_scen(months[E])
+        S_near["paths"][0]["nodes"][1].update(prob_adj=33.0)
+        check("(c) 產業鏈面：差 −10 → 持平；差 3 → 無訊號；沒有對應節點的資產 → 無訊號；12 個月用 prob12_adj 對 base12（差 8 → 跌）",
+              face_chain(S_less, tmap, "eq_spx", 6)["j"] == FLAT and face_chain(S_near, tmap, "eq_spx", 6)["j"] == NONE
+              and face_chain(S0, tmap, "c_gold", 6)["j"] == NONE and face_chain(S0, tmap, "eq_spx", 12)["est"] == 8.0
+              and face_chain(S0, tmap, "eq_spx", 12)["j"] == DOWN)
+        S_w = _synth_scen(months[E], paths=[], wave=[dict(id="inflation_gold", label="黃金 6 個月漲 ≥ 5%", prob=70.0, base=50.0)])
+        check("(c) 產業鏈面：跨鏈下一波（inflation_gold，c_gold chg6 >= 5，差 20）→ 3、6 個月判漲；12 個月不用下一波 → 無訊號",
+              face_chain(S_w, tmap, "c_gold", 3)["j"] == UP and face_chain(S_w, tmap, "c_gold", 6)["chain_name"] == "跨鏈下一波"
+              and face_chain(S_w, tmap, "c_gold", 12)["j"] == NONE)
+        sim = lambda med, ne: dict(similar={"6": dict(median=med, n_episodes=ne, n=30)}, lowbase=None)   # noqa: E731
+        fa = [face_analog(dict(targets=dict(assets={"eq_spx": sim(m, 5)})), {}, "eq_spx", 6, band)["j"] for m in (3.0, 1.0, -3.0)]
+        check("(c) 歷史類比面：相似時點中位數 → 漲／持平／跌；少於 3 段 → 無訊號；沒有確切標的 → 平常＋knn；反向標的取負號",
+              fa == [UP, FLAT, DOWN] and face_analog(dict(targets=dict(assets={"eq_spx": sim(3.0, 2)})), {}, "eq_spx", 6, band)["j"] == NONE
+              and face_analog(dict(targets=dict(assets={})), dict(base=1.0, knn=2.5), "eq_spx", 6, band)["est"] == 3.5
+              and face_analog(dict(targets=dict(assets={})), dict(base=None, knn=None), "eq_spx", 6, band)["j"] == NONE
+              and face_analog(dict(targets=dict(assets={"fx_usdjpy~inv": sim(-3.0, 5)})), {}, "fx_usdjpy", 6, band)["est"] == 3.0)
+        lb = lambda med, ne: dict(lowbase=dict(pct=12, bucket="最低 20%", hist={"6": dict(buckets=[dict(bucket="最低 20%", median=med, n_episodes=ne)]),   # noqa: E731
+                                                                                  "12": dict(buckets=[dict(bucket="最低 20%", median=-med, n_episodes=ne)])}))
+        fl = [face_level(dict(targets=dict(assets={"eq_spx": lb(m, 4)})), "eq_spx", 6, band)["j"] for m in (5.0, 0.5, -5.0)]
+        check("(c) 位階面：目前組別的中位報酬 → 漲／持平／跌；3 個月沿用 6 個月的表；該組少於 3 段或沒有位階 → 無訊號",
+              fl == [UP, FLAT, DOWN] and face_level(dict(targets=dict(assets={"eq_spx": lb(5.0, 4)})), "eq_spx", 3, band)["est"] == 5.0
+              and face_level(dict(targets=dict(assets={"eq_spx": lb(5.0, 4)})), "eq_spx", 12, band)["j"] == DOWN
+              and face_level(dict(targets=dict(assets={"eq_spx": lb(5.0, 2)})), "eq_spx", 6, band)["j"] == NONE
+              and face_level(dict(targets=dict(assets={})), "eq_spx", 6, band)["j"] == NONE)
+        # (d) 投票
+        v1, v2, v3 = vote([UP, UP, DOWN, NONE]), vote([UP, DOWN, NONE, NONE]), vote([NONE] * 4)
+        check("(d) 投票：漲 2 跌 1 → 漲、一致度 2／3；漲 1 跌 1 平手 → 持平並寫明平手；全部無訊號 → 持平並寫明",
+              v1[0] == UP and v1[4] == "2／3 面同向" and v2[0] == FLAT and "平手" in v2[4] and "平手" in v2[5]
+              and v3[0] == FLAT and "沒有訊號" in v3[5] and v3[1:4] == (0, 0, 0))
+
+        # (e) 帳本：建批、重跑不重建、到期對答案
+        D = tmp / "d"
+        g_now = _G(months, {k: v.copy() for k, v in arr.items()}, E)
+        S1 = _synth_scen(months[E])
+        today = dt.date(2026, 10, 12)
+        r1 = update(g_now, series, S1, None, today, D, log=quiet)
+        led1 = json.loads((D / "ledger.json").read_text(encoding="utf-8"))
+        check("(e) 第一批：SC-<asof>、資產 3 × 3 期間＝9 列、事件 1 個候選 × 2 期限＝2 列、全部未到期",
+              r1["new_batch"]["id"] == f"SC-{months[E]}" and len(led1["assets"]) == 9 and len(led1["events"]) == 2
+              and all(x["status"] == PENDING for x in led1["assets"] + led1["events"]), str(r1["new_batch"]))
+        files1 = {n: (D / n).read_bytes() for n in CSV_FILES + ("ledger.json",)}
+        r2 = update(g_now, series, S1, None, today, D, log=quiet)
+        check("(e) 同一個資料月份重跑：不重複建批、帳本與五份 CSV 位元組不變",
+              r2["new_batch"] is None and all((D / n).read_bytes() == b for n, b in files1.items()))
+        check("(e) CSV：UTF-8 無 BOM、標題列＝欄位常數、資產 55 欄、事件 32 欄、% 欄兩位小數",
+              not files1["scenario_assets.csv"].startswith(b"\xef\xbb\xbf")
+              and files1["scenario_assets.csv"].decode().splitlines()[0].split(",") == [c[1] for c in ASSET_COLS]
+              and len(ASSET_COLS) == 55 and len(EVENT_COLS) == 32
+              and re.fullmatch(r"-?\d+\.\d\d", files1["scenario_assets.csv"].decode().splitlines()[1].split(",")[9]) is not None)
+        # 到期：資料往後走 12 個月（再多 1 個月給月均價序列）
+        g_later = _G(months, {k: v.copy() for k, v in arr.items()}, E + 13)
+        update(g_later, series, None, None, dt.date(2027, 11, 5), D, log=quiet)
+        led2 = json.loads((D / "ledger.json").read_text(encoding="utf-8"))
+        row_spx = next(x for x in led2["assets"] if x["sid"] == "eq_spx" and x["h"] == 6)
+        row_gold = next(x for x in led2["assets"] if x["sid"] == "c_gold" and x["h"] == 12)
+        hand_spx = _r2(100 * np.log(arr["eq_spx"][E + 6] / arr["eq_spx"][E]))
+        hand_gold = _r2(100 * np.log(arr["c_gold"][E + 1 + 12] / arr["c_gold"][E + 1]))
+        f_model = np.vstack([CH.forward(g_later, s, 6, "price") for s in ("eq_spx",)]).T      # scenario.py:659 同一個寫法產生的序列
+        check("(f) 到期報酬＝模型目標同一個函式（chains.forward）在起算月的值，並和手算對數報酬一致（一般序列與月均價序列各一筆）",
+              row_spx["status"] == DONE and row_spx["actual"] == hand_spx == _r2(f_model[E, 0]) and row_gold["actual"] == hand_gold,
+              f"{row_spx['actual']} {hand_spx} {row_gold['actual']} {hand_gold}")
+        check("(f) 結算欄位齊全：實際分類、綜合／幅度對錯、幅度誤差、80% 區間、四面對錯、問題代碼",
+              all(row_spx.get(k) not in (None, "") for k in ("actual_cls", "comp_ok", "mag_ok", "mag_err", "in_band", "ok_macro", "codes", "diag", "settled_on"))
+              and row_spx["actual_cls"] == cls(row_spx["actual"], row_spx["band"]))
+        # 資料未到不結算：月均價序列 12 個月要到 E+13
+        g_short = _G(months, {k: v.copy() for k, v in arr.items()}, E + 12)
+        D2 = tmp / "d2"
+        update(g_now, series, S1, None, today, D2, log=quiet)
+        update(g_short, series, None, None, dt.date(2027, 10, 5), D2, log=quiet)
+        led_s = json.loads((D2 / "ledger.json").read_text(encoding="utf-8"))
+        st = {(x["sid"], x["h"]): x["status"] for x in led_s["assets"]}
+        check("(f) 資料未到不結算：end＝起算月＋12 時，黃金（月均價，要 +13）12 個月仍未到期，美股 12 個月已結算",
+              st[("c_gold", 12)] == PENDING and st[("eq_spx", 12)] == DONE, str(st))
+        # 已結算不重算：之後資料被改，結果不變
+        arr_rev = {k: v.copy() for k, v in arr.items()}
+        arr_rev["eq_spx"] = arr_rev["eq_spx"] * 1.5 ** np.arange(len(months))
+        update(_G(months, arr_rev, E + 14), series, None, None, dt.date(2027, 12, 5), D, log=quiet)
+        led3 = json.loads((D / "ledger.json").read_text(encoding="utf-8"))
+        check("(f) 已結算不重算：之後序列被改，已結算列的結果欄位一字不變",
+              all(a_ == b_ for a_, b_ in zip(led2["assets"], led3["assets"]) if a_["status"] == DONE))
+        # 預測欄不可被改（寫入防線）
+        bad = copy.deepcopy(led3)
+        bad["assets"][0]["f_macro"] = 99.0
+        try:
+            check_append_only(led3, bad)
+            g1 = False
+        except RuntimeError:
+            g1 = True
+        bad2 = copy.deepcopy(led3)
+        done_i = next(i for i, x in enumerate(bad2["assets"]) if x["status"] == DONE)
+        bad2["assets"][done_i]["actual"] = 0.0
+        try:
+            check_append_only(led3, bad2)
+            g2 = False
+        except RuntimeError:
+            g2 = True
+        bad3 = copy.deepcopy(led3)
+        bad3["assets"].pop()
+        try:
+            check_append_only(led3, bad3)
+            g3 = False
+        except RuntimeError:
+            g3 = True
+        check("(f) 寫入防線：改預測欄、改已結算列的結果、刪列 → 都拒絕", g1 and g2 and g3)
+
+        # (g) 事件：用 scenario.py 的 _masks；Brier
+        calls = []
+        orig = SC._masks
+
+        def spy(*a, **k):
+            calls.append(1)
+            return orig(*a, **k)
+        SC._masks = spy
+        try:
+            D3 = tmp / "d3"
+            update(g_now, series, S1, None, today, D3, log=quiet)
+            update(g_later, series, None, None, dt.date(2027, 11, 5), D3, log=quiet)
+        finally:
+            SC._masks = orig
+        led_e = json.loads((D3 / "ledger.json").read_text(encoding="utf-8"))
+        ev6 = next(x for x in led_e["events"] if x["H"] == 6)
+        t_spx = tmap["carry_spx"]
+        m_hand = CH.trigger_mask(CH.transform(g_later, "eq_spx", "chg3", "price"), t_spx["cmp"], t_spx["thr"], g_later.end)
+        y6 = bool(m_hand[E + 1:E + 7].any())
+        check("(g) 事件是否發生：呼叫 scenario.py 的 _masks（攔截到呼叫），結果＝同一套 transform／trigger_mask 手算",
+              len(calls) > 0 and ev6["status"] == DONE and ev6["happened"] == ("是" if y6 else "否"), f"{len(calls)} {ev6['happened']} {y6}")
+        check("(g) Brier＝(機率÷100−實際)²、平常 Brier＝(平常÷100−實際)²（4 位小數）",
+              ev6["brier"] == round((ev6["prob"] / 100 - (1.0 if y6 else 0.0)) ** 2, 4)
+              and ev6["brier_base"] == round((ev6["base"] / 100 - (1.0 if y6 else 0.0)) ** 2, 4) and ev6["prob"] == 45.0 and ev6["prob_src"] == "校準後")
+        check("(g) 事件列：分組（差 15 → 比平常更可能）、白話名稱（config.SCENARIO_PLAIN）、前導事件白話、條件從觸發定義",
+              ev6["group"] == G_MORE and ev6["plain"] == "美股下跌" and ev6["after"] == "日圓轉強" and ev6["cond"] == "chg3 <= -3.0"
+              and ev6["chain"] == "日圓套利平倉" and ev6["due"] == _madd(months[E], 6))
+
+        # (h) 診斷代碼：每一類至少一個案例
+        base_row = dict(comp=UP, j_macro=UP, j_chain=NONE, j_analog=FLAT, j_level=NONE, band=2.0, lo=1.0, hi=6.0, chain_event="X")
+        c_ok = diag_asset(base_row, 3.0, UP, None)[0]
+        c_mag = diag_asset(base_row, 9.0, UP, None)[0]
+        c_split = diag_asset(base_row, 1.0, FLAT, None)[0]
+        c_all = diag_asset(dict(base_row, j_analog=UP), -5.0, DOWN, None, "某事件（2026-11-02）")
+        c_chain = diag_asset(dict(base_row, comp=DOWN, j_macro=DOWN, j_chain=DOWN, j_analog=DOWN), 5.0, UP, "否")[0]
+        c_flat = diag_asset(dict(base_row, comp=FLAT, j_macro=FLAT, j_analog=FLAT), 3.0, UP, None)[0]
+        c_flat_big = diag_asset(dict(base_row, comp=FLAT, j_macro=FLAT, j_analog=FLAT), 5.0, UP, None)[0]
+        c_none = diag_asset(dict(base_row, comp=FLAT, j_macro=NONE, j_analog=NONE), 5.0, UP, None)
+        check("(h) 資產診斷：OK；OK|MAG_ONLY（方向對、區間外）；FACE_SPLIT|FLAT_MISS（預測漲實際持平、有面判對）",
+              c_ok == ["OK"] and c_mag == ["OK", "MAG_ONLY"] and c_split == ["FACE_SPLIT", "FLAT_MISS"], f"{c_ok} {c_mag} {c_split}")
+        check("(h) 資產診斷：ALL_WRONG（附期間事件）；ALL_WRONG|CHAIN_BROKEN（鏈面錯且依賴事件沒發生）；FLAT_MISS 只在 |實際| < 2 個帶",
+              c_all[0] == ["ALL_WRONG"] and "某事件" in c_all[1][0] and c_chain == ["ALL_WRONG", "CHAIN_BROKEN"]
+              and c_flat == ["ALL_WRONG", "FLAT_MISS"] and c_flat_big == ["ALL_WRONG"] and c_none[0] == ["ALL_WRONG"] and "四面都沒有訊號" in c_none[1][0],
+              f"{c_all[0]} {c_chain} {c_flat} {c_flat_big} {c_none[0]}")
+        ev_codes = [diag_event(G_MORE, True, True)[0], diag_event(G_MORE, False, False)[0], diag_event(G_MORE, False, True)[0],
+                    diag_event(G_LESS, True, True)[0], diag_event(G_LESS, False, True)[0], diag_event(G_NEAR, True, True)[0]]
+        check("(h) 事件診斷：OK、CHAIN_BROKEN、TOO_EARLY_OR_WRONG、MISSED、OK、NA",
+              ev_codes == ["OK", "CHAIN_BROKEN", "TOO_EARLY_OR_WRONG", "MISSED", "OK", "NA"], str(ev_codes))
+
+        # (i) 帳本：缺但備份在 → 拒絕；CSV 列順序穩定（新批在後）
+        D4 = tmp / "d4"
+        shutil.copytree(D, D4)
+        (D4 / "ledger.json").unlink()
+        before = {n: (D4 / n).read_bytes() for n in CSV_FILES}
+        try:
+            update(g_now, series, S1, None, today, D4, log=quiet)
+            g4 = False
+        except FileNotFoundError:
+            g4 = not (D4 / "ledger.json").exists() and all((D4 / n).read_bytes() == b for n, b in before.items())
+        check("(i) 帳本不見但 ledger.prev.json 還在 → 拒絕重建（不寫任何檔）", g4)
+        ids_old = [x["id"] for x in led3["assets"]]
+        S2 = _synth_scen(months[E + 14])
+        update(_G(months, {k: v.copy() for k, v in arr.items()}, E + 14), series, S2, None, dt.date(2027, 12, 6), D, log=quiet)
+        led4 = json.loads((D / "ledger.json").read_text(encoding="utf-8"))
+        csv_ids = _csv_ids(D / "scenario_assets.csv")
+        check("(i) 新資料月份 → 新批接在最後；CSV 舊列順序不變（編號欄前段＝舊帳本）",
+              [x["id"] for x in led4["assets"]][:len(ids_old)] == ids_old and len(led4["batches"]) == 2 and csv_ids[:len(ids_old)] == ids_old
+              and len(csv_ids) == len(led4["assets"]))
+        (D / "scenario_assets.csv").write_text((D / "scenario_assets.csv").read_text(encoding="utf-8").replace(ids_old[0], "X" + ids_old[0], 1), encoding="utf-8")
+        lb_before = (D / "ledger.json").read_bytes()
+        try:
+            update(_G(months, {k: v.copy() for k, v in arr.items()}, E + 15), series, None, None, dt.date(2028, 1, 6), D, log=quiet)
+            g5 = False
+        except RuntimeError:
+            g5 = (D / "ledger.json").read_bytes() == lb_before
+        check("(i) CSV 舊列被動過 → 拒絕寫入，而且帳本沒有先被寫", g5)
+
+        # (j) 統計、規則、欄位說明
+        sr = stats_rows(led4)
+        check("(j) 統計：固定 18＋2＋11 列、每列欄數＝標題；判定數 < 30 有提醒；混淆矩陣加總＝判定數",
+              len(sr) == 31 and all(len(x) == len(STATS_COLS) for x in sr) and sr[0][-1] == "判定數 < 30 勿過度解讀"
+              and all(sum(x[9:18]) == x[3] for x in sr[:18]), str(len(sr)))
+        rr = rules_rows()
+        check("(j) 規則表：每一個診斷代碼都有定義列、欄數＝forecast_rules 同表頭；欄位說明涵蓋資產 55、事件 32、統計全部欄",
+              all(len(x) == len(FC.RULES_HEADER) for x in rr) and {f"D-{c}" for c in ASSET_CODES} <= {x[0] for x in rr}
+              and {f"ED-{c}" for c in EVENT_CODES} <= {x[0] for x in rr}
+              and len(columns_rows()) == len(ASSET_COLS) + len(EVENT_COLS) + len(STATS_COLS))
+        allt = assets_csv_text(led4) + events_csv_text(led4) + stats_csv_text(led4) + rules_csv_text() + columns_csv_text()
+        check("(j) 輸出文字客觀敘述：沒有「課堂」「老師」", not re.search("課堂|老師", allt))
+
+        # (k) 每週分頁
+        b2 = next(b for b in led4["batches"] if b["id"] == f"SC-{months[E + 14]}")
+        yy, ww, _ = dt.date.fromisoformat(b2["created"]).isocalendar()
+        wk2 = f"{yy}-W{ww:02d}"
+        tabs = tabs_for_week(led4, wk2)
+        tabs_early = tabs_for_week(led4, "2026-W41")
+        check("(k) 每週分頁：四個分頁名稱與順序；當週有效批次＝該週星期日以前最新的一批＋所有已結算列；建批以前的週只有已結算列",
+              [t["name"] for t in tabs] == WEEKLY_TABS and len(tabs[0]["rows"]) - 1 == sum(1 for x in led4["assets"] if x["batch"] == b2["id"] or x["status"] == DONE)
+              and len(tabs_early[0]["rows"]) - 1 == sum(1 for x in led4["assets"] if x["status"] == DONE)
+              and [c[0] for c in tabs[0]["rows"][0]] == [c[1] for c in ASSET_COLS])
+        from . import xlsx as X
+        xa = X.workbook(tabs)
+        check("(k) 每週分頁可寫成 xlsx 且決定性（同內容兩次位元組相同）", xa == X.workbook(tabs_for_week(json.loads(json.dumps(led4)), wk2)))
+
+        # (l) 白話名稱：Python（config）與網頁（64-story.js）逐字相同
+        js = _js_objects()
+        check("(l) 白話名稱單一來源：config.SCENARIO_PLAIN／CHAIN_PLAIN／CHAIN_WHY 和 64-story.js 的 SC_PLAIN／SC_CHAIN_PLAIN／SC_CHAIN_WHY 逐字相同",
+              js["SC_PLAIN"] == C.SCENARIO_PLAIN and js["SC_CHAIN_PLAIN"] == C.SCENARIO_CHAIN_PLAIN and js["SC_CHAIN_WHY"] == C.SCENARIO_CHAIN_WHY
+              and len(C.SCENARIO_PLAIN) >= 39)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    bad = [n for n, c in ok if not c]
+    print(f"（{time.time() - t0:.1f} 秒）")
+    if bad:
+        print(f"SCENARIO LEDGER SELF-TEST FAILED：{len(bad)}/{len(ok)} 項失敗")
+        return 1
+    print(f"SCENARIO LEDGER SELF-TEST PASSED（{len(ok)} 項）")
+    return 0
+
+
+if __name__ == "__main__":
+    if "--selftest" in sys.argv:
+        sys.exit(_selftest())
+    print("用法：python3 -m gfd.scenario_ledger --selftest")
+    sys.exit(2)

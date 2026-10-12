@@ -41,7 +41,8 @@ Q～W 自動帶入預測與計算、X～AC 人工選填抽查（X 人工覆核�
 
 檔案（data/forecast/）：ledger.json（帳本）、forecast.csv（51 欄，只有即時列，試算表 IMPORTDATA 用）、
 forecast_rules.csv（判斷條件）、forecast_columns.csv（欄位說明）、forecast_results.csv（系統到期結果，11 欄）、
-weekly/forecast_<ISO週>.xlsx（每週一份）、backtest.json（走步回測快取）、archive/（舊版封存）。
+weekly/forecast_<ISO週>.xlsx（每週一份；2026-10-12 起原本 6 個分頁後面接沙盤推演帳本的 4 個分頁，見 gfd/scenario_ledger.py）、
+backtest.json（走步回測快取）、archive/（舊版封存）。
 自我測試：python3 -m gfd.forecast --selftest
 """
 import copy
@@ -776,7 +777,7 @@ def _archive_old(dirpath, old_version, log):
     log(f"[forecast] 舊版 {old_version} 帳本已封存到 {arc}")
 
 
-def update(series, vix, today, dirpath, monthly=None, p=None, assets=None, log=print):
+def update(series, vix, today, dirpath, monthly=None, p=None, assets=None, log=print, extra_tabs=None):
     """主流程：（舊版封存）→ 回測快取 →（帳本第一次建立時）補登 → 本週即時批次 → 到期對答案（＋補缺的結果欄位）
     → 寫帳本、四份 CSV（預測、判斷條件、欄位說明、系統結果）與每週 xlsx。
     series：{代號: Ser}；vix：Ser 或 None；today：台北時間的 date；
@@ -855,7 +856,7 @@ def update(series, vix, today, dirpath, monthly=None, p=None, assets=None, log=p
             if not f.exists() or f.read_text(encoding="utf-8") != body:
                 _atomic_write(f, body)
         try:
-            weeks = _write_weekly(dirpath, rows, today, p)
+            weeks = _write_weekly(dirpath, rows, today, p, extra_tabs=extra_tabs, log=log)
         except Exception as e:  # noqa: BLE001  週 xlsx 只是附檔：失敗不能拖垮帳本與網頁，沿用上次產生的檔案
             log(f"[forecast] 警告：每週 xlsx 產生失敗，沿用舊檔：{type(e).__name__}: {e}")
             weeks = sorted((f.stem.removeprefix("forecast_") for f in (dirpath / WEEKLY_DIR).glob("forecast_*.xlsx")),
@@ -1354,8 +1355,9 @@ def _weekly_readme(wk, rows):
         "預測欄位寫入後不再修改；同一份系統結果也在 forecast_results.csv（列順序與 forecast.csv 相同）。全部是歷史統計，不是投資建議。")]
 
 
-def weekly_xlsx(rows, wk, today, p):
-    """一個 ISO 週的即時列 → xlsx 位元組（決定性：同內容 → 同位元組）。"""
+def weekly_xlsx(rows, wk, today, p, extra=None):
+    """一個 ISO 週的即時列 → xlsx 位元組（決定性：同內容 → 同位元組）。
+    extra：接在原本 6 個分頁後面的分頁（沙盤推演帳本的 4 個，見 gfd/scenario_ledger.py 的 weekly_tabs）；None＝只有原本 6 個。"""
     rules = [[(h, "head") for h in RULES_HEADER]] + [[c if i not in (3, 7) else (c, "wrap") for i, c in enumerate(x)] for x in rules_rows(p)]
     return X.workbook([
         dict(name=WEEKLY_TABS[0], rows=_weekly_main(rows, today), widths=[c[2] for c in WEEKLY_COLS], freeze=(1, 1), autofilter=True),
@@ -1364,17 +1366,24 @@ def weekly_xlsx(rows, wk, today, p):
         dict(name=WEEKLY_TABS[3], rows=rules, widths=[8, 6, 18, 70, 24, 16, 14, 50, 8], freeze=(1, 0)),
         dict(name=WEEKLY_TABS[4], rows=_weekly_columns(), widths=[5, 26, 70, 22, 10], freeze=(1, 0)),
         dict(name=WEEKLY_TABS[5], rows=_weekly_readme(wk, rows), widths=[120]),
-    ])
+    ] + list(extra or []))
 
 
-def _write_weekly(dirpath, rows, today, p):
-    """每個有即時列的 ISO 週各一份 xlsx，每次重產、內容沒變就不重寫。回傳週清單（新到舊）。"""
+def _write_weekly(dirpath, rows, today, p, extra_tabs=None, log=print):
+    """每個有即時列的 ISO 週各一份 xlsx，每次重產、內容沒變就不重寫。回傳週清單（新到舊）。
+    extra_tabs(週) → 加在後面的分頁（沙盤推演帳本）；它出錯只記警告，這一週照樣產生原本 6 個分頁。"""
     wd = dirpath / WEEKLY_DIR
     weeks = sorted({r["week"] for r in rows if r["source"] == LIVE}, reverse=True)
     if weeks:
         wd.mkdir(exist_ok=True)
     for wk in weeks:
-        data = weekly_xlsx([r for r in rows if r["source"] == LIVE and r["week"] == wk], wk, today, p)
+        extra = None
+        if extra_tabs is not None:
+            try:
+                extra = extra_tabs(wk)
+            except Exception as e:  # noqa: BLE001  沙盤推演帳本只是附加分頁：失敗不能讓預測帳本的週檔產生失敗
+                log(f"[forecast] 警告：{wk} 的沙盤推演分頁產生失敗，這次只放原本 6 個分頁：{type(e).__name__}: {e}")
+        data = weekly_xlsx([r for r in rows if r["source"] == LIVE and r["week"] == wk], wk, today, p, extra=extra)
         f = wd / f"forecast_{wk}.xlsx"
         if not f.exists() or f.read_bytes() != data:
             tmp = f.with_suffix(".xlsx.tmp")
@@ -1518,8 +1527,15 @@ def _mk_ser(v, sym, p):
     return Ser(v["dates"], v["closes"], raw, divs, splits)
 
 
-def build(scen=None, log=print, today=None, dirpath=None):
-    """analysis.run() 呼叫：更新帳本與 CSV，回傳給網頁用的摘要（可轉 JSON）。出錯就丟例外，由呼叫端記錄。"""
+def build(scen=None, log=print, today=None, dirpath=None, extra_tabs=None):
+    """analysis.run() 呼叫：更新帳本與 CSV，回傳給網頁用的摘要（可轉 JSON）。出錯就丟例外，由呼叫端記錄。
+    extra_tabs：每週 xlsx 後面加的分頁；沒給就用沙盤推演帳本（data/scenario/ledger.json，唯讀；帳本還不存在＝不加）。"""
+    if extra_tabs is None:
+        try:
+            from . import scenario_ledger as SL
+            extra_tabs = SL.weekly_tabs
+        except Exception as e:  # noqa: BLE001  沙盤推演帳本壞掉不能拖垮預測帳本：週檔只放原本 6 個分頁
+            log(f"[forecast] 警告：載入沙盤推演帳本失敗，每週 xlsx 只放原本 6 個分頁：{type(e).__name__}: {e}")
     today = today or dt.datetime.now(TPE).date()
     p = _params()
     tg, cs = _load_raw("daily_targets.json").get("series", {}), _load_raw("daily_cascade.json").get("series", {})
@@ -1531,7 +1547,7 @@ def build(scen=None, log=print, today=None, dirpath=None):
             series[sym] = _mk_ser(v, sym, p)
     vv = cs.get("^VIX")
     vix = Ser(vv["dates"], vv["closes"]) if vv and vv.get("dates") else None
-    res = update(series, vix, today, dirpath or FDIR, monthly=monthly_map(scen), p=p, log=log)
+    res = update(series, vix, today, dirpath or FDIR, monthly=monthly_map(scen), p=p, log=log, extra_tabs=extra_tabs)
     out = summarize(res["rows"], res["bt"], today, p, C.FORECAST_ASSETS)
     json.dumps(out, ensure_ascii=False)          # 確認可序列化（有 numpy 型別會在這裡報錯，而不是在寫 analysis.json 時）
     sc = out["score"]["backfill"]
@@ -2108,6 +2124,27 @@ def _selftest():
         check("(m) 每週 xlsx「欄位說明」「說明」分頁：覆核結果定義寫 ROUND(ABS(…)×100,6) ≤ 0.5；說明分頁寫含剛好 0.5% 與 6 位小數；沒有舊式 |…| ≤ 0.5%",
               "ROUND(ABS(" in (rowf.get("C") or "") and "|" not in (rowf.get("C") or "")
               and any("剛好 0.5%" in (x.get("A") or "") and "6 位小數" in (x.get("A") or "") for x in wread))
+        # (m2) 沙盤推演帳本的 4 個分頁（2026-10-12）：接在原本 6 個後面，原本 6 個分頁的 XML 一個位元組都不變；分頁產生失敗 → 只記警告、照樣產生 6 個分頁
+        from . import scenario_ledger as SL
+        sc_tabs = [dict(name=n_, rows=[[("欄", "head")], ["值"]]) for n_ in SL.WEEKLY_TABS]
+        b_sc = weekly_xlsx(rows_wk, wk0, t_last, p, extra=sc_tabs)
+        z0, z1 = zipfile.ZipFile(io.BytesIO(b1)), zipfile.ZipFile(io.BytesIO(b_sc))
+        names_sc = _xl_read(b_sc)[0]
+        check("(m2) 每週 xlsx 加沙盤推演 4 個分頁：分頁順序＝原本 6 個＋沙盤推演-資產／事件／統計／規則；原本 6 個分頁的 XML 與樣式逐位元組相同；同輸入兩次位元組相同",
+              names_sc == WEEKLY_TABS_SPEC + ["沙盤推演-資產", "沙盤推演-事件", "沙盤推演-統計", "沙盤推演-規則"]
+              and all(z0.read(f"xl/worksheets/sheet{i}.xml") == z1.read(f"xl/worksheets/sheet{i}.xml") for i in range(1, 7))
+              and z0.read("xl/styles.xml") == z1.read("xl/styles.xml") and b_sc == weekly_xlsx(rows_wk, wk0, t_last, p, extra=sc_tabs))
+        W2 = tmp / "w2"
+        W2.mkdir()
+        warn = []
+        def boom(_wk):
+            raise ValueError("測試用的失敗")
+        _write_weekly(W2, rows_wk, t_last, p, extra_tabs=boom, log=warn.append)
+        w2f = W2 / WEEKLY_DIR / f"forecast_{wk0}.xlsx"
+        check("(m2) 沙盤推演分頁產生失敗：只記警告，這一週照樣產生原本 6 個分頁（和沒有附加分頁時位元組相同）",
+              w2f.exists() and w2f.read_bytes() == b1 and any("沙盤推演分頁產生失敗" in w_ for w_ in warn), str(warn))
+        print("  （以下是沙盤推演帳本自己的自我測試：python3 -m gfd.scenario_ledger --selftest）")
+        check("(m2) 沙盤推演帳本自我測試全部通過（gfd/scenario_ledger.py 的 --selftest）", SL._selftest() == 0)
         det = sheets_x.get(1, [])
         check("(m) 每週 xlsx「判斷條件明細」：標題＝forecast.csv 的 51 欄、列數＝該週即時列數",
               [det[0].get(_col(i)) for i in range(51)] == SPEC_HEADER and len(det) == len(rows_wk) + 1)

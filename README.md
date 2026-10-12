@@ -315,6 +315,13 @@ ETF 與期貨大多 1999–2000 年才有日線，所以 1980–1999 的事件�
 - **v1 已封存**：2026-10-09 的 v1（只有 10／21 日、32 欄）封存在 `data/forecast/archive/`（`ledger_v1.json`、`forecast_v1.csv`、`backtest_v1.json`），v2 從新帳本開始。
 - **自我測試**：`python3 -m gfd.forecast --selftest`。全部是歷史統計，不是投資建議。
 
+### 沙盤推演帳本（2026-10-12，`gfd/scenario_ledger.py`）
+
+- **做什麼**：把月資料的沙盤推演記成只增不改的帳本。每個資料月份一批（`SC-<資料月份>`），31 個資產 × 3／6／12 個月：總經面（平常＋校準後模型超額）、產業鏈面（傳導鏈未成立節點比平常更可能／更不可能，方向從觸發條件讀）、歷史類比面（相似時點中位報酬）、位階面（目前位階組別的中位報酬）各判漲／持平／跌／無訊號，有訊號的面投票得到綜合判斷；另記幅度推演（平常＋集成超額）與 80% 區間。持平＝±0.43×σ_h（σ_h＝該資產到起算月為止已知的 h 個月報酬標準差）。「可能會發生什麼」的每個候選事件 × 6／12 個月也各記一列。
+- **到期對答案**：實際報酬用和模型目標同一個函式與序列（`chains.forward`，對數報酬×100，月均價序列從下個月起算）；事件是否發生用 `scenario.py` 的 `_masks`。系統自動填實際分類、各面對錯、幅度誤差與問題代碼（OK、FACE_SPLIT、ALL_WRONG、CHAIN_BROKEN、FLAT_MISS、MAG_ONLY；事件 OK、CHAIN_BROKEN、TOO_EARLY_OR_WRONG、MISSED、NA）。
+- **輸出**：`data/scenario/` 的 `ledger.json`（＋`ledger.prev.json`）與 `scenario_assets.csv`（55 欄）、`scenario_events.csv`（32 欄）、`scenario_stats.csv`（29 欄）、`scenario_rules.csv`、`scenario_columns.csv`；`build --public` 複製到 `docs/data/`；預測帳本每週 xlsx 在原本 6 個分頁後面加「沙盤推演-資產／事件／統計／規則」。欄數一旦公開就固定，只在最後新增列。白話名稱的單一來源是 `config.SCENARIO_PLAIN` 等（網頁 `64-story.js` 的同名常數由自我測試逐字比對）。
+- **自我測試**：`python3 -m gfd.scenario_ledger --selftest`（也併在 `python3 -m gfd.forecast --selftest` 裡）。失敗只記警告，不影響其他分析與網頁。全部是歷史統計，不是投資建議。
+
 ## 設定
 
 所有標的、龍頭股名單、危機區間、關聯配對、重點關鍵字與門檻都在 `gfd/config.py`。

@@ -651,6 +651,37 @@ SCENARIO_CASCADE_SID = {
     "JPY=X": "fx_usdjpy", "TWD=X": "fx_usdtwd", "TLT": "b_ust_long", "HYG": "b_hy",
 }
 
+# 沙盤推演的白話名稱（2026-10-12 從 web/js/64-story.js 搬來當單一來源；沙盤推演帳本的 CSV／xlsx 用它）。
+# 網頁的 SC_PLAIN、SC_CHAIN_PLAIN、SC_CHAIN_WHY 仍寫在 64-story.js：python3 -m gfd.scenario_ledger --selftest 會逐字比對兩邊，改一邊要同步改另一邊。
+# 訊號 id → [白話名稱, 主題]
+SCENARIO_PLAIN = {
+    "dollar_dxy": ["美元走強", "匯率"], "dollar_hsi": ["港股下跌", "股市"], "dollar_copper": ["銅價下跌", "原物料"],
+    "dollar_agri": ["農產品下跌", "原物料"], "dollar_ust": ["美國長債上漲（利率下降）", "利率"], "carry_jgb": ["日本利率上升", "利率"],
+    "carry_jpy": ["日圓轉強", "匯率"], "carry_spx": ["美股下跌", "股市"], "carry_sox": ["半導體股下跌", "股市"],
+    "carry_twii": ["台股下跌", "股市"], "inflation_oil": ["油價大漲", "原物料"], "inflation_ust10": ["美國長期利率上升", "利率"],
+    "inflation_ndx": ["科技股下跌", "股市"], "inflation_curve": ["美國長短期利率差距很小（0.5 個百分點以下）", "利率"], "inflation_gold": ["黃金上漲", "原物料"],
+    "fertilizer_gas": ["歐洲天然氣大漲", "原物料"], "fertilizer_urea": ["肥料（尿素）大漲", "原物料"], "fertilizer_agri": ["農產品上漲", "原物料"],
+    "fertilizer_ust3m": ["美國短期利率上升（升息）", "利率"], "cycle_cuau": ["銅比黃金強（實體需求回溫）", "原物料"], "cycle_sox": ["半導體股大漲", "股市"],
+    "cycle_twii": ["台股上漲", "股市"], "cycle_twd": ["新台幣轉強", "匯率"], "cycle_hy": ["高收益債上漲（市場敢冒險）", "信用與恐慌"],
+    "panic_vix": ["市場恐慌（VIX 30 以上）", "信用與恐慌"], "panic_hy": ["高收益債下跌（信用緊張）", "信用與恐慌"], "panic_spx": ["美股大跌", "股市"],
+    "panic_twii": ["台股大跌", "股市"], "china_cny": ["人民幣走弱", "匯率"], "china_hsi": ["港股下跌", "股市"],
+    "china_metals": ["金屬價格下跌", "原物料"], "curve_inv": ["美國殖利率曲線倒掛", "利率"], "vix_25": ["市場緊張（VIX 25 以上）", "信用與恐慌"],
+    "dxy_down": ["美元走弱", "匯率"], "twd_weak": ["新台幣轉弱", "匯率"], "spx_dd": ["美股一年跌 1 成以上", "股市"],
+    "gold_run": ["黃金大漲", "原物料"], "rates_up": ["美國長期利率急升", "利率"], "rates_down": ["美國長期利率急降", "利率"],
+}
+# 傳導鏈 id → 白話名稱
+SCENARIO_CHAIN_PLAIN = {"carry": "日圓套利平倉", "inflation": "通膨", "fertilizer": "肥料到糧價", "cycle": "景氣擴張", "china": "中國轉弱", "dollar": "美元緊縮", "panic": "恐慌"}
+# 每條鏈為什麼會這樣傳（白話一句；改寫自 CHAINS 的 thesis，意思不變）
+SCENARIO_CHAIN_WHY = {
+    "carry": "日圓是低利借錢的貨幣：日本利率上升讓借日圓變貴，借日圓去投資別的資產的人（套利交易）被迫賣掉資產還錢，先賣美股，再擴散到半導體和台股。",
+    "inflation": "油價是通膨最直接的來源：油價急漲推高長期利率，利率高會壓低成長股的股價，資金轉向黃金避險。",
+    "fertilizer": "氮肥是用天然氣做的：天然氣漲 → 肥料漲 → 糧價漲 → 通膨 → 可能升息。",
+    "cycle": "銅比黃金強代表工廠真的在用料：半導體先漲，接著台股，外資匯進來讓台幣變強，最後連高收益債也漲。",
+    "china": "人民幣走弱通常代表中國內需轉弱：先反映在港股，再到金屬，最後透過供應鏈影響台灣、韓國的電子股。",
+    "dollar": "美元是全世界借錢用的貨幣：美元變貴先壓美國以外的股市，再壓用美元計價的原物料，最後美債反而上漲。",
+    "panic": "恐慌時高收益債先跌、股市補跌；這條鏈在看「恐慌時買進」過去值多少、要先忍受多深的下跌。",
+}
+
 # ── 避險（2026-10-02）：目標指數下跌的那幾段，各資產同一期間怎麼走 ──
 # 目標＝傳導鏈裡的「下跌」節點（觸發 id），跌段的定義、頁面上的發生機率都和傳導鏈同一套，數字才對得起來。
 HEDGE_TARGETS = ["carry_twii", "carry_spx", "inflation_ndx", "carry_sox"]

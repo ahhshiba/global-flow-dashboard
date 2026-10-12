@@ -150,6 +150,14 @@ function storyHedge(S, tid) {
   return out;
 }
 
+// 「可能會發生什麼」下方一行小字（2026-10-12）：推演已記錄在沙盤推演帳本，到期自動對答案；連到預測帳本下載區（69-ledger.js 的 scLedgerGo）
+function scLedgerNote(S) {
+  const L = S && S.sc_ledger;
+  if (!L || !L.batch) return null;
+  return h("p", { class: "st-note sc-ledger-note" }, `這些推演已記錄在沙盤推演帳本（${L.batch}：${L.n_events} 筆事件、${L.n_assets} 筆資產推演），到期自動對答案（`,
+    h("a", { href: "#ledger", onclick: (e) => { e.preventDefault(); scLedgerGo(); } }, "下載"), "）。");
+}
+
 function storyCard(S, hz) {
   const R = storyReliab(S);
   const c = card({ title: "可能會發生什麼", span: 12,
@@ -236,6 +244,7 @@ function storyCard(S, hz) {
   c.body.append(
     more.length ? h("div", { class: "st-group" }, h("div", { class: "st-cap" }, "比平常更可能"), ...more.map(item)) : h("p", { class: "st-note" }, "沒有哪件事明顯比平常更可能。"),
     less.length ? h("div", { class: "st-group" }, h("div", { class: "st-cap" }, R && !R.lessOk ? "比平常更不可能（這個方向回頭對答案沒有參考價值，只是列出來）" : "比平常更不可能"), ...less.map(item)) : null,
+    scLedgerNote(S),             // 這些推演已記錄在沙盤推演帳本（69-ledger.js 的下載區）
     h("div", { class: "st-group" }, h("div", { class: "st-cap" }, "其他問題"), rank),
     ...(fcE ? [fcE] : []),        // 預測帳本的入口：短線／中線／長線各幾筆、系統已對答案幾筆（69-ledger.js 的 fcEntry）
     h("p", { class: "st-note" }, "全部是歷史統計，不是投資建議。"),

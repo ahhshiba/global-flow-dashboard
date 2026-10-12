@@ -6,7 +6,8 @@
    → 系統自動對答案成績（即時與補登分開）→ 最近到期 → 判斷條件（規則表）收合卡 → 下載（四份 CSV、每週 xlsx）與試算表。
    v4（2026-10-11）：到期後系統自動填結果（網站、forecast_results.csv、每週 xlsx 同一份）；試算表與每週檔案的人工欄改為選填抽查。
    forecast.csv 仍然只有預測欄位（51 欄），系統結果在另一份 forecast_results.csv（列順序相同）。
-   回測補登是事後用同一套程式重跑，只供看格式，不是證據，標題就寫出來。 */
+   回測補登是事後用同一套程式重跑，只供看格式，不是證據，標題就寫出來。
+   2026-10-12：下載卡最後面加沙盤推演帳本（月資料四面判斷）的四份 CSV（scLedgerLinks），推演總結「可能會發生什麼」下方的小字連到這裡。 */
 
 // 預測帳本的 Google 試算表（v4：系統自動填、人工選填抽查；用 IMPORTDATA 讀公開 CSV）；空字串＝不顯示按鈕
 const FC_SHEET_URL = "https://docs.google.com/spreadsheets/d/1xbm7FUQFjn9urO2PoLqY8BabpDNfz08tJ6hECqE_QFk/edit";
@@ -354,8 +355,31 @@ function fcLinksCard(F) {
       + "只會在最後面新增列，舊列的位置與內容不會改；請不要排序或刪列，試算表「填寫」分頁的列靠列位置和預測帳本對齊。"
       + "系統結果 CSV（forecast_results.csv）的列順序與列數和預測 CSV 相同、固定 11 欄，到期後系統自動填入結果。判斷條件與欄位說明兩份由程式常數產生，試算表用 IMPORTDATA 自動讀入。"),
     weeks.length ? h("p", { class: "note fc-weekly-note" }, "每週檔案：一個 ISO 週一份，只放該週建立的即時預測；系統每天重新產生，到期後自動填入實際結果。"
-      + "人工欄（人工覆核收盤、覆核人、覆核日期）為選填抽查，填了會自動和系統的到期收盤比對（相差 ±0.5% 內為一致）。") : null);
+      + "人工欄（人工覆核收盤、覆核人、覆核日期）為選填抽查，填了會自動和系統的到期收盤比對（相差 ±0.5% 內為一致）。") : null,
+    scLedgerLinks());
   return c;
+}
+
+/* ── 沙盤推演帳本（2026-10-12，gfd/scenario_ledger.py）：四份 CSV 的下載（公開版）或路徑文字（本機單檔版），接在下載卡最後面 ── */
+function scLedgerLinks() {
+  const L = A.scenario && A.scenario.sc_ledger;
+  if (!L || !Array.isArray(L.csv) || !L.csv.length) return null;
+  const base = (p) => String(p).split("/").pop();
+  const items = GFD.public
+    ? L.csv.map((x) => h("a", { class: "tool sc-csv", href: x.path, download: base(x.path), "data-kind": x.kind }, `下載 CSV：沙盤推演${x.kind}`))
+    : [h("span", { class: "sc-localcsv" }, "本機檔案：", ...L.csv.map((x) => h("code", {}, (L.local_dir || "data/scenario/") + base(x.path))))];
+  return h("div", { class: "sc-ledger-links", id: "sc-ledger-links" }, h("b", {}, "沙盤推演帳本（CSV）："), ...items,
+    h("p", { class: "note" }, `月資料的推演：每個資料月份一批（目前 ${L.batch}，共 ${L.batches} 批）。${L.n_assets} 筆資產推演＝每個資產 × 3／6／12 個月，`
+      + "總經、產業鏈、歷史類比、位階四面各自判斷漲／持平／跌（持平＝在該資產自己波動的 ±0.43 個標準差內），有訊號的面投票得到綜合判斷，另推演幅度；"
+      + `${L.n_events} 筆事件推演＝「可能會發生什麼」的每件事 × 6／12 個月。預測欄位寫入後不再修改；到期後系統自動填實際結果、對錯與問題出在哪一面（問題代碼）。`
+      + "每週檔案（xlsx）也有同樣內容的 4 個分頁；欄位說明在 scenario_columns.csv。"));
+}
+// 推演總結「可能會發生什麼」下方那行小字的連結：切到預測帳本，捲到沙盤推演帳本的下載
+function scLedgerGo() {
+  window.gotoTab("scenario", () => { window.scView = "ledger"; });
+  let n = 0;
+  const seek = () => { const el = document.getElementById("sc-ledger-links"); if (el) el.scrollIntoView({ block: "center" }); else if (n++ < 40) setTimeout(seek, 100); };
+  setTimeout(seek, 50);
 }
 
 const LEDGER_VIEW = lazyTab("scenario", (root) => {
