@@ -1383,7 +1383,14 @@ def _write_weekly(dirpath, rows, today, p, extra_tabs=None, log=print):
                 extra = extra_tabs(wk)
             except Exception as e:  # noqa: BLE001  沙盤推演帳本只是附加分頁：失敗不能讓預測帳本的週檔產生失敗
                 log(f"[forecast] 警告：{wk} 的沙盤推演分頁產生失敗，這次只放原本 6 個分頁：{type(e).__name__}: {e}")
-        data = weekly_xlsx([r for r in rows if r["source"] == LIVE and r["week"] == wk], wk, today, p, extra=extra)
+        rows_wk = [r for r in rows if r["source"] == LIVE and r["week"] == wk]
+        try:
+            data = weekly_xlsx(rows_wk, wk, today, p, extra=extra)
+        except Exception as e:  # noqa: BLE001  沙盤推演分頁內容寫不出來時，退回只放原本 6 個分頁，預測帳本的週檔照樣更新
+            if not extra:
+                raise
+            log(f"[forecast] 警告：{wk} 的沙盤推演分頁寫入失敗，這次只放原本 6 個分頁：{type(e).__name__}: {e}")
+            data = weekly_xlsx(rows_wk, wk, today, p)
         f = wd / f"forecast_{wk}.xlsx"
         if not f.exists() or f.read_bytes() != data:
             tmp = f.with_suffix(".xlsx.tmp")

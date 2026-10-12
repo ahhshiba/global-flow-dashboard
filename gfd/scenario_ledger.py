@@ -1386,7 +1386,7 @@ def _selftest():
               row_cp[ib] == hand_b and row_cp[iu] == 0.6667 and row_cp[4] == sum(1 for x in done6 if x["cp_ok"] == OK_T)
               and next(x for x in sr if x[1] == "6 個月" and x[2] == "綜合判斷（投票）")[ib] is None, f"{row_cp[ib]} {hand_b}")
         rr = rules_rows()
-        check("(j) 規則表：每一個診斷代碼都有定義列、欄數＝forecast_rules 同表頭；欄位說明涵蓋資產 55、事件 32、統計全部欄",
+        check("(j) 規則表：每一個診斷代碼都有定義列、欄數＝forecast_rules 同表頭；欄位說明涵蓋資產 76、事件 32、統計全部欄",
               all(len(x) == len(FC.RULES_HEADER) for x in rr) and {f"D-{c}" for c in ASSET_CODES} <= {x[0] for x in rr}
               and {f"ED-{c}" for c in EVENT_CODES} <= {x[0] for x in rr}
               and len(columns_rows()) == len(ASSET_COLS) + len(EVENT_COLS) + len(STATS_COLS))
