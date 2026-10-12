@@ -10,7 +10,7 @@
    2026-10-12：下載卡最後面加沙盤推演帳本（月資料四面判斷）的四份 CSV（scLedgerLinks），推演總結「可能會發生什麼」下方的小字連到這裡。
    2026-10-13：沙盤推演下載區最前面加「沙盤推演簡表」xlsx（值直接寫在儲存格，只記事件／資產、日期、推演、原因，後面黃底欄給人工填真實結果）。 */
 
-// 預測帳本的 Google 試算表（v5：沙盤推演 4 分頁＋預測帳本；系統自動填、人工選填抽查；用 IMPORTDATA 讀公開 CSV）；空字串＝不顯示按鈕
+// 沙盤推演簡表的 Google 試算表（值直接寫進去、沒有公式，給人工填真實結果；不會自動更新，新批次要重新上傳 data/scenario/scenario_simple.csv）；空字串＝不顯示按鈕
 const FC_SHEET_URL = "https://docs.google.com/spreadsheets/d/1SlPPFVRg50lg6ui0ScU1Qz50lf0cI--dLYzlkHHwkXU/edit";
 const FC_LOCAL_DIR = "data/forecast/";                  // 本機單檔版旁邊沒有這些檔，只顯示路徑文字
 const FC_WEEKLY_LOCAL = "data/forecast/weekly/";         // 每週 xlsx 在本機的位置（公開版複製到 data/，檔名不變）
