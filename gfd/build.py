@@ -36,7 +36,7 @@ FORECAST_CSVS = ("forecast.csv", "forecast_rules.csv", "forecast_columns.csv", "
 # 沙盤推演帳本（gfd/scenario_ledger.py）的五份 CSV：資產推演、事件推演、統計、規則、欄位說明，公開版同樣原樣複製到 docs/data/
 SCENARIO_CSVS = ("scenario_assets.csv", "scenario_events.csv", "scenario_stats.csv", "scenario_rules.csv", "scenario_columns.csv")
 # 沙盤推演簡表（xlsx，值直接寫在儲存格，給人工填真實結果）：data/scenario/scenario_simple.xlsx，公開版同樣原樣複製到 docs/data/（網頁有下載連結）
-SCENARIO_SIMPLE = ("scenario_simple.xlsx",)
+SCENARIO_SIMPLE = ("scenario_simple.xlsx", "scenario_simple.csv")   # 簡表：xlsx 三分頁＋攤平成一張表的 CSV（上傳 Google 用）
 # 每週一份 xlsx（data/forecast/weekly/forecast_<ISO週>.xlsx）：公開版複製到 docs/data/，檔名不變
 FORECAST_WEEKLY = ROOT / "data" / "forecast" / "weekly"
 LAZY_KEYS = ("cascade", "playbook", "scenario", "detail", "daily_latest", "daily")
