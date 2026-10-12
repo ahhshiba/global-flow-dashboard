@@ -7,7 +7,8 @@
    v4（2026-10-11）：到期後系統自動填結果（網站、forecast_results.csv、每週 xlsx 同一份）；試算表與每週檔案的人工欄改為選填抽查。
    forecast.csv 仍然只有預測欄位（51 欄），系統結果在另一份 forecast_results.csv（列順序相同）。
    回測補登是事後用同一套程式重跑，只供看格式，不是證據，標題就寫出來。
-   2026-10-12：下載卡最後面加沙盤推演帳本（月資料四面判斷）的四份 CSV（scLedgerLinks），推演總結「可能會發生什麼」下方的小字連到這裡。 */
+   2026-10-12：下載卡最後面加沙盤推演帳本（月資料四面判斷）的四份 CSV（scLedgerLinks），推演總結「可能會發生什麼」下方的小字連到這裡。
+   2026-10-13：沙盤推演下載區最前面加「沙盤推演簡表」xlsx（值直接寫在儲存格，只記事件／資產、日期、推演、原因，後面黃底欄給人工填真實結果）。 */
 
 // 預測帳本的 Google 試算表（v5：沙盤推演 4 分頁＋預測帳本；系統自動填、人工選填抽查；用 IMPORTDATA 讀公開 CSV）；空字串＝不顯示按鈕
 const FC_SHEET_URL = "https://docs.google.com/spreadsheets/d/1rrWAbLon80cihbFT5fTnVc7AUovhaFWtOb_zx3y4eZE/edit";
@@ -368,7 +369,14 @@ function scLedgerLinks() {
   const items = GFD.public
     ? L.csv.map((x) => h("a", { class: "tool sc-csv", href: x.path, download: base(x.path), "data-kind": x.kind }, `下載 CSV：沙盤推演${x.kind}`))
     : [h("span", { class: "sc-localcsv" }, "本機檔案：", ...L.csv.map((x) => h("code", {}, (L.local_dir || "data/scenario/") + base(x.path))))];
-  return h("div", { class: "sc-ledger-links", id: "sc-ledger-links" }, h("b", {}, "沙盤推演帳本（CSV）："), ...items,
+  // 簡表（xlsx）：下載區最前面，自己一行。公開版是下載連結，本機單檔版旁邊沒有這個檔，只顯示路徑文字。沒有這一項（簡表沒產生出來）就不顯示。
+  const sx = L.simple_xlsx && L.simple_xlsx.path;
+  const simple = sx ? h("div", { class: "sc-simple-row" },
+    GFD.public
+      ? h("a", { class: "tool sc-simple-xlsx", href: sx, download: base(sx), "data-kind": L.simple_xlsx.kind || "簡表" }, "沙盤推演簡表（xlsx，給人工填真實結果）")
+      : h("span", { class: "sc-localsimple" }, "沙盤推演簡表（xlsx，給人工填真實結果），本機檔案：", h("code", {}, (L.local_dir || "data/scenario/") + base(sx))),
+    h("span", { class: "sub" }, "只記事件或資產、日期、推演與原因；黃底欄給人工填真實結果，灰底欄是到期後系統自動填的結果。系統每天重新產生，只在最後面增加列。")) : null;
+  return h("div", { class: "sc-ledger-links", id: "sc-ledger-links" }, simple, h("b", {}, "沙盤推演帳本（CSV）："), ...items,
     h("p", { class: "note" }, `月資料的推演：每個資料月份一批（目前 ${L.batch}，共 ${L.batches} 批）。${L.n_assets} 筆資產推演＝每個資產 × 3／6／12 個月，`
       + "總經、產業鏈、歷史類比、位階四面各自判斷漲／持平／跌（持平＝在該資產自己波動的 ±0.43 個標準差內；有幅度的面假設常態，漲或跌的機率 ≥ 40% 才判漲／跌），"
       + "有訊號的面投票得到綜合判斷，另記綜合機率、幅度推演與 80% 結果區間；"

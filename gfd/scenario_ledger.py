@@ -19,6 +19,9 @@
    月均價序列從下個月的均價算起；scenario.py 的 F 就是它）；事件是否發生用 scenario.py 的 _masks（同一套觸發判斷）。
 5. 輸出：data/scenario/ 的 ledger.json（＋ledger.prev.json）、scenario_assets.csv、scenario_events.csv、scenario_stats.csv、
    scenario_rules.csv、scenario_columns.csv；每週 xlsx（gfd/forecast.py）加四個分頁；build --public 複製 CSV 到 docs/data/。
+6. 簡表（2026-10-13）：data/scenario/scenario_simple.xlsx＝事件推演、資產推演、說明三個分頁，值直接寫進儲存格（沒有公式、不連別的檔），
+   只留事件／資產、日期、推演、原因，後面黃底欄給人工填真實結果、灰底欄是到期後系統填的結果（simple_xlsx／write_simple）。
+   每次 update 之後重產（決定性、內容沒變不重寫、原子寫入）；它出錯只記警告，不影響帳本與其他輸出；build --public 複製到 docs/data/。
 
 底線：
 - 不偷看：σ_h 只用起算月以前已經知道結果的報酬；各面的數字都來自當時的沙盤推演（同一包 analysis）。
@@ -34,6 +37,7 @@ import datetime as dt
 import io
 import json
 import math
+import os
 import pathlib
 import re
 import shutil
@@ -70,6 +74,8 @@ FACES = (("macro", "總經面"), ("chain", "產業鏈面"), ("analog", "歷史�
 G_MORE, G_LESS, G_NEAR, G_NONE = "比平常更可能", "比平常更不可能", "差距不到 5 點", "無資料"
 WEEKLY_TABS = ["沙盤推演-資產", "沙盤推演-事件", "沙盤推演-統計", "沙盤推演-規則"]
 CSV_FILES = ("scenario_assets.csv", "scenario_events.csv", "scenario_stats.csv", "scenario_rules.csv", "scenario_columns.csv")
+SIMPLE_FILE = "scenario_simple.xlsx"                       # 簡表（給人工填真實結果）；公開版原樣複製到 docs/data/
+SIMPLE_TABS = ["事件推演", "資產推演", "說明"]
 
 # 診斷代碼（資產推演）：代碼 → 白話定義
 ASSET_CODES = {
@@ -982,6 +988,7 @@ def update(g, series, scen, cascade, today, dirpath, log=print, lowbase_fn=None)
             f = dirpath / name
             if not f.exists() or f.read_text(encoding="utf-8") != body:
                 FC._atomic_write(f, body)
+        write_simple(dirpath, led, log=log)         # 簡表（xlsx）：每次都重產（內容沒變不重寫）；出錯只記警告，不影響上面已寫好的帳本與 CSV
     log(f"[sc_ledger] 帳本 {len(led['batches'])} 批、資產推演 {len(led['assets'])} 列、事件推演 {len(led['events'])} 列"
         + (f"（新增 {new_batch['id']}：資產 {new_batch['n_assets']}、事件 {new_batch['n_events']}）" if new_batch else "（本次沒有新批）")
         + f"；本次到期對答案 資產 {sa}、事件 {se}")
@@ -1007,6 +1014,8 @@ def build(g, series, scen, cascade=None, log=print, today=None, dirpath=None):
     lowbase_fn = lambda sid: TG._lowbase_hist(g, sid, series[sid]["kind"], False)     # noqa: E731
     res = update(g, series, scen, cascade, today, dirpath or SDIR, log=log, lowbase_fn=lowbase_fn)
     out = summarize(res["led"])
+    if ((dirpath or SDIR) / SIMPLE_FILE).exists():            # 簡表產生失敗又沒有舊檔時不放，網頁就不顯示下載
+        out["simple_xlsx"] = dict(kind="簡表", path="data/" + SIMPLE_FILE)
     json.dumps(out, ensure_ascii=False)
     return out
 
@@ -1060,6 +1069,171 @@ def weekly_tabs(wk, dirpath=None):
     return tabs_for_week(_load_ledger(lp), wk)
 
 
+# ───────────────────────── 簡表 xlsx（給人工填真實結果；2026-10-13） ─────────────────────────
+# 原則：值直接寫進儲存格（沒有公式、不連別的檔，Google 試算表上傳後不會出現 #REF!）；只留 事件／資產、日期、推演、原因；
+# 後面黃底欄給人工填真實結果，灰底欄是到期後系統自動填的結果（未到期留空）。列只往後增加、舊列的位置不動（見 _simple_*_rows 的排序鍵）。
+
+_M, _SYS = "【人工填】", "系統結果："
+# (標題, 種類, 欄寬)。種類：txt／int／f2＝預測欄（f2＝數字、%、兩位小數）；wrap＝長文字（自動換行）；
+#                       man＝人工欄（淺黃底、換行）；sys／sys_f2／sys_wrap＝系統結果欄（淺灰底）
+SIMPLE_EVENT_COLS = [
+    ("編號", "txt", 28), ("事件", "txt", 24), ("推演", "txt", 16), ("建立日期", "txt", 12), ("期限（月）", "int", 9), ("到期月份", "txt", 10),
+    ("機率%", "f2", 9), ("平常%", "f2", 9), ("原因", "wrap", 70),
+    (_M + "真實結果（有發生／沒發生）", "man", 16), (_M + "實際情況（幅度、發生月份）", "man", 30), (_M + "沒發生的話問題出在哪", "man", 30),
+    (_M + "填寫人", "man", 12), (_M + "填寫日期", "man", 12),
+    (_SYS + "是否發生", "sys", 12), (_SYS + "發生月份", "sys", 12), (_SYS + "問題出在哪", "sys_wrap", 40),
+]
+SIMPLE_ASSET_COLS = [
+    ("編號", "txt", 28), ("資產", "txt", 18), ("期間（月）", "int", 9), ("建立日期", "txt", 12), ("起算月份", "txt", 10), ("到期月份", "txt", 10),
+    ("判斷（漲／持平／跌）", "txt", 12), ("預測報酬%", "f2", 10), ("80% 結果區間", "txt", 20), ("持平帶（±%）", "f2", 10), ("原因", "wrap", 70),
+    (_M + "真實結果（漲／持平／跌）", "man", 16), (_M + "實際漲跌%", "man", 12), (_M + "判斷錯的話問題出在哪一面（總經／產業鏈／歷史類比／位階）", "man", 30),
+    (_M + "填寫人", "man", 12), (_M + "填寫日期", "man", 12),
+    (_SYS + "實際報酬%", "sys_f2", 12), (_SYS + "實際分類", "sys", 12), (_SYS + "綜合判斷對錯", "sys", 12), (_SYS + "問題出在哪", "sys_wrap", 40),
+]
+_SIMPLE_STYLE = {"txt": "top", "int": "top_int", "f2": "top_num2", "wrap": "wrap", "man": "manual_wrap",
+                 "sys": "top_sys", "sys_f2": "top_sys_num2", "sys_wrap": "sys_wrap"}
+_GROUP_ORDER = {G_MORE: 0, G_LESS: 1, G_NEAR: 2, G_NONE: 3}
+SIMPLE_README = [
+    "這份簡表由系統每天重新產生，值直接寫在儲存格裡（沒有公式、不連到其他檔案），只在最後面增加新列，舊列的預測內容不會改。"
+    "「事件推演」每列是一個事件在 6 或 12 個月內會不會發生；「資產推演」每列是一個資產在 3、6 或 12 個月後會漲、持平還是跌。",
+    "黃底欄（標題有【人工填】）給人工填真實結果；灰底欄（標題是「系統結果：」）由系統在到期後自動填入，未到期時留空。"
+    "系統每天重產，重新下載的檔案不含舊檔裡人工填的內容，Google 試算表上的副本也不會自動更新：請在自己的副本填寫，需要新列時重新上傳新檔，"
+    "再把黃底欄貼回同一列（列的順序固定，只會往後增加）。",
+    "持平的定義：實際報酬落在 ±0.43 個標準差之內算持平。標準差是該資產自己過去同樣期間（3、6 或 12 個月）報酬的波動，所以各資產的持平範圍不同，"
+    "「持平帶（±%）」欄就是這個數字；超過 +持平帶算漲，低於 −持平帶算跌。報酬是對數報酬×100（%）。",
+    "資產的判斷怎麼來：總經、產業鏈、歷史類比、位階四個面各自判斷漲／持平／跌，有訊號的面投票，最多票的是判斷（平手算持平）；"
+    "預測報酬與 80% 結果區間是另一組幅度推演。事件的「推演」欄：機率比平常高 5 點以上＝比平常更可能，低 5 點以上＝比平常更不可能，差距不到 5 點不判對錯。",
+    "到期月份是月資料口徑：價格取月底，世界銀行商品價、央行月均匯率這類月均價序列取月均價（已多算一個月）。"
+    "要等到期月份的資料出來，通常是到期月份結束後的下個月，系統才會對答案，在那之前系統結果欄都是空的。",
+    "事件的「是否發生」：觸發條件（原因欄裡「門檻」後面的原文，例如 3 個月跌 ≥ 3%）在起算月份之後到到期月份之間，至少有一個月成立就算有發生，"
+    "「發生月份」是第一個成立的月份。資產的「實際分類」是實際報酬套用同一列的持平帶。",
+    "全部是歷史統計與機率估計，不是投資建議。完整欄位定義見 scenario_columns.csv，規則見 scenario_rules.csv。",
+]
+
+
+def _tx(v):
+    """數字 → 去掉尾端 0 的文字（30.0 → 30、37.5 → 37.5）。"""
+    return f"{float(v):.2f}".rstrip("0").rstrip(".")
+
+
+def _sg2(v):
+    """帶正負號的兩位小數（負號用 −，和說明裡的區間寫法相同）。"""
+    v = round(float(v), 2)
+    return ("−" if v < 0 else "+") + f"{abs(v):.2f}"
+
+
+def _sgt(v):
+    """帶正負號、去掉尾端 0（−8、+2.5；0 不帶號）。"""
+    v = round(float(v), 2)
+    return "0" if v == 0 else ("−" if v < 0 else "+") + _tx(abs(v))
+
+
+def _event_reason(r):
+    """事件推演的原因：一句白話（前導事件、鏈、事件與門檻原文、期限內機率與平常的差、歷史段數、中位等待）。"""
+    H = r.get("H")
+    ev = r.get("plain") or r.get("label") or r.get("trigger") or r.get("id") or ""
+    ev = f"「{ev}」" + (f"（門檻：{r['label']}）" if r.get("label") and r.get("label") != ev else "")      # 白話名稱常自帶括號，門檻原文放在引號外面免得兩層括號
+    lead = (f"接在「{r['after']}」之後，" if r.get("after") else "") + (f"鏈「{r['chain']}」：" if r.get("chain") else "")
+    if r.get("prob") is None:
+        main = f"{ev}在 {H} 個月內發生的機率沒有資料"
+    else:
+        gap = r.get("gap")
+        main = (f"{ev}在 {H} 個月內發生的機率 {_tx(r['prob'])}%（{r.get('prob_src') or '原始'}）"
+                + (f"，平常 {_tx(r['base'])}%" if r.get("base") is not None else "")
+                + ("" if gap is None else f"，差 {_sgt(gap)} 點"))
+    bits = []
+    ne, nm = r.get("n_episodes"), r.get("n_months")
+    if ne is not None or nm is not None:
+        bits.append("歷史 " + "、".join(x for x in (None if ne is None else f"{ne} 段", None if nm is None else f"{nm} 個月") if x))
+    if r.get("wait") is not None:
+        bits.append(f"中位等待 {_tx(r['wait'])} 個月")
+    return lead + main + ("；" + "，".join(bits) if bits else "") + "。"
+
+
+def _interval(r):
+    """80% 結果區間的文字：「−6.69%～+10.56%」；缺一端就留空。"""
+    lo, hi = r.get("lo"), r.get("hi")
+    return None if lo is None or hi is None else f"{_sg2(lo)}%～{_sg2(hi)}%"
+
+
+def _simple_line(cols, vals):
+    line = []
+    for (_t, kind, _w), v in zip(cols, vals):
+        st = _SIMPLE_STYLE[kind]
+        if v is None or v == "" or kind == "man":
+            line.append((None, st))                   # 空白但有底色（人工欄整欄淡黃、系統結果欄整欄淡灰）
+        elif kind in ("f2", "sys_f2"):
+            line.append((float(_fmt("f2", v)), st))
+        elif kind == "int":
+            line.append((int(v), st))
+        else:
+            line.append((str(v), st))
+    return line
+
+
+def _simple_head(cols):
+    return [(t, "head_manual" if k == "man" else "head") for t, k, _w in cols]
+
+
+def _simple_event_rows(led):
+    """依 批次、分組（更可能→更不可能→差距不到 5 點→無資料）、事件、期限 排序；鍵都是寫入後不會改的預測欄位，舊列的位置不會動。"""
+    evs = sorted(led["events"], key=lambda r: (r.get("batch") or "", _GROUP_ORDER.get(r.get("group"), 9), r.get("plain") or r.get("label") or "",
+                                               r.get("H") or 0, r.get("id") or ""))
+    out = [_simple_head(SIMPLE_EVENT_COLS)]
+    for r in evs:
+        out.append(_simple_line(SIMPLE_EVENT_COLS, [
+            r.get("id"), r.get("plain") or r.get("label"), r.get("group"), r.get("created"), r.get("H"), r.get("due"), r.get("prob"), r.get("base"),
+            _event_reason(r), None, None, None, None, None, r.get("happened"), r.get("hit_month"), r.get("diag")]))
+    return out
+
+
+def _simple_asset_rows(led):
+    """依 批次、期間、資產 排序；資產的先後照帳本裡第一次出現的順序（沙盤推演的資產清單順序：美股、商品、匯率…），不照名稱筆劃。"""
+    rank = {}
+    for r in led["assets"]:
+        rank.setdefault(r.get("sid"), len(rank))
+    rows = sorted(led["assets"], key=lambda r: (r.get("batch") or "", r.get("h") or 0, rank[r.get("sid")], r.get("id") or ""))
+    out = [_simple_head(SIMPLE_ASSET_COLS)]
+    for r in rows:
+        out.append(_simple_line(SIMPLE_ASSET_COLS, [
+            r.get("id"), r.get("name"), r.get("h"), r.get("created"), r.get("start"), r.get("due"), r.get("comp"), r.get("pred"), _interval(r), r.get("band"),
+            r.get("reason"), None, None, None, None, None, r.get("actual"), r.get("actual_cls"), r.get("comp_ok"), r.get("diag")]))
+    return out
+
+
+def simple_xlsx(led):
+    """簡表 → xlsx 位元組。決定性：同一份帳本內容 → 同位元組（不放產生時間）。分頁：事件推演、資產推演、說明。"""
+    from . import xlsx as X
+    return X.workbook([
+        dict(name=SIMPLE_TABS[0], rows=_simple_event_rows(led), widths=[w for _t, _k, w in SIMPLE_EVENT_COLS], freeze=(1, 2), autofilter=True),
+        dict(name=SIMPLE_TABS[1], rows=_simple_asset_rows(led), widths=[w for _t, _k, w in SIMPLE_ASSET_COLS], freeze=(1, 2), autofilter=True),
+        dict(name=SIMPLE_TABS[2], rows=[[("沙盤推演簡表：說明", "head")]] + [[(t, "wrap")] for t in SIMPLE_README], widths=[120]),
+    ])
+
+
+def _atomic_write_bytes(path, data):
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "wb") as fh:
+        fh.write(data)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+
+
+def write_simple(dirpath, led, log=print):
+    """寫 dirpath/scenario_simple.xlsx：內容沒變不重寫、原子寫入。出任何例外只記警告並回 False，不影響帳本與其他輸出。"""
+    try:
+        data = simple_xlsx(led)
+        f = pathlib.Path(dirpath) / SIMPLE_FILE
+        if f.exists() and f.read_bytes() == data:
+            return True
+        _atomic_write_bytes(f, data)
+        return True
+    except Exception as e:  # noqa: BLE001  簡表只是附加產出：失敗不能讓帳本、CSV、網頁摘要跟著失敗
+        log(f"[sc_ledger] 警告：沙盤推演簡表（{SIMPLE_FILE}）產生失敗，這次略過（其他產出不受影響）：{type(e).__name__}: {e}")
+        return False
+
+
 # ───────────────────────── 自我測試（合成資料） ─────────────────────────
 
 class _G:
@@ -1104,6 +1278,53 @@ def _synth_scen(asof, **over):
              wave=[], targets=dict(assets={}))
     S.update(over)
     return S
+
+
+def _xl_read(data):
+    """自我測試用：只用標準庫把 xlsx 位元組讀回來（不靠任何第三方套件）。
+    回傳 (分頁字典, 儲存格樣式序號 → 底色)。分頁字典依分頁順序；每個分頁 = dict(rows=[{欄序號: (值, 樣式序號)}], widths={欄序號: 寬},
+    pane=(xSplit, ySplit), filt=是否有自動篩選, wrap={樣式序號: 是否自動換行})。字串是文字、數字是 float。"""
+    import xml.etree.ElementTree as ET
+    import zipfile
+    m = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    z = zipfile.ZipFile(io.BytesIO(data))
+    names = [e.get("name") for e in ET.fromstring(z.read("xl/workbook.xml")).find(m + "sheets")]
+    st = ET.fromstring(z.read("xl/styles.xml"))
+    fills = []
+    for f in st.find(m + "fills"):
+        fg = f.find(m + "patternFill").find(m + "fgColor")
+        fills.append(None if fg is None else fg.get("rgb"))
+    xfs = list(st.find(m + "cellXfs"))
+    fill_of = {i: fills[int(x.get("fillId"))] for i, x in enumerate(xfs)}
+    wrap_of = {i: (x.find(m + "alignment") is not None and x.find(m + "alignment").get("wrapText") == "1") for i, x in enumerate(xfs)}
+
+    def colidx(ref):
+        n = 0
+        for ch in re.match(r"[A-Z]+", ref).group(0):
+            n = n * 26 + ord(ch) - 64
+        return n - 1
+    out = {}
+    for i, nm in enumerate(names, start=1):
+        sh = ET.fromstring(z.read(f"xl/worksheets/sheet{i}.xml"))
+        rows = []
+        for r in sh.find(m + "sheetData"):
+            cells = {}
+            for c in r:
+                t, v = c.get("t"), c.find(m + "v")
+                if t == "inlineStr":
+                    val = "".join(x.text or "" for x in c.iter(m + "t"))
+                elif v is not None:
+                    val = float(v.text)
+                else:
+                    val = None
+                cells[colidx(c.get("r"))] = (val, int(c.get("s", "0")))
+            rows.append(cells)
+        pane = sh.find(m + "sheetViews").find(m + "sheetView").find(m + "pane")
+        cols = sh.find(m + "cols")
+        out[nm] = dict(rows=rows, pane=None if pane is None else (int(pane.get("xSplit", "0")), int(pane.get("ySplit", "0"))),
+                       widths={int(c.get("min")) - 1: float(c.get("width")) for c in (cols if cols is not None else [])},
+                       filt=sh.find(m + "autoFilter") is not None, wrap=wrap_of)
+    return out, fill_of
 
 
 def _selftest():
@@ -1412,6 +1633,147 @@ def _selftest():
         check("(l) 白話名稱單一來源：config.SCENARIO_PLAIN／CHAIN_PLAIN／CHAIN_WHY 和 64-story.js 的 SC_PLAIN／SC_CHAIN_PLAIN／SC_CHAIN_WHY 逐字相同",
               js["SC_PLAIN"] == C.SCENARIO_PLAIN and js["SC_CHAIN_PLAIN"] == C.SCENARIO_CHAIN_PLAIN and js["SC_CHAIN_WHY"] == C.SCENARIO_CHAIN_WHY
               and len(C.SCENARIO_PLAIN) >= 39)
+
+        # (m) 簡表 xlsx（scenario_simple.xlsx）：值直接寫進儲存格，給人工填真實結果
+        sx = simple_xlsx(led4)
+        sheets, fill_of = _xl_read(sx)
+        ev_head = ["編號", "事件", "推演", "建立日期", "期限（月）", "到期月份", "機率%", "平常%", "原因",
+                   "【人工填】真實結果（有發生／沒發生）", "【人工填】實際情況（幅度、發生月份）", "【人工填】沒發生的話問題出在哪", "【人工填】填寫人", "【人工填】填寫日期",
+                   "系統結果：是否發生", "系統結果：發生月份", "系統結果：問題出在哪"]
+        as_head = ["編號", "資產", "期間（月）", "建立日期", "起算月份", "到期月份", "判斷（漲／持平／跌）", "預測報酬%", "80% 結果區間", "持平帶（±%）", "原因",
+                   "【人工填】真實結果（漲／持平／跌）", "【人工填】實際漲跌%", "【人工填】判斷錯的話問題出在哪一面（總經／產業鏈／歷史類比／位階）",
+                   "【人工填】填寫人", "【人工填】填寫日期", "系統結果：實際報酬%", "系統結果：實際分類", "系統結果：綜合判斷對錯", "系統結果：問題出在哪"]
+        S_EV, S_AS, S_RD = (sheets[n] for n in ("事件推演", "資產推演", "說明"))
+        val = lambda row, i: row.get(i, (None, 0))[0]   # noqa: E731
+        check("(m) 簡表：分頁名稱與順序＝事件推演、資產推演、說明；第 1 列是標題（照規格的 17／20 欄）",
+              list(sheets) == SIMPLE_TABS == ["事件推演", "資產推演", "說明"] and [val(S_EV["rows"][0], i) for i in range(len(ev_head))] == ev_head
+              and [val(S_AS["rows"][0], i) for i in range(len(as_head))] == as_head and len(S_EV["rows"][0]) == 17 and len(S_AS["rows"][0]) == 20)
+        check("(m) 簡表：列數＝帳本列數（事件推演 events、資產推演 assets，每列一筆、不多不少），編號不重複且全部來自帳本",
+              len(S_EV["rows"]) - 1 == len(led4["events"]) and len(S_AS["rows"]) - 1 == len(led4["assets"])
+              and sorted(val(r, 0) for r in S_EV["rows"][1:]) == sorted(x["id"] for x in led4["events"])
+              and sorted(val(r, 0) for r in S_AS["rows"][1:]) == sorted(x["id"] for x in led4["assets"]))
+        led4_rt = json.loads(json.dumps(led4))
+        D6 = tmp / "d6"
+        D6.mkdir()
+        w1 = write_simple(D6, led4, log=quiet)
+        st1 = (D6 / SIMPLE_FILE).stat()
+        w2 = write_simple(D6, led4_rt, log=quiet)
+        st2 = (D6 / SIMPLE_FILE).stat()
+        check("(m) 簡表：決定性（同帳本兩次、深拷貝與 JSON 往返後位元組都相同）；內容沒變不重寫（第二次寫入檔案的 inode 與修改時間不變）；寫出的檔＝simple_xlsx；沒有殘留暫存檔",
+              sx == simple_xlsx(led4) == simple_xlsx(copy.deepcopy(led4)) == simple_xlsx(led4_rt) and w1 is True and w2 is True
+              and (D6 / SIMPLE_FILE).read_bytes() == sx and (st1.st_ino, st1.st_mtime_ns) == (st2.st_ino, st2.st_mtime_ns) and not list(D6.glob("*.tmp")))
+        with open(D6 / SIMPLE_FILE, "wb") as fh:
+            fh.write(b"old")
+        write_simple(D6, led4, log=quiet)
+        check("(m) 簡表：檔案內容不同時會被換成新的（原子替換）", (D6 / SIMPLE_FILE).read_bytes() == sx and not list(D6.glob("*.tmp")))
+        # 已結算列的系統欄有值、未到期列為空
+        ev_by = {x["id"]: x for x in led4["events"]}
+        as_by = {x["id"]: x for x in led4["assets"]}
+        ev_done = [r for r in S_EV["rows"][1:] if ev_by[val(r, 0)]["status"] == DONE]
+        ev_pend = [r for r in S_EV["rows"][1:] if ev_by[val(r, 0)]["status"] == PENDING]
+        as_done = [r for r in S_AS["rows"][1:] if as_by[val(r, 0)]["status"] == DONE]
+        as_pend = [r for r in S_AS["rows"][1:] if as_by[val(r, 0)]["status"] == PENDING]
+        check("(m) 簡表：已結算列的系統結果欄有值（事件：是否發生；資產：實際報酬、實際分類、綜合判斷對錯，數值＝帳本），未到期列的系統結果欄全是空白",
+              ev_done and ev_pend and as_done and as_pend
+              and all(val(r, 14) == ev_by[val(r, 0)]["happened"] and val(r, 14) in ("是", "否") and val(r, 15) == ev_by[val(r, 0)]["hit_month"]
+                      and val(r, 16) == (ev_by[val(r, 0)]["diag"] or None) for r in ev_done)
+              and all(val(r, 16) == as_by[val(r, 0)]["actual"] and isinstance(val(r, 16), float) and val(r, 17) == as_by[val(r, 0)]["actual_cls"]
+                      and val(r, 18) in (OK_T, BAD_T) and val(r, 18) == as_by[val(r, 0)]["comp_ok"] and val(r, 19) == (as_by[val(r, 0)]["diag"] or None)
+                      for r in as_done)
+              and all(val(r, i) is None for r in ev_pend for i in (14, 15, 16)) and all(val(r, i) is None for r in as_pend for i in (16, 17, 18, 19)),
+              f"{len(ev_done)} {len(ev_pend)} {len(as_done)} {len(as_pend)}")
+        # 原因
+        ev_reasons_ok = all(isinstance(val(r, 8), str) and val(r, 8).strip() and f"在 {ev_by[val(r, 0)]['H']} 個月內發生的機率" in val(r, 8)
+                            and ev_by[val(r, 0)]["chain"] in val(r, 8) and ev_by[val(r, 0)]["after"] in val(r, 8) and val(r, 8).endswith("。")
+                            and (ev_by[val(r, 0)]["prob_src"] or "") in val(r, 8) for r in S_EV["rows"][1:])
+        as_reasons_ok = all(isinstance(val(r, 10), str) and val(r, 10).strip() and val(r, 10) == as_by[val(r, 0)]["reason"] for r in S_AS["rows"][1:])
+        check("(m) 簡表：每一列的原因欄都不是空的（事件＝前導事件、鏈、期限內機率與校準來源、平常、差、歷史段數；資產＝帳本的判斷原因）",
+              ev_reasons_ok and as_reasons_ok)
+        r6 = _event_reason(dict(H=6, after="前導", chain="某鏈", plain="事件甲", label="事件甲 3 個月跌 ≥ 3%", prob=37.5, prob_src="原始", base=30.0, gap=7.5,
+                                n_episodes=12, n_months=40, wait=3.5))
+        r12 = _event_reason(dict(H=12, after="前導", chain="某鏈", plain="事件甲", label="事件甲 3 個月跌 ≥ 3%", prob=30.0, prob_src="校準後", base=38.0, gap=-8.0))
+        r0 = _event_reason(dict(H=6, plain="事件乙", prob=None))
+        check("(m) 簡表：事件原因的句型（有段數與等待；12 個月沒有段數；缺機率時照樣有一句）",
+              r6 == "接在「前導」之後，鏈「某鏈」：「事件甲」（門檻：事件甲 3 個月跌 ≥ 3%）在 6 個月內發生的機率 37.5%（原始），平常 30%，差 +7.5 點；歷史 12 段、40 個月，中位等待 3.5 個月。"
+              and r12 == "接在「前導」之後，鏈「某鏈」：「事件甲」（門檻：事件甲 3 個月跌 ≥ 3%）在 12 個月內發生的機率 30%（校準後），平常 38%，差 −8 點。"
+              and r0 == "「事件乙」在 6 個月內發生的機率沒有資料。", f"{r6}｜{r12}｜{r0}")
+        # 格式：底色、凍結、篩選、欄寬與換行、數字欄
+        YEL, GRY = "FFFFF2CC", "FFF2F2F2"
+        man_ev, sys_ev, man_as, sys_as = range(9, 14), range(14, 17), range(11, 16), range(16, 20)
+        fl = lambda sh, i, rows=None: {fill_of[(r.get(i) or (None, 0))[1]] for r in (rows or sh["rows"][1:])}   # noqa: E731
+        check("(m) 簡表：人工欄整欄淺黃底（標題與每一列，事件 5 欄、資產 5 欄），系統結果欄整欄淺灰底（事件 3 欄、資產 4 欄），預測欄沒有底色",
+              all(fl(S_EV, i) == {YEL} and fill_of[S_EV["rows"][0][i][1]] == YEL for i in man_ev)
+              and all(fl(S_AS, i) == {YEL} and fill_of[S_AS["rows"][0][i][1]] == YEL for i in man_as)
+              and all(fl(S_EV, i) == {GRY} for i in sys_ev) and all(fl(S_AS, i) == {GRY} for i in sys_as)
+              and all(fl(S_EV, i) == {None} for i in range(9)) and all(fl(S_AS, i) == {None} for i in range(11))
+              and all(val(r, i) is None for r in S_EV["rows"][1:] for i in man_ev) and all(val(r, i) is None for r in S_AS["rows"][1:] for i in man_as))
+        check("(m) 簡表：凍結第 1 列與前 2 欄、自動篩選；原因欄寬 70 且自動換行；標題列自動換行",
+              S_EV["pane"] == (2, 1) and S_AS["pane"] == (2, 1) and S_EV["filt"] and S_AS["filt"]
+              and S_EV["widths"][8] == 70 and S_AS["widths"][10] == 70
+              and all(S_EV["wrap"][r[8][1]] for r in S_EV["rows"][1:]) and all(S_AS["wrap"][r[10][1]] for r in S_AS["rows"][1:])
+              and all(S_EV["wrap"][c[1]] for c in S_EV["rows"][0].values()) and S_RD["pane"] is None)
+        check("(m) 簡表：數字欄是數字（事件的期限、機率%、平常%；資產的期間、預測報酬%、持平帶），% 欄兩位小數；80% 結果區間是「−x.xx%～+y.yy%」文字且＝帳本的 lo／hi",
+              all(isinstance(val(r, 4), float) and isinstance(val(r, 6), float) and isinstance(val(r, 7), float)
+                  and round(val(r, 6), 2) == val(r, 6) == ev_by[val(r, 0)]["prob"] and val(r, 7) == ev_by[val(r, 0)]["base"] for r in S_EV["rows"][1:])
+              and all(isinstance(val(r, 2), float) and isinstance(val(r, 7), float) and isinstance(val(r, 9), float)
+                      and val(r, 7) == as_by[val(r, 0)]["pred"] and val(r, 9) == as_by[val(r, 0)]["band"]
+                      and re.fullmatch(r"[+−]\d+\.\d{2}%～[+−]\d+\.\d{2}%", val(r, 8) or "")
+                      and val(r, 8) == f"{_sg2(as_by[val(r, 0)]['lo'])}%～{_sg2(as_by[val(r, 0)]['hi'])}%" for r in S_AS["rows"][1:])
+              and _interval(dict(lo=-6.69, hi=10.56)) == "−6.69%～+10.56%" and _interval(dict(lo=None, hi=1.0)) is None)
+        # 排序：批次 → 分組 → 事件；批次 → 期間 → 資產
+        def key_ev(r):
+            x = ev_by[val(r, 0)]
+            return (x["batch"], {"比平常更可能": 0, "比平常更不可能": 1, "差距不到 5 點": 2, "無資料": 3}[x["group"]], x["plain"], x["H"], x["id"])
+        key_as = lambda r: (as_by[val(r, 0)]["batch"], as_by[val(r, 0)]["h"])   # noqa: E731
+        sid_rank = {}
+        for x in led4["assets"]:
+            sid_rank.setdefault(x["sid"], len(sid_rank))
+        check("(m) 簡表：事件依 批次→分組（更可能→更不可能→差距不到 5 點）→事件→期限；資產依 批次→期間→資產（帳本裡的資產順序）排序，新批在後面",
+              [key_ev(r) for r in S_EV["rows"][1:]] == sorted(key_ev(r) for r in S_EV["rows"][1:])
+              and [(key_as(r), sid_rank[as_by[val(r, 0)]["sid"]]) for r in S_AS["rows"][1:]] == sorted((key_as(r), sid_rank[as_by[val(r, 0)]["sid"]]) for r in S_AS["rows"][1:])
+              and [val(r, 0) for r in S_AS["rows"][1:]][:len(ids_old)] == sorted(ids_old, key=lambda i: (as_by[i]["h"], sid_rank[as_by[i]["sid"]]))
+              and {as_by[val(r, 0)]["batch"] for r in S_AS["rows"][1:len(ids_old) + 1]} == {led4["batches"][0]["id"]})
+        mix = dict(batches=[], assets=[], events=[dict(id=f"X-{i}", batch=b, group=g_, plain=p_, H=H_, label=p_, created="2026-10-12", prob=50.0, base=40.0, gap=10.0)
+                                                  for i, (b, g_, p_, H_) in enumerate([("SC-2026-10", G_MORE, "甲", 6), ("SC-2026-09", G_NONE, "乙", 6), ("SC-2026-09", G_NEAR, "乙", 12),
+                                                                                      ("SC-2026-09", G_LESS, "丙", 6), ("SC-2026-09", G_MORE, "丙", 12), ("SC-2026-09", G_MORE, "丙", 6),
+                                                                                      ("SC-2026-09", G_MORE, "甲", 6)])])
+        order = [r[0][0] for r in _simple_event_rows(mix)[1:]]
+        check("(m) 簡表：排序鍵（混合批次與分組的合成帳本）：批次 → 分組（更可能、更不可能、差距不到 5 點、無資料）→ 事件 → 期限（6 在 12 前）",
+              order == ["X-5", "X-4", "X-6", "X-3", "X-2", "X-1", "X-0"], str(order))
+        # 說明分頁
+        rd = [val(r, 0) for r in S_RD["rows"]]
+        all_txt = " ".join(str(val(r, i)) for sh in sheets.values() for r in sh["rows"] for i in r)
+        check("(m) 簡表：說明分頁 標題＋5～8 行白話，每行自動換行；全檔沒有公式、沒有「課堂」「老師」「學員」",
+              rd[0] == "沙盤推演簡表：說明" and 5 <= len(rd) - 1 <= 8 and all(isinstance(t, str) and t.strip() for t in rd)
+              and all(S_RD["wrap"][r[0][1]] for r in S_RD["rows"][1:]) and "0.43" in " ".join(rd) and "黃底" in " ".join(rd) and "灰底" in " ".join(rd)
+              and not re.search("課堂|老師|學員", all_txt) and b"<f>" not in __import__("zipfile").ZipFile(io.BytesIO(sx)).read("xl/worksheets/sheet1.xml"))
+        # 第三方套件
+        banned = "open" + "pyxl"
+        src_files = [pathlib.Path(__file__), pathlib.Path(__file__).with_name("xlsx.py")]
+        check("(m) 簡表：產品程式碼（scenario_ledger.py、xlsx.py）不用第三方試算表套件，行程裡也沒載入過",
+              not any(re.search(rf"^\s*(import|from)\s+{banned}", f.read_text(encoding="utf-8"), re.M) for f in src_files) and banned not in sys.modules)
+        # 失敗隔離
+        logs = []
+        w_bad = write_simple(tmp / "不存在的資料夾", led4, log=logs.append)
+        w_bad2 = write_simple(D6, dict(events=None, assets=[]), log=logs.append)
+        D7 = tmp / "d7"
+        orig_sx, logs2 = globals()["simple_xlsx"], []
+
+        def boom(_led):
+            raise RuntimeError("故意失敗")
+        globals()["simple_xlsx"] = boom
+        try:
+            r7 = update(g_now, series, S1, None, today, D7, log=logs2.append)
+        finally:
+            globals()["simple_xlsx"] = orig_sx
+        check("(m) 簡表：產生失敗只記警告、回 False，不丟例外；update() 照樣寫完帳本與五份 CSV、回傳結果（不影響其他產出）",
+              w_bad is False and w_bad2 is False and sum("警告" in x for x in logs) == 2 and (D6 / SIMPLE_FILE).read_bytes() == sx
+              and not (D7 / SIMPLE_FILE).exists() and (D7 / "ledger.json").exists() and all((D7 / n).exists() for n in CSV_FILES)
+              and r7["new_batch"] and any("簡表" in x and "警告" in x for x in logs2), str(logs2))
+        update(g_now, series, S1, None, today, D7, log=quiet)
+        check("(m) 簡表：update() 每次都產生簡表（失敗後的下一次補上），位置在帳本旁邊（data/scenario/scenario_simple.xlsx），內容＝simple_xlsx(帳本)；帳本與 CSV 的寫入順序不變",
+              (D7 / SIMPLE_FILE).read_bytes() == simple_xlsx(json.loads((D7 / "ledger.json").read_text(encoding="utf-8")))
+              and (D / SIMPLE_FILE).read_bytes() == sx and SDIR.name == "scenario")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     bad = [n for n, c in ok if not c]

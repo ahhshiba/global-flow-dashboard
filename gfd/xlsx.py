@@ -16,7 +16,7 @@ import re
 import zipfile
 
 # 樣式名 → cellXfs 的序號。字型：0 一般、1 粗體；底色：2 淺灰（系統欄）、3 淺黃（人工欄）、4 標題灰；數字格式 164＝0.00、1＝0
-_XF = [  # (樣式名, fontId, fillId, numFmtId, 自動換行)
+_XF = [  # (樣式名, fontId, fillId, numFmtId, 對齊：False＝預設、True＝自動換行並靠上、"top"＝只靠上)
     ("default", 0, 0, 0, False),
     ("head", 1, 4, 0, True),            # 粗體標題（系統欄）
     ("head_manual", 1, 3, 0, True),     # 粗體標題（人工欄，淺黃底）
@@ -28,6 +28,14 @@ _XF = [  # (樣式名, fontId, fillId, numFmtId, 自動換行)
     ("int", 0, 0, 1, False),
     ("wrap", 0, 0, 0, True),            # 長文字：自動換行、靠上
     ("bold", 1, 0, 0, False),
+    # 2026-10-13 新增（沙盤推演簡表：原因欄很高，同一列其他格要靠上對齊才好讀）。只能接在最後面：前面的序號被別的檔案用著。
+    ("top", 0, 0, 0, "top"),            # 靠上對齊（不換行）
+    ("top_num2", 0, 0, 164, "top"),
+    ("top_int", 0, 0, 1, "top"),
+    ("top_sys", 0, 2, 0, "top"),
+    ("top_sys_num2", 0, 2, 164, "top"),
+    ("manual_wrap", 0, 3, 0, True),     # 人工欄：淺黃底、自動換行（人填長文字）
+    ("sys_wrap", 0, 2, 0, True),        # 系統欄：淺灰底、自動換行
 ]
 STYLE = {x[0]: i for i, x in enumerate(_XF)}
 _STAMP = (1980, 1, 1, 0, 0, 0)          # zip 內固定時間戳（決定性輸出）
@@ -126,7 +134,7 @@ def _styles_xml():
         a = ' applyFont="1"' if font else ""
         a += ' applyFill="1"' if fill else ""
         a += ' applyNumberFormat="1"' if fmt else ""
-        inner = '<alignment wrapText="1" vertical="top"/>' if wrap else ""
+        inner = ('<alignment wrapText="1" vertical="top"/>' if wrap is True else '<alignment vertical="top"/>') if wrap else ""
         a += ' applyAlignment="1"' if wrap else ""
         xfs.append(f'<xf numFmtId="{fmt}" fontId="{font}" fillId="{fill}" borderId="0" xfId="0"{a}>{inner}</xf>'
                    if inner else f'<xf numFmtId="{fmt}" fontId="{font}" fillId="{fill}" borderId="0" xfId="0"{a}/>')

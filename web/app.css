@@ -1072,8 +1072,10 @@ table.fc-rules td.fc-ro { font-family: var(--f-mono); font-size: 12px; }
 .sc-ledger-links { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; }
 .sc-ledger-links a.tool { display: inline-block; padding: 6px 14px; font-size: 13px; text-decoration: none; color: var(--accent); border-color: var(--accent); }
 .sc-ledger-links .note { flex: 1 1 100%; margin: 2px 0 0; }
-.sc-localcsv { color: var(--ink-2); overflow-wrap: anywhere; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
-.sc-localcsv code { font-family: var(--f-mono); font-size: 12.5px; padding: 1px 6px; border-radius: 4px; background: var(--surface-2); color: var(--ink); }
+.sc-localcsv, .sc-localsimple { color: var(--ink-2); overflow-wrap: anywhere; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+.sc-localcsv code, .sc-localsimple code { font-family: var(--f-mono); font-size: 12.5px; padding: 1px 6px; border-radius: 4px; background: var(--surface-2); color: var(--ink); }
+.sc-simple-row { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.sc-simple-row .sub { flex: 1 1 260px; color: var(--ink-2); }
 .sc-ledger-note a { color: var(--accent); }
 
 /* 推演總結裡的入口 */

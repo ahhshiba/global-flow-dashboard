@@ -4,7 +4,7 @@
   dashboard.html           完整 HTML 文件，直接用瀏覽器開
   dashboard.artifact.html  只有頁面內容（無 doctype/head/body），發佈成 Artifact 用
 公開版（--public）另外產出 docs/index.html 與 docs/data/*.json，並把預測帳本的四份 CSV（forecast.csv、forecast_rules.csv、forecast_columns.csv、
-forecast_results.csv）、沙盤推演帳本的五份 CSV（scenario_*.csv）與每週 xlsx（forecast_<ISO週>.xlsx）複製到 docs/data/
+forecast_results.csv）、沙盤推演帳本的五份 CSV（scenario_*.csv）、沙盤推演簡表（scenario_simple.xlsx）與每週 xlsx（forecast_<ISO週>.xlsx）複製到 docs/data/
 （Google 試算表用 IMPORTDATA 讀；網頁有下載連結）。
 
 載入速度（2026-10-02）：開頁只需要總覽與各市場分頁的資料，事件衝擊、訊號劇本、沙盤推演、完整日線、歷史每日
@@ -35,6 +35,8 @@ OUT_PUBLIC_DATA = ROOT / "docs" / "data"
 FORECAST_CSVS = ("forecast.csv", "forecast_rules.csv", "forecast_columns.csv", "forecast_results.csv")
 # 沙盤推演帳本（gfd/scenario_ledger.py）的五份 CSV：資產推演、事件推演、統計、規則、欄位說明，公開版同樣原樣複製到 docs/data/
 SCENARIO_CSVS = ("scenario_assets.csv", "scenario_events.csv", "scenario_stats.csv", "scenario_rules.csv", "scenario_columns.csv")
+# 沙盤推演簡表（xlsx，值直接寫在儲存格，給人工填真實結果）：data/scenario/scenario_simple.xlsx，公開版同樣原樣複製到 docs/data/（網頁有下載連結）
+SCENARIO_SIMPLE = ("scenario_simple.xlsx",)
 # 每週一份 xlsx（data/forecast/weekly/forecast_<ISO週>.xlsx）：公開版複製到 docs/data/，檔名不變
 FORECAST_WEEKLY = ROOT / "data" / "forecast" / "weekly"
 LAZY_KEYS = ("cascade", "playbook", "scenario", "detail", "daily_latest", "daily")
@@ -99,9 +101,9 @@ def run(log=print, public=False):
         for stale in OUT_PUBLIC_DATA.glob("*.json"):  # docs/data 是產物目錄：不再產出的舊檔不留著被部署出去
             if stale.stem not in LAZY_KEYS:
                 stale.unlink()
-        # 預測帳本的四份 CSV、沙盤推演帳本的五份 CSV 與每週 xlsx 原樣複製（位元組不動：試算表靠列位置對齊）；上面只清 *.json，不會動到這些檔
+        # 預測帳本的四份 CSV、沙盤推演帳本的五份 CSV 與簡表 xlsx、每週 xlsx 原樣複製（位元組不動：試算表靠列位置對齊）；上面只清 *.json，不會動到這些檔
         weekly = sorted(FORECAST_WEEKLY.glob("forecast_*.xlsx")) if FORECAST_WEEKLY.exists() else []
-        for src in ([ROOT / "data" / "forecast" / n for n in FORECAST_CSVS] + [ROOT / "data" / "scenario" / n for n in SCENARIO_CSVS]
+        for src in ([ROOT / "data" / "forecast" / n for n in FORECAST_CSVS] + [ROOT / "data" / "scenario" / n for n in SCENARIO_CSVS + SCENARIO_SIMPLE]
                     + weekly):
             if src.exists():
                 dest = OUT_PUBLIC_DATA / src.name
