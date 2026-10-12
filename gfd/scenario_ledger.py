@@ -3,8 +3,13 @@
 做法（規格見 SPEC_scenario_ledger；像看一檔股票的幾個面向再綜合判斷，只是換成總經與產業的角度）：
 1. 批次：每個新的資料月份（沙盤推演的 asof）建一批，編號 SC-<asof>，只建一次。預測欄位寫入後永不修改，結果欄位到期才寫。
 2. 資產推演（31 個資產 × 3／6／12 個月）：四面各自給一個預估值與判斷（漲／持平／跌／無訊號），有訊號的面投票得到綜合判斷；
-   另記幅度推演（平常＋集成超額）與 80% 區間。
+   另記幅度推演（平常＋集成超額）與 80% 結果區間。
    - 持平帶＝±0.43×σ_h，σ_h＝該資產到起算月為止所有已知的 h 個月報酬的標準差（常態下漲／持平／跌各約三分之一）。
+   - 機率制判斷（2026-10-12 第二版）：預估值是「條件平均」，幾乎都落在 ±0.43σ_h 內，直接套持平帶幾乎都判持平。改成假設實際報酬
+     ~ 常態(m＝該面預估值, s＝σ_h)，算 P漲＝P(r > +帶)、P跌＝P(r < −帶)、P持平＝其餘；P漲 ≥ 40% → 漲、P跌 ≥ 40% → 跌、否則持平
+     （約 |m| > 0.18σ_h 才判漲／跌）。總經、歷史類比、位階三面與幅度推演都用這一套；產業鏈面沒有幅度，維持機率差規則。
+   - 綜合判斷＝有訊號的面投票（平手→持平）；另記綜合機率＝有機率的面三類機率等權平均，與它的機率判斷（同 40% 規則）。
+   - 80% 結果區間＝預測報酬＋(歷史 h 期報酬第 10／90 百分位 − 歷史平均)，歷史和 σ_h 同一份樣本；ridge 自助法的區間另放「模型平均值區間」，不是結果區間。
    - 總經面＝平常＋校準後的模型超額（39 個總經訊號的 ridge 迴歸；沒有校準值用原始值並註明「未校準」）。
    - 產業鏈面＝這個資產在傳導鏈的「未成立、上游已成立」節點（或跨鏈下一波訊號）比平常更可能／更不可能發生；方向從觸發條件的定義讀。
    - 歷史類比面＝相似時點之後的中位報酬（確切標的的 similar；沒有確切標的的資產用 平常＋相似時點中位超額）。
@@ -28,6 +33,7 @@ import csv
 import datetime as dt
 import io
 import json
+import math
 import pathlib
 import re
 import shutil
@@ -54,6 +60,8 @@ FLAT_K = 0.43                       # 持平帶＝±FLAT_K×σ_h（常態下 P(|
 GAP = C.SCENARIO_LIFT_GAP           # 機率和平常差 ≥ 5 個百分點才算「比平常更可能／更不可能」
 MIN_EPIS = 3                        # 相似時點、位階：至少 3 段才算有訊號（和 targets._verdict 相同）
 FLAT_MISS_K = 2                     # FLAT_MISS：預測持平但 |實際| < 2 個持平帶
+PROB_TH = 40.0                      # 機率制判斷：P漲 ≥ 40% → 漲、P跌 ≥ 40% → 跌（常態、帶＝0.43σ 時約 |m| > 0.18σ）
+BRIER_UNIFORM = round(2 / 3, 4)     # 三類各 1/3 的多類 Brier：(1/3−1)²＋2×(1/3)²＝2/3
 UP, FLAT, DOWN, NONE = "漲", "持平", "跌", "無訊號"
 CLASSES = (UP, FLAT, DOWN)
 PENDING, DONE = "未到期", "已結算"
@@ -70,7 +78,7 @@ ASSET_CODES = {
     "ALL_WRONG": "有訊號的面全部判錯（四面都沒看到；四面都沒有訊號時也算）",
     "CHAIN_BROKEN": "產業鏈面判錯，且它依賴的事件到期時沒有發生（傳導鏈在那一步斷了）",
     "FLAT_MISS": "預測持平但實際漲／跌且 |實際| < 2 個持平帶（幅度判斷偏保守）；或預測漲／跌但實際持平（幅度高估）",
-    "MAG_ONLY": "綜合判斷對，但實際落在 80% 區間外（幅度錯）",
+    "MAG_ONLY": "綜合判斷對，但實際落在 80% 結果區間外（幅度錯）",
 }
 # 診斷代碼（事件推演）
 EVENT_CODES = {
@@ -84,6 +92,18 @@ EVENT_CODES = {
 # ── 欄位（單一來源：CSV、xlsx、欄位說明都由這裡產生）。每欄＝(鍵, 標題, 格式 txt／f2／int, 誰填, 單位, 定義) ──
 # 欄數一旦公開就固定（試算表靠欄位字母）：只能在最後面加欄，不能改順序。
 _P = "%（對數報酬×100），2 位小數"
+_PP = "%，2 位小數"
+_PJ = "漲／持平／跌／無訊號"
+
+
+def _pcols(k, nm, what):
+    """一面的三個機率欄：假設實際報酬 ~ 常態(m＝{what}, s＝σ_h)。"""
+    return [(f"pu_{k}", f"{nm} P漲%", "f2", "系統", _PP, f"P(實際 > +持平帶)，m＝{what}、s＝σ_h 的常態"),
+            (f"pf_{k}", f"{nm} P持平%", "f2", "系統", _PP, "100 − P漲 − P跌"),
+            (f"pd_{k}", f"{nm} P跌%", "f2", "系統", _PP, f"P(實際 < −持平帶)，m＝{what}、s＝σ_h 的常態")]
+
+
+_JP = "P漲 ≥ 40% → 漲；P跌 ≥ 40% → 跌；否則持平（約 |預估| > 0.18σ_h 才判漲／跌）"
 ASSET_COLS = [
     ("id", "推演編號", "txt", "系統", "文字", "SC-<資料月份>-<序列代號>-H<期間>，唯一"),
     ("batch", "批次", "txt", "系統", "文字", "SC-<資料月份>；每個資料月份只建一批"),
@@ -97,44 +117,59 @@ ASSET_COLS = [
     ("base", "平常%", "f2", "系統", _P, "這個資產歷史上所有 h 個月報酬的平均（沙盤推演的 base）"),
     ("sigma", "σ_h%", "f2", "系統", _P, "到起算月為止已經知道結果的所有 h 個月報酬（同模型目標）的樣本標準差"),
     ("sigma_n", "σ_h 樣本數", "int", "系統", "整數（月）", "算 σ_h 用了幾個 h 個月報酬（重疊樣本）"),
-    ("band", "持平帶%（±）", "f2", "系統", _P, "0.43×σ_h（用 2 位小數的 σ_h 算）；預估 > +帶＝漲、< −帶＝跌、其餘持平"),
+    ("band", "持平帶%（±）", "f2", "系統", _P, "0.43×σ_h（用 2 位小數的 σ_h 算）；實際報酬 > +帶＝漲、< −帶＝跌、其餘持平"),
     ("f_macro", "總經面 預估%", "f2", "系統", _P, "平常＋模型超額（校準後；沒有校準值用原始值）"),
-    ("j_macro", "總經面 判斷", "txt", "系統", "漲／持平／跌／無訊號", "總經面預估套持平帶；模型沒有值＝無訊號"),
+    *_pcols("macro", "總經面", "總經面預估"),
+    ("j_macro", "總經面 判斷", "txt", "系統", _PJ, _JP + "；模型沒有值＝無訊號"),
     ("n_macro", "總經面 依據", "txt", "系統", "文字", "校準後／未校準，以及模型超額與平常"),
     ("f_chain", "產業鏈面 機率減平常（百分點）", "f2", "系統", "百分點", "用到的事件：機率−平常"),
-    ("j_chain", "產業鏈面 判斷", "txt", "系統", "漲／持平／跌／無訊號",
-     "機率−平常 ≥ 5 → 事件方向（觸發條件 ≥ 為漲、≤ 為跌）；≤ −5 → 持平；其餘或沒有對應事件 → 無訊號"),
+    ("j_chain", "產業鏈面 判斷", "txt", "系統", _PJ,
+     "機率−平常 ≥ 5 → 事件方向（觸發條件 ≥ 為漲、≤ 為跌）；≤ −5 → 持平；其餘或沒有對應事件 → 無訊號（沒有幅度，不給機率）"),
     ("chain_name", "產業鏈面 鏈", "txt", "系統", "文字", "用到的傳導鏈（白話）；跨鏈下一波寫「跨鏈下一波」"),
     ("chain_event", "產業鏈面 事件", "txt", "系統", "文字", "用到的事件（白話名稱）"),
     ("chain_trigger", "產業鏈面 觸發代碼", "txt", "系統", "文字", "事件的觸發代碼（scenario.py 的訊號 id）"),
     ("chain_prob", "產業鏈面 機率%", "f2", "系統", "%", "校準後（往平常收縮）的機率；3／6 個月用 6 個月內、12 個月用 12 個月內；下一波訊號是原始機率"),
     ("chain_base", "產業鏈面 平常%", "f2", "系統", "%", "不看訊號、隨便挑一個月，同一期限內發生的比例"),
     ("f_analog", "歷史類比面 預估%", "f2", "系統", _P, "相似時點之後 h 個月的中位報酬；沒有確切標的的資產用 平常＋相似時點中位超額"),
-    ("j_analog", "歷史類比面 判斷", "txt", "系統", "漲／持平／跌／無訊號", "預估套持平帶；相似時點少於 3 段＝無訊號"),
+    *_pcols("analog", "歷史類比面", "歷史類比面預估"),
+    ("j_analog", "歷史類比面 判斷", "txt", "系統", _PJ, _JP + "；相似時點少於 3 段＝無訊號"),
     ("n_analog", "歷史類比面 依據", "txt", "系統", "文字", "相似時點段數與月數，或改用 平常＋相似時點超額"),
     ("f_level", "位階面 預估%", "f2", "系統", _P, "目前 10 年位階那一組的歷史中位報酬（3 個月沿用 6 個月的表）"),
-    ("j_level", "位階面 判斷", "txt", "系統", "漲／持平／跌／無訊號", "預估套持平帶；沒有位階資料或該組少於 3 段＝無訊號"),
+    *_pcols("level", "位階面", "位階面預估"),
+    ("j_level", "位階面 判斷", "txt", "系統", _PJ, _JP + "；沒有位階資料或該組少於 3 段＝無訊號"),
     ("n_level", "位階面 依據", "txt", "系統", "文字", "目前位階、組別與該組段數"),
     ("comp", "綜合判斷", "txt", "系統", "漲／持平／跌", "有訊號的面投票，最多票的類別；平手或全部無訊號＝持平"),
     ("v_up", "漲票數", "int", "系統", "整數", "判漲的面數"),
     ("v_flat", "持平票數", "int", "系統", "整數", "判持平的面數"),
     ("v_down", "跌票數", "int", "系統", "整數", "判跌的面數"),
     ("agree", "一致度", "txt", "系統", "文字", "例「3／4 面同向」（勝出票數／有訊號的面數）；平手或全部無訊號照寫"),
+    ("cp_up", "綜合機率 P漲%", "f2", "系統", _PP, "有機率的面（總經、歷史類比、位階中有訊號者）P漲的等權平均"),
+    ("cp_flat", "綜合機率 P持平%", "f2", "系統", _PP, "同上，P持平的等權平均"),
+    ("cp_down", "綜合機率 P跌%", "f2", "系統", _PP, "同上，P跌的等權平均"),
+    ("cp_n", "綜合機率面數", "int", "系統", "整數", "綜合機率平均了幾個面（0＝三面都無訊號，機率欄空白）"),
+    ("cp_j", "綜合機率判斷", "txt", "系統", _PJ, "綜合機率套同一個 40% 規則；三面都無訊號＝無訊號"),
     ("pred", "預測報酬%", "f2", "系統", _P, "平常＋集成超額（校準後；沒有校準值用原始值）"),
     ("pred_src", "預測報酬依據", "txt", "系統", "文字", "校準後集成／未校準集成"),
-    ("lo", "80% 區間下緣%", "f2", "系統", _P, "平常＋模型超額自助法第 10 百分位（這是模型平均值的不確定，不是單一期間報酬的範圍）"),
-    ("hi", "80% 區間上緣%", "f2", "系統", _P, "平常＋模型超額自助法第 90 百分位"),
-    ("mag", "幅度推演分類", "txt", "系統", "漲／持平／跌", "預測報酬套持平帶"),
-    ("reason", "判斷原因", "txt", "系統", "文字", "白話一到三句：四面、投票、幅度"),
+    *_pcols("mag", "幅度推演", "預測報酬"),
+    ("mag", "幅度推演分類", "txt", "系統", "漲／持平／跌", "預測報酬的三個機率套 40% 規則"),
+    ("lo", "80% 結果區間下緣%", "f2", "系統", _P,
+     "預測報酬 ＋（歷史 h 個月報酬的第 10 百分位 − 歷史平均）；歷史和 σ_h 同一份樣本（t ≤ 起算月−h−lag）"),
+    ("hi", "80% 結果區間上緣%", "f2", "系統", _P, "預測報酬 ＋（第 90 百分位 − 歷史平均）"),
+    ("mlo", "模型平均值區間下緣%", "f2", "系統", _P, "平常＋模型超額自助法第 10 百分位：模型平均值的不確定，不是結果區間，不用來對答案"),
+    ("mhi", "模型平均值區間上緣%", "f2", "系統", _P, "平常＋模型超額自助法第 90 百分位（同上，只供參考）"),
+    ("reason", "判斷原因", "txt", "系統", "文字", "白話一到三句：四面、投票、綜合機率、幅度"),
     # ── 以下是到期才由系統填的結果欄 ──
     ("status", "狀態", "txt", "系統（到期）", "未到期／已結算", "到期月份的資料可用時結算"),
     ("settled_on", "結算日期", "txt", "系統（到期）", "YYYY-MM-DD", "系統寫入結果的那天"),
     ("actual", "實際報酬%", "f2", "系統（到期）", _P, "和模型目標同一個定義與序列（chains.forward）"),
     ("actual_cls", "實際分類", "txt", "系統（到期）", "漲／持平／跌", "實際報酬套同一列的持平帶"),
-    ("comp_ok", "綜合判斷對錯", "txt", "系統（到期）", "對／錯", "綜合判斷＝實際分類 → 對"),
+    ("comp_ok", "綜合判斷對錯", "txt", "系統（到期）", "對／錯", "綜合判斷（投票）＝實際分類 → 對"),
+    ("cp_ok", "綜合機率判斷對錯", "txt", "系統（到期）", "對／錯／不判", "綜合機率判斷＝實際分類 → 對；無訊號 → 不判"),
+    ("cp_brier", "綜合機率 Brier", "f2", "系統（到期）", "0～2，4 位小數以內",
+     "多類 Brier＝Σ(機率÷100 − 實際 0／1)²（三類加總）；「三類各 1/3」的基準恆為 0.6667"),
     ("mag_ok", "幅度推演對錯", "txt", "系統（到期）", "對／錯", "幅度推演分類＝實際分類 → 對"),
     ("mag_err", "幅度誤差（百分點）", "f2", "系統（到期）", "百分點", "實際報酬 − 預測報酬"),
-    ("in_band", "落在 80% 區間", "txt", "系統（到期）", "是／否", "下緣 ≤ 實際報酬 ≤ 上緣"),
+    ("in_band", "落在 80% 結果區間", "txt", "系統（到期）", "是／否", "結果區間下緣 ≤ 實際報酬 ≤ 上緣（理想約 80%）"),
     ("ok_macro", "總經面對錯", "txt", "系統（到期）", "對／錯／不判", "判斷＝實際分類 → 對；無訊號 → 不判"),
     ("ok_chain", "產業鏈面對錯", "txt", "系統（到期）", "對／錯／不判", "同上"),
     ("ok_analog", "歷史類比面對錯", "txt", "系統（到期）", "對／錯／不判", "同上"),
@@ -181,9 +216,10 @@ EVENT_COLS = [
 ]
 CONF_HEAD = [f"預測{a}→實際{b}" for a in CLASSES for b in CLASSES]
 STATS_COLS = (["區塊", "期間", "對象", "判定數／次數", "命中數", "命中率%", "三類隨機基準%", "最常見類別基準%", "命中率減最常見類別（百分點）"]
-              + CONF_HEAD + ["平均幅度誤差（百分點）", "平均絕對誤差（百分點）", "落在 80% 區間比例%", "事件發生率%", "平均機率%",
+              + CONF_HEAD + ["平均幅度誤差（百分點）", "平均絕對誤差（百分點）", "落在 80% 結果區間比例%", "多類 Brier（平均）",
+                             "三類各 1/3 基準 Brier", "事件發生率%", "平均機率%",
                              "平均 Brier", "平常 Brier", "技巧分數（1−Brier÷平常 Brier）", "已建立列數", "已結算列數", "提醒"])
-STAT_OBJS = (("comp", "綜合判斷"), ("macro", "總經面"), ("chain", "產業鏈面"), ("analog", "歷史類比面"), ("level", "位階面"), ("mag", "幅度推演"))
+STAT_OBJS = (("comp", "綜合判斷（投票）"), ("cprob", "綜合機率判斷"), ("macro", "總經面"), ("chain", "產業鏈面"), ("analog", "歷史類比面"), ("level", "位階面"), ("mag", "幅度推演"))
 A_PRED = [c[0] for c in ASSET_COLS[:ASSET_COLS.index(next(c for c in ASSET_COLS if c[0] == "status"))]]
 A_RES = [c[0] for c in ASSET_COLS if c[0] not in A_PRED]
 E_PRED = [c[0] for c in EVENT_COLS[:EVENT_COLS.index(next(c for c in EVENT_COLS if c[0] == "status"))]]
@@ -244,18 +280,64 @@ def tb_summary(n=6):
 
 # ───────────────────────── 持平帶與四面 ─────────────────────────
 
-def sigma_h(g, sid, kind, h, T):
-    """σ_h：第 T 個月月底已經知道結果的所有 h 個月報酬（chains.forward，和模型目標同一個定義與序列）的樣本標準差。
-    只用 t ≤ T − h − lag（月均價序列 lag＝1），所以就算 g 有更晚的資料也不偷看。回傳 (σ, 樣本數)。"""
+def hist_h(g, sid, kind, h, T):
+    """第 T 個月月底已經知道結果的所有 h 個月報酬（chains.forward，和模型目標同一個定義與序列）。
+    只用 t ≤ T − h − lag（月均價序列 lag＝1），所以就算 g 有更晚的資料也不偷看。"""
     f = CH.forward(g, sid, h, kind)
     last = T - h - CH.lag_of(sid)
     if last < 0:
-        return None, 0
+        return np.array([])
     v = f[:last + 1]
-    v = v[np.isfinite(v)]
+    return v[np.isfinite(v)]
+
+
+def sigma_h(g, sid, kind, h, T):
+    """σ_h：hist_h 的樣本標準差（至少 24 個樣本）。回傳 (σ, 樣本數)。"""
+    v = hist_h(g, sid, kind, h, T)
     if len(v) < 24:
         return None, int(len(v))
     return float(np.std(v, ddof=1)), int(len(v))
+
+
+def outcome_spread(g, sid, kind, h, T):
+    """80% 結果區間的寬度：歷史 h 個月報酬（和 σ_h 同一份樣本）的 (第 10 百分位 − 平均, 第 90 百分位 − 平均)，2 位小數。"""
+    v = hist_h(g, sid, kind, h, T)
+    if len(v) < 24:
+        return None, None
+    mu = float(v.mean())
+    return _r2(float(np.percentile(v, 10)) - mu), _r2(float(np.percentile(v, 90)) - mu)
+
+
+def _phi(x):
+    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
+
+
+def probs3(m, s, band):
+    """假設實際報酬 ~ 常態(m, s)：(P漲, P持平, P跌)，%、2 位小數；P漲＝P(r > +帶)、P跌＝P(r < −帶)、P持平＝100−兩者。缺值 → None。"""
+    if m is None or s is None or band is None or s <= 0:
+        return None
+    pu = _r2(100 * (1 - _phi((band - m) / s)))
+    pd = _r2(100 * _phi((-band - m) / s))
+    return pu, _r2(100 - pu - pd), pd
+
+
+def pjudge(p):
+    """40% 規則（用 2 位小數的機率）：P漲 ≥ 40 → 漲；P跌 ≥ 40 → 跌；否則持平。兩者都 ≥ 40（帶＝0.43σ 時不會發生）取大者。沒有機率 → 無訊號。"""
+    if p is None:
+        return NONE
+    pu, _pf, pd = p
+    if pu >= PROB_TH and pu >= pd:
+        return UP
+    if pd >= PROB_TH:
+        return DOWN
+    return FLAT
+
+
+def _with_p(d, sig, band):
+    """一面的結果補上三類機率與機率制判斷。"""
+    d["p"] = probs3(d.get("est"), sig, band)
+    d["j"] = pjudge(d["p"])
+    return d
 
 
 def _chain_cands(S, tmap, sid, h):
@@ -288,14 +370,14 @@ def _chain_cands(S, tmap, sid, h):
     return out
 
 
-def face_macro(r, band):
+def face_macro(r, sig, band):
     base = r.get("base")
     if base is None or (r.get("cal") is None and r.get("ev") is None):
-        return dict(est=None, j=NONE, note="模型沒有值")
+        return dict(est=None, p=None, j=NONE, note="模型沒有值")
     cal = r.get("cal") is not None
     ex = r["cal"] if cal else r["ev"]
     est = _r2(base + ex)
-    return dict(est=est, j=cls(est, band), note=f"{'校準後' if cal else '未校準'}：平常 {_sg(base)}% ＋ 模型超額 {_sg(ex)}%")
+    return _with_p(dict(est=est, note=f"{'校準後' if cal else '未校準'}：平常 {_sg(base)}% ＋ 模型超額 {_sg(ex)}%"), sig, band)
 
 
 def face_chain(S, tmap, sid, h):
@@ -326,22 +408,22 @@ def _tg_entry(S, sid):
     return None, False
 
 
-def face_analog(S, r, sid, h, band):
+def face_analog(S, r, sid, h, sig, band):
     ent, inv = _tg_entry(S, sid)
     if ent and ent.get("similar") is not None:
         s = (ent.get("similar") or {}).get(str(h))
         if not s or s.get("median") is None or (s.get("n_episodes") or 0) < MIN_EPIS:
             k = (s or {}).get("n_episodes") or 0
-            return dict(est=None, j=NONE, note=f"相似時點只有 {k} 段（少於 {MIN_EPIS} 段）")
+            return dict(est=None, p=None, j=NONE, note=f"相似時點只有 {k} 段（少於 {MIN_EPIS} 段）")
         est = _r2(-s["median"] if inv else s["median"])                 # 反向那一筆的中位數取負號＝原序列的中位數
-        return dict(est=est, j=cls(est, band), note=f"相似時點 {s['n_episodes']} 段（{s.get('n')} 個月）之後 {h} 個月的中位報酬")
+        return _with_p(dict(est=est, note=f"相似時點 {s['n_episodes']} 段（{s.get('n')} 個月）之後 {h} 個月的中位報酬"), sig, band)
     if r.get("knn") is not None and r.get("base") is not None:
         est = _r2(r["base"] + r["knn"])
-        return dict(est=est, j=cls(est, band), note=f"沒有確切標的資料：平常 {_sg(r['base'])}% ＋ 相似時點中位超額 {_sg(r['knn'])}%")
-    return dict(est=None, j=NONE, note="沒有相似時點資料")
+        return _with_p(dict(est=est, note=f"沒有確切標的資料：平常 {_sg(r['base'])}% ＋ 相似時點中位超額 {_sg(r['knn'])}%"), sig, band)
+    return dict(est=None, p=None, j=NONE, note="沒有相似時點資料")
 
 
-def face_level(S, sid, h, band, lowbase_fn=None):
+def face_level(S, sid, h, sig, band, lowbase_fn=None):
     ent, inv = _tg_entry(S, sid)
     lb = None
     if ent is not None:
@@ -351,16 +433,15 @@ def face_level(S, sid, h, band, lowbase_fn=None):
         elif inv:
             lb = None
     if not lb or not lb.get("bucket"):
-        return dict(est=None, j=NONE, note="沒有位階資料")
+        return dict(est=None, p=None, j=NONE, note="沒有位階資料")
     hh = "6" if h == 3 else str(h)
     blk = (lb.get("hist") or {}).get(hh) or {}
     row = next((b for b in blk.get("buckets") or [] if b.get("bucket") == lb["bucket"]), None)
     if not row or row.get("median") is None or (row.get("n_episodes") or 0) < MIN_EPIS:
-        return dict(est=None, j=NONE, note=f"10 年位階 {lb.get('pct')}%（{lb['bucket']}）這一組只有 {(row or {}).get('n_episodes') or 0} 段（少於 {MIN_EPIS} 段）")
+        return dict(est=None, p=None, j=NONE, note=f"10 年位階 {lb.get('pct')}%（{lb['bucket']}）這一組只有 {(row or {}).get('n_episodes') or 0} 段（少於 {MIN_EPIS} 段）")
     est = _r2(row["median"])
-    return dict(est=est, j=cls(est, band),
-                note=f"10 年位階 {lb.get('pct')}%（{lb['bucket']}），這一組歷史 {row['n_episodes']} 段之後 {hh} 個月的中位報酬"
-                     + ("（3 個月沿用 6 個月的表）" if h == 3 else ""))
+    return _with_p(dict(est=est, note=f"10 年位階 {lb.get('pct')}%（{lb['bucket']}），這一組歷史 {row['n_episodes']} 段之後 {hh} 個月的中位報酬"
+                                 + ("（3 個月沿用 6 個月的表）" if h == 3 else "")), sig, band)
 
 
 def vote(js):
@@ -384,6 +465,14 @@ def _universe(S):
     return [s for s in C.PLAYBOOK_UNIVERSE if s in have] + sorted(have - set(C.PLAYBOOK_UNIVERSE))
 
 
+def comp_probs(faces):
+    """綜合機率：有機率的面（總經、歷史類比、位階中有訊號者）三類機率等權平均，2 位小數。回 (機率或 None, 面數)。"""
+    ps = [f["p"] for f in faces if f.get("p") is not None]
+    if not ps:
+        return None, 0
+    return tuple(_r2(sum(p[k] for p in ps) / len(ps)) for k in range(3)), len(ps)
+
+
 def asset_row(g, series, S, tmap, sid, h, r, head, lowbase_fn=None):
     kind = series[sid]["kind"]
     lag = CH.lag_of(sid)
@@ -391,33 +480,44 @@ def asset_row(g, series, S, tmap, sid, h, r, head, lowbase_fn=None):
     sig, n = sigma_h(g, sid, kind, h, T)
     sig = _r2(sig)
     band = _r2(FLAT_K * sig) if sig is not None else None
-    fm = face_macro(r, band)
+    fm = face_macro(r, sig, band)
     fc = face_chain(S, tmap, sid, h)
-    fa = face_analog(S, r, sid, h, band)
-    fl = face_level(S, sid, h, band, lowbase_fn)
+    fa = face_analog(S, r, sid, h, sig, band)
+    fl = face_level(S, sid, h, sig, band, lowbase_fn)
     comp, vu, vf, vd, agree, vtxt = vote([fm["j"], fc["j"], fa["j"], fl["j"]])
+    cp, cpn = comp_probs([fm, fa, fl])
+    cpj = pjudge(cp)
     cal = r.get("ens_cal") is not None
     ens = r.get("ens_cal") if cal else r.get("ens")
     base = r.get("base")
     pred = _r2(base + ens) if base is not None and ens is not None else None
-    lo = _r2(base + r["lo"]) if base is not None and r.get("lo") is not None else None
-    hi = _r2(base + r["hi"]) if base is not None and r.get("hi") is not None else None
-    mag = cls(pred, band)
-    face_txt = lambda name, f: f"{name} {_sg(f['est'])}%（{f['j']}）" if f["est"] is not None else f"{name} 無訊號"   # noqa: E731
+    pm = probs3(pred, sig, band)
+    mag = pjudge(pm)
+    d10, d90 = outcome_spread(g, sid, kind, h, T)
+    lo = _r2(pred + d10) if pred is not None and d10 is not None else None
+    hi = _r2(pred + d90) if pred is not None and d90 is not None else None
+    mlo = _r2(base + r["lo"]) if base is not None and r.get("lo") is not None else None
+    mhi = _r2(base + r["hi"]) if base is not None and r.get("hi") is not None else None
+    pt = lambda p: f"P漲 {p[0]:.0f}%／P跌 {p[2]:.0f}%" if p else "沒有機率"   # noqa: E731
+    face_txt = lambda name, f: f"{name} {_sg(f['est'])}%（{pt(f['p'])} → {f['j']}）" if f["est"] is not None else f"{name} 無訊號"   # noqa: E731
     ch_txt = (f"產業鏈面「{fc['chain_event']}」機率 {fc['chain_prob']:.0f}%、平常 {fc['chain_base']:.0f}%（{fc['j']}）"
               if fc["chain_trigger"] else "產業鏈面 無訊號")
     reason = (f"{face_txt('總經面', fm)}、{ch_txt}、{face_txt('歷史類比面', fa)}、{face_txt('位階面', fl)}；"
-              f"持平帶 ±{band:.2f}%（σ_h {sig:.2f}%×{FLAT_K}）。" if band is not None else "σ_h 樣本不足，沒有持平帶。") + \
-        f"{vtxt}。幅度推演：預測報酬 {_sg(pred)}%（{mag}）。"
+              f"持平帶 ±{band:.2f}%（σ_h {sig:.2f}%×{FLAT_K}），各面假設實際報酬是以預估值為中心、σ_h 為標準差的常態。"
+              if band is not None else "σ_h 樣本不足，沒有持平帶。") + \
+        f"{vtxt}；綜合機率 {pt(cp)}（{cpn} 面平均）→ {cpj}。幅度推演：預測報酬 {_sg(pred)}%（{pt(pm)} → {mag}），80% 結果區間 {_sg(lo)}～{_sg(hi)}%。"
+    P = lambda p, i: p[i] if p else None   # noqa: E731
     return dict(
         id=f"{head['batch']}-{sid}-H{h}", batch=head["batch"], created=head["created"], asof=head["asof"], start=head["start"], h=h,
         due=_madd(head["start"], h + lag), name=r.get("name") or series[sid].get("name"), sid=sid, base=_r2(base), sigma=sig, sigma_n=n, band=band,
-        f_macro=fm["est"], j_macro=fm["j"], n_macro=fm["note"],
+        f_macro=fm["est"], pu_macro=P(fm["p"], 0), pf_macro=P(fm["p"], 1), pd_macro=P(fm["p"], 2), j_macro=fm["j"], n_macro=fm["note"],
         f_chain=fc["est"], j_chain=fc["j"], chain_name=fc["chain_name"], chain_event=fc["chain_event"], chain_trigger=fc["chain_trigger"],
         chain_prob=fc["chain_prob"], chain_base=fc["chain_base"],
-        f_analog=fa["est"], j_analog=fa["j"], n_analog=fa["note"], f_level=fl["est"], j_level=fl["j"], n_level=fl["note"],
-        comp=comp, v_up=vu, v_flat=vf, v_down=vd, agree=agree, pred=pred, pred_src="校準後集成" if cal else "未校準集成",
-        lo=lo, hi=hi, mag=mag, reason=reason, lag=lag, chain_dir=fc["chain_dir"], chain_window=fc["chain_window"],
+        f_analog=fa["est"], pu_analog=P(fa["p"], 0), pf_analog=P(fa["p"], 1), pd_analog=P(fa["p"], 2), j_analog=fa["j"], n_analog=fa["note"],
+        f_level=fl["est"], pu_level=P(fl["p"], 0), pf_level=P(fl["p"], 1), pd_level=P(fl["p"], 2), j_level=fl["j"], n_level=fl["note"],
+        comp=comp, v_up=vu, v_flat=vf, v_down=vd, agree=agree, cp_up=P(cp, 0), cp_flat=P(cp, 1), cp_down=P(cp, 2), cp_n=cpn, cp_j=cpj,
+        pred=pred, pred_src="校準後集成" if cal else "未校準集成", pu_mag=P(pm, 0), pf_mag=P(pm, 1), pd_mag=P(pm, 2), mag=mag,
+        lo=lo, hi=hi, mlo=mlo, mhi=mhi, reason=reason, lag=lag, chain_dir=fc["chain_dir"], chain_window=fc["chain_window"],
         status=PENDING, **{k: None for k in A_RES if k != "status"})
 
 
@@ -517,7 +617,7 @@ def diag_asset(row, actual, act_cls, chain_hit, events_txt=""):
         txt.append(f"預測{row['comp']}但實際持平（{_sg(actual)}%）：幅度高估")
     if right and row.get("lo") is not None and row.get("hi") is not None and not (row["lo"] <= actual <= row["hi"]):
         codes.append("MAG_ONLY")
-        txt.append(f"方向對，但實際 {_sg(actual)}% 落在 80% 區間 {_sg(row['lo'])}～{_sg(row['hi'])}% 外：幅度錯")
+        txt.append(f"方向對，但實際 {_sg(actual)}% 落在 80% 結果區間 {_sg(row['lo'])}～{_sg(row['hi'])}% 外：幅度錯")
     return codes, txt, oks
 
 
@@ -543,6 +643,13 @@ def _events_between(ev_list, a, b):
     return "、".join(f"{n}（{d}）" for d, n in ev_list if a < d[:7] <= b)
 
 
+def brier3(p, act):
+    """多類 Brier：Σ(機率÷100 − 實際 0／1)²（漲、持平、跌三類加總），4 位小數。機率缺 → None。"""
+    if p is None or any(x is None for x in p):
+        return None
+    return round(sum((x / 100 - (1.0 if c == act else 0.0)) ** 2 for x, c in zip(p, CLASSES)), 4)
+
+
 def settle_asset(row, g, series, tmap, ev_list, today):
     """到期月份的資料可用時結算（同一個 chains.forward，第 T 個月的值變成有限值就是資料到了）。已結算不重算。回傳有沒有結算。"""
     if row["status"] == DONE or row["sid"] not in series or row["sid"] not in g.arr or row["start"] not in g.pos:
@@ -560,7 +667,9 @@ def settle_asset(row, g, series, tmap, ev_list, today):
         m = _mask(g, series, tmap[row["chain_trigger"]])
         chain_hit = "是" if m[T + 1:T + 1 + row["h"]].any() else "否"
     codes, txt, oks = diag_asset(row, actual, act, chain_hit, _events_between(ev_list, row["start"], row["due"]))
+    cpb = brier3((row.get("cp_up"), row.get("cp_flat"), row.get("cp_down")), act)
     row.update(status=DONE, settled_on=today.isoformat(), actual=actual, actual_cls=act, comp_ok=OK_T if row["comp"] == act else BAD_T,
+               cp_ok=_okj(row.get("cp_j", NONE), act), cp_brier=cpb,
                mag_ok=OK_T if row["mag"] == act else BAD_T, mag_err=_r2(actual - row["pred"]) if row.get("pred") is not None else None,
                in_band=None if row.get("lo") is None or row.get("hi") is None else ("是" if row["lo"] <= actual <= row["hi"] else "否"),
                ok_macro=oks["macro"], ok_chain=oks["chain"], ok_analog=oks["analog"], ok_level=oks["level"], chain_hit=chain_hit,
@@ -616,14 +725,18 @@ def stats_rows(led):
         allh = [r for r in A if r["h"] == h]
         done = [r for r in allh if r["status"] == DONE]
         for key, nm in STAT_OBJS:
+            pkey = None                                    # 這個對象有三類機率時，機率欄的字首
             if key == "comp":
                 rs, pk, ok_k, err = done, "comp", "comp_ok", lambda r: r.get("mag_err")
+            elif key == "cprob":
+                rs, pk, ok_k, err, pkey = [r for r in done if r.get("cp_j", NONE) != NONE], "cp_j", "cp_ok", (lambda r: None), "cp"
             elif key == "mag":
-                rs, pk, ok_k, err = done, "mag", "mag_ok", lambda r: r.get("mag_err")
+                rs, pk, ok_k, err, pkey = done, "mag", "mag_ok", (lambda r: r.get("mag_err")), "mag"
             else:
                 rs = [r for r in done if r[f"j_{key}"] != NONE]
                 pk, ok_k = f"j_{key}", f"ok_{key}"
                 err = (lambda r, k=key: None if r.get(f"f_{k}") is None else _r2(r["actual"] - r[f"f_{k}"])) if key != "chain" else (lambda r: None)
+                pkey = key if key != "chain" else None
             n = len(rs)
             hit = sum(1 for r in rs if r[ok_k] == OK_T)
             maj = _rate(max((sum(1 for r in rs if r["actual_cls"] == c) for c in CLASSES), default=0), n)
@@ -632,9 +745,16 @@ def stats_rows(led):
             errs = [e for e in (err(r) for r in rs) if e is not None]
             band = _rate(sum(1 for r in rs if r.get("in_band") == "是"), sum(1 for r in rs if r.get("in_band") in ("是", "否"))) \
                 if key in ("comp", "mag") else None
+            if pkey == "cp":
+                trip = lambda r: (r.get("cp_up"), r.get("cp_flat"), r.get("cp_down"))   # noqa: E731
+            elif pkey:
+                trip = lambda r, k=pkey: (r.get(f"pu_{k}"), r.get(f"pf_{k}"), r.get(f"pd_{k}"))   # noqa: E731
+            bs = [b for b in (brier3(trip(r), r["actual_cls"]) for r in rs) if b is not None] if pkey else []
+            brier = round(sum(bs) / len(bs), 4) if bs else None
             out.append(["資產推演", f"{h} 個月", nm, n, hit, hr, 33.33 if n else None, maj,
                         _r2(hr - maj) if hr is not None and maj is not None else None] + conf
-                       + [_mean(errs), _mean([abs(e) for e in errs]), band, None, None, None, None, None, len(allh), len(done),
+                       + [_mean(errs), _mean([abs(e) for e in errs]), band, brier, BRIER_UNIFORM if bs else None,
+                          None, None, None, None, None, len(allh), len(done),
                           "判定數 < 30 勿過度解讀" if n < 30 else ""])
     for H in EV_HORIZONS:
         allh = [r for r in E if r["H"] == H]
@@ -644,7 +764,7 @@ def stats_rows(led):
         sc = [r for r in done if r.get("brier") is not None and r.get("brier_base") is not None]
         b, bb = (sum(r["brier"] for r in sc) / len(sc), sum(r["brier_base"] for r in sc) / len(sc)) if sc else (None, None)
         out.append(["事件推演", f"{H} 個月", "事件（比平常更可能／更不可能才判對錯）", len(jd), hit, _rate(hit, len(jd)), None, None, None]
-                   + [None] * 9 + [None, None, None, _rate(sum(1 for r in sc if r["happened"] == "是"), len(sc)),
+                   + [None] * 9 + [None, None, None, None, None, _rate(sum(1 for r in sc if r["happened"] == "是"), len(sc)),
                                    _mean([r["prob"] for r in sc]), None if b is None else round(b, 4), None if bb is None else round(bb, 4),
                                    None if b is None or not bb else _r2(1 - b / bb), len(allh), len(done),
                                    "判定數 < 30 勿過度解讀" if len(jd) < 30 else ""])
@@ -658,53 +778,69 @@ def stats_rows(led):
 
 # ───────────────────────── 規則與欄位說明（單一來源） ─────────────────────────
 
+def _L(a, b=None, cols=None, tab="資產"):
+    """規則表「輸出到哪一欄」：由欄位常數算欄字母（欄位順序改了也不會寫錯）。"""
+    keys = [c[0] for c in (cols or ASSET_COLS)]
+    la = FC._col(keys.index(a))
+    return f"{tab}!{la}" if b is None else f"{tab}!{la}～{FC._col(keys.index(b))}"
+
+
 def rules_rows():
     v = VERSION
     R = [
         ["SC-0", "批次", "建批節奏", "每個新的資料月份（沙盤推演的 asof）建一批，編號 SC-<資料月份>；同一個月份重跑不重複建。預測欄位寫入後永不修改，結果欄位到期才寫。",
          "每月一批", "是", "資產!B、事件!B", "沙盤推演的模型數字只在資料月份換月時變", v],
-        ["SC-1", "持平帶", "σ_h 與持平帶", "σ_h＝該資產到起算月為止已經知道結果的所有 h 個月報酬（chains.forward，和模型目標同一個定義與序列）的樣本標準差；"
-         "持平帶＝0.43×σ_h（σ_h 先取 2 位小數）。", "0.43；σ_h 至少 24 個樣本", "是", "資產!K～M",
-         "常態下 P(|z| ≤ 0.43) ≈ 1/3：漲、持平、跌各約三分之一", v],
-        ["SC-2", "分類", "漲／持平／跌", "預估值 > +持平帶 → 漲；< −持平帶 → 跌；其餘（含剛好等於邊界）→ 持平。用欄位上顯示的 2 位小數判定。",
-         "±持平帶", "是", "各面判斷、AD、AM、AR", "", v],
-        ["F-1", "四面", "總經面", "平常＋校準後的模型超額（39 個總經訊號的 ridge 迴歸，沙盤推演的 cal）；沒有校準值用原始值（ev）並在依據欄註明「未校準」。",
-         "", "是", "資產!N～P", "沙盤推演：校準斜率＝樣本外實際超額約是模型值的幾倍", v],
+        ["SC-1", "持平帶", "σ_h 與持平帶", "σ_h＝該資產到起算月為止已經知道結果的所有 h 個月報酬（chains.forward，和模型目標同一個定義與序列；t ≤ 起算月−h−lag）的樣本標準差；"
+         "持平帶＝0.43×σ_h（σ_h 先取 2 位小數）。實際報酬 > +持平帶 → 漲；< −持平帶 → 跌；其餘（含剛好等於邊界）→ 持平。", "0.43；σ_h 至少 24 個樣本", "是",
+         _L("sigma", "band") + "、" + _L("actual_cls"), "常態下 P(|z| ≤ 0.43) ≈ 1/3：漲、持平、跌各約三分之一", v],
+        ["SC-2", "分類", "機率制判斷（40% 規則）", "總經、歷史類比、位階三面與幅度推演：預估值是「條件平均」，直接套持平帶幾乎都會落在帶內、判成持平，"
+         "所以改成假設實際報酬 ~ 常態（平均＝該面預估值 m、標準差＝σ_h），P漲＝P(r > +帶)＝1−Φ((帶−m)/σ_h)、P跌＝P(r < −帶)＝Φ((−帶−m)/σ_h)、P持平＝100−P漲−P跌"
+         "（%，2 位小數）。P漲 ≥ 40% → 漲；P跌 ≥ 40% → 跌；否則持平。m＝0 時三類各約 33%（持平）；帶＝0.43σ_h 時，P漲 ≥ 40% 等於 m ≥ 約 0.18σ_h"
+         "（1−Φ(0.43−0.18)≈40%），跌的一側對稱。常態只是近似，報酬的厚尾與偏態會讓機率失準。", "40%；常態；約 0.18σ_h", "是",
+         "各面 P漲／P持平／P跌與判斷、" + _L("pu_mag", "mag"), "", v],
+        ["F-1", "四面", "總經面", "預估＝平常＋校準後的模型超額（39 個總經訊號的 ridge 迴歸，沙盤推演的 cal）；沒有校準值用原始值（ev）並在依據欄註明「未校準」。判斷用 SC-2。",
+         "", "是", _L("f_macro", "n_macro"), "沙盤推演：校準斜率＝樣本外實際超額約是模型值的幾倍", v],
         ["F-2", "四面", "產業鏈面", "這個資產（觸發條件用的序列＝它）在傳導鏈「未成立、上游已成立」的節點；3、6 個月另含跨鏈下一波訊號。"
          "取 |機率−平常| 最大者：≥ 5 個百分點 → 事件方向（觸發條件的比較是 ≥ 為漲、≤ 為跌，從定義讀）；≤ −5 → 持平（這個方向的大波動比平常更不可能）；其餘 → 無訊號。"
-         "3、6 個月用 6 個月內的機率，12 個月用 12 個月內的機率；機率用校準後（往平常收縮），下一波訊號用原始機率。",
-         "差距 5 個百分點", "是", "資產!Q～W", "傳導鏈可信度計分板：「更可能」提示實際發生率比平常高幾個百分點", v],
-        ["F-3", "四面", "歷史類比面", "相似時點（亮燈組合和現在重疊 ≥ 0.25 的歷史月份）之後 h 個月的中位報酬（確切標的的 similar）；"
-         "少於 3 段 → 無訊號。沒有確切標的的資產用 平常＋相似時點中位超額（沙盤推演的 knn）。只有反向標的（例日圓）時中位數取負號。",
-         "相似度 0.25；至少 3 段", "是", "資產!X～Z", "targets.py 同口徑", v],
-        ["F-4", "四面", "位階面", "目前 10 年位階所在那一組（五組）的歷史中位報酬（確切標的的 lowbase）；3 個月沿用 6 個月的表（和 targets.py 相同）；"
-         "該組少於 3 段或沒有位階資料 → 無訊號。只有反向標的時用 targets.py 同一個函式重算原序列。", "五組；至少 3 段", "是", "資產!AA～AC",
-         "targets.py 同口徑", v],
+         "3、6 個月用 6 個月內的機率，12 個月用 12 個月內的機率；機率用校準後（往平常收縮），下一波訊號用原始機率。這一面沒有幅度，不給三類機率、不進綜合機率。",
+         "差距 5 個百分點", "是", _L("f_chain", "chain_base"), "傳導鏈可信度計分板：「更可能」提示實際發生率比平常高幾個百分點", v],
+        ["F-3", "四面", "歷史類比面", "預估＝相似時點（亮燈組合和現在重疊 ≥ 0.25 的歷史月份）之後 h 個月的中位報酬（確切標的的 similar）；"
+         "少於 3 段 → 無訊號。沒有確切標的的資產用 平常＋相似時點中位超額（沙盤推演的 knn）。只有反向標的（例日圓）時中位數取負號。判斷用 SC-2。",
+         "相似度 0.25；至少 3 段", "是", _L("f_analog", "n_analog"), "targets.py 同口徑", v],
+        ["F-4", "四面", "位階面", "預估＝目前 10 年位階所在那一組（五組）的歷史中位報酬（確切標的的 lowbase）；3 個月沿用 6 個月的表（和 targets.py 相同）；"
+         "該組少於 3 段或沒有位階資料 → 無訊號。只有反向標的時用 targets.py 同一個函式重算原序列。判斷用 SC-2。", "五組；至少 3 段", "是",
+         _L("f_level", "n_level"), "targets.py 同口徑", v],
         ["V-1", "綜合", "投票", "有訊號的面各投一票，最多票的類別勝出；平手或四面都無訊號 → 持平（判斷原因寫明）。一致度＝勝出票數／有訊號的面數。",
-         "", "是", "資產!AD～AH", "", v],
-        ["M-1", "綜合", "幅度推演", "預測報酬＝平常＋集成超額（ens_cal；沒有就用 ens 並註明「未校準集成」）；80% 區間＝平常＋模型超額自助法的第 10／90 百分位；"
-         "幅度推演分類＝預測報酬套持平帶。注意：80% 區間是模型平均值的不確定，不是單一期間報酬的範圍，實際報酬落在區間內的比例預期遠低於 80%。",
-         "", "是", "資產!AI～AM", "", v],
+         "", "是", _L("comp", "agree"), "", v],
+        ["V-2", "綜合", "綜合機率", "有機率的面（總經、歷史類比、位階中有訊號者）的 P漲、P持平、P跌各自等權平均（2 位小數）；機率判斷套 SC-2 的 40% 規則；"
+         "三面都無訊號 → 機率欄空白、機率判斷記無訊號。到期記多類 Brier＝Σ(機率÷100−實際 0／1)²，基準「三類各 1/3」的 Brier 恆為 0.6667。",
+         "40%；等權", "是", _L("cp_up", "cp_j") + "、" + _L("cp_ok", "cp_brier"), "", v],
+        ["M-1", "綜合", "幅度推演與 80% 結果區間", "預測報酬＝平常＋集成超額（ens_cal；沒有就用 ens 並註明「未校準集成」）；幅度推演分類＝以預測報酬為 m、σ_h 為標準差套 SC-2。"
+         "80% 結果區間＝預測報酬＋(歷史 h 個月報酬的第 10 百分位 − 歷史平均)～預測報酬＋(第 90 百分位 − 歷史平均)，歷史和 σ_h 同一份樣本（t ≤ 起算月−h−lag，"
+         "numpy 線性內插百分位，差值先取 2 位小數）；理想上約 80% 的實際報酬落在區間內。另記模型平均值區間（平常＋ridge 模型超額自助法第 10／90 百分位），"
+         "那是模型平均值的不確定、不是結果區間，不用來對答案。", "第 10／90 百分位", "是", _L("pred", "mhi"), "", v],
         ["R-1", "到期", "對答案", "到期月份（起算月份＋期間；月均價序列再多一個月）的資料可用時，實際報酬＝chains.forward 在起算月的值（第 t 個月月底之後 h 個月的對數報酬×100；"
-         "月均價序列從下個月的均價算起）——和模型目標 scenario.py 的 F 同一個函式、同一份序列。實際分類用同一列的持平帶。已結算的列不重算。",
-         "", "否", "資產!AO～BC", "", v],
+         "月均價序列從下個月的均價算起）——和模型目標 scenario.py 的 F 同一個函式、同一份序列。實際分類用同一列的持平帶（SC-1）。已結算的列不重算。",
+         "", "否", _L("status", "diag"), "", v],
         ["R-2", "到期", "四面對錯", "各面判斷＝實際分類 → 對；不同 → 錯；無訊號 → 不判。產業鏈面有訊號時另記它依賴的事件在起算月之後到 起算月＋期間 內有沒有成立。",
-         "", "否", "資產!AW～BA", "", v],
+         "", "否", _L("ok_macro", "chain_hit"), "", v],
     ]
     for code, desc in ASSET_CODES.items():
         R.append([f"D-{code}", "診斷", code, desc + "。多個成立時全部列出（代碼以 | 分隔、白話以；分隔）。", "2 個持平帶" if code == "FLAT_MISS" else "",
-                  "否", "資產!BB～BC", "", v])
+                  "否", _L("codes", "diag"), "", v])
     R += [
         ["E-1", "事件", "候選", "所有傳導鏈中未成立、上游已成立、有機率與平常的節點；同一個觸發代碼出現在多條鏈只留 |校準後機率−平常| 最大的（和網頁「可能會發生什麼」相同）；"
          "全部記錄，不只網頁顯示的幾個。每個候選 × 6／12 個月各一列。分組：差距 ≥ 5 比平常更可能、≤ −5 比平常更不可能、其餘差距不到 5 點。",
-         "差距 5 個百分點", "是", "事件!A～W", "", v],
+         "差距 5 個百分點", "是", _L("id", "wait", EVENT_COLS, "事件"), "", v],
         ["E-2", "事件", "對答案", "到期月份的資料可用時：起算月之後到到期月份內，觸發條件（scenario.py 的 _masks）至少一個月成立＝發生；"
-         "Brier＝(機率÷100−實際)²，平常 Brier＝(平常÷100−實際)²；前導事件到期月份往前 3 個月內至少一個月成立＝仍成立。", "", "否", "事件!X～AF", "", v],
+         "Brier＝(機率÷100−實際)²，平常 Brier＝(平常÷100−實際)²；前導事件到期月份往前 3 個月內至少一個月成立＝仍成立。", "", "否",
+         _L("status", "diag", EVENT_COLS, "事件"), "", v],
     ]
     for code, desc in EVENT_CODES.items():
-        R.append([f"ED-{code}", "診斷", code, desc + "。", "", "否", "事件!AE～AF", "", v])
-    R.append(["S-1", "統計", "命中率與基準", "每個期間 × 對象（綜合、四面、幅度推演）：判定數、命中率、三類隨機基準 33.33%、最常見類別基準（已結算列中實際最常見類別的比例）、"
-              "命中率減最常見類別、3×3 混淆矩陣、平均幅度誤差與平均絕對誤差（實際−預估）、落在 80% 區間比例；事件：發生率、平均機率、平均 Brier、平常 Brier、"
+        R.append([f"ED-{code}", "診斷", code, desc + "。", "", "否", _L("codes", "diag", EVENT_COLS, "事件"), "", v])
+    R.append(["S-1", "統計", "命中率與基準", "每個期間 × 對象（綜合判斷（投票）、綜合機率判斷、四面、幅度推演）：判定數、命中率、三類隨機基準 33.33%、"
+              "最常見類別基準（已結算列中實際最常見類別的比例）、命中率減最常見類別、3×3 混淆矩陣、平均幅度誤差與平均絕對誤差（實際−預估）、落在 80% 結果區間比例、"
+              "有三類機率的對象另算多類 Brier 的平均與「三類各 1/3」基準 Brier（0.6667）；事件：發生率、平均機率、平均 Brier、平常 Brier、"
               "技巧分數＝1−Brier÷平常 Brier。判定數 < 30 註明勿過度解讀。", "", "否", "統計!全部", "", v])
     return R
 
@@ -739,7 +875,7 @@ def _stat_fmt(i, v):
     if isinstance(v, int):
         return str(v)
     if isinstance(v, float):
-        return f"{v:.4f}".rstrip("0").rstrip(".") if STATS_COLS[i] in ("平均 Brier", "平常 Brier") else f"{v:.2f}"
+        return f"{v:.4f}".rstrip("0").rstrip(".") if "Brier" in STATS_COLS[i] else f"{v:.2f}"
     return str(v)
 
 
@@ -902,12 +1038,13 @@ def tabs_for_week(led, wk):
     eff = [b for b in led["batches"] if b["created"] <= sunday]
     bid = eff[-1]["id"] if eff else None
     pick = lambda rows: [r for r in rows if r["batch"] == bid or r["status"] == DONE]   # noqa: E731
-    raw4 = {STATS_COLS.index("平均 Brier"), STATS_COLS.index("平常 Brier")}          # Brier 保留 4 位小數，不套兩位小數格式
+    raw4 = {i for i, c in enumerate(STATS_COLS) if "Brier" in c}                    # Brier 保留 4 位小數，不套兩位小數格式
     stats = [[(h, "head") for h in STATS_COLS]] + [[(v, "num2") if isinstance(v, float) and i not in raw4 else v for i, v in enumerate(row)]
                                                     for row in stats_rows(led)]
     rules = [[(h, "head") for h in FC.RULES_HEADER]] + [[c if i not in (3, 7) else (c, "wrap") for i, c in enumerate(x)] for x in rules_rows()]
     return [
-        dict(name=WEEKLY_TABS[0], rows=_xl_rows(ASSET_COLS, pick(led["assets"])), widths=[24, 11, 11, 9, 9, 6, 9, 14, 11] + [10] * 30 + [60] + [10] * 13 + [60],
+        dict(name=WEEKLY_TABS[0], rows=_xl_rows(ASSET_COLS, pick(led["assets"])),
+             widths=[24 if c[0] == "id" else 60 if c[0] in ("reason", "diag") else 30 if c[0].startswith("n_") else 10 for c in ASSET_COLS],
              freeze=(1, 1), autofilter=True),
         dict(name=WEEKLY_TABS[1], rows=_xl_rows(EVENT_COLS, pick(led["events"])), widths=[30] + [10] * 30 + [50], freeze=(1, 1), autofilter=True),
         dict(name=WEEKLY_TABS[2], rows=stats, widths=[18, 10, 30] + [10] * (len(STATS_COLS) - 4) + [22], freeze=(1, 3)),
@@ -1009,11 +1146,24 @@ def _selftest():
         trig = PB._triggers(series)
         tmap = {t["id"]: t for t in trig}
         # (c) 四面方向
-        band = 2.0
-        fm = [face_macro(dict(base=1.0, cal=c, ev=9.0), band)["j"] for c in (2.0, 0.0, -4.0)]
-        check("(c) 總經面：平常＋校準後超額 → 漲／持平／跌；ev、cal 都沒有 → 無訊號；沒有 cal 用 ev 並註明未校準",
-              fm == [UP, FLAT, DOWN] and face_macro(dict(base=1.0, cal=None, ev=None), band)["j"] == NONE
-              and "未校準" in face_macro(dict(base=1.0, cal=None, ev=5.0), band)["note"] and face_macro(dict(base=1.0, cal=None, ev=5.0), band)["est"] == 6.0)
+        # 機率制判斷：常態(m, σ)、帶＝0.43σ；P漲 ≥ 40 → 漲
+        p0 = probs3(0.0, 10.0, 4.3)
+        hand = lambda m, s_, b_: (round(100 * (1 - 0.5 * (1 + math.erf((b_ - m) / s_ / math.sqrt(2)))), 2),   # noqa: E731
+                                  round(100 * 0.5 * (1 + math.erf((-b_ - m) / s_ / math.sqrt(2))), 2))
+        check("(a2) 機率：m＝0 三類各約 33%（P漲＝P跌＝33.36、P持平 33.28）→ 持平；P漲、P跌和手算 1−Φ((帶−m)/σ)、Φ((−帶−m)/σ) 相同；三類加總 100",
+              p0[0] == p0[2] == hand(0.0, 10.0, 4.3)[0] and abs(sum(p0) - 100) < 0.011 and pjudge(p0) == FLAT
+              and probs3(3.0, 10.0, 4.3)[::2] == hand(3.0, 10.0, 4.3), str(p0))
+        check("(a2) 40% 規則的門檻約 0.18σ：m＝0.18σ → P漲 40.13 → 漲；m＝0.17σ → 39.74 → 持平；跌的一側對稱；沒有機率 → 無訊號",
+              pjudge(probs3(1.8, 10.0, 4.3)) == UP and probs3(1.8, 10.0, 4.3)[0] >= 40 and pjudge(probs3(1.7, 10.0, 4.3)) == FLAT
+              and pjudge(probs3(-1.8, 10.0, 4.3)) == DOWN and pjudge(probs3(-1.7, 10.0, 4.3)) == FLAT and pjudge(None) == NONE
+              and probs3(None, 10.0, 4.3) is None, str((probs3(1.8, 10.0, 4.3), probs3(1.7, 10.0, 4.3))))
+        band, sg = 2.0, 4.65                                              # 帶＝0.43×4.65≈2；0.18σ≈0.84
+        fm = [face_macro(dict(base=1.0, cal=c, ev=9.0), sg, band)["j"] for c in (2.0, -1.0, -4.0)]
+        check("(c) 總經面：平常＋校準後超額 3／0／−3 → 漲／持平／跌（機率制）；ev、cal 都沒有 → 無訊號；沒有 cal 用 ev 並註明未校準；預估 1.0（約 0.22σ）→ 漲（舊規則會判持平）",
+              fm == [UP, FLAT, DOWN] and face_macro(dict(base=1.0, cal=None, ev=None), sg, band)["j"] == NONE
+              and "未校準" in face_macro(dict(base=1.0, cal=None, ev=5.0), sg, band)["note"] and face_macro(dict(base=1.0, cal=None, ev=5.0), sg, band)["est"] == 6.0
+              and face_macro(dict(base=1.0, cal=0.0), sg, band)["j"] == UP and cls(1.0, band) == FLAT
+              and face_macro(dict(base=1.0, cal=2.0), sg, band)["p"] == probs3(3.0, sg, band))
         S0 = _synth_scen(months[E])
         fc_up = face_chain(S0, tmap, "eq_spx", 6)
         check("(c) 產業鏈面：carry_spx（eq_spx chg3 <= -3）校準後 45 對平常 30 → 差 15 → 跌（方向從觸發定義讀）",
@@ -1034,20 +1184,20 @@ def _selftest():
               face_chain(S_w, tmap, "c_gold", 3)["j"] == UP and face_chain(S_w, tmap, "c_gold", 6)["chain_name"] == "跨鏈下一波"
               and face_chain(S_w, tmap, "c_gold", 12)["j"] == NONE)
         sim = lambda med, ne: dict(similar={"6": dict(median=med, n_episodes=ne, n=30)}, lowbase=None)   # noqa: E731
-        fa = [face_analog(dict(targets=dict(assets={"eq_spx": sim(m, 5)})), {}, "eq_spx", 6, band)["j"] for m in (3.0, 1.0, -3.0)]
+        fa = [face_analog(dict(targets=dict(assets={"eq_spx": sim(m, 5)})), {}, "eq_spx", 6, sg, band)["j"] for m in (3.0, 0.5, -3.0)]
         check("(c) 歷史類比面：相似時點中位數 → 漲／持平／跌；少於 3 段 → 無訊號；沒有確切標的 → 平常＋knn；反向標的取負號",
-              fa == [UP, FLAT, DOWN] and face_analog(dict(targets=dict(assets={"eq_spx": sim(3.0, 2)})), {}, "eq_spx", 6, band)["j"] == NONE
-              and face_analog(dict(targets=dict(assets={})), dict(base=1.0, knn=2.5), "eq_spx", 6, band)["est"] == 3.5
-              and face_analog(dict(targets=dict(assets={})), dict(base=None, knn=None), "eq_spx", 6, band)["j"] == NONE
-              and face_analog(dict(targets=dict(assets={"fx_usdjpy~inv": sim(-3.0, 5)})), {}, "fx_usdjpy", 6, band)["est"] == 3.0)
+              fa == [UP, FLAT, DOWN] and face_analog(dict(targets=dict(assets={"eq_spx": sim(3.0, 2)})), {}, "eq_spx", 6, sg, band)["j"] == NONE
+              and face_analog(dict(targets=dict(assets={})), dict(base=1.0, knn=2.5), "eq_spx", 6, sg, band)["est"] == 3.5
+              and face_analog(dict(targets=dict(assets={})), dict(base=None, knn=None), "eq_spx", 6, sg, band)["j"] == NONE
+              and face_analog(dict(targets=dict(assets={"fx_usdjpy~inv": sim(-3.0, 5)})), {}, "fx_usdjpy", 6, sg, band)["est"] == 3.0)
         lb = lambda med, ne: dict(lowbase=dict(pct=12, bucket="最低 20%", hist={"6": dict(buckets=[dict(bucket="最低 20%", median=med, n_episodes=ne)]),   # noqa: E731
                                                                                   "12": dict(buckets=[dict(bucket="最低 20%", median=-med, n_episodes=ne)])}))
-        fl = [face_level(dict(targets=dict(assets={"eq_spx": lb(m, 4)})), "eq_spx", 6, band)["j"] for m in (5.0, 0.5, -5.0)]
+        fl = [face_level(dict(targets=dict(assets={"eq_spx": lb(m, 4)})), "eq_spx", 6, sg, band)["j"] for m in (5.0, 0.5, -5.0)]
         check("(c) 位階面：目前組別的中位報酬 → 漲／持平／跌；3 個月沿用 6 個月的表；該組少於 3 段或沒有位階 → 無訊號",
-              fl == [UP, FLAT, DOWN] and face_level(dict(targets=dict(assets={"eq_spx": lb(5.0, 4)})), "eq_spx", 3, band)["est"] == 5.0
-              and face_level(dict(targets=dict(assets={"eq_spx": lb(5.0, 4)})), "eq_spx", 12, band)["j"] == DOWN
-              and face_level(dict(targets=dict(assets={"eq_spx": lb(5.0, 2)})), "eq_spx", 6, band)["j"] == NONE
-              and face_level(dict(targets=dict(assets={})), "eq_spx", 6, band)["j"] == NONE)
+              fl == [UP, FLAT, DOWN] and face_level(dict(targets=dict(assets={"eq_spx": lb(5.0, 4)})), "eq_spx", 3, sg, band)["est"] == 5.0
+              and face_level(dict(targets=dict(assets={"eq_spx": lb(5.0, 4)})), "eq_spx", 12, sg, band)["j"] == DOWN
+              and face_level(dict(targets=dict(assets={"eq_spx": lb(5.0, 2)})), "eq_spx", 6, sg, band)["j"] == NONE
+              and face_level(dict(targets=dict(assets={})), "eq_spx", 6, sg, band)["j"] == NONE)
         # (d) 投票
         v1, v2, v3 = vote([UP, UP, DOWN, NONE]), vote([UP, DOWN, NONE, NONE]), vote([NONE] * 4)
         check("(d) 投票：漲 2 跌 1 → 漲、一致度 2／3；漲 1 跌 1 平手 → 持平並寫明平手；全部無訊號 → 持平並寫明",
@@ -1068,10 +1218,10 @@ def _selftest():
         r2 = update(g_now, series, S1, None, today, D, log=quiet)
         check("(e) 同一個資料月份重跑：不重複建批、帳本與五份 CSV 位元組不變",
               r2["new_batch"] is None and all((D / n).read_bytes() == b for n, b in files1.items()))
-        check("(e) CSV：UTF-8 無 BOM、標題列＝欄位常數、資產 55 欄、事件 32 欄、% 欄兩位小數",
+        check("(e) CSV：UTF-8 無 BOM、標題列＝欄位常數、資產 76 欄、事件 32 欄、% 欄兩位小數",
               not files1["scenario_assets.csv"].startswith(b"\xef\xbb\xbf")
               and files1["scenario_assets.csv"].decode().splitlines()[0].split(",") == [c[1] for c in ASSET_COLS]
-              and len(ASSET_COLS) == 55 and len(EVENT_COLS) == 32
+              and len(ASSET_COLS) == 76 and len(EVENT_COLS) == 32
               and re.fullmatch(r"-?\d+\.\d\d", files1["scenario_assets.csv"].decode().splitlines()[1].split(",")[9]) is not None)
         # 到期：資料往後走 12 個月（再多 1 個月給月均價序列）
         g_later = _G(months, {k: v.copy() for k, v in arr.items()}, E + 13)
@@ -1088,6 +1238,22 @@ def _selftest():
         check("(f) 結算欄位齊全：實際分類、綜合／幅度對錯、幅度誤差、80% 區間、四面對錯、問題代碼",
               all(row_spx.get(k) not in (None, "") for k in ("actual_cls", "comp_ok", "mag_ok", "mag_err", "in_band", "ok_macro", "codes", "diag", "settled_on"))
               and row_spx["actual_cls"] == cls(row_spx["actual"], row_spx["band"]))
+        r0 = next(x for x in led1["assets"] if x["sid"] == "eq_spx" and x["h"] == 6)
+        hv = [100 * np.log(arr["eq_spx"][t + 6] / arr["eq_spx"][t]) for t in range(0, E - 6 + 1)]
+        mu_h = float(np.mean(hv))
+        check("(f2) 80% 結果區間＝預測報酬＋(歷史第 10／90 百分位 − 歷史平均)，歷史＝σ_h 同一份樣本（手算）；模型平均值區間＝平常＋自助法 lo／hi 另放",
+              r0["lo"] == _r2(r0["pred"] + _r2(float(np.percentile(hv, 10)) - mu_h)) and r0["hi"] == _r2(r0["pred"] + _r2(float(np.percentile(hv, 90)) - mu_h))
+              and r0["mlo"] == _r2(1.0 - 2.0) and r0["mhi"] == _r2(1.0 + 3.0) and r0["lo"] < r0["pred"] < r0["hi"], str((r0["lo"], r0["pred"], r0["hi"])))
+        fp = [(r0[f"pu_{k}"], r0[f"pf_{k}"], r0[f"pd_{k}"]) for k in ("macro", "analog", "level") if r0[f"pu_{k}"] is not None]
+        check("(f2) 綜合機率＝有機率的面三類機率等權平均、面數；機率判斷套 40% 規則；幅度推演＝預測報酬套同一套機率",
+              (r0["cp_up"], r0["cp_flat"], r0["cp_down"]) == tuple(_r2(sum(p_[i] for p_ in fp) / len(fp)) for i in range(3)) and r0["cp_n"] == len(fp)
+              and r0["cp_j"] == pjudge((r0["cp_up"], r0["cp_flat"], r0["cp_down"])) and (r0["pu_mag"], r0["pf_mag"], r0["pd_mag"]) == probs3(r0["pred"], r0["sigma"], r0["band"])
+              and r0["mag"] == pjudge(probs3(r0["pred"], r0["sigma"], r0["band"])), str(fp))
+        check("(f2) 結算：綜合機率 Brier＝Σ(p−o)²（手算）、機率判斷對錯",
+              row_spx["cp_brier"] == round(sum((p_ / 100 - (1.0 if c_ == row_spx["actual_cls"] else 0.0)) ** 2
+                                               for p_, c_ in zip((row_spx["cp_up"], row_spx["cp_flat"], row_spx["cp_down"]), CLASSES)), 4)
+              and row_spx["cp_ok"] == (OK_T if row_spx["cp_j"] == row_spx["actual_cls"] else BAD_T) and brier3((100.0, 0.0, 0.0), UP) == 0.0
+              and brier3((100 / 3, 100 / 3, 100 / 3), FLAT) == BRIER_UNIFORM)
         # 資料未到不結算：月均價序列 12 個月要到 E+13
         g_short = _G(months, {k: v.copy() for k, v in arr.items()}, E + 12)
         D2 = tmp / "d2"
@@ -1208,9 +1374,17 @@ def _selftest():
 
         # (j) 統計、規則、欄位說明
         sr = stats_rows(led4)
-        check("(j) 統計：固定 18＋2＋11 列、每列欄數＝標題；判定數 < 30 有提醒；混淆矩陣加總＝判定數",
-              len(sr) == 31 and all(len(x) == len(STATS_COLS) for x in sr) and sr[0][-1] == "判定數 < 30 勿過度解讀"
-              and all(sum(x[9:18]) == x[3] for x in sr[:18]), str(len(sr)))
+        check("(j) 統計：固定 21＋2＋11 列、每列欄數＝標題；判定數 < 30 有提醒；混淆矩陣加總＝判定數",
+              len(sr) == 34 and all(len(x) == len(STATS_COLS) for x in sr) and sr[0][-1] == "判定數 < 30 勿過度解讀"
+              and all(sum(x[9:18]) == x[3] for x in sr[:21]), str(len(sr)))
+        ib, iu = STATS_COLS.index("多類 Brier（平均）"), STATS_COLS.index("三類各 1/3 基準 Brier")
+        row_cp = next(x for x in sr if x[1] == "6 個月" and x[2] == "綜合機率判斷")
+        done6 = [x for x in led4["assets"] if x["h"] == 6 and x["status"] == DONE and x["cp_j"] != NONE]
+        hand_b = round(sum(sum((p_ / 100 - (1.0 if c_ == x["actual_cls"] else 0.0)) ** 2 for p_, c_ in zip((x["cp_up"], x["cp_flat"], x["cp_down"]), CLASSES))
+                           for x in done6) / len(done6), 4)
+        check("(j) 統計：綜合機率判斷一列的多類 Brier＝逐列 Σ(p−o)² 的平均（手算）、1/3 基準＝0.6667、命中數＝機率判斷對的列；投票那一列沒有 Brier",
+              row_cp[ib] == hand_b and row_cp[iu] == 0.6667 and row_cp[4] == sum(1 for x in done6 if x["cp_ok"] == OK_T)
+              and next(x for x in sr if x[1] == "6 個月" and x[2] == "綜合判斷（投票）")[ib] is None, f"{row_cp[ib]} {hand_b}")
         rr = rules_rows()
         check("(j) 規則表：每一個診斷代碼都有定義列、欄數＝forecast_rules 同表頭；欄位說明涵蓋資產 55、事件 32、統計全部欄",
               all(len(x) == len(FC.RULES_HEADER) for x in rr) and {f"D-{c}" for c in ASSET_CODES} <= {x[0] for x in rr}
