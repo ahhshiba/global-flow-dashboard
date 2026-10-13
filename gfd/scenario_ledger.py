@@ -568,7 +568,7 @@ WAVE_FLOW_RE = re.compile(r"^下一波訊號：(.*?) → (.*) ◎(?: (-?[\d.]+)%
 
 def parse_flow(flow):
     """事件列 flow 文字 → (標籤, 節點清單)；每個節點 dict(name, mark, prob, base)（prob／base 只有 ◎ 節點才可能有）。格式不符回 None。
-    網頁 69-record.js 的 rcParseFlow 用同一個文法（自我測試用這個函式檢查所有列都解析得開，並比對節點數與 ◎ 的位置）。
+    自我測試用這個函式檢查所有列都解析得開，並比對節點數與 ◎ 的位置。
     例「鏈：肥料到糧價｜歐洲天然氣大漲 ✓ → 肥料（尿素）大漲 ◎ 47%（平常 36%） → 農產品上漲 ○」；跨鏈下一波「下一波訊號：前導 → 事件 ◎ 40%（平常 30%）」（前導視為已成立）。"""
     if not isinstance(flow, str):
         return None
@@ -1081,55 +1081,6 @@ def update(g, series, scen, cascade, today, dirpath, log=print, lowbase_fn=None)
     return dict(led=led, new_batch=new_batch, settled_assets=sa, settled_events=se)
 
 
-# ── 網頁「推演紀錄」檢視（web/js/69-record.js，2026-10-13）用的逐列資料 ──
-# 只放網頁畫流程圖要的欄位（鍵名和帳本相同；值是 None 的鍵不放，省體積）。reason（整段原因文字）、機率三欄、模型區間等不放：流程圖已拆開呈現。
-WEB_EVENT_KEYS = ("id", "batch", "H", "due", "group", "plain", "label", "chain", "after", "prob", "base", "gap", "n_episodes", "n_months", "wait",
-                  "flow", "status", "happened", "hit_month", "codes", "diag")
-WEB_ASSET_KEYS = ("id", "batch", "h", "due", "name", "sid", "base", "sigma", "band",
-                  "f_macro", "j_macro", "n_macro", "f_chain", "j_chain", "chain_name", "chain_event", "chain_prob", "chain_base",
-                  "f_analog", "j_analog", "n_analog", "f_level", "j_level", "n_level",
-                  "comp", "v_up", "v_flat", "v_down", "agree", "cp_up", "cp_down", "cp_j", "cp_n", "pred", "lo", "hi", "mag",
-                  "status", "actual", "actual_cls", "comp_ok", "ok_macro", "ok_chain", "ok_analog", "ok_level", "in_band", "chain_hit", "codes", "diag")
-
-
-def web_rows(led):
-    """給網頁的逐列資料：事件與資產各一個清單（帳本裡的順序，網頁自己排序）。每列只留 WEB_*_KEYS 的欄位、略過 None。"""
-    pick = lambda r, keys: {k: r[k] for k in keys if r.get(k) is not None}   # noqa: E731
-    return dict(events=[pick(r, WEB_EVENT_KEYS) for r in led["events"]], assets=[pick(r, WEB_ASSET_KEYS) for r in led["assets"]])
-
-
-def _stat_pick(done, key):
-    """某個對象（綜合／綜合機率／四面／幅度）在已結算資產列裡的判定集合：(列, 對錯欄)。和 stats_rows 同一個挑法。"""
-    if key == "comp":
-        return done, "comp_ok"
-    if key == "cprob":
-        return [r for r in done if r.get("cp_j", NONE) != NONE], "cp_ok"
-    if key == "mag":
-        return done, "mag_ok"
-    return [r for r in done if r[f"j_{key}"] != NONE], f"ok_{key}"
-
-
-def record_stats(led):
-    """推演紀錄檢視頂端的命中率對照（全部期間合併；分期間的在 scenario_stats.csv）：每個對象 判定數、命中數、命中率、「永遠猜最常見結果」的命中率（基準）。
-    事件＝只算「比平常更可能／更不可能」的提示（和 stats_rows 同一個口徑）。已結算 0 筆時 n 全是 0，網頁改顯示「尚無已結算」。"""
-    A, E = led.get("assets") or [], led.get("events") or []
-    done = [r for r in A if r["status"] == DONE]
-    objs = []
-    for key, nm in STAT_OBJS:
-        rs, ok_k = _stat_pick(done, key)
-        n = len(rs)
-        hit = sum(1 for r in rs if r[ok_k] == OK_T)
-        maj = max((sum(1 for r in rs if r["actual_cls"] == c) for c in CLASSES), default=0)
-        objs.append(dict(key=key, name=nm, n=n, hit=hit, rate=_rate(hit, n), maj=_rate(maj, n)))
-    edone = [r for r in E if r["status"] == DONE]
-    jd = [r for r in edone if r["group"] in (G_MORE, G_LESS)]
-    ehit = sum(1 for r in jd if r["codes"] == "OK")
-    sc = [r for r in edone if r.get("brier") is not None and r.get("brier_base") is not None]
-    return dict(assets=dict(done=len(done), objs=objs),
-                events=dict(done=len(edone), n=len(jd), hit=ehit, rate=_rate(ehit, len(jd)),
-                            brier=_mean([r["brier"] for r in sc]) if sc else None, brier_base=_mean([r["brier_base"] for r in sc]) if sc else None))
-
-
 def summarize(led):
     last = led["batches"][-1] if led["batches"] else None
     return dict(
@@ -1139,11 +1090,7 @@ def summarize(led):
         settled_assets=sum(1 for r in led["assets"] if r["status"] == DONE), settled_events=sum(1 for r in led["events"] if r["status"] == DONE),
         csv=[dict(kind="資產推演", path="data/scenario_assets.csv"), dict(kind="事件推演", path="data/scenario_events.csv"),
              dict(kind="統計", path="data/scenario_stats.csv"), dict(kind="規則", path="data/scenario_rules.csv")],
-        columns_csv="data/scenario_columns.csv", local_dir="data/scenario/",
-        # 推演紀錄檢視（流程圖）：逐列資料、批次清單（新到舊由網頁排）、每批傳導鏈現況（事件列缺 flow 時的備援）、命中率對照、診斷代碼白話（單一來源）
-        rows=web_rows(led), batch_list=[dict(id=b["id"], asof=b["asof"], start=b["start"], created=b["created"], n_assets=b.get("n_assets"), n_events=b.get("n_events"))
-                                        for b in led["batches"]],
-        chains=led.get("chains") or {}, stats=record_stats(led), codes=dict(assets=ASSET_CODES, events=EVENT_CODES))
+        columns_csv="data/scenario_columns.csv", local_dir="data/scenario/")
 
 
 def build(g, series, scen, cascade=None, log=print, today=None, dirpath=None):
@@ -1942,23 +1889,9 @@ def _selftest():
               js["SC_PLAIN"] == C.SCENARIO_PLAIN and js["SC_CHAIN_PLAIN"] == C.SCENARIO_CHAIN_PLAIN and js["SC_CHAIN_WHY"] == C.SCENARIO_CHAIN_WHY
               and len(C.SCENARIO_PLAIN) >= 39)
 
-        # (n) 網頁「推演紀錄」檢視的逐列資料（summarize 的 rows／stats／batch_list／codes）
-        wr = web_rows(led4)
-        ev_ok_keys = {c[0] for c in EVENT_COLS} | set(E_EXTRA)
-        as_ok_keys = {c[0] for c in ASSET_COLS} | set(A_EXTRA)
-        check("(n) 推演紀錄：rows 的事件與資產列數＝帳本、順序相同（編號逐一相同）；每列的鍵都在帳本欄位裡、值與帳本同一列相同、沒有 None 值",
-              [x["id"] for x in wr["events"]] == [x["id"] for x in led4["events"]] and [x["id"] for x in wr["assets"]] == [x["id"] for x in led4["assets"]]
-              and set(WEB_EVENT_KEYS) <= ev_ok_keys and set(WEB_ASSET_KEYS) <= as_ok_keys
-              and all(set(w) <= set(WEB_EVENT_KEYS) and all(v is not None and v == r[k] for k, v in w.items()) for w, r in zip(wr["events"], led4["events"]))
-              and all(set(w) <= set(WEB_ASSET_KEYS) and all(v is not None and v == r[k] for k, v in w.items()) for w, r in zip(wr["assets"], led4["assets"])))
-        done_a = [x for x in led4["assets"] if x["status"] == DONE]
-        wr_done = [w for w in wr["assets"] if w["status"] == DONE]
-        check("(n) 推演紀錄：已結算的資產列帶著實際報酬、實際分類、綜合與四面對錯、問題代碼與白話（結算欄位沒有被漏掉）；未到期的列這些欄位不存在",
-              len(wr_done) == len(done_a) > 0 and all(all(k in w for k in ("actual", "actual_cls", "comp_ok", "ok_macro", "ok_chain", "ok_analog", "ok_level", "codes", "diag")) for w in wr_done)
-              and all("actual" not in w and "comp_ok" not in w and "codes" not in w for w in wr["assets"] if w["status"] != DONE)
-              and all(k in w for w in wr["assets"] for k in ("comp", "v_up", "v_flat", "v_down", "pred", "lo", "hi") if w.get("pred") is not None or k in ("comp", "v_up")))
+        # (n) 事件列 flow 文字的解析（parse_flow；簡表與流程圖分頁用的同一份文法）
         pf_all = [parse_flow(x.get("flow")) for x in led4["events"]]
-        check("(n) 推演紀錄：每一列事件的 flow 都解析得開；節點數＝flow 裡「 → 」分段數；剛好一個 ◎ 且那個節點名＝該列事件的白話名；◎ 節點的機率與平常＝該列的機率與平常",
+        check("(n) 每一列事件的 flow 都解析得開；節點數＝flow 裡「 → 」分段數；剛好一個 ◎ 且那個節點名＝該列事件的白話名；◎ 節點的機率與平常＝該列的機率與平常",
               all(p_ is not None for p_ in pf_all) and all(len(p_[1]) == len(x["flow"].split("｜", 1)[1].split(" → ")) for p_, x in zip(pf_all, led4["events"]))
               and all(sum(1 for n_ in p_[1] if n_["mark"] == "◎") == 1 for p_ in pf_all)
               and all(next(n_ for n_ in p_[1] if n_["mark"] == "◎")["name"] == x["plain"] for p_, x in zip(pf_all, led4["events"]))
@@ -1966,33 +1899,9 @@ def _selftest():
                       for p_, x in zip(pf_all, led4["events"]) if x.get("prob") is not None and x.get("base") is not None),
               str([x["flow"] for x, p_ in zip(led4["events"], pf_all) if p_ is None][:2]))
         wv = parse_flow(_wave_flow(dict(after="前導事件", plain="下一波事件", prob=40.0, base=30.0)))
-        check("(n) 推演紀錄：跨鏈下一波的 flow（下一波訊號：前導 → 事件 ◎ 機率（平常））也解析得開，前導視為已成立；不符格式的文字回 None",
+        check("(n) 跨鏈下一波的 flow（下一波訊號：前導 → 事件 ◎ 機率（平常））也解析得開，前導視為已成立；不符格式的文字回 None",
               wv == ("下一波訊號", [dict(name="前導事件", mark="✓", prob=None, base=None), dict(name="下一波事件", mark="◎", prob=40.0, base=30.0)])
               and parse_flow("亂寫") is None and parse_flow(None) is None and parse_flow("鏈：甲｜乙 ?") is None)
-        rs_ = record_stats(led4)
-        sr_by = {}
-        for x in sr:
-            if x[0] == "資產推演":
-                a_ = sr_by.setdefault(x[2], [0, 0])
-                a_[0] += x[3]
-                a_[1] += x[4]
-        ev_rows_ = [x for x in sr if x[0] == "事件推演"]
-        check("(n) 推演紀錄：命中率對照（stats）—— 七個對象各自的判定數與命中數＝scenario_stats 三個期間的加總；命中率＝命中÷判定；基準＝最常見實際分類的占比；事件＝兩個期限加總",
-              [o["name"] for o in rs_["assets"]["objs"]] == [nm for _k, nm in STAT_OBJS] and rs_["assets"]["done"] == len(done_a)
-              and all([o["n"], o["hit"]] == sr_by[o["name"]] for o in rs_["assets"]["objs"])
-              and all(o["rate"] == (None if not o["n"] else round(100 * o["hit"] / o["n"], 2)) for o in rs_["assets"]["objs"])
-              and rs_["assets"]["objs"][0]["maj"] == round(100 * max(sum(1 for r in done_a if r["actual_cls"] == c) for c in CLASSES) / len(done_a), 2)
-              and rs_["events"]["n"] == sum(x[3] for x in ev_rows_) and rs_["events"]["hit"] == sum(x[4] for x in ev_rows_),
-              str((rs_, sr_by)))
-        sm_ = summarize(led4)
-        check("(n) 推演紀錄：summarize 帶 rows／batch_list／chains／stats／codes；批次清單＝帳本批次；診斷代碼白話＝ASSET_CODES／EVENT_CODES；整包可轉 JSON；原本的鍵（batches、csv…）不變",
-              sm_["rows"] == wr and [b["id"] for b in sm_["batch_list"]] == [b["id"] for b in led4["batches"]] and sm_["batches"] == len(led4["batches"])
-              and sm_["codes"] == dict(assets=ASSET_CODES, events=EVENT_CODES) and sm_["stats"] == rs_ and sm_["chains"] == (led4.get("chains") or {})
-              and len(json.dumps(sm_, ensure_ascii=False)) > 0 and sm_["csv"][0]["kind"] == "資產推演" and sm_["local_dir"] == "data/scenario/")
-        empty_ = record_stats(dict(assets=[], events=[]))
-        check("(n) 推演紀錄：還沒有任何已結算的列時 stats 全是 0／None（網頁改顯示「尚無已結算」，不除以 0）",
-              empty_["assets"]["done"] == 0 and all(o["n"] == 0 and o["rate"] is None and o["maj"] is None for o in empty_["assets"]["objs"])
-              and empty_["events"]["n"] == 0 and empty_["events"]["rate"] is None)
 
         # (m) 簡表 xlsx（scenario_simple.xlsx）：值直接寫進儲存格；原因拆成短欄位、符號加顏色；流程欄與流程圖分頁；全部批次一份＋每批一份
         from . import xlsx as X
