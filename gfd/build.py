@@ -4,7 +4,7 @@
   dashboard.html           完整 HTML 文件，直接用瀏覽器開
   dashboard.artifact.html  只有頁面內容（無 doctype/head/body），發佈成 Artifact 用
 公開版（--public）另外產出 docs/index.html 與 docs/data/*.json，並把預測帳本的四份 CSV（forecast.csv、forecast_rules.csv、forecast_columns.csv、
-forecast_results.csv）、沙盤推演帳本的五份 CSV（scenario_*.csv）、沙盤推演簡表（scenario_simple.xlsx）與每週 xlsx（forecast_<ISO週>.xlsx）複製到 docs/data/
+forecast_results.csv）、沙盤推演帳本的五份 CSV（scenario_*.csv）、沙盤推演簡表（scenario_simple.xlsx／.csv 與每批一份 scenario_simple_<批次>.xlsx／.csv）與每週 xlsx（forecast_<ISO週>.xlsx）複製到 docs/data/
 （Google 試算表用 IMPORTDATA 讀；網頁有下載連結）。
 
 載入速度（2026-10-02）：開頁只需要總覽與各市場分頁的資料，事件衝擊、訊號劇本、沙盤推演、完整日線、歷史每日
@@ -17,6 +17,7 @@ import datetime as dt
 import hashlib
 import json
 import pathlib
+import re
 import shutil
 
 from . import config as C
@@ -36,7 +37,10 @@ FORECAST_CSVS = ("forecast.csv", "forecast_rules.csv", "forecast_columns.csv", "
 # 沙盤推演帳本（gfd/scenario_ledger.py）的五份 CSV：資產推演、事件推演、統計、規則、欄位說明，公開版同樣原樣複製到 docs/data/
 SCENARIO_CSVS = ("scenario_assets.csv", "scenario_events.csv", "scenario_stats.csv", "scenario_rules.csv", "scenario_columns.csv")
 # 沙盤推演簡表（xlsx，值直接寫在儲存格，給人工填真實結果）：data/scenario/scenario_simple.xlsx，公開版同樣原樣複製到 docs/data/（網頁有下載連結）
-SCENARIO_SIMPLE = ("scenario_simple.xlsx", "scenario_simple.csv")   # 簡表：xlsx 三分頁＋攤平成一張表的 CSV（上傳 Google 用）
+SCENARIO_SIMPLE = ("scenario_simple.xlsx", "scenario_simple.csv")   # 簡表：xlsx 四分頁＋攤平成一張表的 CSV（全部批次，給網站）
+# 每個批次各一份簡表（scenario_simple_<批次>.xlsx／.csv，只放該批的列，上傳 Google 用）：每次重產，公開版複製到 docs/data/，來源已不存在的批次檔要清掉。
+# 樣式和 scenario_ledger.SIMPLE_BATCH_RE 相同（自我測試比對），清舊檔時只認這個命名樣式。
+SCENARIO_BATCH_RE = re.compile(r"^scenario_simple_(SC-\d{4}-\d{2})\.(xlsx|csv)$")
 # 每週一份 xlsx（data/forecast/weekly/forecast_<ISO週>.xlsx）：公開版複製到 docs/data/，檔名不變
 FORECAST_WEEKLY = ROOT / "data" / "forecast" / "weekly"
 LAZY_KEYS = ("cascade", "playbook", "scenario", "detail", "daily_latest", "daily")
@@ -103,8 +107,10 @@ def run(log=print, public=False):
                 stale.unlink()
         # 預測帳本的四份 CSV、沙盤推演帳本的五份 CSV 與簡表 xlsx、每週 xlsx 原樣複製（位元組不動：試算表靠列位置對齊）；上面只清 *.json，不會動到這些檔
         weekly = sorted(FORECAST_WEEKLY.glob("forecast_*.xlsx")) if FORECAST_WEEKLY.exists() else []
-        for src in ([ROOT / "data" / "forecast" / n for n in FORECAST_CSVS] + [ROOT / "data" / "scenario" / n for n in SCENARIO_CSVS + SCENARIO_SIMPLE]
-                    + weekly):
+        scen_dir = ROOT / "data" / "scenario"
+        per_batch = sorted(p for p in scen_dir.iterdir() if SCENARIO_BATCH_RE.match(p.name)) if scen_dir.exists() else []
+        for src in ([ROOT / "data" / "forecast" / n for n in FORECAST_CSVS] + [scen_dir / n for n in SCENARIO_CSVS + SCENARIO_SIMPLE]
+                    + per_batch + weekly):
             if src.exists():
                 dest = OUT_PUBLIC_DATA / src.name
                 tmp = dest.with_name(dest.name + ".tmp")
@@ -113,6 +119,10 @@ def run(log=print, public=False):
         keep = {p.name for p in weekly}
         for stale in OUT_PUBLIC_DATA.glob("forecast_*.xlsx"):   # 來源已經沒有的週檔不留著被部署出去
             if stale.name not in keep:
+                stale.unlink()
+        keep_b = {p.name for p in per_batch}
+        for stale in OUT_PUBLIC_DATA.iterdir():                 # 來源已經沒有的每批簡表也一樣（只清自己的命名樣式）
+            if SCENARIO_BATCH_RE.match(stale.name) and stale.name not in keep_b:
                 stale.unlink()
         lazy_tags = ""
     else:

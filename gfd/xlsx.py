@@ -125,9 +125,13 @@ def _sheet_xml(sh, selected):
                    f'<selection pane="{pane}" activeCell="{tl}" sqref="{tl}"/>')
     out.append('</sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/>')
     widths = sh.get("widths") or []
-    if widths:
-        out.append("<cols>" + "".join(f'<col min="{i + 1}" max="{i + 1}" width="{w}" customWidth="1"/>'
-                                      for i, w in enumerate(widths) if w) + "</cols>")
+    cstyle = sh.get("col_styles") or {}       # {欄序號: 樣式名}：整欄的預設樣式（沒有儲存格元素的空白格會用這個樣式；省下大量空白格元素）
+    ncols = max(len(widths), max(cstyle, default=-1) + 1)
+    if ncols:
+        out.append("<cols>" + "".join(
+            f'<col min="{i + 1}" max="{i + 1}"' + (f' width="{widths[i]}" customWidth="1"' if i < len(widths) and widths[i] else "")
+            + (f' style="{STYLE[cstyle[i]]}"' if i in cstyle else "") + "/>"
+            for i in range(ncols) if (i < len(widths) and widths[i]) or i in cstyle) + "</cols>")
     out.append("<sheetData>")
     heights = sh.get("heights") or {}
     for ri, row in enumerate(rows, start=1):
@@ -173,7 +177,7 @@ def _check_name(name):
 
 
 def workbook(sheets, level=6):
-    """sheets：[dict(name, rows, widths?, freeze=(凍結列數, 凍結欄數)?, autofilter?, heights={列號: 列高（點）}?)]，第一個分頁是打開時的分頁。回傳 xlsx 位元組。
+    """sheets：[dict(name, rows, widths?, freeze=(凍結列數, 凍結欄數)?, autofilter?, heights={列號: 列高（點）}?, col_styles={欄序號: 樣式名}?)]，第一個分頁是打開時的分頁。回傳 xlsx 位元組。
     level：zip 的 deflate 壓縮等級（預設 6；簡表要貼進 Google 上傳，體積要小，用 9）。同內容同等級 → 同位元組。"""
     if not sheets:
         raise ValueError("至少要一個分頁")

@@ -1076,6 +1076,8 @@ table.fc-rules td.fc-ro { font-family: var(--f-mono); font-size: 12px; }
 .sc-localcsv code, .sc-localsimple code { font-family: var(--f-mono); font-size: 12.5px; padding: 1px 6px; border-radius: 4px; background: var(--surface-2); color: var(--ink); }
 .sc-simple-row { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .sc-simple-row .sub { flex: 1 1 260px; color: var(--ink-2); }
+.sc-simple-lead { color: var(--ink-2); font-size: 13px; }
+.sc-simple-row a.tool.sc-simple-batch { padding: 4px 10px; }
 .sc-ledger-note a { color: var(--accent); }
 
 /* 推演總結裡的入口 */

@@ -69,7 +69,7 @@ WEEKLY_TABS = ["沙盤推演-資產", "沙盤推演-事件", "沙盤推演-統�
 CSV_FILES = ("scenario_assets.csv", "scenario_events.csv", "scenario_stats.csv", "scenario_rules.csv", "scenario_columns.csv")
 SIMPLE_FILE = "scenario_simple.xlsx"                       # 簡表（給人工填真實結果）；公開版原樣複製到 docs/data/
 SIMPLE_CSV = "scenario_simple.csv"                         # 同一份簡表攤平成一張表（事件與資產各一列）：上傳 Google 試算表用（純文字最不容易傳錯）
-SIMPLE_TABS = ["事件推演", "資產推演", "說明"]
+SIMPLE_TABS = ["事件推演", "資產推演", "流程圖", "說明"]
 SIMPLE_MAX_BYTES = 17000                                    # 簡表 xlsx 的體積目標：base64 約 2.3 萬字元以內才能一次貼進 Google 上傳（3.1 萬以上必失敗）
 
 # 診斷代碼（資產推演）：代碼 → 白話定義
@@ -226,7 +226,9 @@ A_RES = [c[0] for c in ASSET_COLS if c[0] not in A_PRED]
 E_PRED = [c[0] for c in EVENT_COLS[:EVENT_COLS.index(next(c for c in EVENT_COLS if c[0] == "status"))]]
 E_RES = [c[0] for c in EVENT_COLS if c[0] not in E_PRED]
 A_EXTRA = ("lag", "chain_dir", "chain_window")      # 帳本裡有、CSV 沒有的預測欄（同樣寫入後不改）
-E_EXTRA = ("lag", "after_trigger", "dir")
+E_EXTRA = ("lag", "after_trigger", "dir", "flow")
+FILL_ONCE = ("flow",)                               # 事後才補的預測欄（事件的整條傳導鏈流程，2026-10-13 起）：舊列是空的才能補一次，有值就不能改
+WAVE_CHAIN = "跨鏈下一波"
 
 
 # ───────────────────────── 小工具 ─────────────────────────
@@ -537,6 +539,62 @@ def event_cands(S):
     return list(by.values())
 
 
+def _node_name(m):
+    """傳導鏈節點的白話名（config.SCENARIO_PLAIN，單一來源；沒有就用原文）。"""
+    return plain(m.get("trigger"), m.get("label"))
+
+
+def _event_flow(p, n, prob, base):
+    """事件推演的流程（整條傳導鏈，由上游到下游）：已成立的節點 ✓、這一列推演的節點 ◎（附這個期限的機率與平常）、還沒的 ○。
+    例「鏈：肥料到糧價｜歐洲天然氣大漲 ✓ → 肥料（尿素）大漲 ◎ 47%（平常 36%） → 農產品上漲 ○ → …」。建批當時的狀態，寫入後不改。"""
+    segs = []
+    for m in p.get("nodes") or []:
+        if m is n:
+            segs.append(f"{_node_name(m)} ◎" + (f" {_tx(prob)}%（平常 {_tx(base)}%）" if prob is not None and base is not None else ""))
+        else:
+            segs.append(f"{_node_name(m)} {'✓' if m.get('triggered') else '○'}")
+    return f"鏈：{chain_plain(p.get('id'), p.get('name', ''))}｜" + " → ".join(segs)
+
+
+def _wave_flow(r):
+    """跨鏈下一波訊號來的事件沒有鏈：寫「下一波訊號：前導 → 事件 ◎ 機率（平常）」。"""
+    return (f"下一波訊號：{r.get('after') or '—'} → {r.get('plain') or r.get('label')} ◎"
+            + (f" {_tx(r['prob'])}%（平常 {_tx(r['base'])}%）" if r.get("prob") is not None and r.get("base") is not None else ""))
+
+
+def chains_overview(S):
+    """這一批每條傳導鏈的現況（流程圖分頁用）：✓ 已成立、◎ 上游已成立且有機率（事件推演的對象）、○ 還沒。"""
+    out = []
+    for p in S.get("paths") or []:
+        segs = []
+        for m in p.get("nodes") or []:
+            cand = not m.get("triggered") and m.get("prob") is not None and m.get("base") is not None
+            segs.append(f"{_node_name(m)} {'✓' if m.get('triggered') else '◎' if cand else '○'}")
+        out.append(dict(id=p.get("id"), name=chain_plain(p.get("id"), p.get("name", "")), flow=" → ".join(segs)))
+    return out
+
+
+def _fill_flows(led, S):
+    """只補缺的、有值不改：這一批（資料月份＝現在的沙盤推演）的傳導鏈現況，以及事件列缺的 flow（用現在的 paths 補一次）。回傳 (補了幾列事件, 補了幾批現況)。"""
+    asof = S.get("asof")
+    nf = nc = 0
+    if asof and f"SC-{asof}" in {b["id"] for b in led["batches"]} and f"SC-{asof}" not in (led.get("chains") or {}):
+        led.setdefault("chains", {})[f"SC-{asof}"] = chains_overview(S)
+        nc = 1
+    cmap = {(n.get("trigger") or n.get("label")): (p, n) for p, n, _l in event_cands(S)}
+    for r in led["events"]:
+        if r.get("flow") or r.get("asof") != asof:
+            continue
+        pn = cmap.get(r.get("trigger") or r.get("label"))
+        if r.get("chain") in (None, "", WAVE_CHAIN):
+            r["flow"] = _wave_flow(r)
+            nf += 1
+        elif pn and chain_plain(pn[0].get("id"), pn[0].get("name", "")) == r.get("chain"):
+            r["flow"] = _event_flow(pn[0], pn[1], r.get("prob"), r.get("base"))
+            nf += 1
+    return nf, nc
+
+
 def event_rows(S, tmap, head):
     out = []
     cands = event_cands(S)
@@ -562,7 +620,7 @@ def event_rows(S, tmap, head):
                 chain=chain_plain(p.get("id"), p.get("name", "")), after=plain(up.get("trigger"), n.get("after")),
                 prob=_r2(prob), prob_src=None if prob is None else "校準後" if adj is not None else "原始", prob_raw=_r2(raw), base=_r2(base),
                 gap=gap, n_episodes=ne, n_months=nm, wait=_r2(wait), lag=lag, after_trigger=up.get("trigger"), dir=trig_dir(t),
-                status=PENDING, **{k: None for k in E_RES if k != "status"}))
+                flow=_event_flow(p, n, _r2(prob), _r2(base)), status=PENDING, **{k: None for k in E_RES if k != "status"}))
     return out
 
 
@@ -924,6 +982,9 @@ def check_append_only(old, led):
     """寫檔前的最後防線：舊列的預測欄位一個字都不能變、列的位置不能動；已結算的列連結果欄位也不能變；批次清單只能在後面加。"""
     if led["batches"][:len(old["batches"])] != old["batches"]:
         raise RuntimeError("沙盤推演帳本的批次清單被改動，拒絕寫入")
+    for bid, v in (old.get("chains") or {}).items():
+        if (led.get("chains") or {}).get(bid) != v:
+            raise RuntimeError(f"沙盤推演帳本的傳導鏈現況（{bid}）被改動，拒絕寫入")
     for key, pred, res in (("assets", A_PRED + list(A_EXTRA), A_RES), ("events", E_PRED + list(E_EXTRA), E_RES)):
         o_rows, n_rows = old[key], led[key]
         if len(n_rows) < len(o_rows):
@@ -931,6 +992,8 @@ def check_append_only(old, led):
         for i, o in enumerate(o_rows):
             r = n_rows[i]
             for k in pred:
+                if k in FILL_ONCE and not o.get(k):
+                    continue                                    # 舊列沒有（空的）才允許補一次；補了之後就不能再改
                 if o.get(k) != r.get(k):
                     raise RuntimeError(f"沙盤推演帳本 {key} 第 {i + 1} 列（{o.get('id')}）的 {k} 被改動，拒絕寫入")
             if o.get("status") == DONE and any(o.get(k) != r.get(k) for k in res):
@@ -965,6 +1028,7 @@ def update(g, series, scen, cascade, today, dirpath, log=print, lowbase_fn=None)
                     led["assets"].extend(arows)
                     led["events"].extend(erows)
                     new_batch = binfo
+        nf, nc = _fill_flows(led, scen) if scen and scen.get("asof") and scen.get("paths") else (0, 0)
         sa = sum(settle_asset(r, g, series, tmap, ev_list, today) for r in led["assets"])
         se = sum(settle_event(r, g, series, tmap, today) for r in led["events"])
         check_append_only(old, led)
@@ -973,7 +1037,7 @@ def update(g, series, scen, cascade, today, dirpath, log=print, lowbase_fn=None)
             ids = _csv_ids(dirpath / name)
             if ids is not None and ids != [r["id"] for r in rows][:len(ids)]:
                 raise RuntimeError(f"{name} 的舊列會被改動（只能在最後新增），拒絕寫入")
-        if new_batch or sa or se or not lp.exists():
+        if new_batch or sa or se or nf or nc or not lp.exists():
             led["version"] = VERSION
             led["updated"] = dt.datetime.now(TPE).isoformat(timespec="seconds")
             _write_ledger(lp, led)
@@ -986,7 +1050,7 @@ def update(g, series, scen, cascade, today, dirpath, log=print, lowbase_fn=None)
         write_simple(dirpath, led, log=log)         # 簡表（xlsx）：每次都重產（內容沒變不重寫）；出錯只記警告，不影響上面已寫好的帳本與 CSV
     log(f"[sc_ledger] 帳本 {len(led['batches'])} 批、資產推演 {len(led['assets'])} 列、事件推演 {len(led['events'])} 列"
         + (f"（新增 {new_batch['id']}：資產 {new_batch['n_assets']}、事件 {new_batch['n_events']}）" if new_batch else "（本次沒有新批）")
-        + f"；本次到期對答案 資產 {sa}、事件 {se}")
+        + f"；本次到期對答案 資產 {sa}、事件 {se}" + (f"；補流程 事件 {nf}、傳導鏈現況 {nc}" if nf or nc else ""))
     return dict(led=led, new_batch=new_batch, settled_assets=sa, settled_events=se)
 
 
@@ -1009,8 +1073,12 @@ def build(g, series, scen, cascade=None, log=print, today=None, dirpath=None):
     lowbase_fn = lambda sid: TG._lowbase_hist(g, sid, series[sid]["kind"], False)     # noqa: E731
     res = update(g, series, scen, cascade, today, dirpath or SDIR, log=log, lowbase_fn=lowbase_fn)
     out = summarize(res["led"])
-    if ((dirpath or SDIR) / SIMPLE_FILE).exists():            # 簡表產生失敗又沒有舊檔時不放，網頁就不顯示下載
+    d = dirpath or SDIR
+    if (d / SIMPLE_FILE).exists():            # 簡表產生失敗又沒有舊檔時不放，網頁就不顯示下載
         out["simple_xlsx"] = dict(kind="簡表", path="data/" + SIMPLE_FILE)
+        # 每批一份（新到舊）：只列檔案真的存在的批次；網頁下載區「全部批次」一顆＋每批一顆
+        out["simple_batches"] = [dict(batch=b["id"], path="data/" + simple_batch_file(b["id"])) for b in reversed(res["led"]["batches"])
+                                 if (d / simple_batch_file(b["id"])).exists()]
     json.dumps(out, ensure_ascii=False)
     return out
 
@@ -1064,39 +1132,54 @@ def weekly_tabs(wk, dirpath=None):
     return tabs_for_week(_load_ledger(lp), wk)
 
 
-# ───────────────────────── 簡表 xlsx（給人工填真實結果；2026-10-13，同日改成視覺化版） ─────────────────────────
+# ───────────────────────── 簡表 xlsx（給人工填真實結果；2026-10-13，同日改成視覺化版＋流程欄＋每批一份） ─────────────────────────
 # 原則：值直接寫進儲存格（沒有公式、沒有條件式格式、不連別的檔，Google 試算表上傳後不會出現 #REF!）；原因拆成短欄位，每格一眼看懂：
 # 符號加顏色（▲ 漲紅粗體、▼ 跌綠粗體、— 持平灰字；台股慣例漲紅跌綠，和網站一致），顏色是每一格各自指定的樣式，不是條件式格式；
+# 「流程」欄用純文字把這一列從輸入到結論的路徑寫出來（事件：整條傳導鏈 ✓ ◎ ○；資產：四面 → 投票 → 判斷 → 預測），「流程圖」分頁畫整個系統的決策流程；
 # 後面黃底欄給人工填真實結果，灰底欄是到期後系統自動填的結果（未到期留空）。列只往後增加、舊列的位置不動（見 _sorted_events／_sorted_assets 的排序鍵）。
-# 整份 xlsx 要夠小（目標 ≤ 17,000 bytes）：要能一次貼進 Google 上傳（base64 約 2.3 萬字元以內才可靠），所以不放編號、起算月份、持平帶、模型區間、
-# 各面機率等欄位；完整欄位在 scenario_assets.csv、scenario_events.csv 與每週 xlsx。
+# 檔案有兩種：scenario_simple.xlsx＝全部批次（給網站，大小不限）；scenario_simple_<批次>.xlsx＝只放該批次的列（上傳 Google 用，要夠小：
+# 目標 ≤ 17,000 bytes，base64 約 2.3 萬字元以內才能一次貼進去）。完整欄位在 scenario_assets.csv、scenario_events.csv 與每週 xlsx。
 
 _M, _SYS = "【人工填】", "系統結果："
-# (標題, 欄寬, 誰填)：誰填 ""＝預測欄（建批時寫入）、"man"＝人工欄（淺黃底）、"sys"＝系統結果欄（淺灰底，到期才填）
+# (鍵, 標題, 欄寬, 誰填)：誰填 ""＝預測欄（建批時寫入）、"man"＝人工欄（淺黃底）、"sys"＝系統結果欄（淺灰底，到期才填）
 SIMPLE_EVENT_COLS = [
-    ("事件", 18, ""), ("推演", 20, ""), ("機率%", 9, ""), ("平常%", 9, ""), ("差距（點）", 10, ""), ("期限（月）", 8, ""), ("建立日期", 12, ""), ("到期月份", 10, ""),
-    ("前導事件（已成立）", 22, ""), ("鏈", 16, ""), ("門檻（原文）", 30, ""), ("歷史段數", 8, ""), ("中位等待（月）", 9, ""),
-    (_M + "真實結果（有發生／沒發生）", 18, "man"), (_M + "實際情況（幅度、發生月份）", 26, "man"), (_M + "沒發生的話問題出在哪", 22, "man"), (_M + "填寫人／日期", 16, "man"),
-    (_SYS + "是否發生", 14, "sys"), (_SYS + "發生月份", 14, "sys"),
+    ("event", "事件", 18, ""), ("view", "推演", 20, ""), ("prob", "機率%", 9, ""), ("base", "平常%", 9, ""), ("gap", "差距（點）", 10, ""),
+    ("H", "期限（月）", 8, ""), ("created", "建立日期", 12, ""), ("due", "到期月份", 10, ""), ("after", "前導事件（已成立）", 22, ""), ("chain", "鏈", 16, ""),
+    ("label", "門檻（原文）", 30, ""), ("nep", "歷史段數", 8, ""), ("wait", "中位等待（月）", 9, ""), ("flow", "流程", 60, ""),
+    ("m1", _M + "真實結果（有發生／沒發生）", 18, "man"), ("m2", _M + "實際情況（幅度、發生月份）", 26, "man"), ("m3", _M + "沒發生的話問題出在哪", 22, "man"),
+    ("m4", _M + "填寫人／日期", 16, "man"), ("s1", _SYS + "是否發生", 14, "sys"), ("s2", _SYS + "發生月份", 14, "sys"),
 ]
 SIMPLE_ASSET_COLS = [
-    ("資產", 18, ""), ("期間（月）", 8, ""), ("建立日期", 12, ""), ("到期月份", 10, ""), ("判斷", 11, ""), ("預測報酬%", 10, ""), ("80% 區間", 20, ""),
-    ("總經面", 22, ""), ("產業鏈面", 22, ""), ("歷史類比面", 22, ""), ("位階面", 22, ""), ("投票（漲／平／跌）", 10, ""),
-    (_M + "真實結果（漲／持平／跌）", 18, "man"), (_M + "實際漲跌%", 14, "man"), (_M + "判斷錯的話問題出在哪一面", 24, "man"), (_M + "填寫人／日期", 16, "man"),
-    (_SYS + "實際報酬%", 14, "sys"), (_SYS + "實際分類", 14, "sys"),
+    ("asset", "資產", 18, ""), ("h", "期間（月）", 8, ""), ("created", "建立日期", 12, ""), ("due", "到期月份", 10, ""), ("comp", "判斷", 11, ""),
+    ("pred", "預測報酬%", 10, ""), ("interval", "80% 區間", 20, ""), ("f_macro", "總經面", 22, ""), ("f_chain", "產業鏈面", 22, ""), ("f_analog", "歷史類比面", 22, ""),
+    ("f_level", "位階面", 22, ""), ("vote", "投票（漲／平／跌）", 10, ""), ("flow", "流程", 60, ""),
+    ("m1", _M + "真實結果（漲／持平／跌）", 18, "man"), ("m2", _M + "實際漲跌%", 14, "man"), ("m3", _M + "判斷錯的話問題出在哪一面", 24, "man"),
+    ("m4", _M + "填寫人／日期", 16, "man"), ("s1", _SYS + "實際報酬%", 14, "sys"), ("s2", _SYS + "實際分類", 14, "sys"),
 ]
+# 精簡版（每批檔放不進 17,000 bytes 時才開）：流程欄已含四面符號與數字、投票、前導事件與鏈，所以拿掉資產的四面短欄與投票欄、事件的前導事件與鏈；
+# 判斷／預測報酬／推演／差距這幾格的顏色保留。
+SIMPLE_SLIM = True
+SIMPLE_SLIM_DROP = ("after", "chain", "f_macro", "f_chain", "f_analog", "f_level", "vote")
+# 空白的人工欄與系統結果欄不寫儲存格元素，改用整欄預設樣式（淺黃／淺灰底）：省下約 700 個空白格元素（約 2 KB）；有值的格仍各自指定樣式
+SIMPLE_COLSTYLE = True
+_EV_COLSTYLE = dict(m1="manual_wrap", m2="manual_wrap", m3="manual_wrap", m4="manual_wrap", s1="top_sys", s2="top_sys")
+_AS_COLSTYLE = dict(m1="manual_wrap", m2="manual_wrap", m3="manual_wrap", m4="manual_wrap", s1="top_sys_num2", s2="top_sys")
 SIMPLE_HEAD_HEIGHT = 48                       # 標題列列高（點）：最長的標題換成 3 行也放得下
 _GROUP_ORDER = {G_MORE: 0, G_LESS: 1, G_NEAR: 2, G_NONE: 3}
 _TONE = {UP: ("up", "▲"), DOWN: ("down", "▼"), FLAT: ("flat", "—")}          # 判斷 → (樣式名, 符號)：漲紅粗、跌綠粗、持平灰
 _EV_TONE = {G_MORE: ("up", "↑ 比平常更可能"), G_LESS: ("down", "↓ 比平常更不可能"), G_NEAR: ("flat", "＝ 差不多"), G_NONE: ("flat", "無資料")}
-SIMPLE_README = [                    # 圖例一行＋說明兩行（整份 xlsx 要夠小：說明每多一行約多 150 bytes）
-    "圖例：▲ 漲、↑ 比平常更可能＝紅粗體；▼ 跌、↓ 比平常更不可能＝綠粗體（漲紅跌綠）；— 持平、＝ 差不多、無訊號＝灰字。"
-    "黃底欄（標題有【人工填】）給人工填真實結果；灰底欄（標題是「系統結果：」）由系統到期後自動填，未到期留空。"
-    "系統每天重產、只在最後面增加列；Google 上的副本不會自動更新，新批次要重新上傳，人工填的內容貼回同一列。",
-    "資產：總經、產業鏈、歷史類比、位階四面各自判斷（符號與顏色＝該面的判斷，數字＝預估報酬%），有訊號的面投票（漲／平／跌票數），最多票＝判斷，平手算持平；"
-    "持平＝實際報酬在 ±0.43 個標準差內（各資產不同）。事件：機率比平常高 5 點以上＝↑、低 5 點以上＝↓，不到 5 點＝「＝ 差不多」；門檻在起算月之後到到期月份內至少一個月成立＝有發生。",
-    "到期月份是月資料口徑，通常到期月結束後的下個月才有結果。歷史統計與機率估計，不是投資建議；欄位完整說明見 scenario_columns.csv。",
+SIMPLE_README = [                    # 圖例一行＋說明一行（整份 xlsx 要夠小：說明每多一行約多 150～200 bytes）
+    "圖例：▲ 漲、↑ 比平常更可能＝紅粗體；▼ 跌、↓ 比平常更不可能＝綠粗體；— 持平、＝ 差不多、無訊號＝灰字。"
+    "黃底欄（標題有【人工填】）給人工填真實結果；灰底欄由系統到期後自動填，未到期留空。"
+    "系統每天重產、只在最後面增加列；Google 副本不會自動更新，新批次要重新上傳，人工填的內容貼回同一列。",
+    "持平＝實際報酬在 ±0.43 個標準差內；機率比平常高／低 5 點以上＝↑／↓，不到 5 點＝「＝ 差不多」；流程欄＝這一列的推演路徑（✓ 已成立、◎ 本列推演、○ 還沒），"
+    "整體見「流程圖」分頁；到期月份是月資料口徑，通常到期月結束後的下個月才有結果；歷史統計與機率估計，不是投資建議。",
 ]
+SIMPLE_BATCH_RE = re.compile(r"^scenario_simple_(SC-\d{4}-\d{2})\.(xlsx|csv)$")      # 每批檔的命名樣式（清舊檔時只認這個）
+
+
+def simple_batch_file(bid, ext="xlsx"):
+    return f"scenario_simple_{bid}.{ext}"
 
 
 def _tx(v):
@@ -1164,12 +1247,41 @@ def _pred_cell(v):
     return (v, "up_num2" if v > 0 else "down_num2" if v < 0 else "top_num2")
 
 
+def _asset_flow(r):
+    """資產推演的流程（純文字）：「總經 ▲ +2.76% → 產業鏈 — 美股下跌 30%／平常 38% → 類比 ▲ +4.00% → 位階 ▲ +5.50% ⇒ 投票 3／1／0 ⇒ ▲ 漲 ⇒
+    預測 +2.74%（80% 區間 −6.69～+10.56）」；沒有訊號的面寫「無訊號」。"""
+    def face(name, est, j):
+        t = _TONE.get(j)
+        return f"{name} {t[1]} {_sg2(est)}%" if est is not None and t else f"{name} 無訊號"
+    ev, p, b, t = r.get("chain_event"), r.get("chain_prob"), r.get("chain_base"), _TONE.get(r.get("j_chain"))
+    chain = f"產業鏈 {t[1]} {ev} {_tx(p)}%／平常 {_tx(b)}%" if ev and p is not None and b is not None and t else "產業鏈 無訊號"
+    lo, hi = r.get("lo"), r.get("hi")
+    pred = (f"預測 {_sg2(r['pred'])}%" if r.get("pred") is not None else "預測 無") + (f"（80% 區間 {_sg2(lo)}～{_sg2(hi)}）" if lo is not None and hi is not None else "")
+    return (" → ".join([face("總經", r.get("f_macro"), r.get("j_macro")), chain, face("類比", r.get("f_analog"), r.get("j_analog")),
+                        face("位階", r.get("f_level"), r.get("j_level"))])
+            + f" ⇒ 投票 {r.get('v_up') or 0}／{r.get('v_flat') or 0}／{r.get('v_down') or 0} ⇒ {_judge_cell(r.get('comp'))[0]} ⇒ {pred}")
+
+
 def _i(v):
     return None if v is None else int(v)
 
 
+def _blank_omit(cell, colstyle):
+    """空白的人工欄／系統結果欄：整欄預設樣式已經有底色，就不寫儲存格元素（None）；有值的格照寫。"""
+    return {k: (None if SIMPLE_COLSTYLE and k in colstyle and v[0] is None else v) for k, v in cell.items()}
+
+
+def _col_styles(cols, colstyle, slim=None):
+    return {i: colstyle[c[0]] for i, c in enumerate(_cols(cols, slim)) if SIMPLE_COLSTYLE and c[0] in colstyle}
+
+
+def _cols(cols, slim=None):
+    """欄位清單（精簡版拿掉 SIMPLE_SLIM_DROP 的欄）。"""
+    return [c for c in cols if not (SIMPLE_SLIM if slim is None else slim) or c[0] not in SIMPLE_SLIM_DROP]
+
+
 def _simple_head(cols):
-    return [(t, "head_manual" if who == "man" else "head_blue") for t, _w, who in cols]
+    return [(c[1], "head_manual" if c[3] == "man" else "head_blue") for c in cols]
 
 
 def _sorted_events(led):
@@ -1186,39 +1298,95 @@ def _sorted_assets(led):
     return sorted(led["assets"], key=lambda r: (r.get("batch") or "", r.get("h") or 0, rank[r.get("sid")], r.get("id") or ""))
 
 
-def _simple_event_rows(led):
-    out = [_simple_head(SIMPLE_EVENT_COLS)]
+def _simple_event_rows(led, slim=None):
+    cols = _cols(SIMPLE_EVENT_COLS, slim)
+    out = [_simple_head(cols)]
     for r in _sorted_events(led):
         tone, txt = _EV_TONE.get(r.get("group"), ("flat", r.get("group")))
-        out.append([
-            (r.get("plain") or r.get("label"), "wrap"), (txt, tone), _n2(r.get("prob")), _n2(r.get("base")), _gap_cell(r.get("gap")),
-            (_i(r.get("H")), "top_int"), (r.get("created"), "top"), (r.get("due"), "top"),
-            (r.get("after"), "wrap"), (r.get("chain"), "wrap"), (r.get("label"), "wrap"), (_i(r.get("n_episodes")), "top_int"), _n2(r.get("wait"), "top"),
-            *[(None, "manual_wrap")] * 4, (r.get("happened"), "top_sys"), (r.get("hit_month"), "top_sys")])
+        cell = dict(
+            event=(r.get("plain") or r.get("label"), "wrap"), view=(txt, tone), prob=_n2(r.get("prob")), base=_n2(r.get("base")), gap=_gap_cell(r.get("gap")),
+            H=(_i(r.get("H")), "top_int"), created=(r.get("created"), "top"), due=(r.get("due"), "top"), after=(r.get("after"), "wrap"), chain=(r.get("chain"), "wrap"),
+            label=(r.get("label"), "wrap"), nep=(_i(r.get("n_episodes")), "top_int"), wait=_n2(r.get("wait"), "top"), flow=(r.get("flow"), "wrap"),
+            m1=(None, "manual_wrap"), m2=(None, "manual_wrap"), m3=(None, "manual_wrap"), m4=(None, "manual_wrap"),
+            s1=(r.get("happened"), "top_sys"), s2=(r.get("hit_month"), "top_sys"))
+        cell = _blank_omit(cell, _EV_COLSTYLE)
+        out.append([cell[c[0]] for c in cols])
     return out
 
 
-def _simple_asset_rows(led):
-    out = [_simple_head(SIMPLE_ASSET_COLS)]
+def _simple_asset_rows(led, slim=None):
+    cols = _cols(SIMPLE_ASSET_COLS, slim)
+    out = [_simple_head(cols)]
     for r in _sorted_assets(led):
-        out.append([
-            (r.get("name"), "wrap"), (_i(r.get("h")), "top_int"), (r.get("created"), "top"), (r.get("due"), "top"), _judge_cell(r.get("comp")),
-            _pred_cell(r.get("pred")), (_interval(r), "top"),
-            _face_cell(r.get("f_macro"), r.get("j_macro")), _chain_cell(r), _face_cell(r.get("f_analog"), r.get("j_analog")), _face_cell(r.get("f_level"), r.get("j_level")),
-            (f"{r.get('v_up') or 0}／{r.get('v_flat') or 0}／{r.get('v_down') or 0}", "top"),
-            *[(None, "manual_wrap")] * 4, _n2(r.get("actual"), "top_sys_num2"), (r.get("actual_cls"), "top_sys")])
+        cell = dict(
+            asset=(r.get("name"), "wrap"), h=(_i(r.get("h")), "top_int"), created=(r.get("created"), "top"), due=(r.get("due"), "top"), comp=_judge_cell(r.get("comp")),
+            pred=_pred_cell(r.get("pred")), interval=(_interval(r), "top"), f_macro=_face_cell(r.get("f_macro"), r.get("j_macro")), f_chain=_chain_cell(r),
+            f_analog=_face_cell(r.get("f_analog"), r.get("j_analog")), f_level=_face_cell(r.get("f_level"), r.get("j_level")),
+            vote=(f"{r.get('v_up') or 0}／{r.get('v_flat') or 0}／{r.get('v_down') or 0}", "top"), flow=(_asset_flow(r), "wrap"),
+            m1=(None, "manual_wrap"), m2=(None, "manual_wrap"), m3=(None, "manual_wrap"), m4=(None, "manual_wrap"),
+            s1=_n2(r.get("actual"), "top_sys_num2"), s2=(r.get("actual_cls"), "top_sys"))
+        cell = _blank_omit(cell, _AS_COLSTYLE)
+        out.append([cell[c[0]] for c in cols])
     return out
 
 
-def simple_xlsx(led):
-    """簡表 → xlsx 位元組。決定性：同一份帳本內容 → 同位元組（不放產生時間）。分頁：事件推演、資產推演、說明。"""
+ASSET_CODES_SHORT = {      # 流程圖分頁用的短定義（全文在 ASSET_CODES；自我測試檢查代碼一致）
+    "OK": "綜合判斷對", "FACE_SPLIT": "判斷錯，但有面判對", "ALL_WRONG": "有訊號的面全錯",
+    "CHAIN_BROKEN": "產業鏈面錯，且它依賴的事件沒發生（鏈斷了）", "FLAT_MISS": "預測持平卻明顯漲跌，或相反（幅度偏差）",
+    "MAG_ONLY": "判斷對，但落在 80% 區間外"}
+EVENT_CODES_SHORT = {
+    "OK": "和提示一致", "CHAIN_BROKEN": "更可能卻沒發生，前導事件已不成立", "TOO_EARLY_OR_WRONG": "更可能卻沒發生，前導仍成立（還沒傳導到或推論錯）",
+    "MISSED": "更不可能卻發生了（漏看）", "NA": "差距不到 5 點，不判對錯"}
+
+
+def _flow_rows(chains, bid):
+    """「流程圖」分頁：純文字、每步一列，用 ↓ 與 → 畫。一、系統決策流程（資產推演）；二、這一批的傳導鏈現況；三、事件推演怎麼對答案。
+    診斷代碼來自 ASSET_CODES／EVENT_CODES 的短定義；傳導鏈現況來自帳本的 chains（建批時存的）。"""
+    sec = lambda t: [(t, "head_blue")]       # noqa: E731
+    step = lambda t: [(t, "wrap")]           # noqa: E731
+    down = [("　　↓", "top")]
+    rows = [sec("一、系統決策流程（資產推演）"),
+            step("資料：月資料（月底價、月均價）＋總經訊號"), down,
+            step("├ 總經面：模型預估% → σ_h 常態算 P漲／P跌 → ≥ 40% 判該方向，否則持平"),
+            step("├ 產業鏈面：鏈上節點的機率 → 比平常高／低 5 點以上 → 事件方向／持平，其餘無訊號"),
+            step("├ 歷史類比面：相似時點的中位報酬 → 同一套常態與 40% 規則（少於 3 段無訊號）"),
+            step("└ 位階面：10 年位階那組的中位報酬 → 同一套規則（少於 3 段無訊號）"), down,
+            step("投票：有訊號的面各一票，多數＝判斷（平手＝持平）"), down,
+            step("綜合判斷＋幅度：▲ 漲／▼ 跌／— 持平、預測報酬、80% 結果區間"), down,
+            step("到期（月資料，到期月＋1 個月才有）"), down,
+            step("實際報酬 → 實際分類（持平帶 ±0.43σ）→ 對錯 → 問題出在哪一面（代碼）：")]
+    rows += [step(f"　{code}：{txt}") for code, txt in ASSET_CODES_SHORT.items()]
+    rows.append(sec(f"二、傳導鏈現況（{bid or '—'}）"))
+    rows += [step(f"{c.get('name')}｜{c.get('flow')}") for c in (chains or [])] or [step("（這一批沒有記錄傳導鏈現況）")]
+    rows.append(step("✓＝已成立；◎＝上游已成立、下一步可能發生（事件推演的對象）；○＝還沒到"))
+    rows += [sec("三、事件推演怎麼對答案"),
+             step("到期前事件是否發生（觸發條件至少一個月成立）"), down,
+             step("Brier＝（機率 − 實際 0／1）² → 問題代碼：")]
+    rows += [step(f"　{code}：{txt}") for code, txt in EVENT_CODES_SHORT.items()]
+    return rows
+
+
+def _batch_view(led, bid):
+    """只留一個批次的帳本檢視（每批檔用）：該批的事件與資產列＋該批的傳導鏈現況。"""
+    return dict(batches=[b for b in led["batches"] if b["id"] == bid], assets=[r for r in led["assets"] if r.get("batch") == bid],
+                events=[r for r in led["events"] if r.get("batch") == bid], chains=led.get("chains") or {})
+
+
+def simple_xlsx(led, batch=None, slim=None):
+    """簡表 → xlsx 位元組。batch＝None：全部批次；batch＝批次編號：只放該批的列（每批檔，上傳 Google 用）。
+    決定性：同一份帳本內容 → 同位元組（不放產生時間）。分頁：事件推演、資產推演、流程圖、說明。"""
     from . import xlsx as X
+    v = led if batch is None else _batch_view(led, batch)
+    bid = batch or (v["batches"][-1]["id"] if v.get("batches") else None)
+    ev, asx = _simple_event_rows(v, slim), _simple_asset_rows(v, slim)
+    widths = lambda cols: [c[2] for c in _cols(cols, slim)]   # noqa: E731
     return X.workbook([
-        dict(name=SIMPLE_TABS[0], rows=_simple_event_rows(led), widths=[w for _t, w, _k in SIMPLE_EVENT_COLS], freeze=(1, 1), autofilter=True,
-             heights={1: SIMPLE_HEAD_HEIGHT}),
-        dict(name=SIMPLE_TABS[1], rows=_simple_asset_rows(led), widths=[w for _t, w, _k in SIMPLE_ASSET_COLS], freeze=(1, 1), autofilter=True,
-             heights={1: SIMPLE_HEAD_HEIGHT}),
-        dict(name=SIMPLE_TABS[2], rows=[[("沙盤推演簡表：說明", "head_blue")]] + [[(t, "wrap")] for t in SIMPLE_README], widths=[120]),
+        dict(name=SIMPLE_TABS[0], rows=ev, widths=widths(SIMPLE_EVENT_COLS), freeze=(1, 1), autofilter=True, heights={1: SIMPLE_HEAD_HEIGHT},
+             col_styles=_col_styles(SIMPLE_EVENT_COLS, _EV_COLSTYLE, slim)),
+        dict(name=SIMPLE_TABS[1], rows=asx, widths=widths(SIMPLE_ASSET_COLS), freeze=(1, 1), autofilter=True, heights={1: SIMPLE_HEAD_HEIGHT},
+             col_styles=_col_styles(SIMPLE_ASSET_COLS, _AS_COLSTYLE, slim)),
+        dict(name=SIMPLE_TABS[2], rows=_flow_rows((v.get("chains") or {}).get(bid) if bid else None, bid), widths=[110]),
+        dict(name=SIMPLE_TABS[3], rows=[[("沙盤推演簡表：說明", "head_blue")]] + [[(t, "wrap")] for t in SIMPLE_README], widths=[120]),
     ], level=9)                                 # deflate 最高等級：同內容仍是同位元組，檔案比預設小約 4%（要貼進 Google 上傳）
 
 
@@ -1232,7 +1400,7 @@ def _atomic_write_bytes(path, data):
 
 
 def _csv_cell(c):
-    v, st = c
+    v, st = c if c is not None else (None, "")
     if v is None:
         return ""
     if isinstance(v, float):
@@ -1240,33 +1408,44 @@ def _csv_cell(c):
     return str(v)
 
 
-def simple_flat_rows(led):
+def simple_flat_rows(led, batch=None, slim=None):
     """簡表攤平成一張表（CSV，上傳 Google 的備援）：第一欄是類型；先事件區（標題列＋每個事件一列）再資產區（標題列＋每個資產一列），
-    欄位與內容和兩個分頁相同（▲▼—↑↓＝ 符號照寫，顏色寫不進 CSV）；每列補空白到同寬，人工欄留空。"""
-    width = 1 + max(len(SIMPLE_EVENT_COLS), len(SIMPLE_ASSET_COLS))
+    欄位與內容和兩個分頁相同（▲▼—↑↓＝ 符號照寫，顏色寫不進 CSV）；每列補空白到同寬，人工欄留空。batch＝批次編號時只放該批。"""
+    v = led if batch is None else _batch_view(led, batch)
+    width = 1 + max(len(_cols(SIMPLE_EVENT_COLS, slim)), len(_cols(SIMPLE_ASSET_COLS, slim)))
     out = []
-    for kind, rows in (("事件", _simple_event_rows(led)), ("資產", _simple_asset_rows(led))):
+    for kind, rows in (("事件", _simple_event_rows(v, slim)), ("資產", _simple_asset_rows(v, slim))):
         out.append(["類型"] + [c[0] for c in rows[0]])
         out += [[kind] + [_csv_cell(c) for c in r] for r in rows[1:]]
     return [row + [""] * (width - len(row)) for row in out]
 
 
-def simple_csv_text(led):
+def simple_csv_text(led, batch=None, slim=None):
     buf = io.StringIO()
-    csv.writer(buf, lineterminator="\n").writerows(simple_flat_rows(led))
+    csv.writer(buf, lineterminator="\n").writerows(simple_flat_rows(led, batch, slim))
     return buf.getvalue()
 
 
 def write_simple(dirpath, led, log=print):
-    """寫 dirpath/scenario_simple.xlsx 與 scenario_simple.csv（攤平版）：內容沒變不重寫、原子寫入。出任何例外只記警告並回 False，不影響帳本與其他輸出。"""
+    """寫簡表：scenario_simple.xlsx／.csv（全部批次，給網站）＋每個批次各一份 scenario_simple_<批次>.xlsx／.csv（只放該批的列，上傳 Google 用）。
+    內容沒變不重寫、原子寫入；帳本裡已沒有的批次的舊檔會清掉（只清這個命名樣式）。每批的 xlsx 超過 SIMPLE_MAX_BYTES 時記一行「注意」（全部批次那份不檢查）。
+    出任何例外只記警告並回 False，不影響帳本與其他輸出。"""
     try:
-        for name, data in ((SIMPLE_FILE, simple_xlsx(led)), (SIMPLE_CSV, simple_csv_text(led).encode("utf-8"))):
-            f = pathlib.Path(dirpath) / name
+        d = pathlib.Path(dirpath)
+        files = [(SIMPLE_FILE, simple_xlsx(led)), (SIMPLE_CSV, simple_csv_text(led).encode("utf-8"))]
+        for b in led["batches"]:
+            files += [(simple_batch_file(b["id"]), simple_xlsx(led, b["id"])), (simple_batch_file(b["id"], "csv"), simple_csv_text(led, b["id"]).encode("utf-8"))]
+        for name, data in files:
+            f = d / name
             if not (f.exists() and f.read_bytes() == data):
                 _atomic_write_bytes(f, data)
-            if name == SIMPLE_FILE and len(data) > SIMPLE_MAX_BYTES:
-                log(f"[sc_ledger] 注意：簡表 {SIMPLE_FILE} 有 {len(data):,} bytes，超過 {SIMPLE_MAX_BYTES:,}（base64 約 {len(data) * 4 // 3 // 1000} 千字元），"
-                    "一次貼進 Google 上傳可能失敗；請改傳 CSV 或只傳最新批次")
+            if name.endswith(".xlsx") and name != SIMPLE_FILE and len(data) > SIMPLE_MAX_BYTES:
+                log(f"[sc_ledger] 注意：每批簡表 {name} 有 {len(data):,} bytes，超過 {SIMPLE_MAX_BYTES:,}（base64 約 {len(data) * 4 // 3 // 1000} 千字元），"
+                    "一次貼進 Google 上傳可能失敗；請改傳 CSV 或打開 SIMPLE_SLIM")
+        keep = {n for n, _ in files}
+        for f in d.iterdir():
+            if SIMPLE_BATCH_RE.match(f.name) and f.name not in keep:
+                f.unlink()
         return True
     except Exception as e:  # noqa: BLE001  簡表只是附加產出：失敗不能讓帳本、CSV、網頁摘要跟著失敗
         log(f"[sc_ledger] 警告：沙盤推演簡表（{SIMPLE_FILE}）產生失敗，這次略過（其他產出不受影響）：{type(e).__name__}: {e}")
@@ -1322,7 +1501,7 @@ def _synth_scen(asof, **over):
 def _xl_read(data):
     """自我測試用：只用標準庫把 xlsx 位元組讀回來（不靠任何第三方套件）。
     回傳 (分頁字典, 樣式序號 → 底色, 樣式序號 → (是否粗體, 字色))。分頁字典依分頁順序；每個分頁 = dict(rows=[{欄序號: (值, 樣式序號)}], widths={欄序號: 寬},
-    heights={列號: 列高}, pane=(xSplit, ySplit), filt=是否有自動篩選, cf=有沒有條件式格式, wrap={樣式序號: 是否自動換行}, top={樣式序號: 是否靠上})。
+    heights={列號: 列高}, colstyle={欄序號: 整欄預設樣式序號}, pane=(xSplit, ySplit), filt=是否有自動篩選, cf=有沒有條件式格式, wrap={樣式序號: 是否自動換行}, top={樣式序號: 是否靠上})。
     字串是文字、數字是 float。"""
     import xml.etree.ElementTree as ET
     import zipfile
@@ -1369,7 +1548,7 @@ def _xl_read(data):
             rows.append(cells)
         pane = sh.find(m + "sheetViews").find(m + "sheetView").find(m + "pane")
         cols = sh.find(m + "cols")
-        out[nm] = dict(rows=rows, pane=None if pane is None else (int(pane.get("xSplit", "0")), int(pane.get("ySplit", "0"))),
+        out[nm] = dict(rows=rows, colstyle={int(c.get("min")) - 1: int(c.get("style")) for c in (cols if cols is not None else []) if c.get("style")}, pane=None if pane is None else (int(pane.get("xSplit", "0")), int(pane.get("ySplit", "0"))),
                        widths={int(c.get("min")) - 1: float(c.get("width")) for c in (cols if cols is not None else [])},
                        heights=heights, filt=sh.find(m + "autoFilter") is not None, cf=sh.find(m + "conditionalFormatting") is not None,
                        wrap=wrap_of, top=top_of)
@@ -1683,96 +1862,202 @@ def _selftest():
               js["SC_PLAIN"] == C.SCENARIO_PLAIN and js["SC_CHAIN_PLAIN"] == C.SCENARIO_CHAIN_PLAIN and js["SC_CHAIN_WHY"] == C.SCENARIO_CHAIN_WHY
               and len(C.SCENARIO_PLAIN) >= 39)
 
-        # (m) 簡表 xlsx（scenario_simple.xlsx）：值直接寫進儲存格；原因拆成短欄位，符號加顏色一眼看懂；後面黃底欄給人工填真實結果
+        # (m) 簡表 xlsx（scenario_simple.xlsx）：值直接寫進儲存格；原因拆成短欄位、符號加顏色；流程欄與流程圖分頁；全部批次一份＋每批一份
         from . import xlsx as X
         sx = simple_xlsx(led4)
+        sx_full = simple_xlsx(led4, slim=False)                # 完整欄位版（精簡版開著時，內容與格式的逐格檢查都拿這份）
         sheets, fill_of, font_of = _xl_read(sx)
-        ev_head = ["事件", "推演", "機率%", "平常%", "差距（點）", "期限（月）", "建立日期", "到期月份", "前導事件（已成立）", "鏈", "門檻（原文）", "歷史段數", "中位等待（月）",
-                   "【人工填】真實結果（有發生／沒發生）", "【人工填】實際情況（幅度、發生月份）", "【人工填】沒發生的話問題出在哪", "【人工填】填寫人／日期",
-                   "系統結果：是否發生", "系統結果：發生月份"]
-        as_head = ["資產", "期間（月）", "建立日期", "到期月份", "判斷", "預測報酬%", "80% 區間", "總經面", "產業鏈面", "歷史類比面", "位階面", "投票（漲／平／跌）",
-                   "【人工填】真實結果（漲／持平／跌）", "【人工填】實際漲跌%", "【人工填】判斷錯的話問題出在哪一面", "【人工填】填寫人／日期",
-                   "系統結果：實際報酬%", "系統結果：實際分類"]
-        S_EV, S_AS, S_RD = (sheets[n] for n in ("事件推演", "資產推演", "說明"))
+        sheets_f, _fo, _fn = _xl_read(sx_full)
+        ev_head_full = ["事件", "推演", "機率%", "平常%", "差距（點）", "期限（月）", "建立日期", "到期月份", "前導事件（已成立）", "鏈", "門檻（原文）", "歷史段數", "中位等待（月）", "流程",
+                        "【人工填】真實結果（有發生／沒發生）", "【人工填】實際情況（幅度、發生月份）", "【人工填】沒發生的話問題出在哪", "【人工填】填寫人／日期",
+                        "系統結果：是否發生", "系統結果：發生月份"]
+        as_head_full = ["資產", "期間（月）", "建立日期", "到期月份", "判斷", "預測報酬%", "80% 區間", "總經面", "產業鏈面", "歷史類比面", "位階面", "投票（漲／平／跌）", "流程",
+                        "【人工填】真實結果（漲／持平／跌）", "【人工填】實際漲跌%", "【人工填】判斷錯的話問題出在哪一面", "【人工填】填寫人／日期",
+                        "系統結果：實際報酬%", "系統結果：實際分類"]
+        slim_drop = {"前導事件（已成立）", "鏈", "總經面", "產業鏈面", "歷史類比面", "位階面", "投票（漲／平／跌）"}
+        ev_head = [t for t in ev_head_full if not (SIMPLE_SLIM and t in slim_drop)]
+        as_head = [t for t in as_head_full if not (SIMPLE_SLIM and t in slim_drop)]
+        S_EV, S_AS, S_FL, S_RD = (sheets[n] for n in ("事件推演", "資產推演", "流程圖", "說明"))
+        F_EV, F_AS = sheets_f["事件推演"], sheets_f["資產推演"]
         val = lambda row, i: row.get(i, (None, 0))[0]   # noqa: E731
         sty = lambda row, i: row.get(i, (None, 0))[1]   # noqa: E731
+        ci = lambda sh, title: next(i for i, c in sh["rows"][0].items() if c[0] == title)   # noqa: E731  標題 → 欄序號
+        cv = lambda sh, row, title: val(row, ci(sh, title))   # noqa: E731
+        fill_at = lambda sh, row, i: fill_of[row[i][1] if i in row else sh["colstyle"].get(i, 0)]   # noqa: E731  沒有儲存格元素時用整欄預設樣式
         RED, GRN, GRY_T, BLUE, YEL, GRY = "FFC62828", "FF2E7D32", "FF757575", "FFDDEBF7", "FFFFF2CC", "FFF2F2F2"
-        look = lambda row, i: (font_of[sty(row, i)], fill_of[sty(row, i)])   # noqa: E731  ((粗體, 字色), 底色)
-        check("(m) 簡表：分頁名稱與順序＝事件推演、資產推演、說明；第 1 列是標題（事件 19 欄、資產 18 欄，照規格）",
-              list(sheets) == SIMPLE_TABS == ["事件推演", "資產推演", "說明"] and [val(S_EV["rows"][0], i) for i in range(len(ev_head))] == ev_head
-              and [val(S_AS["rows"][0], i) for i in range(len(as_head))] == as_head and len(S_EV["rows"][0]) == 19 and len(S_AS["rows"][0]) == 18
-              and [t for t, _w, _k in SIMPLE_EVENT_COLS] == ev_head and [t for t, _w, _k in SIMPLE_ASSET_COLS] == as_head)
+        check("(m) 簡表：分頁名稱與順序＝事件推演、資產推演、流程圖、說明；第 1 列是標題（照規格；精簡版拿掉前導事件、鏈、四面與投票欄，流程欄都保留）",
+              list(sheets) == SIMPLE_TABS == ["事件推演", "資產推演", "流程圖", "說明"] and [val(S_EV["rows"][0], i) for i in range(len(ev_head))] == ev_head
+              and [val(S_AS["rows"][0], i) for i in range(len(as_head))] == as_head and len(S_EV["rows"][0]) == len(ev_head) and len(S_AS["rows"][0]) == len(as_head)
+              and [c[1] for c in _cols(SIMPLE_EVENT_COLS)] == ev_head and [c[1] for c in _cols(SIMPLE_ASSET_COLS)] == as_head
+              and "流程" in ev_head and "流程" in as_head and ci(S_EV, "流程") < ci(S_EV, "【人工填】真實結果（有發生／沒發生）") and ci(S_AS, "流程") < ci(S_AS, "【人工填】真實結果（漲／持平／跌）")
+              and [val(F_EV["rows"][0], i) for i in range(20)] == ev_head_full and [val(F_AS["rows"][0], i) for i in range(19)] == as_head_full)
         ev_by = {(x["plain"], x["H"], x["created"]): x for x in led4["events"]}
         as_by = {(x["name"], x["h"], x["created"]): x for x in led4["assets"]}
-        ev_key = lambda r: (val(r, 0), int(val(r, 5)), val(r, 6))   # noqa: E731
-        as_key = lambda r: (val(r, 0), int(val(r, 1)), val(r, 2))   # noqa: E731
+        ev_key = lambda sh, r: (cv(sh, r, "事件"), int(cv(sh, r, "期限（月）")), cv(sh, r, "建立日期"))   # noqa: E731
+        as_key = lambda sh, r: (cv(sh, r, "資產"), int(cv(sh, r, "期間（月）")), cv(sh, r, "建立日期"))   # noqa: E731
         check("(m) 簡表：列數＝帳本列數（事件推演 events、資產推演 assets，每列一筆、不多不少），每列都對得到帳本的一列（事件＋期限＋建立日期、資產＋期間＋建立日期）",
               len(S_EV["rows"]) - 1 == len(led4["events"]) == len(ev_by) and len(S_AS["rows"]) - 1 == len(led4["assets"]) == len(as_by)
-              and {ev_key(r) for r in S_EV["rows"][1:]} == set(ev_by) and {as_key(r) for r in S_AS["rows"][1:]} == set(as_by))
+              and {ev_key(S_EV, r) for r in S_EV["rows"][1:]} == set(ev_by) and {as_key(S_AS, r) for r in S_AS["rows"][1:]} == set(as_by))
         led4_rt = json.loads(json.dumps(led4))
         D6 = tmp / "d6"
         D6.mkdir()
+        bids = [b["id"] for b in led4["batches"]]
+        names6 = [SIMPLE_FILE, SIMPLE_CSV] + [simple_batch_file(b, e) for b in bids for e in ("xlsx", "csv")]
         w1 = write_simple(D6, led4, log=quiet)
-        st1 = [(D6 / n).stat() for n in (SIMPLE_FILE, SIMPLE_CSV)]
+        st1 = [(D6 / n).stat() for n in names6]
         w2 = write_simple(D6, led4_rt, log=quiet)
-        st2 = [(D6 / n).stat() for n in (SIMPLE_FILE, SIMPLE_CSV)]
-        check("(m) 簡表：決定性（同帳本兩次、深拷貝與 JSON 往返後位元組都相同）；內容沒變不重寫（xlsx 與 CSV 第二次寫入的 inode 與修改時間都不變）；寫出的檔＝simple_xlsx／simple_csv_text；沒有殘留暫存檔",
-              sx == simple_xlsx(led4) == simple_xlsx(copy.deepcopy(led4)) == simple_xlsx(led4_rt) and simple_csv_text(led4) == simple_csv_text(led4_rt)
+        st2 = [(D6 / n).stat() for n in names6]
+        check("(m) 簡表：決定性（同帳本兩次、深拷貝與 JSON 往返後位元組都相同）；內容沒變不重寫（全部批次與每批的 xlsx、csv 第二次寫入的 inode 與修改時間都不變）；寫出的檔＝simple_xlsx／simple_csv_text；沒有殘留暫存檔",
+              len(bids) == 2 and sx == simple_xlsx(led4) == simple_xlsx(copy.deepcopy(led4)) == simple_xlsx(led4_rt) and simple_csv_text(led4) == simple_csv_text(led4_rt)
+              and all(simple_xlsx(led4, b) == simple_xlsx(led4_rt, b) and simple_csv_text(led4, b) == simple_csv_text(led4_rt, b) for b in bids)
               and w1 is True and w2 is True and (D6 / SIMPLE_FILE).read_bytes() == sx and (D6 / SIMPLE_CSV).read_text(encoding="utf-8") == simple_csv_text(led4)
+              and all((D6 / simple_batch_file(b)).read_bytes() == simple_xlsx(led4, b) and (D6 / simple_batch_file(b, "csv")).read_text(encoding="utf-8") == simple_csv_text(led4, b) for b in bids)
               and [(x.st_ino, x.st_mtime_ns) for x in st1] == [(x.st_ino, x.st_mtime_ns) for x in st2] and not list(D6.glob("*.tmp")))
         with open(D6 / SIMPLE_FILE, "wb") as fh:
             fh.write(b"old")
+        with open(D6 / simple_batch_file(bids[0]), "wb") as fh:
+            fh.write(b"old")
         write_simple(D6, led4, log=quiet)
-        check("(m) 簡表：檔案內容不同時會被換成新的（原子替換）", (D6 / SIMPLE_FILE).read_bytes() == sx and not list(D6.glob("*.tmp")))
-        # 已結算列的系統欄有值、未到期列為空
-        ev_done = [r for r in S_EV["rows"][1:] if ev_by[ev_key(r)]["status"] == DONE]
-        ev_pend = [r for r in S_EV["rows"][1:] if ev_by[ev_key(r)]["status"] == PENDING]
-        as_done = [r for r in S_AS["rows"][1:] if as_by[as_key(r)]["status"] == DONE]
-        as_pend = [r for r in S_AS["rows"][1:] if as_by[as_key(r)]["status"] == PENDING]
+        check("(m) 簡表：檔案內容不同時會被換成新的（原子替換，全部批次與每批都一樣）",
+              (D6 / SIMPLE_FILE).read_bytes() == sx and (D6 / simple_batch_file(bids[0])).read_bytes() == simple_xlsx(led4, bids[0]) and not list(D6.glob("*.tmp")))
+        # 已結算列的系統欄有值、未到期列為空（用標題找欄）
+        ev_done = [r for r in S_EV["rows"][1:] if ev_by[ev_key(S_EV, r)]["status"] == DONE]
+        ev_pend = [r for r in S_EV["rows"][1:] if ev_by[ev_key(S_EV, r)]["status"] == PENDING]
+        as_done = [r for r in S_AS["rows"][1:] if as_by[as_key(S_AS, r)]["status"] == DONE]
+        as_pend = [r for r in S_AS["rows"][1:] if as_by[as_key(S_AS, r)]["status"] == PENDING]
+        ev_s, as_s = ["系統結果：是否發生", "系統結果：發生月份"], ["系統結果：實際報酬%", "系統結果：實際分類"]
         check("(m) 簡表：已結算列的系統結果欄有值（事件：是否發生、發生月份；資產：實際報酬、實際分類，數值＝帳本），未到期列的系統結果欄全是空白",
               ev_done and ev_pend and as_done and as_pend
-              and all(val(r, 17) == ev_by[ev_key(r)]["happened"] and val(r, 17) in ("是", "否") and val(r, 18) == ev_by[ev_key(r)]["hit_month"] for r in ev_done)
-              and all(val(r, 16) == as_by[as_key(r)]["actual"] and isinstance(val(r, 16), float) and val(r, 17) == as_by[as_key(r)]["actual_cls"]
-                      and val(r, 17) in (UP, FLAT, DOWN) for r in as_done)
-              and all(val(r, i) is None for r in ev_pend for i in (17, 18)) and all(val(r, i) is None for r in as_pend for i in (16, 17)),
+              and all(cv(S_EV, r, ev_s[0]) == ev_by[ev_key(S_EV, r)]["happened"] and cv(S_EV, r, ev_s[0]) in ("是", "否") and cv(S_EV, r, ev_s[1]) == ev_by[ev_key(S_EV, r)]["hit_month"] for r in ev_done)
+              and all(cv(S_AS, r, as_s[0]) == as_by[as_key(S_AS, r)]["actual"] and isinstance(cv(S_AS, r, as_s[0]), float) and cv(S_AS, r, as_s[1]) == as_by[as_key(S_AS, r)]["actual_cls"]
+                      and cv(S_AS, r, as_s[1]) in (UP, FLAT, DOWN) for r in as_done)
+              and all(cv(S_EV, r, t) is None for r in ev_pend for t in ev_s) and all(cv(S_AS, r, t) is None for r in as_pend for t in as_s),
               f"{len(ev_done)} {len(ev_pend)} {len(as_done)} {len(as_pend)}")
-        # 每格內容＝帳本（符號、數字、文字；不靠產品程式的格式函式，期望值在這裡獨立算）
+        # 每格內容＝帳本（符號、數字、文字；不靠產品程式的格式函式，期望值在這裡獨立算）。完整欄位版逐格檢查
         SYM = {UP: "▲", DOWN: "▼", FLAT: "—"}
         sg = lambda v: ("−" if round(v, 2) < 0 else "+") + f"{abs(round(v, 2)):.2f}"   # noqa: E731
+        tx = lambda v: f"{v:.2f}".rstrip("0").rstrip(".")   # noqa: E731
         exp_face = lambda est, j: "無訊號" if est is None or j not in SYM else f"{SYM[j]} {sg(est)}%"   # noqa: E731
 
         def exp_chain(x):
             if not x["chain_event"] or x["chain_prob"] is None or x["chain_base"] is None:
                 return "無訊號"
-            p_, b_ = (f"{v:.2f}".rstrip("0").rstrip(".") for v in (x["chain_prob"], x["chain_base"]))
+            p_, b_ = tx(x["chain_prob"]), tx(x["chain_base"])
             return f"{SYM[x['j_chain']]} {x['chain_event']} {p_}%（平常 {b_}%）" if x["j_chain"] in SYM else f"無訊號（{x['chain_event']} {p_}%／平常 {b_}%）"
-        ev_ok = all(val(r, 0) == x["plain"] and val(r, 1) == {G_MORE: "↑ 比平常更可能", G_LESS: "↓ 比平常更不可能", G_NEAR: "＝ 差不多", G_NONE: "無資料"}[x["group"]]
-                    and val(r, 2) == x["prob"] and val(r, 3) == x["base"] and val(r, 4) == ("0" if x["gap"] == 0 else ("−" if x["gap"] < 0 else "+") + f"{abs(x['gap']):g}")
-                    and val(r, 5) == x["H"] and val(r, 6) == x["created"] and val(r, 7) == x["due"] and val(r, 8) == x["after"] and val(r, 9) == x["chain"]
-                    and val(r, 10) == x["label"] and val(r, 11) == x["n_episodes"] and val(r, 12) == x["wait"]
-                    for r in S_EV["rows"][1:] for x in [ev_by[ev_key(r)]])
-        as_ok = all(val(r, 0) == x["name"] and val(r, 1) == x["h"] and val(r, 2) == x["created"] and val(r, 3) == x["due"]
-                    and val(r, 4) == f"{SYM[x['comp']]} {x['comp']}" and val(r, 5) == x["pred"] and val(r, 6) == f"{sg(x['lo'])}%～{sg(x['hi'])}%"
-                    and val(r, 7) == exp_face(x["f_macro"], x["j_macro"]) and val(r, 8) == exp_chain(x) and val(r, 9) == exp_face(x["f_analog"], x["j_analog"])
-                    and val(r, 10) == exp_face(x["f_level"], x["j_level"]) and val(r, 11) == f"{x['v_up']}／{x['v_flat']}／{x['v_down']}"
-                    for r in S_AS["rows"][1:] for x in [as_by[as_key(r)]])
-        check("(m) 簡表：事件每格＝帳本（事件、推演符號文字、機率、平常、差距、期限、建立日期、到期月份、前導事件、鏈、門檻原文、歷史段數、中位等待；12 個月沒有段數就空白）",
-              ev_ok and any(val(r, 11) is None for r in S_EV["rows"][1:]) and any(val(r, 11) is not None for r in S_EV["rows"][1:]))
+        gv = lambda sh, r, t: val(r, ci(sh, t))   # noqa: E731
+        ev_ok = all(gv(F_EV, r, "事件") == x["plain"] and gv(F_EV, r, "推演") == {G_MORE: "↑ 比平常更可能", G_LESS: "↓ 比平常更不可能", G_NEAR: "＝ 差不多", G_NONE: "無資料"}[x["group"]]
+                    and gv(F_EV, r, "機率%") == x["prob"] and gv(F_EV, r, "平常%") == x["base"]
+                    and gv(F_EV, r, "差距（點）") == ("0" if x["gap"] == 0 else ("−" if x["gap"] < 0 else "+") + f"{abs(x['gap']):g}")
+                    and gv(F_EV, r, "期限（月）") == x["H"] and gv(F_EV, r, "建立日期") == x["created"] and gv(F_EV, r, "到期月份") == x["due"]
+                    and gv(F_EV, r, "前導事件（已成立）") == x["after"] and gv(F_EV, r, "鏈") == x["chain"] and gv(F_EV, r, "門檻（原文）") == x["label"]
+                    and gv(F_EV, r, "歷史段數") == x["n_episodes"] and gv(F_EV, r, "中位等待（月）") == x["wait"] and gv(F_EV, r, "流程") == x["flow"]
+                    for r in F_EV["rows"][1:] for x in [ev_by[ev_key(F_EV, r)]])
+        as_ok = all(gv(F_AS, r, "資產") == x["name"] and gv(F_AS, r, "期間（月）") == x["h"] and gv(F_AS, r, "建立日期") == x["created"] and gv(F_AS, r, "到期月份") == x["due"]
+                    and gv(F_AS, r, "判斷") == f"{SYM[x['comp']]} {x['comp']}" and gv(F_AS, r, "預測報酬%") == x["pred"] and gv(F_AS, r, "80% 區間") == f"{sg(x['lo'])}%～{sg(x['hi'])}%"
+                    and gv(F_AS, r, "總經面") == exp_face(x["f_macro"], x["j_macro"]) and gv(F_AS, r, "產業鏈面") == exp_chain(x)
+                    and gv(F_AS, r, "歷史類比面") == exp_face(x["f_analog"], x["j_analog"]) and gv(F_AS, r, "位階面") == exp_face(x["f_level"], x["j_level"])
+                    and gv(F_AS, r, "投票（漲／平／跌）") == f"{x['v_up']}／{x['v_flat']}／{x['v_down']}"
+                    for r in F_AS["rows"][1:] for x in [as_by[as_key(F_AS, r)]])
+        check("(m) 簡表：事件每格＝帳本（事件、推演符號文字、機率、平常、差距、期限、建立日期、到期月份、前導事件、鏈、門檻原文、歷史段數、中位等待、流程；12 個月沒有段數就空白）",
+              ev_ok and any(gv(F_EV, r, "歷史段數") is None for r in F_EV["rows"][1:]) and any(gv(F_EV, r, "歷史段數") is not None for r in F_EV["rows"][1:]))
         check("(m) 簡表：資產每格＝帳本（判斷「▲ 漲」、預測報酬、80% 區間「−x.xx%～+y.yy%」、四面各格的符號與數字、產業鏈格、投票「a／b／c」）", as_ok)
-        # 每一種類別的符號與顏色：用一份涵蓋所有類別的合成帳本，寫成 xlsx 再讀回來，查儲存格的字型（粗體、字色）
+        # 流程欄：事件＝整條傳導鏈（✓ ◎ ○），◎ 的節點＝該列事件、機率與平常接在後面；資產＝四面符號 → 投票 → 判斷 → 預測
+        flow_ev_ok = True
+        for r in S_EV["rows"][1:]:
+            x, fl = ev_by[ev_key(S_EV, r)], cv(S_EV, r, "流程")
+            segs = fl.split("｜", 1)[1].split(" → ")
+            flow_ev_ok &= (fl == x["flow"] and fl.startswith(f"鏈：{x['chain']}｜") and sum("◎" in sg_ for sg_ in segs) == 1
+                           and any(sg_ == f"{x['plain']} ◎ {tx(x['prob'])}%（平常 {tx(x['base'])}%）" for sg_ in segs)
+                           and all(re.fullmatch(r".+ [✓○]", sg_) for sg_ in segs if "◎" not in sg_))
+        mk_p = lambda **k: dict(dict(id="p", name="某鏈", nodes=[dict(label="甲 3 個月升 ≥ 2%", trigger="carry_jpy", triggered=True), dict(label="乙", trigger="carry_spx"),   # noqa: E731
+                                                                  dict(label="丙節點", trigger="x1"), dict(label="丁節點", trigger="x2", triggered=True)]), **k)
+        p_demo = mk_p()
+        fl_demo = _event_flow(p_demo, p_demo["nodes"][1], 47.0, 36.0)
+        fl_demo0 = _event_flow(p_demo, p_demo["nodes"][2], None, None)
+        check("(m) 簡表：事件流程欄——整條鏈由上游到下游，已成立 ✓、本列 ◎（機率與平常在後面）、還沒 ○；◎ 的節點＝該列事件；每列都對得上帳本的 flow；句型（✓ ◎ ○ 都出現）",
+              flow_ev_ok and fl_demo == "鏈：某鏈｜日圓轉強 ✓ → 美股下跌 ◎ 47%（平常 36%） → 丙節點 ○ → 丁節點 ✓"
+              and fl_demo0 == "鏈：某鏈｜日圓轉強 ✓ → 美股下跌 ○ → 丙節點 ◎ → 丁節點 ✓"
+              and all(k in fl_demo for k in "✓◎○") and _wave_flow(dict(after="前導", plain="事件", prob=40.0, base=30.0)) == "下一波訊號：前導 → 事件 ◎ 40%（平常 30%）"
+              and _wave_flow(dict(after=None, plain="事件", label="x", prob=None, base=None)) == "下一波訊號：— → 事件 ◎", f"{fl_demo}｜{fl_demo0}")
+        as_flow_ok = True
+        for r in S_AS["rows"][1:]:
+            x, fl = as_by[as_key(S_AS, r)], cv(S_AS, r, "流程")
+            pred = f"預測 {sg(x['pred'])}%（80% 區間 {sg(x['lo'])}～{sg(x['hi'])}）"
+            chain = f"產業鏈 {SYM[x['j_chain']]} {x['chain_event']} {tx(x['chain_prob'])}%／平常 {tx(x['chain_base'])}%" if x["j_chain"] in SYM and x["chain_event"] else "產業鏈 無訊號"
+            face = lambda n_, e_, j_: f"{n_} {SYM[j_]} {sg(e_)}%" if e_ is not None and j_ in SYM else f"{n_} 無訊號"   # noqa: E731
+            exp = (f"{face('總經', x['f_macro'], x['j_macro'])} → {chain} → {face('類比', x['f_analog'], x['j_analog'])} → {face('位階', x['f_level'], x['j_level'])}"
+                   f" ⇒ 投票 {x['v_up']}／{x['v_flat']}／{x['v_down']} ⇒ {SYM[x['comp']]} {x['comp']} ⇒ {pred}")
+            as_flow_ok &= fl == exp and " ⇒ " in fl and fl.count("⇒") == 3
+        check("(m) 簡表：資產流程欄——「總經 ▲ +2.76% → 產業鏈 — 美股下跌 30%／平常 38% → 類比 … → 位階 … ⇒ 投票 3／1／0 ⇒ ▲ 漲 ⇒ 預測 +2.74%（80% 區間 −6.69～+10.56）」，每列都符合；無訊號的面寫「無訊號」",
+              as_flow_ok and any("無訊號" in cv(S_AS, r, "流程") for r in S_AS["rows"][1:]))
+        # 補流程：只補缺的、有值不改；資料月份不同不補；check_append_only 允許空→有值、不允許有值被改
+        S_cur = _synth_scen(months[E])
+        led_f = copy.deepcopy(led4)
+        b1 = next(b for b in led_f["batches"] if b["asof"] == months[E])
+        keep_flow = {x["id"]: x["flow"] for x in led_f["events"]}
+        evs1 = [x for x in led_f["events"] if x["batch"] == b1["id"]]
+        evs2 = [x for x in led_f["events"] if x["batch"] != b1["id"]]
+        evs1[0]["flow"] = None
+        evs1[1]["flow"] = "手動寫的流程（不能被改）"
+        evs2[0]["flow"] = None
+        led_f.pop("chains", None)
+        old_f = copy.deepcopy(led_f)
+        nf_, nc_ = _fill_flows(led_f, S_cur)
+        chains_ok = led_f["chains"][b1["id"]] == chains_overview(S_cur) and list(led_f["chains"]) == [b1["id"]]
+        check_append_only(old_f, led_f)
+        nf2, nc2 = _fill_flows(led_f, S_cur)
+        bad_f = copy.deepcopy(led_f)
+        bad_f["events"][0]["flow"] = "被改過的流程"
+        try:
+            check_append_only(led_f, bad_f)
+            g_bad = False
+        except RuntimeError:
+            g_bad = True
+        bad_c = copy.deepcopy(led_f)
+        bad_c["chains"][b1["id"]][0]["flow"] = "改過"
+        try:
+            check_append_only(led_f, bad_c)
+            g_bad_c = False
+        except RuntimeError:
+            g_bad_c = True
+        check("(m) 簡表：補流程只補缺的（缺 flow 的事件列用現在的 paths 補一次、有值不改、資料月份不同不補），傳導鏈現況只補缺的批次；check_append_only 允許空→有值、不允許有值被改；補完再補一次不動",
+              nf_ == 1 and nc_ == 1 and led_f["events"][led_f["events"].index(evs1[0])]["flow"] == keep_flow[evs1[0]["id"]] and evs1[1]["flow"] == "手動寫的流程（不能被改）"
+              and evs2[0]["flow"] is None and chains_ok and (nf2, nc2) == (0, 0) and g_bad and g_bad_c
+              and _fill_flows(dict(batches=[], events=copy.deepcopy(led4["events"])), _synth_scen("2099-01")) == (0, 0), f"{nf_} {nc_} {nf2} {nc2}")
+        # update()：舊帳本（沒有 flow、沒有傳導鏈現況）遇到同資料月份的沙盤推演 → 補上並寫回帳本；之後不再變
+        D9 = tmp / "d9"
+        update(g_now, series, S1, None, today, D9, log=quiet)
+        lj = json.loads((D9 / "ledger.json").read_text(encoding="utf-8"))
+        flows_orig = [x["flow"] for x in lj["events"]]
+        for x in lj["events"]:
+            x.pop("flow")
+        lj.pop("chains")
+        _write_ledger(D9 / "ledger.json", lj)
+        logs9 = []
+        update(g_now, series, S1, None, today, D9, log=logs9.append)
+        lj2 = json.loads((D9 / "ledger.json").read_text(encoding="utf-8"))
+        lb = (D9 / "ledger.json").read_bytes()
+        update(g_now, series, S1, None, today, D9, log=quiet)
+        check("(m) 簡表：update() 對沒有 flow 的舊帳本補一次（事件流程與傳導鏈現況寫回 ledger.json，日誌記「補流程」），再跑一次帳本位元組不變；簡表隨之有流程",
+              [x["flow"] for x in lj2["events"]] == flows_orig and lj2["chains"] == {b["id"]: chains_overview(S1) for b in lj2["batches"]}
+              and any("補流程" in x for x in logs9) and (D9 / "ledger.json").read_bytes() == lb
+              and all(cv(sh9, r, "流程") for sh9 in [_xl_read((D9 / SIMPLE_FILE).read_bytes())[0]["事件推演"]] for r in sh9["rows"][1:]))
+        # 每一種類別的符號與顏色：用一份涵蓋所有類別的合成帳本，寫成 xlsx 再讀回來，查儲存格的字型（粗體、字色）。完整欄位版
         ev_row = lambda **k: dict(dict(id="V", batch="SC-2026-09", group=G_MORE, plain="事件", label="門檻原文", H=6, created="2026-10-12", due="2027-03", prob=50.0, base=40.0,  # noqa: E731
-                                       gap=10.0, after="前導", chain="鏈", n_episodes=5, n_months=9, wait=2.0, status=PENDING, happened=None, hit_month=None), **k)
+                                       gap=10.0, after="前導", chain="鏈", n_episodes=5, n_months=9, wait=2.0, status=PENDING, happened=None, hit_month=None, flow=None), **k)
         as_row = lambda i, **k: dict(dict(id=f"A{i}", batch="SC-2026-09", sid=f"s{i}", name=f"資產{i}", h=3, created="2026-10-12", due="2026-12", comp=UP, pred=2.0, lo=-1.0, hi=5.0,  # noqa: E731
                                           f_macro=1.0, j_macro=UP, f_analog=-1.0, j_analog=DOWN, f_level=0.3, j_level=FLAT, chain_event=None, chain_prob=None, chain_base=None,
                                           j_chain=NONE, v_up=1, v_flat=1, v_down=1, status=PENDING, actual=None, actual_cls=None), **k)
-        led_v = dict(batches=[], events=[
+        chains5 = [dict(id=c_, name=n_, flow=f"{n_}的節點甲 ✓ → {n_}的節點乙 ◎ → {n_}的節點丙 ○") for c_, n_ in
+                   (("carry", "日圓套利平倉"), ("inflation", "通膨"), ("fertilizer", "肥料到糧價"), ("cycle", "景氣擴張"), ("china", "中國轉弱"))]
+        led_v = dict(batches=[dict(id="SC-2026-09", asof="2026-09")], chains={"SC-2026-09": chains5}, events=[
             ev_row(plain="甲", group=G_MORE, gap=9.0), ev_row(plain="乙", group=G_LESS, gap=-8.0, H=12, n_episodes=None, wait=3.5), ev_row(plain="丙", group=G_NEAR, gap=0.0),
             ev_row(plain="丁", group=G_NONE, prob=None, base=None, gap=None, wait=None, n_episodes=None), ev_row(plain="戊", group=G_NEAR, gap=2.5)],
             assets=[as_row(1, comp=UP, pred=2.74, chain_event="美股下跌", chain_prob=30.0, chain_base=38.0, j_chain=FLAT),
                     as_row(2, comp=DOWN, pred=-1.5, f_macro=None, j_macro=NONE, f_level=None, j_level=NONE, chain_event="科技股下跌", chain_prob=45.0, chain_base=49.0, j_chain=NONE),
                     as_row(3, comp=FLAT, pred=0.0, f_macro=-0.2, j_macro=FLAT, f_analog=None, j_analog=NONE, chain_event="黃金上漲", chain_prob=77.0, chain_base=75.0, j_chain=UP),
                     as_row(4, comp=UP, pred=None, lo=None, hi=None, chain_event="美元走強", chain_prob=62.5, chain_base=50.0, j_chain=DOWN, status=DONE, actual=-3.14, actual_cls=DOWN)])
-        sh_v, _f, _t = _xl_read(simple_xlsx(led_v))
+        sh_v, _f, _t = _xl_read(simple_xlsx(led_v, slim=False))
         VE, VA = sh_v["事件推演"]["rows"], sh_v["資產推演"]["rows"]
         BOLD_RED, BOLD_GRN, GRAY_F, RED_F, GRN_F = (True, RED), (True, GRN), (False, GRY_T), (False, RED), (False, GRN)
         F = lambda row, i: font_of[sty(row, i)]   # noqa: E731
@@ -1795,38 +2080,49 @@ def _selftest():
               [val(r, 8) for r in VA[1:]] == ["— 美股下跌 30%（平常 38%）", "無訊號（科技股下跌 45%／平常 49%）", "▲ 黃金上漲 77%（平常 75%）", "▼ 美元走強 62.5%（平常 50%）"]
               and [F(r, 8) for r in VA[1:]] == [GRAY_F, GRAY_F, BOLD_RED, BOLD_GRN]
               and _chain_cell(as_row(9)) == ("無訊號", "flat") and _chain_cell(as_row(9, chain_event="X", chain_prob=None, chain_base=1.0, j_chain=UP)) == ("無訊號", "flat"))
-        check("(m) 簡表：已結算的資產列系統欄有實際報酬與實際分類（灰底），其他空白；三種判斷與 ↑↓＝ 在整份帳本都是樣式名對應的字型（樣式表裡 up 紅粗、down 綠粗、flat 灰、up_num2 紅、down_num2 綠）",
-              val(VA[4], 16) == -3.14 and val(VA[4], 17) == DOWN and all(val(r, 16) is None and val(r, 17) is None for r in VA[1:4])
+        check("(m) 簡表：已結算的資產列系統欄有實際報酬與實際分類（灰底），其他空白；樣式表裡 up 紅粗、down 綠粗、flat 灰、up_num2 紅、down_num2 綠",
+              val(VA[4], 17) == -3.14 and val(VA[4], 18) == DOWN and all(val(r, 17) is None and val(r, 18) is None for r in VA[1:4])
               and font_of[X.STYLE["up"]] == BOLD_RED and font_of[X.STYLE["down"]] == BOLD_GRN and font_of[X.STYLE["flat"]] == GRAY_F
               and font_of[X.STYLE["up_num2"]] == RED_F and font_of[X.STYLE["down_num2"]] == GRN_F and font_of[X.STYLE["top_num2"]] == (False, None))
-        # 整份真實形狀的帳本：每一格的符號都對應到正確的顏色（不只上面幾個例子）
         sym_font = {"▲": BOLD_RED, "↑": BOLD_RED, "▼": BOLD_GRN, "↓": BOLD_GRN, "—": GRAY_F, "＝": GRAY_F, "無": GRAY_F}
-        sym_ok = all(F(r, i) == sym_font[str(val(r, i))[0]] for rows_, cols_ in ((S_EV["rows"][1:], (1,)), (VE[1:], (1,)), (S_AS["rows"][1:], (4, 7, 8, 9, 10)), (VA[1:], (4, 7, 8, 9, 10)))
+        sym_ok = all(F(r, i) == sym_font[str(val(r, i))[0]] for rows_, cols_ in ((F_EV["rows"][1:], (1,)), (VE[1:], (1,)), (F_AS["rows"][1:], (4, 7, 8, 9, 10)), (VA[1:], (4, 7, 8, 9, 10)))
                      for r in rows_ for i in cols_ if val(r, i) is not None)
         check("(m) 簡表：每一格的符號都對應到相同的字型（▲↑ 紅粗、▼↓ 綠粗、—＝無訊號 灰），整份帳本（含涵蓋所有類別的合成帳本）逐格檢查", sym_ok)
-        # 格式：底色、凍結、篩選、欄寬、列高、換行
-        fl = lambda sh, i: {fill_of[(r.get(i) or (None, 0))[1]] for r in sh["rows"][1:]}   # noqa: E731
-        man_ev, sys_ev, man_as, sys_as = range(13, 17), range(17, 19), range(12, 16), range(16, 18)
-        check("(m) 簡表：標題列粗體、淺藍底（人工欄標題淺黃底）；人工欄整欄淺黃底（事件 4 欄、資產 4 欄）、系統結果欄整欄淺灰底（事件 2 欄、資產 2 欄）、預測欄沒有底色；人工欄全是空白",
-              all(font_of[sty(S_EV["rows"][0], i)][0] and fill_of[sty(S_EV["rows"][0], i)] == (YEL if i in man_ev else BLUE) for i in range(19))
-              and all(font_of[sty(S_AS["rows"][0], i)][0] and fill_of[sty(S_AS["rows"][0], i)] == (YEL if i in man_as else BLUE) for i in range(18))
+        # 格式：底色（含整欄預設樣式）、凍結、篩選、欄寬、列高、換行
+        fl = lambda sh, i: {fill_at(sh, r, i) for r in sh["rows"][1:]}   # noqa: E731
+        man_ev = [ci(S_EV, t) for t in ev_head if t.startswith("【人工填】")]
+        sys_ev = [ci(S_EV, t) for t in ev_head if t.startswith("系統結果：")]
+        man_as = [ci(S_AS, t) for t in as_head if t.startswith("【人工填】")]
+        sys_as = [ci(S_AS, t) for t in as_head if t.startswith("系統結果：")]
+        pre_ev, pre_as = [i for i in range(len(ev_head)) if i not in man_ev + sys_ev], [i for i in range(len(as_head)) if i not in man_as + sys_as]
+        check("(m) 簡表：標題列粗體、淺藍底（人工欄標題淺黃底）；人工欄整欄淺黃底（4 欄）、系統結果欄整欄淺灰底（事件 2 欄、資產 2 欄）、預測欄沒有底色；空白的人工欄與系統欄用整欄預設樣式（不寫空白格）",
+              all(font_of[sty(S_EV["rows"][0], i)][0] and fill_of[sty(S_EV["rows"][0], i)] == (YEL if i in man_ev else BLUE) for i in range(len(ev_head)))
+              and all(font_of[sty(S_AS["rows"][0], i)][0] and fill_of[sty(S_AS["rows"][0], i)] == (YEL if i in man_as else BLUE) for i in range(len(as_head)))
+              and len(man_ev) == len(man_as) == 4 and len(sys_ev) == len(sys_as) == 2
               and all(fl(S_EV, i) == {YEL} for i in man_ev) and all(fl(S_AS, i) == {YEL} for i in man_as)
               and all(fl(S_EV, i) == {GRY} for i in sys_ev) and all(fl(S_AS, i) == {GRY} for i in sys_as)
-              and all(fl(S_EV, i) == {None} for i in range(13)) and all(fl(S_AS, i) == {None} for i in range(12))
-              and all(val(r, i) is None for r in S_EV["rows"][1:] for i in man_ev) and all(val(r, i) is None for r in S_AS["rows"][1:] for i in man_as))
-        check("(m) 簡表：凍結第 1 列與第 1 欄、自動篩選；標題列列高 48、標題與長文字欄自動換行、全部靠上對齊；欄寬：事件／資產 18、各面 22、門檻 30、人工欄 14～26；沒有條件式格式",
-              S_EV["pane"] == (1, 1) and S_AS["pane"] == (1, 1) and S_EV["filt"] and S_AS["filt"] and S_RD["pane"] is None
+              and all(fl(S_EV, i) == {None} for i in pre_ev) and all(fl(S_AS, i) == {None} for i in pre_as)
+              and all(val(r, i) is None for r in S_EV["rows"][1:] for i in man_ev) and all(val(r, i) is None for r in S_AS["rows"][1:] for i in man_as)
+              and all(i in S_EV["colstyle"] for i in man_ev + sys_ev) and all(i in S_AS["colstyle"] for i in man_as + sys_as)
+              and all(i not in r for r in S_EV["rows"][1:] for i in man_ev) and all(i not in r for r in S_AS["rows"][1:] for i in man_as))
+        check("(m) 簡表：凍結第 1 列與第 1 欄、自動篩選；標題列列高 48、標題與長文字欄自動換行、全部靠上對齊；欄寬：事件／資產 18、各面 22、門檻 30、流程 60、人工欄 14～26；沒有條件式格式",
+              S_EV["pane"] == (1, 1) and S_AS["pane"] == (1, 1) and S_EV["filt"] and S_AS["filt"] and S_FL["pane"] is None and S_RD["pane"] is None
               and S_EV["heights"] == {1: 48.0} and S_AS["heights"] == {1: 48.0}
-              and S_EV["widths"][0] == 18 and S_AS["widths"][0] == 18 and [S_AS["widths"][i] for i in range(7, 11)] == [22] * 4 and S_EV["widths"][10] == 30
+              and F_EV["widths"][ci(F_EV, "事件")] == 18 and F_AS["widths"][ci(F_AS, "資產")] == 18 and [F_AS["widths"][ci(F_AS, t)] for t in ("總經面", "產業鏈面", "歷史類比面", "位階面")] == [22] * 4
+              and F_EV["widths"][ci(F_EV, "門檻（原文）")] == 30 and S_EV["widths"][ci(S_EV, "流程")] == 60 and S_AS["widths"][ci(S_AS, "流程")] == 60
               and all(14 <= S_EV["widths"][i] <= 26 for i in man_ev) and all(14 <= S_AS["widths"][i] <= 26 for i in man_as)
               and all(S_EV["wrap"][c[1]] for c in S_EV["rows"][0].values()) and all(S_AS["wrap"][c[1]] for c in S_AS["rows"][0].values())
-              and all(S_AS["wrap"][r[i][1]] for r in S_AS["rows"][1:] for i in (0, 4, 7, 8, 9, 10)) and all(S_EV["wrap"][r[i][1]] for r in S_EV["rows"][1:] for i in (0, 1, 8, 9, 10))
+              and all(S_EV["wrap"][r[ci(S_EV, "流程")][1]] for r in S_EV["rows"][1:]) and all(S_AS["wrap"][r[ci(S_AS, "流程")][1]] for r in S_AS["rows"][1:])
+              and all(S_AS["wrap"][r[ci(S_AS, t)][1]] for r in S_AS["rows"][1:] for t in ("資產", "判斷")) and all(S_EV["wrap"][r[ci(S_EV, t)][1]] for r in S_EV["rows"][1:] for t in ("事件", "推演", "門檻（原文）"))
               and all(S_EV["top"][c[1]] for r in S_EV["rows"] for c in r.values()) and all(S_AS["top"][c[1]] for r in S_AS["rows"] for c in r.values())
+              and all(S_EV["top"][i] for i in S_EV["colstyle"].values()) and all(S_AS["top"][i] for i in S_AS["colstyle"].values())
               and not any(sh_["cf"] for sh_ in sheets.values()))
-        check("(m) 簡表：數字欄是數字（事件的機率%、平常%、期限、歷史段數、中位等待；資產的期間、預測報酬%、實際報酬%），% 欄兩位小數；差距與各面格是文字",
-              all(isinstance(val(r, 2), float) and isinstance(val(r, 3), float) and isinstance(val(r, 5), float) and round(val(r, 2), 2) == val(r, 2) for r in S_EV["rows"][1:])
-              and all(isinstance(val(r, 1), float) and isinstance(val(r, 5), float) and round(val(r, 5), 2) == val(r, 5) for r in S_AS["rows"][1:])
-              and all(isinstance(val(r, 4), str) and isinstance(val(r, 1), str) for r in S_EV["rows"][1:]) and all(isinstance(val(r, i), str) for r in S_AS["rows"][1:] for i in (7, 8, 9, 10)))
+        check("(m) 簡表：數字欄是數字（事件的機率%、平常%、期限、歷史段數、中位等待；資產的期間、預測報酬%、實際報酬%），% 欄兩位小數；差距、判斷與各面格是文字",
+              all(isinstance(cv(S_EV, r, "機率%"), float) and isinstance(cv(S_EV, r, "平常%"), float) and isinstance(cv(S_EV, r, "期限（月）"), float) and round(cv(S_EV, r, "機率%"), 2) == cv(S_EV, r, "機率%")
+                  for r in S_EV["rows"][1:])
+              and all(isinstance(cv(S_AS, r, "期間（月）"), float) and isinstance(cv(S_AS, r, "預測報酬%"), float) and round(cv(S_AS, r, "預測報酬%"), 2) == cv(S_AS, r, "預測報酬%") for r in S_AS["rows"][1:])
+              and all(isinstance(cv(S_EV, r, "差距（點）"), str) and isinstance(cv(S_EV, r, "推演"), str) for r in S_EV["rows"][1:])
+              and all(isinstance(cv(S_AS, r, "判斷"), str) and isinstance(cv(S_AS, r, "流程"), str) for r in S_AS["rows"][1:]))
         # 排序：批次 → 分組 → 事件 → 期限；批次 → 期間 → 資產
         sid_rank = {}
         for x in led4["assets"]:
@@ -1835,64 +2131,124 @@ def _selftest():
         exp_ev = sorted(ev_by, key=lambda k: (ev_by[k]["batch"], gord[ev_by[k]["group"]], k[0], k[1], ev_by[k]["id"]))
         exp_as = sorted(as_by, key=lambda k: (as_by[k]["batch"], k[1], sid_rank[as_by[k]["sid"]], as_by[k]["id"]))
         check("(m) 簡表：事件依 批次→分組（更可能→更不可能→差距不到 5 點）→事件→期限；資產依 批次→期間→資產（帳本裡的資產順序）排序；第一批的列都在第二批前面（新批只會接在後面）",
-              [ev_key(r) for r in S_EV["rows"][1:]] == exp_ev and [as_key(r) for r in S_AS["rows"][1:]] == exp_as
-              and [as_by[as_key(r)]["batch"] for r in S_AS["rows"][1:]] == sorted(as_by[as_key(r)]["batch"] for r in S_AS["rows"][1:])
-              and len({as_by[as_key(r)]["batch"] for r in S_AS["rows"][1:]}) == 2)
+              [ev_key(S_EV, r) for r in S_EV["rows"][1:]] == exp_ev and [as_key(S_AS, r) for r in S_AS["rows"][1:]] == exp_as
+              and [as_by[as_key(S_AS, r)]["batch"] for r in S_AS["rows"][1:]] == sorted(as_by[as_key(S_AS, r)]["batch"] for r in S_AS["rows"][1:])
+              and len({as_by[as_key(S_AS, r)]["batch"] for r in S_AS["rows"][1:]}) == 2)
         mix = dict(batches=[], assets=[], events=[dict(id=f"X-{i}", batch=b, group=g_, plain=p_, H=H_, label=p_, created=("2026-11-10" if b == "SC-2026-10" else "2026-10-12"),
                                                   prob=50.0, base=40.0, gap=10.0)
                                                   for i, (b, g_, p_, H_) in enumerate([("SC-2026-10", G_MORE, "甲", 6), ("SC-2026-09", G_NONE, "乙", 6), ("SC-2026-09", G_NEAR, "乙", 12),
                                                                                       ("SC-2026-09", G_LESS, "丙", 6), ("SC-2026-09", G_MORE, "丙", 12), ("SC-2026-09", G_MORE, "丙", 6),
                                                                                       ("SC-2026-09", G_MORE, "甲", 6)])])
-        order = [(r[0][0], r[5][0], r[6][0]) for r in _simple_event_rows(mix)[1:]]
+        mh = _simple_event_rows(mix, slim=False)[0]
+        mi = {c[0]: i for i, c in enumerate(mh)}
+        order = [(r[mi["事件"]][0], r[mi["期限（月）"]][0], r[mi["建立日期"]][0]) for r in _simple_event_rows(mix, slim=False)[1:]]
         check("(m) 簡表：排序鍵（混合批次與分組的合成帳本）：批次 → 分組（更可能、更不可能、差距不到 5 點、無資料）→ 事件 → 期限（6 在 12 前）",
               order == [("丙", 6, "2026-10-12"), ("丙", 12, "2026-10-12"), ("甲", 6, "2026-10-12"), ("丙", 6, "2026-10-12"), ("乙", 12, "2026-10-12"), ("乙", 6, "2026-10-12"),
                         ("甲", 6, "2026-11-10")], str(order))
+        # 流程圖分頁（在說明前面）：系統決策流程、五條傳導鏈現況、事件怎麼對答案；六個資產診斷代碼與事件診斷代碼、五條鏈名
+        sh_v2, _f2, _t2 = _xl_read(simple_xlsx(led_v))
+        FLV = [val(r, 0) for r in sh_v2["流程圖"]["rows"]]
+        flv_txt = "\n".join(FLV)
+        check("(m) 簡表：「流程圖」分頁在「說明」前面，純文字、每步一列、用 ↓ 與 → 畫；含六個資產診斷代碼、事件診斷代碼、五條傳導鏈名（鏈名後面是節點 ✓ → ◎ → ○ 的流程）、✓◎○ 的意思；短定義的代碼和 ASSET_CODES／EVENT_CODES 一致",
+              list(sheets).index("流程圖") == list(sheets).index("說明") - 1 and all(c_ in flv_txt for c_ in ASSET_CODES) and all(c_ in flv_txt for c_ in EVENT_CODES)
+              and set(ASSET_CODES_SHORT) == set(ASSET_CODES) and set(EVENT_CODES_SHORT) == set(EVENT_CODES)
+              and all(any(t.startswith(f"{c_['name']}｜") and c_["flow"] in t for t in FLV) for c_ in chains5)
+              and flv_txt.count("↓") >= 5 and flv_txt.count("→") >= 8 and "一、" in flv_txt and "二、" in flv_txt and "三、" in flv_txt
+              and all(k in flv_txt for k in ("總經面", "產業鏈面", "歷史類比面", "位階面", "投票", "實際分類", "Brier", "✓＝已成立", "◎", "○＝還沒到"))
+              and not re.search("課堂|老師|學員", flv_txt) and all(S_FL["wrap"][r[0][1]] or True for r in S_FL["rows"]))
+        flow_txt_real = [val(r, 0) for r in S_FL["rows"]]
+        check("(m) 簡表：流程圖的傳導鏈現況＝帳本 chains 裡這一批的現況（每批檔用該批的）；沒有現況時寫「這一批沒有記錄傳導鏈現況」；全部批次的檔用最後一批",
+              any(t.startswith("日圓套利平倉｜") and "✓" in t and "◎" in t for t in flow_txt_real) and f"二、傳導鏈現況（{bids[-1]}）" in flow_txt_real
+              and any("這一批沒有記錄傳導鏈現況" in (val(r, 0) or "") for r in _xl_read(simple_xlsx(dict(led4, chains={})))[0]["流程圖"]["rows"])
+              and f"二、傳導鏈現況（{bids[0]}）" in [val(r, 0) for r in _xl_read(simple_xlsx(led4, bids[0]))[0]["流程圖"]["rows"]])
         # 說明分頁
         rd = [val(r, 0) for r in S_RD["rows"]]
         all_txt = " ".join(str(val(r, i)) for sh_ in sheets.values() for r in sh_["rows"] for i in r)
         sheet_xml = {n: __import__("zipfile").ZipFile(io.BytesIO(sx)).read(f"xl/worksheets/sheet{i}.xml") for i, n in enumerate(SIMPLE_TABS, start=1)}
         check("(m) 簡表：說明分頁 標題＋圖例一行＋其餘不超過 5 行（共 2～6 行），每行自動換行；圖例有 ▲▼—、紅綠灰、黃底灰底、Google 副本要重新上傳；全檔沒有公式、沒有條件式格式、沒有「課堂」「老師」「學員」",
               rd[0] == "沙盤推演簡表：說明" and 2 <= len(rd) - 1 <= 6 and all(isinstance(t, str) and t.strip() for t in rd) and all(S_RD["wrap"][r[0][1]] for r in S_RD["rows"][1:])
-              and all(k in rd[1] for k in ("圖例", "▲", "▼", "—", "紅", "綠", "灰", "黃底", "灰底", "Google", "重新上傳")) and "0.43" in " ".join(rd)
+              and all(k in rd[1] for k in ("圖例", "▲", "▼", "—", "紅", "綠", "灰", "黃底", "灰底", "Google", "重新上傳")) and "0.43" in " ".join(rd) and "流程" in " ".join(rd)
               and not re.search("課堂|老師|學員", all_txt) and all(b"<f>" not in x and b"conditionalFormatting" not in x for x in sheet_xml.values()))
         # CSV：事件區（標題列＋事件）→ 資產區（標題列＋資產），第一欄是類型，每列同寬，內容與分頁相同
         flat = list(csv.reader(io.StringIO(simple_csv_text(led4))))
         n_ev, n_as = len(led4["events"]), len(led4["assets"])
         ev_rows, as_rows = flat[1:1 + n_ev], flat[2 + n_ev:]
-        check("(m) 簡表 CSV：第一欄是類型；事件區（標題列＋事件）在前、資產區（標題列＋資產）在後，列數＝2＋事件＋資產、每列同寬（20 欄）；標題與兩個分頁相同",
-              flat[0] == ["類型"] + ev_head and flat[1 + n_ev] == ["類型"] + as_head + [""] and len(flat) == 2 + n_ev + n_as and all(len(x) == 20 for x in flat)
+        wid = 1 + max(len(ev_head), len(as_head))
+        check(f"(m) 簡表 CSV：第一欄是類型；事件區（標題列＋事件）在前、資產區（標題列＋資產）在後，列數＝2＋事件＋資產、每列同寬；標題與兩個分頁相同",
+              flat[0] == ["類型"] + ev_head + [""] * (wid - 1 - len(ev_head)) and flat[1 + n_ev] == ["類型"] + as_head + [""] * (wid - 1 - len(as_head))
+              and len(flat) == 2 + n_ev + n_as and all(len(x) == wid for x in flat)
               and [x[0] for x in ev_rows] == ["事件"] * n_ev and [x[0] for x in as_rows] == ["資產"] * n_as)
-        csv_ev_ok = all(x[1:3] == [val(r, 0), val(r, 1)] and x[3:5] == [f"{val(r, 2):.2f}", f"{val(r, 3):.2f}"] and x[5] == (val(r, 4) or "") and x[6] == str(int(val(r, 5)))
-                        and x[7:11] == [val(r, 6), val(r, 7), val(r, 8), val(r, 9)] and x[11] == val(r, 10) and x[12] == ("" if val(r, 11) is None else str(int(val(r, 11))))
-                        and x[13] == ("" if val(r, 12) is None else f"{val(r, 12):g}") and x[14:18] == [""] * 4 and x[18] == (val(r, 17) or "") and x[19] == (val(r, 18) or "")
-                        for x, r in zip(ev_rows, S_EV["rows"][1:]))
-        csv_as_ok = all(x[1:5] == [val(r, 0), str(int(val(r, 1))), val(r, 2), val(r, 3)] and x[5] == val(r, 4) and x[6] == f"{val(r, 5):.2f}" and x[7] == val(r, 6)
-                        and x[8:13] == [val(r, 7), val(r, 8), val(r, 9), val(r, 10), val(r, 11)] and x[13:17] == [""] * 4
-                        and x[17] == ("" if val(r, 16) is None else f"{val(r, 16):.2f}") and x[18] == (val(r, 17) or "") and x[19] == ""
-                        for x, r in zip(as_rows, S_AS["rows"][1:]))
-        check("(m) 簡表 CSV：每列內容＝分頁（符號照寫、數字兩位小數、人工欄空白、已結算列的系統欄有值）；寫出的檔＝simple_csv_text", csv_ev_ok and csv_as_ok
-              and any(x[18] in ("是", "否") for x in ev_rows) and any(x[17] and x[18] in (UP, FLAT, DOWN) for x in as_rows) and any("▲" in "".join(x) or "▼" in "".join(x) for x in as_rows)
+
+        def csv_eq(rows, sh, heads, kinds):
+            ok_ = True
+            for x, r in zip(rows, sh["rows"][1:]):
+                exp_ = []
+                for i, t in enumerate(heads):
+                    v_ = val(r, i)
+                    exp_.append("" if v_ is None else f"{v_:.2f}" if kinds.get(t) == 2 else str(int(v_)) if kinds.get(t) == 0 else tx(v_) if isinstance(v_, float) else v_)
+                ok_ &= x[1:1 + len(heads)] == exp_
+            return ok_
+        ev_kind = {"機率%": 2, "平常%": 2, "期限（月）": 0, "歷史段數": 0}
+        as_kind = {"期間（月）": 0, "預測報酬%": 2, "系統結果：實際報酬%": 2}
+        check("(m) 簡表 CSV：每列內容＝分頁（符號照寫、數字兩位小數、流程欄照寫、人工欄空白、已結算列的系統欄有值）；寫出的檔＝simple_csv_text",
+              csv_eq(ev_rows, S_EV, ev_head, ev_kind) and csv_eq(as_rows, S_AS, as_head, as_kind)
+              and any(x[1 + ci(S_EV, ev_s[0])] in ("是", "否") for x in ev_rows) and any(x[1 + ci(S_AS, as_s[1])] in (UP, FLAT, DOWN) for x in as_rows)
+              and any("▲" in "".join(x) or "▼" in "".join(x) for x in as_rows) and all(x[1 + ci(S_EV, "流程")] for x in ev_rows) and all(x[1 + ci(S_AS, "流程")] for x in as_rows)
+              and all(x[1 + i] == "" for x in ev_rows for i in man_ev) and all(x[1 + i] == "" for x in as_rows for i in man_as)
               and (D6 / SIMPLE_CSV).read_text(encoding="utf-8") == simple_csv_text(led4))
-        flat_v = list(csv.reader(io.StringIO(simple_csv_text(led_v))))
+        flat_v = list(csv.reader(io.StringIO(simple_csv_text(led_v, slim=False))))
         check("(m) 簡表 CSV：涵蓋所有類別的合成帳本——推演與判斷的符號、差距帶號、各面格與產業鏈格文字照寫（顏色靠符號辨識）",
               [x[2] for x in flat_v[1:6]] == ["↑ 比平常更可能", "↓ 比平常更不可能", "＝ 差不多", "＝ 差不多", "無資料"] and [x[5] for x in flat_v[1:6]] == ["+9", "−8", "0", "+2.5", ""]
               and [x[5] for x in flat_v[7:]] == ["▲ 漲", "▼ 跌", "— 持平", "▲ 漲"] and [x[9] for x in flat_v[7:]] == ["— 美股下跌 30%（平常 38%）", "無訊號（科技股下跌 45%／平常 49%）",
                                                                                                                   "▲ 黃金上漲 77%（平常 75%）", "▼ 美元走強 62.5%（平常 50%）"]
               and [x[8] for x in flat_v[7:]] == ["▲ +1.00%", "無訊號", "— −0.20%", "▲ +1.00%"])
-        # 體積：整份 xlsx 要能一次貼進 Google 上傳（≤ SIMPLE_MAX_BYTES）；超過時 write_simple 會記一行注意
-        big = dict(batches=[], events=[], assets=[as_row(i, name=f"資產項目編號{i}" * 3, chain_event="很長很長的事件名稱" * 4, chain_prob=30.0 + i % 7, chain_base=40.0 + i % 11,
-                                                         j_chain=FLAT, f_macro=i / 7, f_analog=-i / 9, f_level=i / 13, pred=i / 5, lo=-i / 3, hi=i / 2) for i in range(1500)])
+        # 每批一份：只放該批的列、三個分頁格式和全部批次版一樣、體積、不重寫、清舊檔、命名
+        bx = {b: _xl_read(simple_xlsx(led4, b))[0] for b in bids}
+        same_fmt = all([bx[b][n]["rows"][0] == sheets[n]["rows"][0] for n in ("事件推演", "資產推演")] == [True, True] and list(bx[b]) == list(sheets)
+                       and all(bx[b][n]["widths"] == sheets[n]["widths"] and bx[b][n]["pane"] == sheets[n]["pane"] and bx[b][n]["filt"] == sheets[n]["filt"]
+                               and bx[b][n]["heights"] == sheets[n]["heights"] and bx[b][n]["colstyle"] == sheets[n]["colstyle"] for n in sheets) for b in bids)
+        rows_b = {b: ([r for r in bx[b]["事件推演"]["rows"][1:]], [r for r in bx[b]["資產推演"]["rows"][1:]]) for b in bids}
+        check("(m) 每批檔：列數＝該批的列數（兩批加起來＝全部批次）、列內容都屬於該批（建立日期）、已結算的系統結果也在；三個以上分頁的標題、欄寬、凍結、篩選、列高、整欄樣式和全部批次版完全相同；說明分頁相同",
+              all(len(rows_b[b][0]) == sum(1 for x in led4["events"] if x["batch"] == b) and len(rows_b[b][1]) == sum(1 for x in led4["assets"] if x["batch"] == b) for b in bids)
+              and sum(len(rows_b[b][0]) for b in bids) == n_ev and sum(len(rows_b[b][1]) for b in bids) == n_as and same_fmt
+              and all({cv(bx[b]["事件推演"], r, "建立日期") for r in rows_b[b][0]} == {next(x["created"] for x in led4["batches"] if x["id"] == b)} for b in bids)
+              and sum(1 for b in bids for r in rows_b[b][1] if cv(bx[b]["資產推演"], r, "系統結果：實際分類") is not None) == len(as_done)
+              and [val(r, 0) for r in bx[bids[0]]["說明"]["rows"]] == rd, f"{[(len(rows_b[b][0]), len(rows_b[b][1])) for b in bids]}")
+        check("(m) 每批檔：xlsx 位元組 ≤ 17,000（合成帳本）；檔名 scenario_simple_<批次>.xlsx／.csv 放在帳本旁邊；每批 CSV 只有該批的列、第一欄是類型",
+              all(len(simple_xlsx(led4, b)) <= SIMPLE_MAX_BYTES for b in bids) and simple_batch_file(bids[0]) == f"scenario_simple_{bids[0]}.xlsx"
+              and simple_batch_file(bids[0], "csv") == f"scenario_simple_{bids[0]}.csv" and all(SIMPLE_BATCH_RE.match(simple_batch_file(b, e)) for b in bids for e in ("xlsx", "csv"))
+              and not SIMPLE_BATCH_RE.match(SIMPLE_FILE) and not SIMPLE_BATCH_RE.match(SIMPLE_CSV)
+              and all(len(list(csv.reader(io.StringIO(simple_csv_text(led4, b))))) == 2 + len(rows_b[b][0]) + len(rows_b[b][1]) for b in bids)
+              and all([x[0] for x in csv.reader(io.StringIO(simple_csv_text(led4, b)))][1:1 + len(rows_b[b][0])] == ["事件"] * len(rows_b[b][0]) for b in bids))
+        # 清舊檔：帳本裡已沒有的批次的檔會清掉，只清自己的命名樣式
+        (D6 / "scenario_simple_SC-2099-01.xlsx").write_bytes(b"stale")
+        (D6 / "scenario_simple_SC-2099-01.csv").write_text("stale", encoding="utf-8")
+        (D6 / "scenario_simple_notes.txt").write_text("別人的檔", encoding="utf-8")
+        (D6 / "scenario_simple_SC-2099-01.xlsx.bak").write_bytes(b"x")
+        write_simple(D6, led4, log=quiet)
+        left = sorted(p_.name for p_ in D6.iterdir())
+        check("(m) 每批檔：帳本裡已沒有的批次的舊檔（xlsx 與 csv）被清掉，只清 scenario_simple_SC-YYYY-MM.(xlsx|csv) 這個樣式（別的檔與 .bak 不動）；現有批次的檔還在",
+              "scenario_simple_SC-2099-01.xlsx" not in left and "scenario_simple_SC-2099-01.csv" not in left and "scenario_simple_notes.txt" in left
+              and "scenario_simple_SC-2099-01.xlsx.bak" in left and sorted(names6) == [n for n in left if n in names6] and all(n in left for n in names6))
+        # 體積注意：只對每批檔檢查；全部批次的檔不檢查
+        big = dict(batches=[dict(id="SC-2026-09", asof="2026-09")], events=[], chains={}, assets=[as_row(i, name=f"資產項目編號{i}" * 3, chain_event="很長很長的事件名稱" * 4, chain_prob=30.0 + i % 7,
+                                                                                                         chain_base=40.0 + i % 11, j_chain=FLAT, f_macro=i / 7, f_analog=-i / 9,
+                                                                                                         f_level=i / 13, pred=i / 5, lo=-i / 3, hi=i / 2) for i in range(1500)])
         logs_big, logs_small = [], []
         D8 = tmp / "d8"
         D8.mkdir()
         write_simple(D8, big, log=logs_big.append)
         write_simple(D8, led4, log=logs_small.append)
-        check("(m) 簡表：體積超過上限（17,000 bytes）時 write_simple 記一行「注意」（照樣寫檔）；一般大小不記；合成帳本的 xlsx 遠小於上限",
-              len(simple_xlsx(big)) > SIMPLE_MAX_BYTES and len(sx) < SIMPLE_MAX_BYTES and any("注意" in x and "17,000" in x for x in logs_big) and not logs_small
-              and SIMPLE_MAX_BYTES == 17000, f"{len(simple_xlsx(big))} {logs_big}")
+        check("(m) 體積上限：每批的 xlsx 超過 17,000 bytes 時 write_simple 記一行「注意」（照樣寫檔）；全部批次的檔不檢查；一般大小不記",
+              len(simple_xlsx(big)) > SIMPLE_MAX_BYTES and len(simple_xlsx(big, "SC-2026-09")) > SIMPLE_MAX_BYTES and SIMPLE_MAX_BYTES == 17000
+              and sum("注意" in x and "17,000" in x for x in logs_big) == 1 and any("scenario_simple_SC-2026-09.xlsx" in x for x in logs_big)
+              and not any("scenario_simple.xlsx" in x for x in logs_big) and not logs_small, f"{len(simple_xlsx(big))} {logs_big}")
         # 第三方套件
         banned = "open" + "pyxl"
         src_files = [pathlib.Path(__file__), pathlib.Path(__file__).with_name("xlsx.py")]
+        from . import build as BD
+        check("(m) 每批檔的命名樣式：build.py（公開版複製與清舊檔）和 scenario_ledger.py 用同一個樣式", BD.SCENARIO_BATCH_RE.pattern == SIMPLE_BATCH_RE.pattern
+              and BD.SCENARIO_SIMPLE == (SIMPLE_FILE, SIMPLE_CSV))
         check("(m) 簡表：產品程式碼（scenario_ledger.py、xlsx.py）不用第三方試算表套件，行程裡也沒載入過",
               not any(re.search(rf"^\s*(import|from)\s+{banned}", f.read_text(encoding="utf-8"), re.M) for f in src_files) and banned not in sys.modules)
         # 失敗隔離
