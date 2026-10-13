@@ -363,13 +363,15 @@ function fcLinksCard(F) {
 }
 
 /* ── 沙盤推演帳本（2026-10-12，gfd/scenario_ledger.py）：四份 CSV 的下載（公開版）或路徑文字（本機單檔版），接在下載卡最後面 ── */
-function scLedgerLinks() {
+// brief＝true：推演紀錄檢視（69-record.js）的下載卡用——只留簡表與 CSV 的連結（加試算表連結），不放兩段長說明，也不佔 #sc-ledger-links 這個定位用的 id
+function scLedgerLinks(brief) {
   const L = A.scenario && A.scenario.sc_ledger;
   if (!L || !Array.isArray(L.csv) || !L.csv.length) return null;
   const base = (p) => String(p).split("/").pop();
+  const csvs = brief && L.columns_csv ? L.csv.concat([{ kind: "欄位說明", path: L.columns_csv }]) : L.csv;      // 精簡版連五份：多一份欄位說明
   const items = GFD.public
-    ? L.csv.map((x) => h("a", { class: "tool sc-csv", href: x.path, download: base(x.path), "data-kind": x.kind }, `下載 CSV：沙盤推演${x.kind}`))
-    : [h("span", { class: "sc-localcsv" }, "本機檔案：", ...L.csv.map((x) => h("code", {}, (L.local_dir || "data/scenario/") + base(x.path))))];
+    ? csvs.map((x) => h("a", { class: "tool sc-csv", href: x.path, download: base(x.path), "data-kind": x.kind }, `下載 CSV：沙盤推演${x.kind}`))
+    : [h("span", { class: "sc-localcsv" }, "本機檔案：", ...csvs.map((x) => h("code", {}, (L.local_dir || "data/scenario/") + base(x.path))))];
   // 簡表（xlsx）：下載區最前面，自己一行。「全部批次」一顆＋每批一顆（新到舊，批次編號當文字；每批檔很小，上傳 Google 用這個）。
   // 公開版是下載連結，本機單檔版旁邊沒有這些檔，只顯示路徑文字。沒有這一項（簡表沒產生出來）就不顯示。
   const sx = L.simple_xlsx && L.simple_xlsx.path;
@@ -382,7 +384,11 @@ function scLedgerLinks() {
           ...sb.map((x) => h("a", { class: "tool sc-simple-batch", href: x.path, download: base(x.path), "data-batch": x.batch }, x.batch))] : [])]
       : [h("span", { class: "sc-localsimple" }, "沙盤推演簡表（xlsx，全部批次），本機檔案：", h("code", {}, dir + base(sx))),
         ...(sb.length ? [h("span", { class: "sc-localsimple sc-localbatch" }, "每批一份（上傳 Google 用），本機檔案：", ...sb.map((x) => h("code", { "data-batch": x.batch }, dir + base(x.path))))] : [])]),
-    h("span", { class: "sub" }, "原因拆成短欄位與流程欄：▲ 漲紅、▼ 跌綠、— 持平灰；黃底欄給人工填真實結果，灰底欄是到期後系統自動填的結果。系統每天重新產生，只在最後面增加列；每批檔很小，上傳 Google 用每批那份，全部批次那份給網站與電腦看（可能太大貼不進去）。")) : null;
+    brief ? null : h("span", { class: "sub" }, "原因拆成短欄位與流程欄：▲ 漲紅、▼ 跌綠、— 持平灰；黃底欄給人工填真實結果，灰底欄是到期後系統自動填的結果。系統每天重新產生，只在最後面增加列；每批檔很小，上傳 Google 用每批那份，全部批次那份給網站與電腦看（可能太大貼不進去）。")) : null;
+  if (brief) {
+    return h("div", { class: "sc-ledger-links sc-links-brief" }, simple, h("b", {}, "CSV："), ...items,
+      FC_SHEET_URL ? h("a", { class: "tool fc-sheet", href: FC_SHEET_URL, target: "_blank", rel: "noopener" }, "Google 試算表") : null);
+  }
   return h("div", { class: "sc-ledger-links", id: "sc-ledger-links" }, simple, h("b", {}, "沙盤推演帳本（CSV）："), ...items,
     h("p", { class: "note" }, `月資料的推演：每個資料月份一批（目前 ${L.batch}，共 ${L.batches} 批）。${L.n_assets} 筆資產推演＝每個資產 × 3／6／12 個月，`
       + "總經、產業鏈、歷史類比、位階四面各自判斷漲／持平／跌（持平＝在該資產自己波動的 ±0.43 個標準差內；有幅度的面假設常態，漲或跌的機率 ≥ 40% 才判漲／跌），"
