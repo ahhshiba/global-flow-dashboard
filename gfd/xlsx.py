@@ -36,11 +36,24 @@ _XF = [  # (樣式名, fontId, fillId, numFmtId, 對齊：False＝預設、True�
     ("top_sys_num2", 0, 2, 164, "top"),
     ("manual_wrap", 0, 3, 0, True),     # 人工欄：淺黃底、自動換行（人填長文字）
     ("sys_wrap", 0, 2, 0, True),        # 系統欄：淺灰底、自動換行
+    # 2026-10-13 第二批（沙盤推演簡表視覺化：漲紅跌綠、持平灰；字型 2～6 與底色 5 也接在原本後面）。同樣只能接在最後面。
+    ("head_blue", 1, 5, 0, True),       # 粗體標題：淺藍底（簡表的一般標題欄；人工欄標題仍用 head_manual 淺黃底）
+    ("up", 2, 0, 0, True),              # 紅字粗體（漲／比平常更可能／正差距），自動換行並靠上
+    ("down", 3, 0, 0, True),            # 綠字粗體（跌／比平常更不可能／負差距）
+    ("flat", 4, 0, 0, True),            # 灰字（持平／差不多／無訊號）
+    ("up_num2", 5, 0, 164, "top"),      # 紅色數字（正報酬）：兩位小數
+    ("down_num2", 6, 0, 164, "top"),    # 綠色數字（負報酬）
 ]
 STYLE = {x[0]: i for i, x in enumerate(_XF)}
+# 字型：0 一般、1 粗體、2 紅粗、3 綠粗、4 灰、5 紅、6 綠（顏色：漲紅跌綠是台股慣例，和網站一致）
+_FONTS = ['<font><sz val="11"/><name val="Calibri"/><family val="2"/></font>',
+          '<font><b/><sz val="11"/><name val="Calibri"/><family val="2"/></font>'] + [
+    f'<font>{b}<sz val="11"/><color rgb="{rgb}"/><name val="Calibri"/><family val="2"/></font>'
+    for b, rgb in (("<b/>", "FFC62828"), ("<b/>", "FF2E7D32"), ("", "FF757575"), ("", "FFC62828"), ("", "FF2E7D32"))]
 _STAMP = (1980, 1, 1, 0, 0, 0)          # zip 內固定時間戳（決定性輸出）
 
 _BAD = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff￾￿]")   # XML 1.0 不允許的字元
+_KEEP_SPACE = re.compile(r"^\s|\s$|[\n\t]|  ")                                    # 只有前後空白、換行、tab、連續空白才需要 xml:space="preserve"（其餘省掉，檔案小一點）
 _XESC = re.compile(r"_(x[0-9A-Fa-f]{4})_")                                  # Excel 會把 _xHHHH_ 當跳脫，原文要先跳脫底線
 
 
@@ -90,7 +103,8 @@ def _cell(ref, v):
     if isinstance(v, (int, float)) and not isinstance(v, bool):
         n = _num(v)
         return f'<c r="{ref}"{s}><v>{n}</v></c>' if n is not None else (f'<c r="{ref}"{s}/>' if s else "")
-    return f'<c r="{ref}"{s} t="inlineStr"><is><t xml:space="preserve">{esc(v)}</t></is></c>'
+    sp = ' xml:space="preserve"' if _KEEP_SPACE.search(str(v)) else ""
+    return f'<c r="{ref}"{s} t="inlineStr"><is><t{sp}>{esc(v)}</t></is></c>'
 
 
 def _sheet_xml(sh, selected):
@@ -115,9 +129,11 @@ def _sheet_xml(sh, selected):
         out.append("<cols>" + "".join(f'<col min="{i + 1}" max="{i + 1}" width="{w}" customWidth="1"/>'
                                       for i, w in enumerate(widths) if w) + "</cols>")
     out.append("<sheetData>")
+    heights = sh.get("heights") or {}
     for ri, row in enumerate(rows, start=1):
         cells = "".join(_cell(f"{col_name(ci)}{ri}", v) for ci, v in enumerate(row))
-        out.append(f'<row r="{ri}">{cells}</row>')
+        ht = f' ht="{heights[ri]}" customHeight="1"' if ri in heights else ""
+        out.append(f'<row r="{ri}"{ht}>{cells}</row>')
     out.append("</sheetData>")
     if sh.get("autofilter") and rows:
         out.append(f'<autoFilter ref="A1:{last}"/>')
@@ -127,7 +143,7 @@ def _sheet_xml(sh, selected):
 
 def _styles_xml():
     fills = ['<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>']
-    for rgb in ("FFF2F2F2", "FFFFF2CC", "FFD9D9D9"):
+    for rgb in ("FFF2F2F2", "FFFFF2CC", "FFD9D9D9", "FFDDEBF7"):      # 2 淺灰、3 淺黃、4 標題灰、5 淺藍（接在原本後面）
         fills.append(f'<fill><patternFill patternType="solid"><fgColor rgb="{rgb}"/><bgColor indexed="64"/></patternFill></fill>')
     xfs = []
     for _name, font, fill, fmt, wrap in _XF:
@@ -141,8 +157,7 @@ def _styles_xml():
     return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
             '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
             '<numFmts count="1"><numFmt numFmtId="164" formatCode="0.00"/></numFmts>'
-            '<fonts count="2"><font><sz val="11"/><name val="Calibri"/><family val="2"/></font>'
-            '<font><b/><sz val="11"/><name val="Calibri"/><family val="2"/></font></fonts>'
+            f'<fonts count="{len(_FONTS)}">{"".join(_FONTS)}</fonts>'
             f'<fills count="{len(fills)}">{"".join(fills)}</fills>'
             '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
             '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
@@ -157,8 +172,9 @@ def _check_name(name):
     return name
 
 
-def workbook(sheets):
-    """sheets：[dict(name, rows, widths?, freeze=(凍結列數, 凍結欄數)?, autofilter?)]，第一個分頁是打開時的分頁。回傳 xlsx 位元組。"""
+def workbook(sheets, level=6):
+    """sheets：[dict(name, rows, widths?, freeze=(凍結列數, 凍結欄數)?, autofilter?, heights={列號: 列高（點）}?)]，第一個分頁是打開時的分頁。回傳 xlsx 位元組。
+    level：zip 的 deflate 壓縮等級（預設 6；簡表要貼進 Google 上傳，體積要小，用 9）。同內容同等級 → 同位元組。"""
     if not sheets:
         raise ValueError("至少要一個分頁")
     names = [_check_name(s["name"]) for s in sheets]
@@ -210,5 +226,5 @@ def workbook(sheets):
             zi.compress_type = zipfile.ZIP_DEFLATED
             zi.create_system = 0
             zi.external_attr = 0
-            z.writestr(zi, text.encode("utf-8"), compresslevel=6)
+            z.writestr(zi, text.encode("utf-8"), compresslevel=level)
     return buf.getvalue()
