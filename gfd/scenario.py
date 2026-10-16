@@ -29,13 +29,25 @@ import numpy as np
 from . import chains as CH
 from . import config as C
 from . import playbook as PB
+from . import settings as ST
 
+# 以下五個與 config.SCENARIO_* 是程式預設；2026-10-17 起實際用的值從 settings/scenario.toml 的 [model]／[chain] 讀（_m、_c），沒寫就用這些
 BLOCK = 12          # 區塊自助法的區塊長度（月）
 PERM = 500          # 置換檢定次數
 SIMILAR_TOP = 5     # 列出最像現在的幾個歷史時點
 SIM_THR = 0.25      # 「類似案例」：亮燈訊號的 Jaccard 相似度門檻
 CASES_MAX = 12      # 對答案最多看幾個類似時點
 SEED = 20261002
+
+
+def _m(k):
+    """模型參數（settings/scenario.toml 的 [model]）。"""
+    return ST.cur().model[k]
+
+
+def _c(k):
+    """傳導鏈下一層的機率參數（settings/scenario.toml 的 [chain]）。"""
+    return ST.cur().chain[k]
 
 
 def _key(nd):
@@ -127,10 +139,11 @@ def _offsets(periods, h, key, rng, with_p=True):
         s = np.array([p[key] for p in sub])
         pval = None
         if with_p:
-            k = C.SCENARIO_TOPK
+            k = _m("topk")
+            perm = _m("perm")
             null = [np.mean([float(p["real"][rng.permutation(len(p["real"]))[:k]].mean() - p["real"].mean()) for p in sub])
-                    for _ in range(PERM)]
-            pval = float((np.sum(np.array(null) >= s.mean()) + 1) / (PERM + 1))
+                    for _ in range(perm)]
+            pval = float((np.sum(np.array(null) >= s.mean()) + 1) / (perm + 1))
         rows.append(dict(offset=off, n=len(sub), mean=CH.r(s.mean()), hit=CH.r(100 * (s > 0).mean(), 0), p=CH.r(pval, 3)))
     return rows
 
@@ -178,12 +191,13 @@ def _shrink(p, base, n_e, k=None):
     """小樣本的機率往「平常」收縮：(n×p + K×平常)/(n+K)。段數少的提示被拉回平常，段數多的保留。"""
     if p is None or base is None:
         return None
-    k = C.SCENARIO_SHRINK_K if k is None else k
+    k = _c("shrink_k") if k is None else k
     return (n_e * p + k * base) / (n_e + k)
 
 
-def _knn_pred(Xa, T, F, h, lags, thr=SIM_THR, minn=6):
+def _knn_pred(Xa, T, F, h, lags, thr=None, minn=6):
     """相似時點：亮燈組合和第 T 個月重疊 ≥ thr 的歷史月份（結果在 T 以前已知），各資產之後 h 個月的中位數減平常中位數。"""
+    thr = _m("sim_thr") if thr is None else thr
     inter = Xa[:T] @ Xa[T]
     union = Xa[:T].sum(1) + Xa[T].sum() - inter
     with np.errstate(invalid="ignore", divide="ignore"):
@@ -208,7 +222,7 @@ def _chain_reliability(X, trig, key_to_id, end, W, start, split):
     回：預測次數、Brier（原始／收縮後／直接用平常）、「比平常更可能」與「更不可能」提示的實際發生率（全期與前後半）、校準分箱。"""
     ids = [t["id"] for t in trig]
     links = []
-    for ch in C.CHAINS:
+    for ch in ST.cur().chains:
         for a, b in zip(ch["nodes"], ch["nodes"][1:]):
             ia, ib = key_to_id.get(_key(a)), key_to_id.get(_key(b))
             if ia in ids and ib in ids:
@@ -237,7 +251,7 @@ def _chain_reliability(X, trig, key_to_id, end, W, start, split):
         return None
     R = np.array(rows)
     T_, p, b, q, y = R.T
-    gap = C.SCENARIO_LIFT_GAP / 100
+    gap = _c("lift_gap") / 100
     yrs = T_ // 12
     rng_b = np.random.default_rng(SEED + 7)          # 自己的亂數，不動到其他區塊的抽樣順序
     def grp(mask):
@@ -279,7 +293,7 @@ def _chain_reliability(X, trig, key_to_id, end, W, start, split):
     cal_word = "大致對得上" if maxdev is not None and maxdev <= 10 else "只分得出高低兩檔"
     return dict(n=len(rows), start=start, split=split, brier_raw=brier(p), brier_adj=brier(q), brier_base=brier(b),
                 more=flag(+1), less=flag(-1), bins=bins, bins_maxdev=CH.r(maxdev, 0) if maxdev is not None else None, cal_word=cal_word,
-                gap=C.SCENARIO_LIFT_GAP, k=C.SCENARIO_SHRINK_K)
+                gap=_c("lift_gap"), k=_c("shrink_k"))
 
 
 def _vals_of(t):
@@ -313,9 +327,10 @@ def _jaccard(X, x):
         return np.where(union > 0, inter / union, 0.0)
 
 
-def _next_wave(X, x_state, upto, W, trig, thr=SIM_THR, min_eps=4, top=8):
+def _next_wave(X, x_state, upto, W, trig, thr=None, min_eps=4, top=8):
     """和 x_state 相似（Jaccard ≥ thr）的歷史月份裡，之後 W 個月哪些「當下沒亮」的訊號亮起來的比例比平常高。
     只用結果在 upto 以前已知的月份。"""
+    thr = _m("sim_thr") if thr is None else thr
     last = upto - W
     if last < 12 or x_state.sum() == 0:
         return []
@@ -439,13 +454,13 @@ def _cases(X, x_now, Fs, lags, assets, series, trig, chain_masks, end, months, l
     jac[end - H_MAX + 1:] = 0
     picked = []
     for t in np.argsort(-jac):
-        if jac[t] < SIM_THR or len(picked) >= CASES_MAX:
+        if jac[t] < _m("sim_thr") or len(picked) >= _m("cases_max"):
             break
         if any(abs(int(t) - u) < 12 for u in picked):
             continue
         picked.append(int(t))
     picked.sort()
-    k5 = C.SCENARIO_TOPK
+    k5 = _m("topk")
     cases, layer_scores, wave_hits, wave_base = [], [], [], []
     model_stats = {h: [] for h in (3, 6)}
     today_stats = {h: [] for h in (3, 6)}
@@ -485,7 +500,7 @@ def _cases(X, x_now, Fs, lags, assets, series, trig, chain_masks, end, months, l
                 pools[("today", h)].append((F[T, fin_all], len(tt)))
         # 傳導鏈：當時沒亮、上游亮著的層，當時推估的 6 個月機率 vs 之後實際有沒有亮
         layers = []
-        for chain in C.CHAINS:
+        for chain in ST.cur().chains:
             cmasks, finite = chain_masks[chain["id"]]
             on = [bool(cm[T]) for cm in cmasks]
             for j in range(len(on)):
@@ -512,7 +527,7 @@ def _cases(X, x_now, Fs, lags, assets, series, trig, chain_masks, end, months, l
         rec["events_after"] = ([dict(date=d, name=n, cat=c) for d, n, c in ev_list if months[T] < d[:7] <= m_end][:8]
                                if ev_list else None)      # 沒有事件資料時是 None，前端不要寫成「沒有事件」
         reached = []
-        for chain in C.CHAINS:
+        for chain in ST.cur().chains:
             cmasks, finite = chain_masks[chain["id"]]
             on_T = [bool(cm[T]) for cm in cmasks]
             if not any(on_T):
@@ -562,7 +577,7 @@ def _cases(X, x_now, Fs, lags, assets, series, trig, chain_masks, end, months, l
     def brier(rows, idx):
         return CH.r(float(np.mean([(r[idx] - (1.0 if r[2] else 0.0)) ** 2 for r in rows])), 3) if rows else None
     summ = dict(
-        n=len(cases), threshold=SIM_THR,
+        n=len(cases), threshold=_m("sim_thr"),
         model={str(h): dict(n=len(v), hit=int(sum(x > 0 for x in v)), spread_mean=CH.r(float(np.mean(v))) if v else None,
                             p=perm_p("model", h, float(np.mean(v))) if v else None)
                for h, v in model_stats.items()},
@@ -583,7 +598,7 @@ def _cases(X, x_now, Fs, lags, assets, series, trig, chain_masks, end, months, l
 
 def build(g, series, months, play, chain_block, cascade, log=print):
     end = g.end
-    lam = C.SCENARIO_LAMBDA
+    lam = _m("lambda")
     trig = PB._triggers(series)
     ids = [t["id"] for t in trig]
     pmap = {t["id"]: t for t in play["triggers"]}
@@ -607,7 +622,7 @@ def build(g, series, months, play, chain_block, cascade, log=print):
                            best6=pick(blk6.get("top", []), 1), worst6=pick(blk6.get("bottom", []), -1)))
     active_ids = {a["id"] for a in active}
     assets = [s for s in C.PLAYBOOK_UNIVERSE if s in g.arr and s in series and s not in C.PLAYBOOK_OBSERVE_ONLY]
-    start = months.index(C.SCENARIO_EVAL_START) if C.SCENARIO_EVAL_START in months else 120
+    start = months.index(_m("eval_start")) if _m("eval_start") in months else 120
     rng = np.random.default_rng(SEED)
     robust = play.get("robust", [])
 
@@ -620,7 +635,7 @@ def build(g, series, months, play, chain_block, cascade, log=print):
     jac[end - max(C.PLAYBOOK_HORIZONS) + 1:] = 0     # 只列結果已經知道的時點（排除最近一年，那就是「現在」本身）
     similar, taken = [], []
     for t in np.argsort(-jac):
-        if jac[t] <= 0 or len(similar) >= SIMILAR_TOP:
+        if jac[t] <= 0 or len(similar) >= _m("similar_top"):
             break
         if any(abs(int(t) - u) < 6 for u in taken):
             continue
@@ -632,7 +647,8 @@ def build(g, series, months, play, chain_block, cascade, log=print):
     cats = {c["id"]: c for c in (cascade or {}).get("categories", [])}
     ev_types, by_sid_events = [], {}
     pmin = lambda r: min(r["p21"] if r["p21"] is not None else 1, r["p42"] if r["p42"] is not None else 1)
-    for cat_id in sorted({c for a in active for c in C.SCENARIO_EVENT_TYPES.get(a["id"], [])}):
+    ev_map = ST.cur().event_types                    # 訊號 → 事件衝擊的事件類型（settings/knowledge/triggers.toml 的 event_types）
+    for cat_id in sorted({c for a in active for c in ev_map.get(a["id"], [])}):
         cat = cats.get(cat_id)
         if not cat:
             continue
@@ -649,7 +665,7 @@ def build(g, series, months, play, chain_block, cascade, log=print):
         sig = sorted([r for r in rows if pmin(r) <= 0.10], key=pmin)
         recent = sorted([e for e in cascade["events"] if e["cat"] == cat_id], key=lambda e: e["date"])[-3:]
         ev_types.append(dict(id=cat_id, name=cat["name"], n=cat.get("n"),
-                             from_=[a["label"] for a in active if cat_id in C.SCENARIO_EVENT_TYPES.get(a["id"], [])],
+                             from_=[a["label"] for a in active if cat_id in ev_map.get(a["id"], [])],
                              rows=sig[:8], recent=[dict(id=e["id"], name=e["name"], date=e["date"]) for e in recent]))
 
     # 期望值、原因、樣本外回測
@@ -659,7 +675,7 @@ def build(g, series, months, play, chain_block, cascade, log=print):
         F = np.vstack([CH.forward(g, s, h, series[s]["kind"]) for s in assets]).T
         Fs[h] = F
         Mom = np.vstack([CH.transform(g, s, "chg6", series[s]["kind"]) for s in assets]).T
-        periods = _walk_forward(X, F, Mom, h, end, start, lam, C.SCENARIO_TOPK, lags)
+        periods = _walk_forward(X, F, Mom, h, end, start, lam, _m("topk"), lags)
         offs = _offsets(periods, h, "ridge", rng)
         verdict = _verdict(offs)
         cal = np.array([(p_, o_) for p in periods for p_, o_ in zip(p["pr"], p["own"])])
@@ -675,7 +691,7 @@ def build(g, series, months, play, chain_block, cascade, log=print):
         cal_e = np.array([(p_, o_) for p in periods for p_, o_ in zip(p["ens"], p["own"])])
         slope_e = float(cal_e[:, 0] @ cal_e[:, 1] / (cal_e[:, 0] @ cal_e[:, 0])) if cal_e.size and (cal_e[:, 0] @ cal_e[:, 0]) > 0 else None
         use_cal_e = slope_e is not None and slope_e >= 0.05 and verdict_e != "樣本外無效"      # 斜率太小（12 個月 0.01）等於沒有校準，不給數字
-        split_i = months.index(C.SCENARIO_SPLIT) if C.SCENARIO_SPLIT in months else None
+        split_i = months.index(_m("split")) if _m("split") in months else None
         halves = {}
         for key in ("ridge", "knn", "ensemble"):
             hv = []
@@ -694,7 +710,7 @@ def build(g, series, months, play, chain_block, cascade, log=print):
             knn=dict(**_summ(periods, "knn"), offsets=_offsets(periods, h, "knn", rng2)),
             ensemble=dict(**_summ(periods, "ensemble"), offsets=offs_e, verdict=verdict_e,
                           calibration=dict(slope=CH.r(slope_e), used=bool(use_cal_e)), dir_hit=dir_hit, dir_n=len(dir_pairs)),
-            halves=halves, split=C.SCENARIO_SPLIT,
+            halves=halves, split=_m("split"),
             calibration=dict(slope=CH.r(slope), corr=CH.r(corr, 3), used=bool(use_cal)),
             n_assets=[min(len(p["real"]) for p in periods), max(len(p["real"]) for p in periods)] if periods else None,
             series=[dict(m=months[p["T"]], v=CH.r(p["ridge"])) for p in periods])
@@ -726,11 +742,12 @@ def build(g, series, months, play, chain_block, cascade, log=print):
             ev = float(x_now @ beta)
             # 區塊自助法：整塊 12 個月一起抽，保留報酬的自相關
             N = len(yr)
-            nb = int(np.ceil(N / BLOCK))
+            blk = _m("block")
+            nb = int(np.ceil(N / blk))
             boots = []
-            for _ in range(C.SCENARIO_BOOT):
-                st = rng.integers(0, max(1, N - BLOCK + 1), size=nb)
-                pos = np.concatenate([np.arange(b0, b0 + BLOCK) for b0 in st])[:N]
+            for _ in range(_m("boot")):
+                st = rng.integers(0, max(1, N - blk + 1), size=nb)
+                pos = np.concatenate([np.arange(b0, b0 + blk) for b0 in st])[:N]
                 boots.append(float(x_now @ _ridge(Xr[pos], yr[pos], lam)[1]))
             boots = np.array(boots)
             base_med = float(np.median(yr))
@@ -760,7 +777,7 @@ def build(g, series, months, play, chain_block, cascade, log=print):
         recs.sort(key=lambda r: (r["ens_cal"] if r["ens_cal"] is not None else r["ens"]), reverse=True)    # 2026-10-03 起照集成排
         out_h[str(h)] = recs
         f2 = lambda v: "—" if v is None else f"{v:+.2f}"      # 樣本不足時這些是 None，不能讓記錄這一行把整個推演弄掛
-        log(f"[scenario] {h} 個月：樣本外 {len(periods)} 期，前 {C.SCENARIO_TOPK} 名平均多 "
+        log(f"[scenario] {h} 個月：樣本外 {len(periods)} 期，前 {_m('topk')} 名平均多 "
             f"{f2(backtest[str(h)]['ridge']['mean'])}%（各起點 {[o['mean'] for o in offs]}，p {[o['p'] for o in offs]}）"
             f"→ {verdict}；校準斜率 {f2(slope)}；對照 單一訊號平均 {f2(b_avg['mean'])}%、動能 {f2(backtest[str(h)]['momentum']['mean'])}%"
             f"；相似時點 {f2(backtest[str(h)]['knn']['mean'])}%、集成 {f2(backtest[str(h)]['ensemble']['mean'])}% → {verdict_e}"
@@ -773,7 +790,7 @@ def build(g, series, months, play, chain_block, cascade, log=print):
     items = {c["id"]: c for c in chain_block.get("items", [])}
     chain_masks = {}
     paths = []
-    for chain in C.CHAINS:
+    for chain in ST.cur().chains:
         it = items.get(chain["id"])
         cmasks, finite = [], []   # 每條鏈都算遮罩（對答案要用到所有鏈）
         for nd in chain["nodes"]:
@@ -837,7 +854,7 @@ def build(g, series, months, play, chain_block, cascade, log=print):
     # 可信度計分板（2026-10-03）：傳導鏈下一層的走步對答案（幾百次，不只 12 個案例）
     for t in trig:
         _VALS[t["id"]] = CH.transform(g, t["sid"], t["op"], series[t["sid"]]["kind"])
-    split_i = months.index(C.SCENARIO_SPLIT) if C.SCENARIO_SPLIT in months else end
+    split_i = months.index(_m("split")) if _m("split") in months else end
     try:
         reliability = dict(chain=_chain_reliability(X, trig, key_to_id, end, W, start, split_i))
     except Exception as exc:          # noqa: BLE001
@@ -855,5 +872,5 @@ def build(g, series, months, play, chain_block, cascade, log=print):
                 similar=[{k: v for k, v in s.items() if k != "t"} for s in similar],
                 paths=paths, wave=wave, cases=cases, case_summary=case_sum,
                 events=ev_types, within=W, event_luck=((cascade or {}).get("stats") or {}).get("fdr05"),
-                model=dict(lam=lam, topk=C.SCENARIO_TOPK, eval_start=C.SCENARIO_EVAL_START, boot=C.SCENARIO_BOOT,
-                           block=BLOCK, perm=PERM, triggers=K, assets=len(assets)))
+                model=dict(lam=lam, topk=_m("topk"), eval_start=_m("eval_start"), boot=_m("boot"),
+                           block=_m("block"), perm=_m("perm"), triggers=K, assets=len(assets)))

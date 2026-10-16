@@ -9,6 +9,7 @@
 import numpy as np
 
 from . import config as C
+from . import settings as ST
 
 GAP = 3          # 兩次觸發間隔 ≤ 3 個月視為同一次事件
 PROFILE_MONTHS = 12
@@ -206,7 +207,7 @@ def measure_link(g, series, up, dn, end):
 def build(g, series, months, log=print):
     end = g.end
     out, findings = [], []
-    for chain in C.CHAINS:
+    for chain in ST.cur().chains:
         nodes, masks = [], []
         ok = True
         for nd in chain["nodes"]:

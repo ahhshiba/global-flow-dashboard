@@ -17,6 +17,7 @@ import pathlib
 import numpy as np
 
 from . import config as C
+from . import settings as ST
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 RAW = ROOT / "data" / "raw"
@@ -185,9 +186,9 @@ def _backtest(states, outs, targets, wins, predict, excess, ev):
     hits = {m: {w: [0, 0] for w in wins} for m in ("analog", "category", "random")}
     # 隨機組每一輪各自的命中數：相似事件法要比「大多數隨機輪」好，才算有用
     per_round = {w: np.zeros((RANDOM_ROUNDS, 2)) for w in wins}
-    for e in C.SHOCK_EVENTS:
+    for e in ST.cur().events:
         eid, d0 = e["id"], dt.date.fromisoformat(e["date"])
-        cands = [o["id"] for o in C.SHOCK_EVENTS if o["id"] != eid
+        cands = [o["id"] for o in ST.cur().events if o["id"] != eid
                  and abs((dt.date.fromisoformat(o["date"]) - d0).days) > GAP_DAYS]
         dists = sorted((dd, o) for o in cands if (dd := distance(states[eid], states[o])) is not None)
         near = [o for _, o in dists[:K]]
@@ -235,14 +236,14 @@ def build(cascade, log=print):
         return None
     data = _load()
     norm = _norm(data)
-    ev = {e["id"]: e for e in C.SHOCK_EVENTS}
+    ev = {e["id"]: e for e in ST.cur().events}
     base = {u["id"]: u["base"] for u in cascade["universe"]}
     targets = [s for s in cascade["compare"] if s in data]
     wins = list(cascade["windows"])
 
-    states = {e["id"]: _z(state(data, e["date"]), norm) for e in C.SHOCK_EVENTS}
-    raw_states = {e["id"]: state(data, e["date"]) for e in C.SHOCK_EVENTS}
-    outs = {e["id"]: {s: {w: outcome(data, e["date"], s, w) for w in wins} for s in targets} for e in C.SHOCK_EVENTS}
+    states = {e["id"]: _z(state(data, e["date"]), norm) for e in ST.cur().events}
+    raw_states = {e["id"]: state(data, e["date"]) for e in ST.cur().events}
+    outs = {e["id"]: {s: {w: outcome(data, e["date"], s, w) for w in wins} for s in targets} for e in ST.cur().events}
 
     def excess(v, s, w):
         b = base.get(s, {}).get(f"w{w}")
@@ -255,7 +256,7 @@ def build(cascade, log=print):
 
     # ── 回測：留一法（只取決於歷史日線與事件清單，快取起來，排程每天只重算「今天」）──
     key = hashlib.sha1(json.dumps([json.loads((RAW / "daily_cascade.json").read_text(encoding="utf-8")).get("fetched_at"),
-                                   C.SHOCK_EVENTS, FEATURES, K, MIN_SHARED, GAP_DAYS, RANDOM_ROUNDS, targets, wins,
+                                   ST.cur().events, FEATURES, K, MIN_SHARED, GAP_DAYS, RANDOM_ROUNDS, targets, wins,
                                    base], ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
     cache_p = RAW / "analogs_backtest.json"
     cached = json.loads(cache_p.read_text(encoding="utf-8")) if cache_p.exists() else {}
@@ -269,7 +270,7 @@ def build(cascade, log=print):
     today = spx[-1]                                  # 把最新一個收盤當成「第一天」
     now_raw = state(data, today)
     now_z = _z(now_raw, norm)
-    ranked = sorted((dd, e["id"]) for e in C.SHOCK_EVENTS if (dd := distance(now_z, states[e["id"]])) is not None)
+    ranked = sorted((dd, e["id"]) for e in ST.cur().events if (dd := distance(now_z, states[e["id"]])) is not None)
     near = [eid for _, eid in ranked[:K]]
     pct = {k: round(float(100 * np.mean(norm[k][2] <= v)), 0) for k, v in now_raw.items() if k in norm}
 

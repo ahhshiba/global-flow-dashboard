@@ -284,6 +284,8 @@ GAPS = [
 # 每個節點都要有可判定的觸發條件，程式才能量測「上游成立後，下游多久成立、值多少」。
 # op：chg1/chg3/chg6/chg12＝過去 N 個月變動（價格用對數報酬 %、殖利率用 bp）；level＝原始水準。
 # 這些鏈是先寫下經濟學上的假說，再用 1995 年以來的月資料檢定，不是從資料挖出來的規則。
+# 2026-10-17 起：CHAINS、PLAYBOOK_EXTRA_TRIGGERS、SHOCK_EVENTS／SHOCK_CATS／CASCADE_CN_EVENTS、SCENARIO_* 與 CASCADE_* 的判斷參數是「程式預設」，
+# 實際用的值從 settings/（gfd/settings.py）讀；設定檔沒寫的才用這裡。改沙盤推演的規則與知識庫請改 settings/，見 README「怎麼調整沙盤推演」。
 CHAIN_WITHIN = 6      # 下游條件要在上游成立後幾個月內出現才算「傳導到了」
 CHAIN_HORIZONS = [1, 3, 6, 12]
 CHAINS = [
@@ -651,8 +653,9 @@ SCENARIO_CASCADE_SID = {
     "JPY=X": "fx_usdjpy", "TWD=X": "fx_usdtwd", "TLT": "b_ust_long", "HYG": "b_hy",
 }
 
-# 沙盤推演的白話名稱（2026-10-12 從 web/js/64-story.js 搬來當單一來源；沙盤推演帳本的 CSV／xlsx 用它）。
-# 網頁的 SC_PLAIN、SC_CHAIN_PLAIN、SC_CHAIN_WHY 仍寫在 64-story.js：python3 -m gfd.scenario_ledger --selftest 會逐字比對兩邊，改一邊要同步改另一邊。
+# 沙盤推演的白話名稱（2026-10-12 從 web/js/64-story.js 搬來；沙盤推演帳本的 CSV／xlsx 用它）。2026-10-17 起是程式預設，
+# 實際用的是 settings/knowledge/triggers.toml 的 plain／theme、chains.toml 的 plain／why_plain（網頁由 scenario.settings 帶入）。
+# 網頁的 SC_PLAIN、SC_CHAIN_PLAIN、SC_CHAIN_WHY（64-story.js）是同一份預設：python3 -m gfd.scenario_ledger --selftest 會逐字比對兩邊，改一邊要同步改另一邊。
 # 訊號 id → [白話名稱, 主題]
 SCENARIO_PLAIN = {
     "dollar_dxy": ["美元走強", "匯率"], "dollar_hsi": ["港股下跌", "股市"], "dollar_copper": ["銅價下跌", "原物料"],

@@ -365,6 +365,7 @@ function fcLinksCard(F) {
 /* ── 沙盤推演帳本（2026-10-12，gfd/scenario_ledger.py）：四份 CSV 的下載（公開版）或路徑文字（本機單檔版），接在下載卡最後面 ── */
 function scLedgerLinks() {
   const L = A.scenario && A.scenario.sc_ledger;
+  const SR = Object.assign({ flat_k: 0.43, prob_th: 40 }, ((A.scenario && A.scenario.settings) || {}).rules || {});   // 規則數字（設定檔，63-settings.js）
   if (!L || !Array.isArray(L.csv) || !L.csv.length) return null;
   const base = (p) => String(p).split("/").pop();
   const csvs = L.csv;
@@ -386,7 +387,7 @@ function scLedgerLinks() {
     h("span", { class: "sub" }, "原因拆成短欄位與流程欄：▲ 漲紅、▼ 跌綠、— 持平灰；黃底欄給人工填真實結果，灰底欄是到期後系統自動填的結果。系統每天重新產生，只在最後面增加列；每批檔很小，上傳 Google 用每批那份，全部批次那份給網站與電腦看（可能太大貼不進去）。")) : null;
   return h("div", { class: "sc-ledger-links", id: "sc-ledger-links" }, simple, h("b", {}, "沙盤推演帳本（CSV）："), ...items,
     h("p", { class: "note" }, `月資料的推演：每個資料月份一批（目前 ${L.batch}，共 ${L.batches} 批）。${L.n_assets} 筆資產推演＝每個資產 × 3／6／12 個月，`
-      + "總經、產業鏈、歷史類比、位階四面各自判斷漲／持平／跌（持平＝在該資產自己波動的 ±0.43 個標準差內；有幅度的面假設常態，漲或跌的機率 ≥ 40% 才判漲／跌），"
+      + `總經、產業鏈、歷史類比、位階四面各自判斷漲／持平／跌（持平＝在該資產自己波動的 ±${scSetNum(SR.flat_k)} 個標準差內；有幅度的面假設常態，漲或跌的機率 ≥ ${scSetNum(SR.prob_th)}% 才判漲／跌），`
       + "有訊號的面投票得到綜合判斷，另記綜合機率、幅度推演與 80% 結果區間；"
       + `${L.n_events} 筆事件推演＝「可能會發生什麼」的每件事 × 6／12 個月。預測欄位寫入後不再修改；到期後系統自動填實際結果、對錯與問題出在哪一面（問題代碼）。`
       + "每週檔案（xlsx）也有同樣內容的 4 個分頁；欄位說明在 scenario_columns.csv。"));

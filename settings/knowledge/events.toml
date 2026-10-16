@@ -1,0 +1,701 @@
+# 歷史事件（88 個）與事件分類（11 類）：事件衝擊（日線事件研究）、「現在像哪次」、沙盤推演的相關事件類型都用這份。
+# 原本寫在 gfd/config.py 的 SHOCK_EVENTS、SHOCK_CATS、CASCADE_CN_EVENTS；這份檔案目前的內容＝程式預設。
+# 改完先跑 python3 -m gfd.settings --check。日期格式錯、分類不存在、代碼重複 → 整份設定退回上一版，排程不會失敗。
+# 新增或修改事件會讓事件衝擊重算虛無校準與「現在像哪次」的回測（各約 1 分鐘，只有那一次）。
+# FAQ 與名詞解釋連結到的事件（gfd/faq.py、gfd/glossary.py）不能刪，刪了驗證會失敗。
+#
+# [[category]] 事件分類：
+#   id    分類代碼（小寫英文；觸發訊號的 event_types 與事件的 cat 引用它）
+#   name  分類名稱
+#
+# [[event]] 事件：
+#   id      事件代碼：小寫英文、數字、底線，40 字以內，不能重複；網址與 FAQ 連結用它，已經用過的不要改名。
+#   date    事件日 "YYYY-MM-DD"（公開已知的發生日；美股收盤後或週末發生的填消息公布日，基準自動取那之前最後一個收盤），不能晚於今天。
+#   cat     分類代碼（上面的 [[category]]）。
+#   name    事件名稱。
+#   note    一句說明（可省略）。
+#   approx  （可省略）true＝日期是區間起點的概略日。
+#   region  （可省略）"cn"＝中國的事件（政策常壓住、約半年後才浮現；事件衝擊另外比較這一組）。
+
+[[category]]
+id = "geo"
+name = "戰爭與地緣衝突"
+
+[[category]]
+id = "energy"
+name = "能源與商品供給衝擊"
+
+[[category]]
+id = "crisis"
+name = "金融危機與信用事件"
+
+[[category]]
+id = "crash"
+name = "市場崩盤與流動性事件"
+
+[[category]]
+id = "cb"
+name = "央行轉向與利率衝擊"
+
+[[category]]
+id = "fx"
+name = "匯率與國際收支危機"
+
+[[category]]
+id = "policy"
+name = "貿易與政策衝擊"
+
+[[category]]
+id = "election"
+name = "選舉與政局"
+
+[[category]]
+id = "tech"
+name = "科技與產業週期"
+
+[[category]]
+id = "pandemic"
+name = "疫情"
+
+[[category]]
+id = "disaster"
+name = "天災與事故"
+
+# ── 戰爭與地緣衝突
+[[event]]
+id = "kuwait90"
+date = "1990-08-02"
+cat = "geo"
+name = "伊拉克入侵科威特"
+note = "兩國合計約占全球 7% 原油供給，油價兩個月內翻倍"
+
+[[event]]
+id = "storm91"
+date = "1991-01-17"
+cat = "geo"
+name = "沙漠風暴空襲開始"
+note = "開戰當天油價單日崩跌約三分之一、美股大漲——「開戰即利空出盡」的經典案例"
+
+[[event]]
+id = "ussr91"
+date = "1991-08-19"
+cat = "geo"
+name = "蘇聯八一九政變"
+note = "三天後失敗，年底蘇聯解體"
+
+[[event]]
+id = "taiwan95"
+date = "1995-07-21"
+cat = "geo"
+name = "第一次台海飛彈試射"
+note = "7/21–26 於彭佳嶼外海試射"
+
+[[event]]
+id = "taiwan96"
+date = "1996-03-08"
+cat = "geo"
+name = "台海飛彈危機（首次總統直選前）"
+note = "向基隆、高雄外海試射；美國派兩個航艦戰鬥群"
+
+[[event]]
+id = "sep11"
+date = "2001-09-11"
+cat = "geo"
+name = "美國 911 恐怖攻擊"
+note = "美股停市四個交易日，重啟後補跌"
+
+[[event]]
+id = "iraq03"
+date = "2003-03-20"
+cat = "geo"
+name = "美軍入侵伊拉克"
+note = "開戰前油價已大漲，開戰後回落"
+
+[[event]]
+id = "libya11"
+date = "2011-02-17"
+cat = "geo"
+name = "利比亞內戰爆發"
+note = "阿拉伯之春擴散，日產能中斷"
+approx = true
+
+[[event]]
+id = "crimea14"
+date = "2014-03-01"
+cat = "geo"
+name = "俄羅斯出兵克里米亞"
+note = "俄國國會 3/1（週六）授權出兵，3/3 全球股市下跌"
+
+[[event]]
+id = "ukraine22"
+date = "2022-02-24"
+cat = "geo"
+name = "俄羅斯全面入侵烏克蘭"
+note = "能源與穀物同時受衝擊"
+
+[[event]]
+id = "pelosi22"
+date = "2022-08-02"
+cat = "geo"
+name = "裴洛西訪台"
+note = "解放軍 8/4 起環台軍演"
+
+[[event]]
+id = "israel23"
+date = "2023-10-07"
+cat = "geo"
+name = "哈瑪斯攻擊以色列"
+note = "中東地緣風險升高"
+
+[[event]]
+id = "redsea24"
+date = "2024-01-12"
+cat = "geo"
+name = "紅海航運危機升溫"
+note = "繞道好望角，運費與運期上升"
+approx = true
+
+[[event]]
+id = "iran25"
+date = "2025-06-13"
+cat = "geo"
+name = "以色列空襲伊朗"
+note = "6/22 美國轟炸伊朗核設施，6/24 停火"
+
+# ── 能源與商品供給衝擊
+[[event]]
+id = "katrina"
+date = "2005-08-29"
+cat = "energy"
+name = "卡崔娜颶風登陸"
+note = "墨西哥灣油氣生產與煉廠中斷"
+
+[[event]]
+id = "macondo"
+date = "2010-04-20"
+cat = "energy"
+name = "深水地平線漏油"
+note = "墨西哥灣鑽探禁令"
+
+[[event]]
+id = "fukushima"
+date = "2011-03-11"
+cat = "energy"
+name = "東日本大地震與福島事故"
+note = "核電停擺，日本轉向 LNG"
+
+[[event]]
+id = "opec14"
+date = "2014-11-27"
+cat = "energy"
+name = "OPEC 拒絕減產"
+note = "維也納會議決定維持產量（美國感恩節休市），油價一年半內腰斬再腰斬"
+
+[[event]]
+id = "abqaiq"
+date = "2019-09-14"
+cat = "energy"
+name = "沙烏地 Abqaiq 油設施遇襲"
+note = "一度中斷全球約 5% 供給"
+
+[[event]]
+id = "opec20"
+date = "2020-03-06"
+cat = "energy"
+name = "OPEC+ 維也納會談破局"
+note = "當日減產協議談判破裂；沙俄價格戰 3/8 開打、油價 3/9 單日崩跌，本表以談判破局日為事件日"
+
+[[event]]
+id = "negoil20"
+date = "2020-04-20"
+cat = "energy"
+name = "WTI 期貨跌成負值"
+note = "5 月合約結算 −37.63 美元，儲油空間耗盡"
+
+[[event]]
+id = "suez21"
+date = "2021-03-23"
+cat = "energy"
+name = "長賜輪卡住蘇伊士運河"
+note = "3/29 脫困，全球貨櫃航運延誤"
+
+[[event]]
+id = "colonial"
+date = "2021-05-07"
+cat = "energy"
+name = "Colonial 油管遭勒索軟體攻擊"
+note = "美東成品油供應中斷"
+
+[[event]]
+id = "eugas21"
+date = "2021-09-01"
+cat = "energy"
+name = "歐洲天然氣危機升溫"
+note = "庫存偏低與供給收緊"
+approx = true
+
+[[event]]
+id = "nordstream"
+date = "2022-09-26"
+cat = "energy"
+name = "北溪管線遭破壞"
+note = "歐洲天然氣供給結構性改變"
+
+# ── 金融危機與信用事件
+[[event]]
+id = "conti84"
+date = "1984-05-09"
+cat = "crisis"
+name = "伊利諾大陸銀行擠兌"
+note = "當時美國第七大銀行，聯邦存保公司接管，「大到不能倒」一詞由此而來"
+approx = true
+
+[[event]]
+id = "barings95"
+date = "1995-02-26"
+cat = "crisis"
+name = "霸菱銀行倒閉"
+note = "交易員李森押注日經期貨虧損（阪神地震後日經重挫），週日宣布破產"
+
+[[event]]
+id = "ltcm98"
+date = "1998-09-23"
+cat = "crisis"
+name = "長期資本管理公司紓困"
+note = "紐約聯邦準備銀行召集 14 家銀行注資 36 億美元"
+
+[[event]]
+id = "bnp07"
+date = "2007-08-09"
+cat = "crisis"
+name = "法國巴黎銀行凍結次貸基金"
+note = "信用緊縮起點，歐洲央行當天緊急注資"
+
+[[event]]
+id = "bear08"
+date = "2008-03-14"
+cat = "crisis"
+name = "貝爾斯登獲緊急融資"
+note = "聯準會經摩根大通緊急融資，兩天後以每股 2 美元賤賣"
+
+[[event]]
+id = "lehman"
+date = "2008-09-15"
+cat = "crisis"
+name = "雷曼兄弟破產"
+note = "全球信用凍結"
+
+[[event]]
+id = "greece10"
+date = "2010-04-27"
+cat = "crisis"
+name = "希臘主權債遭降為垃圾級"
+note = "標普同日調降葡萄牙，歐債危機擴散"
+
+[[event]]
+id = "usdowngrade"
+date = "2011-08-05"
+cat = "crisis"
+name = "標普調降美國主權評等"
+note = "全球股市重挫"
+
+[[event]]
+id = "evergrande21"
+date = "2021-09-20"
+cat = "crisis"
+name = "恆大違約疑慮"
+note = "恆指重挫、全球股市跟跌（中國中秋休市）"
+region = "cn"
+
+[[event]]
+id = "svb"
+date = "2023-03-10"
+cat = "crisis"
+name = "矽谷銀行倒閉"
+note = "區域銀行擠兌與降息預期"
+
+# ── 市場崩盤與流動性事件
+[[event]]
+id = "silver80"
+date = "1980-03-27"
+cat = "crash"
+name = "白銀星期四"
+note = "韓特兄弟囤積白銀的保證金追繳失敗，銀價單日崩跌"
+
+[[event]]
+id = "crash87"
+date = "1987-10-19"
+cat = "crash"
+name = "黑色星期一"
+note = "道瓊單日 −22.6%，程式交易與投資組合保險踩踏"
+
+[[event]]
+id = "hk97"
+date = "1997-10-23"
+cat = "crash"
+name = "國際炒家狙擊港幣"
+note = "金管局抽緊銀根捍衛聯繫匯率，恆指單日 −10.4%；10/27 美股首次熔斷"
+region = "cn"
+
+[[event]]
+id = "china07"
+date = "2007-02-27"
+cat = "crash"
+name = "上證單日重挫 8.8%"
+note = "「二二七」全球股市連鎖下跌"
+region = "cn"
+
+[[event]]
+id = "flash10"
+date = "2010-05-06"
+cat = "crash"
+name = "美股閃電崩盤"
+note = "道瓊盤中 20 分鐘內跌近千點後收回大半"
+
+[[event]]
+id = "china15"
+date = "2015-08-24"
+cat = "crash"
+name = "中國黑色星期一"
+note = "人民幣匯改兩週後，上證單日 −8.5%、美股開盤道瓊跌逾千點"
+region = "cn"
+
+[[event]]
+id = "volmag18"
+date = "2018-02-05"
+cat = "crash"
+name = "波動率崩盤（Volmageddon）"
+note = "VIX 單日翻倍，做空波動率商品清算"
+
+[[event]]
+id = "carry24"
+date = "2024-08-05"
+cat = "crash"
+name = "日圓套利交易平倉"
+note = "7/31 日銀升息＋8/2 美國就業數據疲弱，日經單日 −12.4%"
+
+# ── 央行轉向與利率衝擊
+[[event]]
+id = "boj89"
+date = "1989-12-25"
+cat = "cb"
+name = "日銀三重野升息"
+note = "新總裁上任一週即升息至 4.25%；日經四天後見歷史高點，泡沫破裂"
+
+[[event]]
+id = "fed94"
+date = "1994-02-04"
+cat = "cb"
+name = "聯準會五年來首次升息"
+note = "「債券大屠殺」起點，一年內升息 300bp"
+
+[[event]]
+id = "fedcut01"
+date = "2001-01-03"
+cat = "cb"
+name = "聯準會會議間緊急降息 50bp"
+note = "網路泡沫破裂後的第一刀"
+
+[[event]]
+id = "draghi12"
+date = "2012-07-26"
+cat = "cb"
+name = "德拉吉「不惜一切代價」"
+note = "歐債危機轉折點"
+
+[[event]]
+id = "taper13"
+date = "2013-05-22"
+cat = "cb"
+name = "柏南奇暗示縮減購債"
+note = "「縮減恐慌」：美債殖利率與新興市場資金外流"
+
+[[event]]
+id = "liftoff15"
+date = "2015-12-16"
+cat = "cb"
+name = "聯準會海嘯後首次升息"
+note = "結束七年零利率"
+
+[[event]]
+id = "bojnirp16"
+date = "2016-01-29"
+cat = "cb"
+name = "日銀宣布負利率"
+note = "隨後日圓不跌反升"
+
+[[event]]
+id = "pivot19"
+date = "2019-01-04"
+cat = "cb"
+name = "鮑爾轉向「耐心」"
+note = "2018 年底美股急跌後，聯準會暗示暫停升息"
+
+[[event]]
+id = "jackson22"
+date = "2022-08-26"
+cat = "cb"
+name = "鮑爾傑克森洞「會帶來痛苦」"
+note = "八分鐘演講，S&P 當天 −3.4%"
+
+[[event]]
+id = "boj_ycc"
+date = "2022-12-20"
+cat = "cb"
+name = "日本央行放寬 YCC 區間"
+note = "日圓急升、全球利率跳動"
+
+[[event]]
+id = "pivot23"
+date = "2023-12-13"
+cat = "cb"
+name = "聯準會點陣圖轉向降息"
+note = "預告隔年降息三次"
+
+[[event]]
+id = "cut24"
+date = "2024-09-18"
+cat = "cb"
+name = "聯準會首次降息 50bp"
+note = "本輪降息循環開始"
+
+# ── 匯率與國際收支危機
+[[event]]
+id = "mexico82"
+date = "1982-08-12"
+cat = "fx"
+name = "墨西哥宣布無力償債"
+note = "拉美債務危機爆發；美股同月見底展開長多"
+
+[[event]]
+id = "plaza85"
+date = "1985-09-22"
+cat = "fx"
+name = "廣場協議"
+note = "五國聯手讓美元貶值（週日簽署），日圓兩年內升值近一倍"
+
+[[event]]
+id = "erm92"
+date = "1992-09-16"
+cat = "fx"
+name = "英鎊退出歐洲匯率機制"
+note = "「黑色星期三」，索羅斯放空英鎊"
+
+[[event]]
+id = "peso94"
+date = "1994-12-20"
+cat = "fx"
+name = "墨西哥披索貶值"
+note = "龍舌蘭危機"
+
+[[event]]
+id = "baht97"
+date = "1997-07-02"
+cat = "fx"
+name = "泰銖放棄釘住美元"
+note = "亞洲金融風暴起點"
+
+[[event]]
+id = "russia98"
+date = "1998-08-17"
+cat = "fx"
+name = "俄羅斯違約與盧布貶值"
+note = "一個月後引爆長期資本管理公司危機"
+
+[[event]]
+id = "snb15"
+date = "2015-01-15"
+cat = "fx"
+name = "瑞士央行取消歐元兌瑞郎下限"
+note = "瑞郎盤中升值近 30%"
+
+[[event]]
+id = "cny815"
+date = "2015-08-11"
+cat = "fx"
+name = "人民幣 811 匯改"
+note = "中間價機制改革，人民幣一次性貶值"
+region = "cn"
+
+[[event]]
+id = "lira18"
+date = "2018-08-10"
+cat = "fx"
+name = "土耳其里拉崩跌"
+note = "美國加倍課徵土耳其鋼鋁關稅，新興市場連鎖賣壓"
+
+[[event]]
+id = "ukbudget22"
+date = "2022-09-23"
+cat = "fx"
+name = "英國迷你預算"
+note = "英鎊創歷史新低、英債殖利率暴衝，英格蘭銀行緊急購債"
+
+# ── 貿易與政策衝擊
+[[event]]
+id = "brexit"
+date = "2016-06-23"
+cat = "policy"
+name = "英國脫歐公投"
+note = "隔日英鎊與全球股市重挫"
+
+[[event]]
+id = "s301_18"
+date = "2018-03-22"
+cat = "policy"
+name = "川普簽署對中 301 關稅備忘錄"
+note = "美中貿易戰開端"
+
+[[event]]
+id = "tariff18"
+date = "2018-07-06"
+cat = "policy"
+name = "美國對中首波關稅生效"
+note = "340 億美元商品加徵 25%"
+
+[[event]]
+id = "trade19"
+date = "2019-05-05"
+cat = "policy"
+name = "川普宣布對中關稅調高至 25%"
+note = "週日推文，談判破裂"
+
+[[event]]
+id = "liberation25"
+date = "2025-04-03"
+cat = "policy"
+name = "「解放日」對等關稅"
+note = "4/2 美股盤後宣布；4/9 宣布暫緩 90 天"
+
+# ── 選舉與政局
+[[event]]
+id = "tw04"
+date = "2004-03-20"
+cat = "election"
+name = "三一九槍擊與總統大選"
+note = "3/19 下午槍擊（台股已收盤），3/22 開盤重挫"
+
+[[event]]
+id = "us16"
+date = "2016-11-09"
+cat = "election"
+name = "川普首次當選"
+note = "開票結果在台北時間 11/9 白天揭曉，基準為 11/8 收盤"
+
+[[event]]
+id = "us20"
+date = "2020-11-04"
+cat = "election"
+name = "拜登當選（開票日）"
+note = "基準為 11/3 投票日收盤"
+
+[[event]]
+id = "us24"
+date = "2024-11-06"
+cat = "election"
+name = "川普再度當選"
+note = "基準為 11/5 投票日收盤"
+
+# ── 科技與產業週期
+[[event]]
+id = "huawei19"
+date = "2019-05-16"
+cat = "tech"
+name = "華為列入實體清單"
+note = "美國商務部 5/15 盤後宣布"
+
+[[event]]
+id = "chips22"
+date = "2022-10-07"
+cat = "tech"
+name = "美國對中先進晶片出口管制"
+note = "限制先進製程設備與 AI 晶片出口"
+
+[[event]]
+id = "chatgpt22"
+date = "2022-11-30"
+cat = "tech"
+name = "ChatGPT 上線"
+note = "生成式 AI 行情起點（當時市場幾乎沒反應）"
+
+[[event]]
+id = "nvda23"
+date = "2023-05-25"
+cat = "tech"
+name = "輝達財測大幅上修"
+note = "5/24 盤後公布，隔日股價 +24%"
+
+[[event]]
+id = "deepseek25"
+date = "2025-01-27"
+cat = "tech"
+name = "DeepSeek 衝擊"
+note = "R1 於 1/20 發布，1/27 AI 股重挫（輝達單日 −17%）；台股農曆年休市至 2/3"
+region = "cn"
+
+# ── 疫情
+[[event]]
+id = "sars03"
+date = "2003-03-12"
+cat = "pandemic"
+name = "WHO 發布 SARS 全球警訊"
+note = "八天後美軍入侵伊拉克，兩者視窗重疊"
+
+[[event]]
+id = "h1n1_09"
+date = "2009-04-24"
+cat = "pandemic"
+name = "H1N1 新型流感爆發"
+note = "墨西哥與美國通報疫情（週五），6 月 WHO 宣布大流行"
+
+[[event]]
+id = "covid_early20"
+date = "2020-01-20"
+cat = "pandemic"
+name = "中國證實新冠人傳人"
+note = "美股 1/20 休市；市場一個月後才真正反應"
+region = "cn"
+
+[[event]]
+id = "covid"
+date = "2020-03-11"
+cat = "pandemic"
+name = "WHO 宣布新冠為全球大流行"
+note = "流動性危機與封城"
+
+# ── 天災與事故
+[[event]]
+id = "chernobyl86"
+date = "1986-04-28"
+cat = "disaster"
+name = "車諾比核災曝光"
+note = "4/26（週六）事故，4/28 瑞典偵測到輻射後蘇聯承認"
+
+[[event]]
+id = "kobe95"
+date = "1995-01-17"
+cat = "disaster"
+name = "阪神大地震"
+note = "日本開盤前發生；日經隨後重挫並拖垮霸菱銀行"
+
+[[event]]
+id = "quake921"
+date = "1999-09-21"
+cat = "disaster"
+name = "九二一大地震"
+note = "凌晨發生，台股停市數日；科學園區停電影響晶圓代工"
+
+[[event]]
+id = "texas21"
+date = "2021-02-15"
+cat = "disaster"
+name = "德州寒流大停電"
+note = "2/13–17 冬季風暴，天然氣井與電廠凍結"
+approx = true
+
+[[event]]
+id = "hualien24"
+date = "2024-04-03"
+cat = "disaster"
+name = "花蓮強震"
+note = "台股開盤前發生，晶圓廠短暫疏散"

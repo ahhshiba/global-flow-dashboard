@@ -61,7 +61,7 @@ function storyNext(S) {
 // 校準後的機率（往平常收縮；沒有就用原始）
 const stPA = (n) => (fin(n.prob_adj) ? n.prob_adj : n.prob);
 const stPA12 = (n) => (fin(n.prob12_adj) ? n.prob12_adj : n.prob12);
-const ST_GAP = 5;            // 校準後和平常差 ≥ 5 個百分點才算「更可能」（和 config.SCENARIO_LIFT_GAP 一致）
+let ST_GAP = 5;              // 校準後和平常差 ≥ 5 個百分點才算「更可能」（預設＝config.SCENARIO_LIFT_GAP；設定檔改了由 63-settings.js 的 scSyncSettings 換成 scenario.settings 的值）
 // 「比平常更可能」這類提示回頭對答案的結果：2005 年起每個月走步對答案（幾百次），不是只看 12 個案例。卡片上要常駐。
 // 傳導鏈可信度的三個等級（和 gfd/scenario.py 的 word 對應）：有參考價值＝兩半都 ≥3pp 且 95% 區間下界 > 0；有一點跡象＝方向對但區間跨 0
 const ST_WORD = { "有參考價值": ["方向有參考價值", "ok"], "有一點跡象": ["有一點跡象，統計上還分不出和運氣的差別", "meh"], "沒有參考價值": ["參考價值低", "bad"] };

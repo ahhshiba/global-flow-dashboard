@@ -8,6 +8,7 @@ class_note（True＝2026-10-01 課堂討論提到的名詞）。
 連結到不存在的分頁、事件或名詞會直接失敗，不會默默變成死連結。
 """
 from . import config as C
+from . import settings as ST
 
 CATS = [
     ("macro", "總體經濟與利率"),
@@ -439,7 +440,7 @@ def validate():
     """連結到不存在的分頁、事件或名詞，就直接失敗。"""
     cats = {c for c, _ in CATS}
     ids = [e["id"] for e in ENTRIES]
-    events = {e["id"] for e in C.SHOCK_EVENTS}
+    events = {e["id"] for e in ST.cur().events}
     problems = []
     if len(ids) != len(set(ids)):
         problems.append("名詞 id 重複")
@@ -462,4 +463,4 @@ def validate():
 def payload():
     validate()
     return dict(cats=[dict(id=a, name=b) for a, b in CATS], entries=ENTRIES,
-                events={e["id"]: e["name"] for e in C.SHOCK_EVENTS})
+                events={e["id"]: e["name"] for e in ST.cur().events})

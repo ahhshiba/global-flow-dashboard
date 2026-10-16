@@ -5,6 +5,7 @@ links（本站哪裡看：分頁 id、"cascade:<事件 id>" 或 "glossary:<名�
 回答請直接改這個檔案的 answer 與 status，再 `python3 gfd.py build`。build 時會檢查連結存在。
 """
 from . import config as C
+from . import settings as ST
 from . import glossary as G
 
 CATS = [("macro", "總體與利率"), ("bond", "債市"), ("equity", "股市與財報"), ("commodity", "商品"),
@@ -204,7 +205,7 @@ for _i in ITEMS:
 def validate():
     cats = {c for c, _ in CATS}
     ids = [i["id"] for i in ITEMS]
-    events = {e["id"] for e in C.SHOCK_EVENTS}
+    events = {e["id"] for e in ST.cur().events}
     terms = {e["id"] for e in G.ENTRIES}
     problems = []
     problems += [f"ANSWERS 的 id {k} 不存在" for k in ANSWERS if k not in ids]
@@ -235,4 +236,4 @@ def validate():
 def payload():
     validate()
     return dict(cats=[dict(id=a, name=b) for a, b in CATS], items=ITEMS,
-                events={e["id"]: e["name"] for e in C.SHOCK_EVENTS}, terms={e["id"]: e["term"] for e in G.ENTRIES})
+                events={e["id"]: e["name"] for e in ST.cur().events}, terms={e["id"]: e["term"] for e in G.ENTRIES})

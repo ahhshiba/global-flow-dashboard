@@ -45,6 +45,7 @@ const SCENARIO_SUMMARY = lazyTab("scenario", (root) => {
     + "得到比較實際的數字。最後附上事件衝擊（日線）裡相關事件類型的短期反應。全部是歷史統計，不是投資建議，也沒有計入交易成本。",
     false, null, S ? storyLead(S, hz) : null));
   if (!S || !S.active) { root.append(h_empty("尚未產生沙盤推演，請執行 python3 gfd.py analyze")); return; }
+  scSyncSettings(S);                                      // 設定檔的白話名稱與門檻（63-settings.js；載入時已做過，沒有延後載入的舊頁面靠這一行）
   const g = h("div", { class: "grid" });
   root.append(g);
   let pick = store.get("scPick", null);
@@ -53,7 +54,8 @@ const SCENARIO_SUMMARY = lazyTab("scenario", (root) => {
   const storyHost = h("div", { class: "span-12" });
   const targetsHost = h("div", { class: "span-12" });     // 確切標的（67-targets.js），同樣隨期間切換
   const relHost = h("div", { class: "span-12" });         // 可信度計分板（68-reliability.js）
-  g.append(storyHost, relHost, targetsHost, h("div", { class: "st-divider span-12" }, h("b", {}, "研究細節"),
+  const setCard = scSettingsCard(S);                      // 目前設定（63-settings.js）：版本、生效日、主要規則數字、知識庫筆數、AI 判讀面
+  g.append(storyHost, relHost, targetsHost, ...(setCard ? [setCard.el] : []), h("div", { class: "st-divider span-12" }, h("b", {}, "研究細節"),
     h("span", {}, "上面每一步是怎麼算出來的：亮著的訊號、傳導鏈、避險、期望值模型、對答案、回測。用詞比較專門，FAQ 分頁有說明。")));
 
   // ── 1. 現在亮著的訊號：每個訊號一列，原因點開才有 ──
@@ -119,7 +121,7 @@ const SCENARIO_SUMMARY = lazyTab("scenario", (root) => {
       else if (fin(n.prob)) {
         const pa = fin(n.prob_adj) ? n.prob_adj : n.prob;
         const lift = pa - (n.base ?? pa);
-        tone = lift >= 5 ? "likely" : lift <= -5 ? "unlikely" : "";
+        tone = lift >= ST_GAP ? "likely" : lift <= -ST_GAP ? "unlikely" : "";
         state = `${S.within} 個月內 ${fmtNum(pa, 0)}%（平常 ${fmtNum(n.base, 0)}%）`;
       } else state = "上游未成立";
       const tip = n.triggered ? `${n.current_at} 數值 ${fmtNum(n.current, 2)}`
@@ -172,7 +174,7 @@ const SCENARIO_SUMMARY = lazyTab("scenario", (root) => {
       kc.length ? h("div", { class: "kchips" }, kc) : null,
       more));
   }
-  c2.body.append(h("p", { class: "note" }, "機率是校準後的（照段數往平常收縮；滑到方塊上看原始值）。「比平常更可能」（紅框）＝高出平常 5 個百分點以上；「比平常更不可能」（虛線）＝低於平常 5 個百分點以上。"
+  c2.body.append(h("p", { class: "note" }, `機率是校準後的（照段數往平常收縮；滑到方塊上看原始值）。「比平常更可能」（紅框）＝高出平常 ${ST_GAP} 個百分點以上；「比平常更不可能」（虛線）＝低於平常 ${ST_GAP} 個百分點以上。`
     + "傳導鏈的層是事後挑的假說，歷史上多數段落「跟著發生」，但事件後報酬站得住的很少，請搭配下面的期望值與樣本外檢查一起看。"));
   g.append(c2.el);
 

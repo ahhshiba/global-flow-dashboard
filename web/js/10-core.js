@@ -24,6 +24,7 @@ function needData(key) {
 }
 function applyLazy(key, v) {
   if (key === "cascade" || key === "playbook" || key === "scenario") A[key] = v;
+  if (key === "scenario" && typeof scSyncSettings === "function") scSyncSettings(v);   // 設定檔的白話名稱與門檻（63-settings.js）
   else if (key === "daily") GFD.daily = v;
   else if (key === "daily_latest") GFD.daily_latest = v;
   else if (key === "detail") {

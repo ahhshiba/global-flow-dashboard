@@ -17,8 +17,14 @@ import pathlib
 import numpy as np
 
 from . import config as C
+from . import settings as ST
 
 WINDOWS = C.CASCADE_WINDOWS + C.CASCADE_LONG_WINDOWS   # 表格與比較用的全部視窗
+
+
+def _cs(k):
+    """事件研究的參數（settings/scenario.toml 的 [cascade]；程式預設＝config.CASCADE_*）。視窗長度不開放調整（網頁與沙盤推演寫死 21／42 日）。"""
+    return ST.cur().cascade[k]
 PERSIST_LABELS = {"transient": "短暫", "persistent": "長期", "lasting": "一年以上", "unknown": "資料不足", "none": "無反應"}
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -72,19 +78,19 @@ def event_response(rec, sym, event_date):
     react = react_move = None
     if sigma > 0:
         for j, v in enumerate(path, start=1):
-            if v is not None and abs(v) >= C.CASCADE_REACT_SIGMA * sigma * (j ** 0.5):
+            if v is not None and abs(v) >= _cs("react_sigma") * sigma * (j ** 0.5):
                 react, react_move = j, v
                 break
     pre = None
-    if i0 - C.CASCADE_PRE >= 0:
-        pre = _change(closes, i0 - C.CASCADE_PRE, C.CASCADE_PRE, unit)
+    if i0 - _cs("pre") >= 0:
+        pre = _change(closes, i0 - _cs("pre"), _cs("pre"), unit)
     # 傳導速度：先判斷這個標的到底有沒有實質反應（期間內最大累積變動要超過 2σ×√天數），
     # 有反應的才算「達到最大反應一半」是第幾天。沒有這道前置判斷的話，兩個月幾乎沒動的標的
     # 會因為「一半」的門檻很低而排在最前面，順序就失去意義。
     vals = [(abs(v), j) for j, v in enumerate(path, start=1) if v is not None]
     peak_abs, peak_day = max(vals) if vals else (None, None)
     responded = bool(peak_abs is not None and sigma > 0
-                     and peak_abs >= C.CASCADE_REACT_SIGMA * sigma * (peak_day ** 0.5))
+                     and peak_abs >= _cs("react_sigma") * sigma * (peak_day ** 0.5))
     peak_move = path[peak_day - 1] if peak_day else None
     half_day = None
     if responded:
@@ -162,11 +168,11 @@ def baseline(rec, sym):
 def _categories(events, universe, base):
     """分類彙總：同一類事件的中位數、方向一致度，以及和無條件基準比較的超額與二項檢定。"""
     cats = []
-    for cid, cname in C.SHOCK_CATS:
+    for cid, cname in ST.cur().cats:
         evs, skipped = [], []
         for e in sorted((e for e in events if e["cat"] == cid), key=lambda e: e["date"]):
             gap = (dt.date.fromisoformat(e["date"]) - dt.date.fromisoformat(evs[-1]["date"])).days if evs else None
-            if gap is not None and gap < C.CASCADE_DEDUP_DAYS:
+            if gap is not None and gap < _cs("dedup_days"):
                 skipped.append(dict(id=e["id"], name=e["name"], after=evs[-1]["name"], days=gap))
                 continue
             evs.append(e)
@@ -229,15 +235,17 @@ def _count(cats, alpha):
                if x.get(f"p{w}") is not None and (alpha is None or x[f"p{w}"] <= alpha))
 
 
-def _null_calibration(daily, universe, base, rounds=C.CASCADE_NULL_ROUNDS, span=C.CASCADE_NULL_SPAN):
+def _null_calibration(daily, universe, base, rounds=None, span=None):
     """每個事件保留分類，日期隨機移到原日期前後 span 天內（涵蓋的標的與年代大致相同），重跑分類統計。"""
     rng = np.random.default_rng(20260924)
+    rounds = _cs("null_rounds") if rounds is None else rounds
+    span = _cs("null_span") if span is None else span
     lo = dt.date.fromisoformat(C.CASCADE_START) + dt.timedelta(days=120)
     hi = dt.date.today() - dt.timedelta(days=90)
     out = []
     for _ in range(rounds):
         fake = []
-        for ev in C.SHOCK_EVENTS:
+        for ev in ST.cur().events:
             d = dt.date.fromisoformat(ev["date"]) + dt.timedelta(days=int(rng.integers(-span, span + 1)))
             d = min(max(d, lo), hi).isoformat()
             assets = [x for x in (event_response(daily[s], s, d) for s, _n, _l in C.CASCADE_UNIVERSE if s in daily) if x]
@@ -302,8 +310,9 @@ def build(log=print):
     base = {u["id"]: u["base"] for u in universe}
 
     events = []
-    evdate = {e["id"]: dt.date.fromisoformat(e["date"]) for e in C.SHOCK_EVENTS}
-    for ev in C.SHOCK_EVENTS:
+    st = ST.cur()
+    evdate = {e["id"]: dt.date.fromisoformat(e["date"]) for e in st.events}
+    for ev in st.events:
         assets = []
         for sym, _n, _l in C.CASCADE_UNIVERSE:
             rec = daily.get(sym)
@@ -325,8 +334,8 @@ def build(log=print):
                 a["path"] = None
         # 兩個月視窗內還有別的事件 → 這次量到的變動混了那個事件的效果
         overlaps = sorted((dict(id=o["id"], name=o["name"], days=(evdate[o["id"]] - evdate[ev["id"]]).days)
-                           for o in C.SHOCK_EVENTS if o["id"] != ev["id"]
-                           and abs((evdate[o["id"]] - evdate[ev["id"]]).days) <= C.CASCADE_OVERLAP_DAYS),
+                           for o in st.events if o["id"] != ev["id"]
+                           and abs((evdate[o["id"]] - evdate[ev["id"]]).days) <= _cs("overlap_days")),
                           key=lambda x: x["days"])
         resp = [a for a in assets if a["responded"]]
         dist = {k: sum(1 for a in resp if a["persist"] == k) for k in ("transient", "persistent", "lasting", "unknown")}
@@ -334,7 +343,7 @@ def build(log=print):
         verdict = max(("transient", "persistent", "lasting"), key=lambda k: dist[k]) if known else None
         grow_n = [a["still_growing"] for a in resp if a["still_growing"] is not None]
         events.append(dict(id=ev["id"], name=ev["name"], date=ev["date"], cat=ev["cat"], note=ev.get("note", ""),
-                           region="cn" if ev["id"] in C.CASCADE_CN_EVENTS else None,
+                           region="cn" if ev["id"] in st.cn_events else None,
                            persist=dict(dist=dist, n=len(resp), verdict=verdict),
                            growing_share=r(100 * sum(grow_n) / len(grow_n), 0) if grow_n else None,
                            approx=bool(ev.get("approx")), assets=assets, coverage=len(assets),
@@ -351,9 +360,9 @@ def build(log=print):
     # 重跑整套分類統計，數「假事件」也有幾格過關，當作運氣預期。
     stats = dict(tests=_count(cats, None), p05=_count(cats, 0.05), p10=_count(cats, 0.10))
     # 結果只取決於日線與事件清單，排程每天 analyze 不必重跑（約 40 秒）
-    key = hashlib.sha1(json.dumps([raw_meta.get("fetched_at"), C.SHOCK_EVENTS, C.SHOCK_CATS, C.CASCADE_UNIVERSE,
-                                   WINDOWS, C.CASCADE_DEDUP_DAYS, C.CASCADE_NULL_ROUNDS, C.CASCADE_NULL_SPAN,
-                                   C.CASCADE_REACT_SIGMA, C.CASCADE_PRE, C.CASCADE_MAX_DAYS, C.CASCADE_START],
+    key = hashlib.sha1(json.dumps([raw_meta.get("fetched_at"), st.events, st.cats, C.CASCADE_UNIVERSE,
+                                   WINDOWS, _cs("dedup_days"), _cs("null_rounds"), _cs("null_span"),
+                                   _cs("react_sigma"), _cs("pre"), C.CASCADE_MAX_DAYS, C.CASCADE_START],
                                   ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     cache_p = RAW / "cascade_null.json"
     cached = json.loads(cache_p.read_text(encoding="utf-8")) if cache_p.exists() else {}
@@ -374,13 +383,13 @@ def build(log=print):
                   cn_mean=r(float(np.mean(cn)), 0) if cn else None, other_mean=r(float(np.mean(other)), 0) if other else None,
                   p=r(_perm_p(cn, other), 3) if len(cn) >= 3 and len(other) >= 3 else None,
                   cn_events=[dict(id=e["id"], name=e["name"], share=e["growing_share"]) for e in events if e["region"] == "cn"])
-    missing = [e["id"] for e in C.SHOCK_EVENTS if e["id"] not in {x["id"] for x in events}]
+    missing = [e["id"] for e in st.events if e["id"] not in {x["id"] for x in events}]
     log(f"[cascade] {len(events)} 個事件、{len(universe)} 個標的、{len(cats)} 個分類"
         + (f"；資料不足略過：{', '.join(missing)}" if missing else ""))
     return dict(events=events, categories=cats, layers=layers, universe=universe, compare=C.CASCADE_COMPARE, stats=stats,
-                windows=WINDOWS, short_windows=C.CASCADE_WINDOWS, pre=C.CASCADE_PRE, max_days=C.CASCADE_MAX_DAYS,
+                windows=WINDOWS, short_windows=C.CASCADE_WINDOWS, pre=_cs("pre"), max_days=C.CASCADE_MAX_DAYS,
                 persist_labels=PERSIST_LABELS, cn_lag=cn_lag, persist_base=persist_baseline(daily),
-                sigma_mult=C.CASCADE_REACT_SIGMA, fetched_at=raw_meta.get("fetched_at"),
+                sigma_mult=_cs("react_sigma"), fetched_at=raw_meta.get("fetched_at"),
                 note=("傳導順序以「走完一半」的天數排序＝累積變動第一次達到兩個月總變動一半的那天；"
                       "「有實質反應」＝期間內最大累積變動超過該標的自身 2σ×√天數（σ 取事件前 60 個交易日的日波動）；"
                       "沒有實質反應的標的不給傳導速度，列在最後。"

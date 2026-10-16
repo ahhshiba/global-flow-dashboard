@@ -15,6 +15,7 @@ from . import forecast as FC
 from . import hedge as HG
 from . import playbook as PB
 from . import scenario as SC
+from . import settings as ST
 from . import targets as TG
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -661,6 +662,8 @@ def findings(series, comp, pr, flow, vix, tic_blk, res):
 
 
 def run(log=print):
+    # 沙盤推演的可調設定（2026-10-17，settings/）：先決定這次用哪一版；設定檔壞了只記警告、退回上一版，不會讓這裡失敗
+    st = ST.activate(log=log)
     sraw = _load("series.json")
     if not sraw or not sraw.get("values"):
         raise SystemExit("找不到 data/raw/series.json，請先執行：python3 gfd.py history")
@@ -730,6 +733,11 @@ def run(log=print):
             import traceback
             log(f"[forecast] 失敗，這次略過預測帳本：{exc!r}\n{traceback.format_exc()}")
             scen["forecast"] = None
+        # 推演總結的「目前設定」小卡：版本、生效日、主要規則數字、知識庫筆數、AI 判讀面開關與模型；失敗只少這張卡
+        try:
+            scen["settings"] = ST.summary(st)
+        except Exception as exc:      # noqa: BLE001
+            log(f"[settings] 警告：目前設定的摘要失敗，網頁不顯示這張卡：{exc!r}")
         # 總覽「各市場重點」的避險一則（總覽不下載沙盤推演那包，所以在這裡先組好）；它失敗只少這一則
         try:
             hf = HG.finding(scen["hedge"])

@@ -11,6 +11,7 @@ import numpy as np
 
 from . import chains as CH
 from . import config as C
+from . import settings as ST
 
 ITERS = 1000
 SEED = 20260924
@@ -19,23 +20,9 @@ PRE_ASSETS = ["eq_spx", "eq_sox", "eq_twii", "eq_hsi", "b_hy", "b_ust_long",
 
 
 def _triggers(series):
-    seen, out = set(), []
-    for chain in C.CHAINS:
-        for nd in chain["nodes"]:
-            key = (nd["sid"], nd["op"], nd["cmp"], nd["thr"])
-            if key in seen or nd["sid"] not in series:
-                continue
-            seen.add(key)
-            out.append(dict(id=f"{chain['id']}_{nd['id']}", sid=nd["sid"], op=nd["op"], cmp=nd["cmp"],
-                            thr=nd["thr"], label=nd["label"], why=nd["why"], source=chain["name"]))
-    for nd in C.PLAYBOOK_EXTRA_TRIGGERS:
-        key = (nd["sid"], nd["op"], nd["cmp"], nd["thr"])
-        if key in seen or nd["sid"] not in series:
-            continue
-        seen.add(key)
-        out.append(dict(id=nd["id"], sid=nd["sid"], op=nd["op"], cmp=nd["cmp"], thr=nd["thr"],
-                        label=nd["label"], why=nd["why"], source="補充訊號"))
-    return out
+    """全部觸發訊號（2026-10-17 起從 settings/knowledge/triggers.toml 讀，順序＝檔案順序＝模型的欄位順序；
+    程式預設＝原本 CHAINS 節點（同條件只留第一個）＋PLAYBOOK_EXTRA_TRIGGERS）。序列不存在的略過。"""
+    return [dict(t) for t in ST.cur().triggers if t["sid"] in series]
 
 
 def _chain_expectations():
@@ -45,9 +32,12 @@ def _chain_expectations():
     應該讓半導體走弱，但資料量到的是正超額——這種矛盾要讓人看到，不能默默排進名單。
     """
     out = {}
-    for chain in C.CHAINS:
+    st = ST.cur()
+    for chain in st.chains:
         for i, nd in enumerate(chain["nodes"]):
-            tid = f"{chain['id']}_{nd['id']}"
+            if st.home.get(nd["trigger"]) != chain["id"]:
+                continue                                 # 同一個訊號出現在幾條鏈時，只用它第一次出現（來源）那條鏈的說法（和原本 id＝鏈_節點 的對應相同）
+            tid = nd["trigger"]
             exp = {}
             for later in chain["nodes"][i + 1:]:
                 exp[later["sid"]] = -1 if later["cmp"] == "<=" else 1

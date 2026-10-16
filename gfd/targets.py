@@ -147,7 +147,7 @@ def _similar_hist(g, sid, kind, inverse, jac, end):
     out = {}
     for h in HORIZONS:
         f = _fwd(g, sid, h, kind, inverse)
-        m = (jac >= SC.SIM_THR) & np.isfinite(f)
+        m = (jac >= SC._m("sim_thr")) & np.isfinite(f)
         m[end - h + 1:] = False
         d = _dist(f[m])
         out[str(h)] = dict(n_episodes=len(CH.episodes(m)), **(d or dict(n=0, median=None, p10=None, p90=None, hit=None)), all=_dist(f))
@@ -298,5 +298,5 @@ def build(g, series, scen, raw, log=print):
     lows = [t["sym"] for a in assets.values() for t in a["tickers"] if t["base"] == "低基期"]
     pulls = [t["sym"] for a in assets.values() for t in a["tickers"] if t["base"] == "高檔回落"]
     log(f"[targets] {len(assets)} 個資產、{n_t} 檔標的；低基期：{'、'.join(lows) if lows else '沒有'}；高檔回落：{'、'.join(pulls) if pulls else '沒有'}；情境幅度 {len(outcomes)} 個")
-    return dict(assets=assets, outcomes=outcomes, rules=dict(C.LOWBASE, window=C.LOWBASE_WINDOW, min_track=MIN_TRACK, sim_thr=SC.SIM_THR),
+    return dict(assets=assets, outcomes=outcomes, rules=dict(C.LOWBASE, window=C.LOWBASE_WINDOW, min_track=MIN_TRACK, sim_thr=SC._m("sim_thr")),
                 fetched=(raw or {}).get("fetched_at"), horizons=HORIZONS)

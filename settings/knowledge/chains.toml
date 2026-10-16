@@ -1,0 +1,121 @@
+# 傳導鏈（7 條）：每條鏈一個 [[chain]]，節點由上游到下游，每個節點引用 triggers.toml 的觸發代碼。
+# 原本寫在 gfd/config.py 的 CHAINS（白話名稱與白話說明來自 SCENARIO_CHAIN_PLAIN、SCENARIO_CHAIN_WHY）；這份檔案目前的內容＝程式預設。
+# 改完先跑 python3 -m gfd.settings --check。引用不存在的觸發代碼、代碼重複 → 整份設定退回上一版，排程不會失敗。
+#
+# 每個鍵的意思：
+#   id         鏈的代碼：小寫英文、數字、底線，不能重複；網頁與帳本靠它對白話名稱，已經用過的不要改名。
+#   name       鏈的正式名稱（傳導鏈頁、訊號劇本的「來源」）。
+#   plain      白話名稱（網頁「可能會發生什麼」、帳本「鏈」欄）。
+#   why_plain  白話一句：這條鏈為什麼會這樣傳（網頁點開事件時顯示）。
+#   thesis     假說原文（傳導鏈頁）：先寫下經濟學上的假說，再用 1995 年以來的月資料檢定，不是從資料挖出來的規則。
+#   nodes      節點清單（至少 2 個，由上游到下游），每個節點 { id = 節點代碼, trigger = 觸發代碼 }：
+#                id       節點代碼（同一條鏈裡不能重複；傳導鏈頁與帳本用它）
+#                trigger  引用的觸發代碼（必須存在於 triggers.toml 或 additions.json；同一條鏈裡不能出現兩次）
+#                why      （可省略）這個節點在這條鏈裡的說法；不寫就用觸發訊號的 why
+#                label    （可省略）這個節點的門檻原文；不寫就用觸發訊號的 label
+#              觸發訊號第一次出現的那條鏈＝它的「來源」；鏈的假說方向（訊號劇本標「檢驗相反」）只用來源那條鏈。
+#   順序：傳導鏈的順序就是網頁上的順序。
+
+# ── 美元緊縮
+[[chain]]
+id = "dollar"
+name = "美元緊縮鏈"
+plain = "美元緊縮"
+why_plain = "美元是全世界借錢用的貨幣：美元變貴先壓美國以外的股市，再壓用美元計價的原物料，最後美債反而上漲。"
+thesis = "美元是全球融資貨幣。美元走強＝離岸美元變貴，先壓非美股市，再壓以美元計價的原物料，最後透過需求走弱回到債市。"
+nodes = [
+  { id = "dxy", trigger = "dollar_dxy" },
+  { id = "hsi", trigger = "dollar_hsi" },
+  { id = "copper", trigger = "dollar_copper" },
+  { id = "agri", trigger = "dollar_agri" },
+  { id = "ust", trigger = "dollar_ust" },
+]
+
+# ── 日圓套利平倉
+[[chain]]
+id = "carry"
+name = "日圓套利平倉鏈"
+plain = "日圓套利平倉"
+why_plain = "日圓是低利借錢的貨幣：日本利率上升讓借日圓變貴，借日圓去投資別的資產的人（套利交易）被迫賣掉資產還錢，先賣美股，再擴散到半導體和台股。"
+thesis = "日圓是低利融資貨幣。日債殖利率上行使借日圓成本升高，套利部位被迫平倉，先賣掉流動性最好的美股，再擴散到半導體與台股。"
+nodes = [
+  { id = "jgb", trigger = "carry_jgb" },
+  { id = "jpy", trigger = "carry_jpy" },
+  { id = "spx", trigger = "carry_spx" },
+  { id = "sox", trigger = "carry_sox" },
+  { id = "twii", trigger = "carry_twii" },
+]
+
+# ── 通膨
+[[chain]]
+id = "inflation"
+name = "通膨傳導鏈"
+plain = "通膨"
+why_plain = "油價是通膨最直接的來源：油價急漲推高長期利率，利率高會壓低成長股的股價，資金轉向黃金避險。"
+thesis = "油價是通膨預期最直接的輸入。油價急漲推升長天期殖利率，折現率上升先壓縮成長股評價，曲線趨平，避險需求轉向黃金。"
+nodes = [
+  { id = "oil", trigger = "inflation_oil" },
+  { id = "ust10", trigger = "inflation_ust10" },
+  { id = "ndx", trigger = "inflation_ndx" },
+  { id = "curve", trigger = "inflation_curve" },
+  { id = "gold", trigger = "inflation_gold" },
+]
+
+# ── 肥料到糧價
+[[chain]]
+id = "fertilizer"
+name = "肥料傳導鏈"
+plain = "肥料到糧價"
+why_plain = "氮肥是用天然氣做的：天然氣漲 → 肥料漲 → 糧價漲 → 通膨 → 可能升息。"
+thesis = "油漲 → 肥料漲 → 農產品漲 → 通膨 → 經濟下降 → 可能升息。更精確的起點是天然氣：氮肥用天然氣製造。這裡逐段檢驗它在 1995 年以來的月資料裡成不成立。"
+nodes = [
+  { id = "gas", trigger = "fertilizer_gas" },
+  { id = "urea", trigger = "fertilizer_urea" },
+  { id = "agri", trigger = "fertilizer_agri" },
+  { id = "ust10", trigger = "inflation_ust10", why = "糧價推高通膨預期（本站沒有 CPI 月資料，用長率代表）" },
+  { id = "ust3m", trigger = "fertilizer_ust3m" },
+  { id = "spx", trigger = "carry_spx", why = "升息對經濟與評價的衝擊" },
+]
+
+# ── 景氣擴張
+[[chain]]
+id = "cycle"
+name = "景氣擴張鏈"
+plain = "景氣擴張"
+why_plain = "銅比黃金強代表工廠真的在用料：半導體先漲，接著台股，外資匯進來讓台幣變強，最後連高收益債也漲。"
+thesis = "銅相對黃金走強代表實體需求回來。半導體是製造業景氣的前緣，接著是台股，外資匯入推升台幣，最後風險偏好擴散到信用債。"
+nodes = [
+  { id = "cuau", trigger = "cycle_cuau" },
+  { id = "sox", trigger = "cycle_sox" },
+  { id = "twii", trigger = "cycle_twii" },
+  { id = "twd", trigger = "cycle_twd" },
+  { id = "hy", trigger = "cycle_hy" },
+]
+
+# ── 恐慌
+[[chain]]
+id = "panic"
+name = "恐慌反轉鏈"
+plain = "恐慌"
+why_plain = "恐慌時高收益債先跌、股市補跌；這條鏈在看「恐慌時買進」過去值多少、要先忍受多深的下跌。"
+thesis = "恐慌指數衝高時信用市場先失血，股市補跌；這條鏈要檢驗的是「相對低點買入」這個說法在歷史上值多少、又要承受多深的逆行。"
+nodes = [
+  { id = "vix", trigger = "panic_vix" },
+  { id = "hy", trigger = "panic_hy" },
+  { id = "spx", trigger = "panic_spx" },
+  { id = "twii", trigger = "panic_twii" },
+]
+
+# ── 中國轉弱
+[[chain]]
+id = "china"
+name = "中國與人民幣鏈"
+plain = "中國轉弱"
+why_plain = "人民幣走弱通常代表中國內需轉弱：先反映在港股，再到金屬，最後透過供應鏈影響台灣、韓國的電子股。"
+thesis = "人民幣走貶通常伴隨中國內需與信用轉弱，先反映在港股，再到工業金屬，最後透過供應鏈影響台韓電子。"
+nodes = [
+  { id = "cny", trigger = "china_cny" },
+  { id = "hsi", trigger = "china_hsi" },
+  { id = "metals", trigger = "china_metals" },
+  { id = "sox", trigger = "carry_sox", why = "透過供應鏈與終端需求傳導到電子" },
+]
