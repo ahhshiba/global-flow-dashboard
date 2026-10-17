@@ -60,23 +60,26 @@ null_rounds = 20
 # 虛無校準的移位範圍：原日期前後幾天；單位：日曆日；範圍 30～3650。
 null_span = 1095
 
-# ── AI 判讀面（第二部分實作；這次先定格式與驗證，預設關閉）。prompt 檔的內容與模型都算進設定版本。
+# ── AI 判讀面（gfd/ai_face.py；第五面）。開啟後，每個新的資料月份建批時呼叫一次這台機器已登入的 Claude Code（claude -p，headless，不用 API 金鑰），
+#    讀最近新聞、從歷史事件庫檢索最像現在的事件、看亮著的訊號與傳導鏈，對每個資產 × 3／6／12 個月給 P漲／P持平／P跌與一句原因，寫進帳本、到期對答案。
+#    它看不到其他四面的結果（才量得出它有沒有獨立的資訊）。每批只呼叫一次、失敗不重試；失敗時這一批的 AI 面記「不可用：原因」，其他四面照常，排程不會失敗。
+#    呼叫紀錄（prompt 原文、回傳、耗時、usage、total_cost_usd）在 data/ai_face/<批次>.json。這一區的值、prompt 檔的內容都算進設定版本；只影響之後新建的批次。
 [ai_face]
-# AI 判讀面開關；true／false。目前預設關閉（第二部分實作後才會真的呼叫）。
+# AI 判讀面開關；true／false；預設 false（關閉時這一面的欄位留空、狀態寫「關閉」，其他產出和沒有這一面時完全相同）。改了只影響下一個新批次。
 enabled = false
-# 呼叫方式；目前只支援 "claude_cli"（這台機器已登入的 Claude Code，headless 執行 claude -p，不用 API 金鑰）。
+# 呼叫方式；目前只支援 "claude_cli"（這台機器已登入的 Claude Code：先檢查 claude auth status 是 claude.ai／oauth_token 登入，再 headless 執行 claude -p）。
 provider = "claude_cli"
-# 傳給 claude --model 的值（例 "sonnet"、"opus"）；只能用英數字與 . _ - : [ ]。改了算新版本。
+# 傳給 claude --model 的值（例 "sonnet"、"opus"、"haiku" 或完整模型代號）；只能用英數字與 . _ - : [ ]。換模型＝新設定版本，統計分版本看得出差別。
 model = "sonnet"
-# AI 判讀面是否參加四面投票；true／false。不參加也照樣記錄與到期對答案。
+# AI 判讀面是否和其他四面一起投票、納入綜合機率；true／false。false＝只記錄不投票（照樣到期對答案、算命中率與 Brier，可以先觀察再決定要不要讓它投票）。
 include_in_vote = true
-# 一次呼叫最多等幾秒；單位：秒；範圍 10～3600。逾時就這次沒有 AI 判讀面，不影響其他四面。
-timeout_sec = 300
-# 讀最近幾天的鉅亨新聞；單位：天；範圍 1～365。
+# 一次呼叫最多等幾秒；單位：秒；範圍 10～3600。93 格的回答通常要幾分鐘；逾時就砍掉這次呼叫，這一批的 AI 面記「不可用：逾時」，不影響其他四面。
+timeout_sec = 600
+# 讀最近幾天的鉅亨新聞（data/daily/）；單位：天；範圍 1～365。截止日＝起算月月底（報酬從那天起算，之後的新聞等於偷看）與建批日較早者。
 news_days = 31
-# 最多放幾則新聞標題進 prompt；單位：則；範圍 1～1000。
+# 最多放幾則新聞標題進 prompt（重點新聞優先，再依重點分數與時間）；單位：則；範圍 1～1000。越多 prompt 越長、呼叫越久。
 news_max_items = 120
-# 從歷史事件庫取最像現在的幾個事件放進 prompt；單位：個；範圍 0～30（0＝不放）。
+# 從歷史事件庫取最像現在的幾個事件放進 prompt（相似度＝事件當月亮著的觸發訊號和現在的重疊比例 Jaccard；同分看事件類別與新聞關鍵字）；單位：個；範圍 0～30（0＝不放）。
 rag_events_k = 6
-# prompt 模板檔（相對於專案根目錄，要在 settings/ 底下）。模板必須含 {asof}、{horizons}、{assets}、{signals}、{chains}、{news}、{events}、{output_schema} 八個佔位符，其他大括號要寫兩個（{{、}}）。改 prompt 內容算新版本。
+# prompt 模板檔（相對於專案根目錄，要在 settings/ 底下）。必須含 {asof}、{horizons}、{assets}、{signals}、{chains}、{similar}、{levels}、{news}、{events}、{output_schema} 十個佔位符，其他大括號要寫兩個（{{、}}）。改 prompt 內容算新版本。
 prompt_file = "settings/prompts/ai_face.md"

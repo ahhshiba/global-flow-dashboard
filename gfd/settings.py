@@ -53,7 +53,7 @@ F_ADD = "knowledge/additions.json"
 README_ANCHOR = "README.md「怎麼調整沙盤推演」"
 
 THEMES = ("利率", "匯率", "股市", "原物料", "信用與恐慌")      # 和 web/js/64-story.js 的 SC_THEMES 相同（自我測試逐字比對）
-PLACEHOLDERS = ("asof", "horizons", "assets", "signals", "chains", "news", "events", "output_schema")
+PLACEHOLDERS = ("asof", "horizons", "assets", "signals", "chains", "news", "events", "similar", "levels", "output_schema")   # AI 判讀面 prompt 的十個佔位符（gfd/ai_face.py 填入）
 DERIVED_SIDS = ("d_curve", "d_cu_au", "d_oil_au")             # analysis.build_series 由其他序列算出來的序列
 SRC_LABEL = {"file": "設定檔", "nofile": "程式預設（沒有設定檔）", "last_good": "上一版（設定檔有錯）", "default": "程式預設（設定檔有錯、也沒有上一版）"}
 ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
@@ -88,7 +88,7 @@ RULES = (
     ("cascade", "null_rounds", "int", 1, 200, False, False),
     ("cascade", "null_span", "int", 30, 3650, False, False),
 )
-# AI 判讀面（第二部分才實作呼叫；這次只定格式、驗證、預設關閉）
+# AI 判讀面（gfd/ai_face.py；預設關閉）
 AI_SPEC = (
     ("enabled", "bool", None, None),
     ("provider", "enum", ("claude_cli",), None),
@@ -100,34 +100,41 @@ AI_SPEC = (
     ("rag_events_k", "int", 0, 30),
     ("prompt_file", "path", None, None),
 )
-AI_DEFAULTS = dict(enabled=False, provider="claude_cli", model="sonnet", include_in_vote=True, timeout_sec=300,
+AI_DEFAULTS = dict(enabled=False, provider="claude_cli", model="sonnet", include_in_vote=True, timeout_sec=600,
                    news_days=31, news_max_items=120, rag_events_k=6, prompt_file="settings/prompts/ai_face.md")
 # prompt 模板的程式預設（和 settings/prompts/ai_face.md 相同；檔案不存在時才用這份）。佔位符以外的大括號要寫兩個（{{、}}）。
-DEFAULT_PROMPT = """你是總體經濟與跨市場資金流向的分析助手。以下是資金流向觀測台在資料月份 {asof} 的沙盤推演輸入，請只根據這些資料判斷，不要引用資料以外的即時價格或消息。
+DEFAULT_PROMPT = """你是總體經濟與跨市場資金流向的分析助手。以下是資金流向觀測台在資料月份 {asof} 的沙盤推演輸入。請只根據這些資料判斷，不要引用資料以外的即時價格或消息；你的判斷會在到期後和實際報酬對答案、計算 Brier 分數。
 
 ## 要判斷的期間
 {horizons}
 
-## 要判斷的資產（含各資產的持平帶）
+## 要判斷的資產（代號｜名稱｜各期間的持平帶、標準差與歷史平均）
 {assets}
 
 ## 目前亮著的訊號
 {signals}
 
-## 傳導鏈的現況（✓ 已成立、◎ 上游已成立、○ 還沒）
+## 傳導鏈的現況（✓ 已成立、◎ 上游已成立而這一步還沒發生、○ 還沒）
 {chains}
 
-## 最近的新聞標題（鉅亨網）
+## 最像現在的歷史月份（依亮著的訊號組合的重疊程度）
+{similar}
+
+## 各資產目前在過去 10 年的位階（0%＝10 年最低、100%＝10 年最高）
+{levels}
+
+## 最近的新聞標題（鉅亨網；日期｜★＝系統標記的重點新聞、數字＝重點分數｜標題）
 {news}
 
-## 和現在最像的歷史事件（事件衝擊資料庫）
+## 和現在最像的歷史事件（從事件庫檢索：當時亮著的訊號和現在重疊越多越前面），以及事件之後主要資產的報酬
 {events}
 
 ## 要做的事
-1. 對每個資產、每個期間判斷「漲／持平／跌」：實際報酬落在該資產自己的持平帶內算持平。
-2. 每個判斷給三類機率（漲、持平、跌，加總 100）與一到兩句原因，原因要指出用到哪個訊號、哪條傳導鏈、哪則新聞或哪個歷史事件。
-3. 資料不足以判斷時寫「無訊號」，不要硬猜。
-4. 只輸出符合下面格式的 JSON，不要加任何其他文字。
+1. 對每個資產、每個期間給三個機率：P漲（實際報酬 > +持平帶）、P持平（落在 ±持平帶內）、P跌（< −持平帶），三個加總 100。
+2. 每一格都要給，不能省略；資料不足以判斷時給接近 33／34／33 的機率，不要硬猜。
+3. 每一格寫一句原因（40 字以內），指出主要依據：哪個訊號、哪條傳導鏈、哪則新聞、哪個歷史事件或位階。
+4. 有候選事件時，可以對每個候選事件在 6 個月內、12 個月內發生的機率各給一個數字與一句原因。
+5. 用語客觀、全部使用繁體中文；只輸出符合下面格式的 JSON，不要加任何其他文字。
 
 ## 輸出格式
 {output_schema}
@@ -1031,9 +1038,19 @@ def summary(st=None):
                    sim_thr=st.model["sim_thr"], shrink_k=st.chain["shrink_k"], cases_max=st.model["cases_max"]),
         counts=dict(triggers=len(K["triggers"]), chains=len(K["chains"]), events=len(K["events"]), categories=len(K["categories"]),
                     manual=st.manual),
-        ai_face=dict(enabled=bool(ai["enabled"]), provider=ai["provider"], model=ai["model"], include_in_vote=bool(ai["include_in_vote"])),
+        ai_face=dict(enabled=bool(ai["enabled"]), provider=ai["provider"], model=ai["model"], include_in_vote=bool(ai["include_in_vote"]),
+                     timeout_sec=ai["timeout_sec"], last=_ai_last()),
         plain=st.plain, chain_plain=st.chain_plain, chain_why=st.chain_why,
         files=["settings/" + f for f in (F_SCEN, F_TRIG, F_CHAIN, F_EVENT, F_ADD)] + [ai["prompt_file"]], doc=README_ANCHOR)
+
+
+def _ai_last():
+    """AI 判讀面上次呼叫的摘要（data/ai_face/ 最近一批的最後一次；沒有就 None）。讀不到不影響小卡其他部分。"""
+    try:
+        from . import ai_face as AIF
+        return AIF.last_call()
+    except Exception:                               # noqa: BLE001
+        return None
 
 
 # ───────────────────────── --check 的差異 ─────────────────────────
