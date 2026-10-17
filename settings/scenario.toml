@@ -66,7 +66,7 @@ null_span = 1095
 #    呼叫紀錄（prompt 原文、回傳、耗時、usage、total_cost_usd）在 data/ai_face/<批次>.json。這一區的值、prompt 檔的內容都算進設定版本；只影響之後新建的批次。
 [ai_face]
 # AI 判讀面開關；true／false；預設 false（關閉時這一面的欄位留空、狀態寫「關閉」，其他產出和沒有這一面時完全相同）。改了只影響下一個新批次。
-enabled = false
+enabled = true
 # 呼叫方式；目前只支援 "claude_cli"（這台機器已登入的 Claude Code：先檢查 claude auth status 是 claude.ai／oauth_token 登入，再 headless 執行 claude -p）。
 provider = "claude_cli"
 # 傳給 claude --model 的值（例 "sonnet"、"opus"、"haiku" 或完整模型代號）；只能用英數字與 . _ - : [ ]。換模型＝新設定版本，統計分版本看得出差別。
