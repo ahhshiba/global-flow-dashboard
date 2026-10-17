@@ -362,7 +362,10 @@ def _run(args, stdin, timeout, cwd):
             os.killpg(p.pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
             p.kill()
-        out, err = p.communicate()
+        try:
+            out, err = p.communicate(timeout=15)   # 有子行程脫離行程群組、還握著管線時，最多再等 15 秒就放棄讀輸出
+        except subprocess.TimeoutExpired:
+            out, err = b"", b""
         return dict(code=p.returncode, out=out or b"", err=err or b"", timeout=True, elapsed=round(time.monotonic() - t0, 2), error=None)
 
 
@@ -406,7 +409,7 @@ def call(prompt, cfg, run_dir=None):
     run_dir.mkdir(parents=True, exist_ok=True)
     cmd = command(cfg["model"])
     rec = dict(ok=False, reason=None, envelope=None, structured=None, usage=None, cost=None, elapsed_sec=None, exit_code=None, timeout=False,
-               command=cmd[:-1] + ["<JSON Schema：見這筆紀錄的 schema 欄>"],          # prompt 從標準輸入送（見 prompt 欄）
+               command=["claude"] + cmd[1:-1] + ["<JSON Schema：見這筆紀錄的 schema 欄>"],   # 執行檔只記名稱（紀錄不放本機路徑）；prompt 從標準輸入送（見 prompt 欄）
                stdout_head=None, stderr_tail=None)
     ok, why, auth = auth_status(run_dir)
     rec["auth"] = auth
@@ -827,6 +830,9 @@ def _selftest():
         check("(d) 故障：exit≠0、非 JSON、is_error、逾時、缺 structured_output、未登入、登入方式不對 → 全部不可用且原因寫清楚，不丟例外",
               all(not runs[m][0]["ok"] and expect[m] in (runs[m][0]["reason"] or "") for m in expect), {m: runs[m][0]["reason"] for m in expect})
         check("(d) 逾時：10 秒就砍掉（假執行檔睡 30 秒），不會卡住排程", runs["timeout"][1] < 20 and runs["timeout"][0]["timeout"], runs["timeout"][1])
+        check("(d) 呼叫紀錄的 command 不含本機路徑（執行檔只記名稱 claude）",
+              all(runs[m][0]["command"][0] == "claude" and not any(str(a).startswith("/") for a in runs[m][0]["command"]) for m in runs),
+              [runs[m][0]["command"][:2] for m in runs])
         calls = [json.loads(x) for x in logf.read_text(encoding="utf-8").splitlines()]
         mains = [c for c in calls if c["args"][:1] == ["-p"]]
         check("(d) 未登入、登入方式不對時不呼叫 claude -p（只問 auth status）；每個其他情況各呼叫一次 -p",
