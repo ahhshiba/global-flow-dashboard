@@ -56,6 +56,9 @@ def acquire_lock(path=None):
     fd = os.environ.get(LOCK_FD_ENV)
     if fd and fd.isdigit():
         try:
+            a, b = os.fstat(int(fd)), os.stat(path or LOCK_PATH)
+            if (a.st_dev, a.st_ino) != (b.st_dev, b.st_ino):
+                raise OSError("繼承的 fd 不是鎖檔")
             fcntl.flock(int(fd), fcntl.LOCK_EX | fcntl.LOCK_NB)   # 同一個開啟的檔案描述：已持有就直接成功
             return None
         except OSError:
