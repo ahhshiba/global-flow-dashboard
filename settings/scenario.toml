@@ -83,3 +83,31 @@ news_max_items = 120
 rag_events_k = 6
 # prompt 模板檔（相對於專案根目錄，要在 settings/ 底下）。必須含 {asof}、{horizons}、{assets}、{signals}、{chains}、{similar}、{levels}、{news}、{events}、{output_schema} 十個佔位符，其他大括號要寫兩個（{{、}}）。改 prompt 內容算新版本。
 prompt_file = "settings/prompts/ai_face.md"
+
+# ── 時事分析（gfd/news_events.py，2026-11-09；網站「時事」分頁）。開啟後，每天早上那次排程（gfd.py all，台北時間中午以前）呼叫一次這台機器已登入的
+#    Claude Code（claude -p，headless，不用 API 金鑰；和 AI 判讀面同一套呼叫與防護），讀「前一天」的鉅亨新聞（data/daily/<前一天>.json），
+#    歸納成少數幾件影響市場的時事；每件由程式從歷史事件庫（events.toml＋additions.json）依「事件分類＋關鍵特徵詞」重算相似度、找先例，
+#    附先例之後 10／21／42 個交易日的實際反應（事件衝擊已算好的資料）；AI 對受影響的資產給 21 個交易日的 P漲／P持平／P跌。
+#    帳本 data/news_events/ledger.json 只增不改，到期由系統用日線（和預測帳本同一份還原價）自動對答案，並和「只用先例」「平常頻率（氣候基準）」比較。
+#    每天只呼叫一次（同一天已經有成功或失敗的紀錄就不再呼叫）；失敗時當天記「不可用：原因」，排程照常。呼叫紀錄在 data/news_events/calls/<日期>.json。
+#    這一區的值與 prompt 檔算進設定版本；整區＝程式預設時不影響版本號（加這一區之前的版本號不變）。改了任何一個鍵，下一次 analyze 起換新版本（沙盤推演帳本的統計也會分版本）。
+[news_events]
+# 時事分析開關；true／false；預設 false（關閉時不呼叫 claude、不建新的一天，已記帳的判斷照樣到期對答案；其他產出和沒有這一區時完全相同）。
+enabled = false
+# 傳給 claude --model 的值（例 "sonnet"、"opus"、"haiku"）；只能用英數字與 . _ - : [ ]。換模型＝新設定版本。
+model = "sonnet"
+# 一次呼叫最多等幾秒；單位：秒；範圍 10～3600。逾時就砍掉這次呼叫（整個行程群組），當天記「不可用：逾時」，不重試。
+timeout_sec = 600
+# 每天最多幾件時事；單位：件；範圍 1～10。輸出格式的上限（超過的只取前面幾件並記警告）。
+max_events = 5
+# 每件時事最多列幾個先例（相似度最高的幾個）；單位：個；範圍 3～20。先例的「同方向比例」與「只用先例」的判斷用這幾個算。
+prec_k = 5
+# 先例的相似度門檻；範圍 0～1。相似度＝0.5×（事件分類相同）＋0.5×min(1, 關鍵詞命中數÷2)（關鍵詞在先例名稱與說明裡出現就算命中）。
+# 預設 0.5＝同分類就算，或不同分類但兩個關鍵詞命中。達到門檻、且有事件衝擊反應資料的先例少於 3 個 → 寫「沒有可循的先例」，這件不判方向。
+min_similarity = 0.5
+# 判斷期間；單位：交易日（各資產自己的交易日）；目前只能是 21（約一個月；先例的 21 日反應、prompt 與網頁文字都綁著它，改別的值驗證會失敗）。起始日＝前一天（含）以前最後一個收盤，第 21 個交易日的收盤可得時結算。
+horizon_days = 21
+# 最多放幾則前一天的新聞進 prompt（重點新聞優先，再依重點分數與時間）；單位：則；範圍 1～1000。越多 prompt 越長、呼叫越久。
+news_max_items = 150
+# prompt 模板檔（相對於專案根目錄，要在 settings/ 底下）。必須含 {date}、{news}、{assets}、{event_categories}、{output_schema} 五個佔位符，其他大括號要寫兩個（{{、}}）。改 prompt 內容算新版本。
+prompt_file = "settings/prompts/news_events.md"

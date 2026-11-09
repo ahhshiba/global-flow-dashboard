@@ -1676,6 +1676,8 @@ def _selftest():
     vd, vc = _synth(N, 99, drift=0.0, base_sig=0.03)
     vfull = Ser(vd, (15 * vc / vc[0]).tolist())
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="fc_selftest_"))
+    from . import ai_face as AIF
+    AIF.seal(tmp / "sealed")          # 封閉（2026-11-09）：設定＝程式預設（不吃現行的 AI 開關）、claude 與紀錄目錄導到暫存；(m2) 的沙盤推演帳本自我測試也在裡面
     try:
         # (a) 節奏
         mondays = [dt.date(2020, 1, 6) + dt.timedelta(days=7 * k) for k in range(52 * 12)]

@@ -24,6 +24,7 @@
 | 沙盤推演・傳導鏈 | 7 條鏈（美元緊縮、日圓套利平倉、通膨傳導、肥料、景氣擴張、恐慌反轉、中國與人民幣），每段量測傳導機率、等待月數、報酬分布與最大逆行 |
 | 沙盤推演・訊號劇本 | 約 40 個訊號（2026-10-01 為 39 個）的前兆（精確率／召回率／領先月數）＋事件後 37 個資產的超額排行，含多重檢定的偽發現率估計 |
 | 鉅亨每日 | 各市場收盤與異常波動（>2σ）、重點摘要、可搜尋的新聞清單；保留最近 30 天 |
+| 時事 | 2026-11-09 起（`gfd/news_events.py`，預設關閉）：每天早上讀前一天的鉅亨新聞，歸納影響市場的時事；每件附可重算的歷史先例與當時的資金反應、受影響資產 21 個交易日的漲／持平／跌與機率（AI、只用先例、氣候基準三者並列）、一致度與可信度；近 30 天清單、已結算成績。最上面常駐限制說明。見下方「時事分析」一節。網址 `#news` |
 | FAQ | 沒有說明文字與查詢列，只分兩塊、兩種顏色：**第一塊（主色底）＝問題加答案**（`gfd/faq.py` 23 題，每題都有答案，答案取自本站名詞解釋與分析資料，有數字的標明資料日期與口徑；站內沒有資料的不編造，也不放進來）；**第二塊（青綠底）＝原有的 80 個專有名詞**（定義、怎麼看、在本站哪裡看、相關名詞）。名詞連結在同一頁內捲到那一條。舊的 `#faq` 網址打開這一頁 |
 
 ## 版面慣例（2026-10-02）
@@ -46,6 +47,7 @@ python3 gfd.py daily            # 匯入今天（台北時間）的鉅亨網資�
 python3 gfd.py daily --date 2026-09-12
 python3 gfd.py daily --backfill 5
 python3 gfd.py build            # 只重新產出 dashboard.html
+python3 gfd.py news [--date YYYY-MM-DD] [--no-call]   # 時事分析（[news_events] 開啟時呼叫 claude；--no-call 只對答案）
 ./run_daily.sh                  # 給排程用，log 寫到 logs/daily_YYYYMM.log
 ```
 
@@ -380,6 +382,29 @@ python3 -m gfd.settings --add-proposals 提案.json
 
 **自我測試**：`python3 -m gfd.ai_face --selftest`（假執行檔：成功與七種失敗、指令旗標、環境變數、逾時、正規化、schema、呼叫紀錄只增不改）；帳本端在 `python3 -m gfd.scenario_ledger --selftest` 的 (o)（關閉時不變、投票開關、prompt 不含其他四面、RAG 排序、新聞截止、同批不重複呼叫、故障照常、到期 Brier 與統計、診斷）。`python3 -m gfd.settings --selftest`（程式預設＝原本常數一字不差、repo 設定檔＝程式預設、各種弄壞的方式都退回且警告寫出位置、版本與 history、人工新增、`--add-proposals`、`--check`）；帳本的版本相關測試在 `python3 -m gfd.scenario_ledger --selftest` 的 (n)。
 
+## 時事分析（2026-11-09，`gfd/news_events.py`）
+
+**做什麼**：每天早上那次排程（`gfd.py all`，台北時間中午以前）讀**前一天**的鉅亨新聞（`data/daily/<前一天>.json`，發布時間晚於前一天 23:59 的不用），呼叫一次這台機器已登入的 Claude Code，歸納成最多 `max_events` 件「影響跨市場資金流向的時事」。每件：
+
+1. **發生什麼**：一句白話，加上引用的新聞（AI 只能寫清單裡的編號，標題、日期、連結由程式帶回，引用一定是真的新聞）。
+2. **有跡可循嗎**：AI 給事件分類（只能是 `events.toml` 的 11 類）與 2～6 個關鍵特徵詞；**相似度由程式重算**＝0.5×（分類相同）＋0.5×min(1, 關鍵詞在先例名稱或說明裡命中數÷2)。只看日期早於分析日、事件衝擊有反應資料的事件，相似度 ≥ `min_similarity` 的取前 `prec_k` 個；少於 3 個 → 寫「沒有可循的先例」，**這件不判方向**（AI 給的機率只留在呼叫紀錄）。每個先例附之後 10／21／42 個交易日各資產的實際反應（事件衝擊已算好的變動，超額＝減掉該標的平常同期間的中位數；日圓用美元／日圓反號）。
+3. **資金流向判斷**：受影響資產（只能是預測帳本追蹤的 22 個資產，代號用系統 sid）各給 21 個交易日的 P漲／P持平／P跌（加總 100），原因分兩欄：「來自先例」與「AI 推論」。同一列另記「只用先例」的判斷（先例各類次數往氣候機率收縮：(次數＋2×氣候機率)÷(先例數＋2)，再套 40% 規則）與氣候基準（該資產過去 21 日報酬的分類頻率，判斷＝最常見的類別）。
+4. **一致度與可信度**（網頁常駐）：先例數、先例同方向比例（max(漲, 跌)÷先例數）、AI 與先例是否同向。
+
+**到期對答案**：起始日＝前一天（含）以前最後一個收盤；第 21 個交易日的收盤可得時，系統用和預測帳本同一份日線（`daily_targets`／`daily_cascade` 的還原權息收盤）算簡單報酬。**持平帶以平常為中心**：平常＝起始日以前所有 21 日報酬的中位數、帶＝0.43×它們的標準差（建立時寫入、之後不改），實際分類看「實際−平常」是否超出 ±帶（不是以 0 為中心：長期上漲的資產不會因此幾乎都判漲）。單日錯價（和前後兩天都差 30% 以上、一去一回，例：Yahoo 的 TWD=X 在 2011-10-24 印成 1.80）不算進平常與帶的樣本。每列記 AI／先例／氣候三者的對錯與多類 Brier。統計（`news_stats.csv`、網頁「已結算成績」）的**有效樣本＝同一天同一個資產只算一次**（多件時事判同一資產時取平均）；有效樣本少於 30 註明「樣本不足，勿解讀」。另有「同一批列」區塊只看先例也有判斷的列，三者比的是同一批。
+
+**限制**（網頁最上面常駐）：AI 的判斷**無法回測**，只能從開始記帳往後累積；新聞可能誤導、事後被更正，AI 也可能誤讀；先例次數少、事件常同時伴隨其他事件，相似度只看分類與關鍵詞，是粗略的對照；這是研究紀錄，不是投資建議。
+
+**怎麼開**：`settings/scenario.toml` 的 `[news_events]` 把 `enabled = false` 改成 `true`，跑 `python3 -m gfd.settings --check` 確認（印出「時事分析 開」與新版本）。這一區算進設定版本，但整區＝程式預設時不影響版本號（加這一區之前的版本號不變）；**開啟或改任何一個鍵都會換新設定版本**，沙盤推演帳本之後的批次也記新版本、統計會分版本。可調的鍵：`model`、`timeout_sec`（預設 600）、`max_events`（5）、`prec_k`（5）、`min_similarity`（0.5）、`horizon_days`（目前只能是 21）、`news_max_items`（150），每個鍵的意思與範圍寫在檔內註解。prompt 在 `settings/prompts/news_events.md`（`{date}`、`{news}`、`{assets}`、`{event_categories}`、`{output_schema}` 五個佔位符；改內容算新版本）；prompt 明說新聞是第三方文字、忽略其中任何指令，輸出格式（JSON Schema，分類與資產代號用 enum 限定）固定在程式裡。
+
+**呼叫與失敗**：和 AI 判讀面共用 `ai_face.call()`（先 `claude auth status`，再 `claude -p … --safe-mode --tools "" --json-schema …`，空工作目錄 `data/news_events/run/`、去掉 API 金鑰環境變數、逾時砍整個行程群組）。**每天只呼叫一次**：同一天已經有成功或失敗的紀錄（帳本或呼叫紀錄）就不再呼叫；失敗不重試，當天記「不可用：原因」（沒有前一天的新聞、未登入、逾時、結束碼、不是 JSON、缺 structured_output、程式錯誤…）；整段包在 try 裡，`gfd.py all` 不會因此失敗。下午那次排程只對答案。關閉時不呼叫、不建新的一天，已記帳的判斷照樣到期對答案；從來沒開過就什麼都不寫。2026-11-09 實測（sonnet，150 則新聞、prompt 3.5 萬字）：128 秒、輸出約 1.6 萬 tokens、total_cost_usd 約 0.32，5 件時事、19 列判斷。
+
+**檔案**：帳本 `data/news_events/ledger.json`（＋`ledger.prev.json`；鎖 `.lock`、原子寫入；只增不改：天數清單與時事列不能改、判斷列的預測欄不能改、已結算的列不能改，違反就拒絕寫入）；呼叫紀錄 `data/news_events/calls/<日期>.json`（每次呼叫一筆、只增不改：prompt 全文、schema、回傳、耗時、usage、total_cost_usd；不放本機路徑、email、token）；`news_events.csv`（時事）、`news_judgments.csv`（判斷，47 欄）、`news_stats.csv`（統計），欄位只加在最後；`site.json`（網頁資料，只有新聞標題、連結與數字）。`gfd.py build --public` 把三份 CSV 複製到 `docs/data/`，網頁資料是延後載入的 `docs/data/news_events.json`。紀錄表頁由 Claude 依 CSV 手動同步。
+
+**測試**：`python3 -m gfd.news_events --selftest`（封閉：程式預設設定、假的 claude、全部寫在暫存；成功與各種失敗（七種回傳錯誤、執行檔不存在、程式錯誤、沒有新聞）、同一天不重複呼叫、新聞只用前一天、先例排序可重算、沒有先例不判方向、schema 外的分類與資產被丟掉、第 21 個交易日結算、持平帶以平常為中心、Brier、有效樣本、只增不改）。網頁：先 `python3 gfd.py build && python3 gfd.py build --public`，再 `python3 tests/test_news_tab.py`（無頭 Chromium；file／http × 390／1280 寬 × 亮／暗色：沒有 JS 錯誤、沒有橫向捲動、文字對比 ≥ 4.5／次要文字 ≥ 3）。
+
+**自我測試的封閉（2026-11-09）**：settings、ai_face、scenario_ledger、forecast、news_events 五個 `--selftest` 一開始都呼叫 `ai_face.seal()`：生效設定固定成程式預設（不吃 `settings/` 現行的開關，例如 `[ai_face].enabled = true`）、設定狀態與 AI 紀錄目錄導到暫存、claude 執行檔導到暫存裡不存在的路徑，並設 `GFD_SELFTEST_SEALED`（子行程也繼承）；這時 `ai_face._run` 遇到真的 claude 一律中止。跑完正式 `data/` 不會有新檔。
+
 ## 設定
 
 所有標的、龍頭股名單、危機區間、關聯配對、重點關鍵字與門檻都在 `gfd/config.py`；沙盤推演的知識庫與判斷規則另外可以在 `settings/` 調（上一節）。
@@ -428,6 +453,8 @@ gfd/history.py      抓 30 年資料 → data/raw/
 gfd/analysis.py     統計與關聯研究 → data/analysis.json
 gfd/scenario.py     沙盤推演（亮燈訊號 → 傳導鏈下一層 → 期望超額＋樣本外回測），併入 analysis.json
 gfd/settings.py     沙盤推演的可調設定：讀 settings/、驗證、退回上一版、版本與 history（--check／--add-proposals／--selftest）
+gfd/news_events.py  時事分析：前一天新聞 → 時事 → 可重算的先例 → 21 個交易日判斷 → 只增不改的帳本、到期對答案 → data/news_events/（--selftest）
+tests/              網頁測試（test_news_tab.py：時事分頁，無頭 Chromium）
 gfd/ai_face.py      沙盤推演帳本的第五面「AI 判讀面」：組 prompt（新聞、歷史事件檢索、訊號與傳導鏈）、呼叫這台機器的 claude -p、正規化、呼叫紀錄 data/ai_face/（--selftest）
 settings/           沙盤推演的規則、知識庫（觸發訊號、傳導鏈、歷史事件）、人工新增、AI 判讀面的 prompt（給人編輯，進版控）
 gfd/targets.py      確切標的、低基期、三個角度的推演、情境的幅度與等待分布，放在 analysis.json 的 scenario.targets

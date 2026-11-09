@@ -59,6 +59,7 @@ RUN_DIR = REC_DIR / "run"                           # claude 的工作目錄（�
 DAILY_DIR = ROOT / "data" / "daily"                 # 每日新聞（gfd/daily.py）
 CLAUDE_BIN = "/home/simon/.local/bin/claude"        # 這台機器的 Claude Code（絕對路徑：cron 的 PATH 不一定有 ~/.local/bin）
 BIN_ENV = "GFD_AI_FACE_BIN"                         # 只給測試用：指定假的執行檔（故障注入）
+SEAL_ENV = "GFD_SELFTEST_SEALED"                    # 自我測試封閉中（seal() 設定；子行程也繼承）：_run 拒絕執行真的 claude
 TPE = dt.timezone(dt.timedelta(hours=8))
 HORIZONS = (3, 6, 12)
 EV_HORIZONS = (6, 12)
@@ -116,6 +117,55 @@ def _month_end(m):
 
 def _bin():
     return os.environ.get(BIN_ENV) or CLAUDE_BIN
+
+
+REAL_CLAUDE = CLAUDE_BIN                            # 模組載入時的真實路徑（seal() 會改 CLAUDE_BIN，這個不改）
+
+
+def _is_real_claude(path):
+    """path 是不是這台機器真的 claude（同一個檔案、或 PATH 上叫 claude 的那個）。"""
+    import shutil as _sh
+    cands = {os.path.realpath(REAL_CLAUDE)}
+    w = _sh.which("claude")
+    if w:
+        cands.add(os.path.realpath(w))
+    try:
+        s = str(path)
+        if "/" not in s:                                # 只寫名稱：照 PATH 找
+            w2 = _sh.which(s)
+            return w2 is not None and os.path.realpath(w2) in cands
+        return os.path.realpath(s) in cands
+    except (OSError, ValueError):
+        return True
+
+
+def seal(tmp, log=print):
+    """自我測試的封閉環境（2026-11-09）：一開始就呼叫。
+    - 設定固定成程式預設（不讀 settings/ 現行的開關，例如 [ai_face].enabled＝true）；設定狀態目錄導到暫存（不寫 data/settings/）。
+    - claude 執行檔導到暫存裡不存在的路徑（環境變數與模組常數都改）；AI 判讀面與時事分析的紀錄、工作、新聞目錄全部導到暫存。
+    - 設 GFD_SELFTEST_SEALED：子行程（例如 forecast 的自我測試再跑 scenario_ledger 的）也封閉；_run 遇到真的 claude 一律中止。
+    - 最後檢查實際會叫到的執行檔不是真的 claude，是就中止（SystemExit）。回傳暫存目錄。"""
+    tmp = pathlib.Path(tmp)
+    tmp.mkdir(parents=True, exist_ok=True)
+    global CLAUDE_BIN, REC_DIR, RUN_DIR, DAILY_DIR
+    nobin = tmp / "sealed_no_claude" / "claude-sealed"
+    os.environ[BIN_ENV] = str(nobin)
+    os.environ[SEAL_ENV] = "1"
+    CLAUDE_BIN = str(nobin)
+    REC_DIR, RUN_DIR, DAILY_DIR = tmp / "ai_face", tmp / "ai_face" / "run", tmp / "daily"
+    ST._ACTIVE = ST.Settings(ST.default_norm(), "default")
+    ST.STATE_DIR = tmp / "settings_state"
+    ST._HIST_CACHE.clear()
+    try:
+        from . import news_events as NE
+        NE.seal_dirs(tmp / "news_events")
+    except ImportError as e:                            # 封閉不完整就不跑（時事分析的目錄還指在正式 data/）
+        raise SystemExit(f"自我測試封閉失敗：載入 gfd.news_events 失敗（{e}），中止")
+    if _is_real_claude(_bin()) or _is_real_claude(CLAUDE_BIN):
+        raise SystemExit("自我測試封閉失敗：claude 執行檔仍指向真的 claude，中止")
+    if ST.cur().ai_face.get("enabled") or ST.cur().norm.get("news_events", {}).get("enabled"):
+        raise SystemExit("自我測試封閉失敗：設定不是程式預設（AI 開關是開的），中止")
+    return tmp
 
 
 def _env():
@@ -349,6 +399,9 @@ def render(template, vals):
 def _run(args, stdin, timeout, cwd):
     """執行並等它結束；逾時就砍掉整個行程群組。回 dict(code, out, err, timeout, elapsed, error)。"""
     t0 = time.monotonic()
+    if os.environ.get(SEAL_ENV) and _is_real_claude(args[0]):
+        # 自我測試封閉中：絕不執行這台機器真的 claude（seal() 已把執行檔導到暫存；這裡是最後一道防線）
+        raise SystemExit(f"自我測試封閉中卻要執行真的 claude（{args[0]}），中止")
     try:
         p = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=str(cwd), env=_env(),
                              start_new_session=True)
@@ -396,18 +449,19 @@ def auth_status(run_dir):
     return True, None, rec
 
 
-def command(model):
-    """claude -p 的完整參數（prompt 另外從標準輸入送）。"""
-    return [_bin(), "-p", INSTRUCTION, "--safe-mode", "--tools", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
+def command(model, schema=None, instruction=None):
+    """claude -p 的完整參數（prompt 另外從標準輸入送）。schema／instruction 沒給＝AI 判讀面的（時事分析 gfd/news_events.py 傳自己的）。"""
+    return [_bin(), "-p", instruction or INSTRUCTION, "--safe-mode", "--tools", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
             "--no-session-persistence", "--permission-mode", "dontAsk", "--model", model, "--max-turns", "2",
-            "--output-format", "json", "--json-schema", json.dumps(SCHEMA, ensure_ascii=False, separators=(",", ":"))]
+            "--output-format", "json", "--json-schema", json.dumps(SCHEMA if schema is None else schema, ensure_ascii=False, separators=(",", ":"))]
 
 
-def call(prompt, cfg, run_dir=None):
-    """呼叫一次。回 dict(ok, reason, envelope, structured, usage, cost, elapsed_sec, exit_code, timeout, auth, command, stdout_head, stderr_tail)。不丟例外。"""
+def call(prompt, cfg, run_dir=None, schema=None, instruction=None):
+    """呼叫一次。回 dict(ok, reason, envelope, structured, usage, cost, elapsed_sec, exit_code, timeout, auth, command, stdout_head, stderr_tail)。不丟例外。
+    cfg 要有 model、timeout_sec；schema／instruction 沒給＝AI 判讀面的（gfd/news_events.py 共用這個函式，傳自己的 schema 與一句指示）。"""
     run_dir = pathlib.Path(run_dir) if run_dir else RUN_DIR
     run_dir.mkdir(parents=True, exist_ok=True)
-    cmd = command(cfg["model"])
+    cmd = command(cfg["model"], schema, instruction)
     rec = dict(ok=False, reason=None, envelope=None, structured=None, usage=None, cost=None, elapsed_sec=None, exit_code=None, timeout=False,
                command=["claude"] + cmd[1:-1] + ["<JSON Schema：見這筆紀錄的 schema 欄>"],   # 執行檔只記名稱（紀錄不放本機路徑）；prompt 從標準輸入送（見 prompt 欄）
                stdout_head=None, stderr_tail=None)
@@ -535,13 +589,14 @@ def _read_rec(path):
     return js, None
 
 
-def append_call(path, batch, call_rec):
-    """把一次呼叫接在紀錄檔最後（舊的每一筆原樣保留；檔案壞了就另存 <批次>.<時間>.json，不覆蓋）。回寫入的路徑。"""
+def append_call(path, batch, call_rec, note=None):
+    """把一次呼叫接在紀錄檔最後（舊的每一筆原樣保留；檔案壞了就另存 <批次>.<時間>.json，不覆蓋）。回寫入的路徑。
+    note＝新檔的說明（沒給＝AI 判讀面；時事分析傳自己的）。"""
     old, bad = _read_rec(path)
     if bad:
         path = path.with_name(f"{batch}.{_now().strftime('%Y%m%dT%H%M%S')}.json")
         old = None
-    doc = old or dict(batch=batch, note="AI 判讀面的呼叫紀錄（gfd/ai_face.py）：每次呼叫一筆，只增不改", calls=[])
+    doc = old or dict(batch=batch, note=note or "AI 判讀面的呼叫紀錄（gfd/ai_face.py）：每次呼叫一筆，只增不改", calls=[])
     prev = copy.deepcopy(doc["calls"])
     doc["calls"].append(dict(call_rec, n=len(prev) + 1))
     assert doc["calls"][:len(prev)] == prev
@@ -700,6 +755,15 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "st
 '''
 
 
+def _seal_blocks():
+    """封閉中直接要求執行真的 claude → SystemExit（不會真的執行）。"""
+    try:
+        _run([REAL_CLAUDE, "--version"], b"", 5, tempfile.gettempdir())
+    except SystemExit:
+        return True
+    return False
+
+
 def write_fake(path):
     path = pathlib.Path(path)
     path.write_text(FAKE, encoding="utf-8")
@@ -765,6 +829,11 @@ def _selftest():
         print(("  PASS " if cond else "  FAIL ") + name + ("" if cond else f"  ← {str(detail)[:600]}"))
 
     t0 = time.time()
+    sealed = pathlib.Path(tempfile.mkdtemp(prefix="gfd_ai_sealed_"))
+    seal(sealed)                                        # 封閉：程式預設設定、claude 導到暫存、紀錄目錄導到暫存
+    check("(0) 封閉：設定＝程式預設（AI 判讀面關閉）、執行檔不是真的 claude、紀錄目錄在暫存、_run 拒絕執行真的 claude",
+          not ST.cur().ai_face["enabled"] and not _is_real_claude(_bin()) and str(REC_DIR).startswith(str(sealed))
+          and _is_real_claude(REAL_CLAUDE) and _seal_blocks())
     # (a) schema
     check("(a) 輸出 schema 本身合法（型別、properties、required、enum、界限），可以 JSON 序列化；要求 assets，events／note 選填",
           _schema_wellformed(SCHEMA) and json.loads(json.dumps(SCHEMA)) == SCHEMA and SCHEMA["required"] == ["assets"]
@@ -871,6 +940,7 @@ def _selftest():
                 os.environ[k] = v
         import shutil
         shutil.rmtree(work, ignore_errors=True)
+        shutil.rmtree(sealed, ignore_errors=True)
     n_ok = sum(1 for _n, c in results if c)
     print(f"（{time.time() - t0:.1f} 秒）")
     if n_ok != len(results):

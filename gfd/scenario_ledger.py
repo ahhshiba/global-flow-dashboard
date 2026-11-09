@@ -1877,6 +1877,7 @@ def _selftest():
     t0 = time.time()
     quiet = lambda *_a, **_k: None   # noqa: E731
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="sc_selftest_"))
+    AIF.seal(tmp / "sealed")          # 封閉（2026-11-09）：設定＝程式預設（現行 [ai_face].enabled＝true 也不吃）、claude 執行檔與 AI 紀錄目錄導到暫存、偵測到真的 claude 就中止
     try:
         # (a) 持平帶分類邊界
         check("(a) 分類邊界：等於 +帶／−帶 是持平、超過 0.01 才是漲／跌；帶或值缺 → 無訊號",
