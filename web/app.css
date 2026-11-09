@@ -965,6 +965,11 @@ table.sim-mx th.c { color: var(--accent); font-size: 14px; }
 .rl-q { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 14px; }
 .rl-q b { font-weight: 600; }
 .rl-ev { margin-top: 3px; font-size: 13px; line-height: 1.6; color: var(--ink-2); max-width: 60em; }
+/* 方法成績（2026-11-10）：一句話＋小表；採用的那一列加粗 */
+.mc-tag { margin: 0 0 6px; }
+.mc-table td:first-child { white-space: normal; }
+.mc-table tr.mc-on td { font-weight: 600; }
+.mc-pill { margin-left: 6px; }
 
 /* ── 預測帳本 v2（2026-10-10）：沙盤推演的「預測帳本」檢視，web/js/69-ledger.js ──
    漲跌色用站上的 --up／--down（紅漲綠跌）；可信度與「只記錄」用 accent／warn／灰，不用紅綠（紅綠會被讀成好壞） */

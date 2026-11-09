@@ -53,3 +53,30 @@ function reliabilityCard(S, hz) {
     h("p", { class: "note" }, `「收縮」＝小樣本的機率照段數往平常拉；收縮後${rc ? rc.cal_word : "比較接近實際"}。「有參考價值」要兩半都 ≥ 3 個百分點而且 95% 區間下界 > 0；「有一點跡象」＝方向對但區間跨 0。前後半＝2005～2015 與 2016 起各算一次。全部是歷史統計，不是投資建議。`));
   return c;
 }
+
+/* 方法成績（2026-11-10，沙盤推演方法升級第一期）：歷史重播（gfd/replay.py）把過去每個月重新推演一次、到期對答案，
+   比較幾種算法和「照歷史頻率猜」（氣候基準）的差距。資料在 scenario.sc_ledger.methods_card；沒有就不顯示。 */
+function methodsCard(S) {
+  const M = S && S.sc_ledger && S.sc_ledger.methods_card;
+  if (!M || !Array.isArray(M.rows) || !M.rows.length) return null;
+  const P = M.period || {};
+  const y = (p) => (p && p[0] ? `${String(p[0]).slice(0, 4)}–${String(p[1] || "").slice(0, 4)}` : "");
+  const pair = (a, b, f) => `${f(a)}／${f(b)}`;
+  const rs = (v) => (fin(v) ? fmtSigned(v, 3) : "—");
+  const pc = (v) => (fin(v) ? `${fmtNum(v, 0)}%` : "—");
+  const c = card({ title: M.title || "方法成績", span: 12, sub: M.lead || "" });
+  c.el.classList.add("mc-card");
+  const head = h("tr", {}, h("th", {}, "方法"), h("th", {}, `RPSS 對氣候（${y(P.select)}／${y(P.confirm)}）`),
+    h("th", {}, "80% 區間涵蓋率"), h("th", {}, "有效樣本"));
+  const body = M.rows.map((r) => h("tr", { class: r.enabled ? "mc-on" : "" },
+    h("td", {}, r.name, r.enabled ? h("span", { class: "pill pill-ok mc-pill" }, "採用") : null),
+    h("td", { class: "num" }, pair(r.rpss_select, r.rpss_confirm, rs)),
+    h("td", { class: "num" }, pair(r.cov_select, r.cov_confirm, pc)),
+    h("td", { class: "num" }, fin(r.n_eff) ? fmtNum(r.n_eff, 0) : "—")));
+  c.body.append(
+    h("p", { class: "mc-tag" }, h("span", { class: "pill pill-meh" }, "歷史重播，非實盤")),
+    h("div", { class: "tbl-wrap" }, h("table", { class: "data mc-table" }, h("thead", {}, head), h("tbody", {}, body))),
+    h("p", { class: "note" }, "RPSS > 0＝比「照歷史頻率猜」好，0＝一樣，< 0＝更差；80% 區間理想上涵蓋約 80%。斜線前後＝選方法用的期間／事後確認的期間（確認期只看一次，不拿來調參）。"
+      + (M.note ? ` ${M.note}` : "")));
+  return c;
+}

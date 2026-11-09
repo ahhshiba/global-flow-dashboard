@@ -22,6 +22,8 @@
 - 版本＝"S-"＋正規化內容（排序鍵的 JSON）的 sha256 前 8 碼；prompt 全文、模型、人工新增都算在內。註解、空白、鍵的順序不影響版本。
   時事分析 [news_events]（2026-11-09 加）也算進版本，但「整區＝程式預設（含 prompt 全文）」時不放進版本的計算：
   加這一區之前的版本號一個都不變（帳本舊列記的版本照樣查得到），改了任何一個鍵或 prompt 才換新版本。
+  方法開關（2026-11-10，沙盤推演方法升級第一期）：[ledger].band_center（持平帶中心）與 [vol].model（波動模型）存在 norm["methods"]，
+  一樣「全部＝程式預設（zero、hist）時不放進版本的計算」：加開關之前的版本號不變，打開任何一個才換新版本。
 - 生效：analysis.run() 一開始呼叫 activate()（記 history／last_good／active）；其他行程（build、自我測試）用 cur() 唯讀載入。
 
 指令：
@@ -144,6 +146,15 @@ DEFAULT_PROMPT = """你是總體經濟與跨市場資金流向的分析助手。
 {output_schema}
 """
 
+# 方法開關（2026-11-10，沙盤推演方法升級第一期；gfd/scenario_ledger.py 的 band_ctx）。預設＝現行行為。
+# (區塊, 鍵, 可用值)；第一個可用值是程式預設。存在 norm["methods"]（扁平的鍵名見 METHOD_KEYS）。
+METHOD_SPEC = (
+    ("ledger", "band_center", ("zero", "normal")),     # 持平帶中心：zero＝以 0 為中心（現行）；normal＝以該資產該期間歷史中位報酬為中心
+    ("vol", "model", ("hist", "garch")),                # 波動模型：hist＝歷史 σ_h（現行）；garch＝歷史 σ_h × GARCH(1,1) 的現在／長期波動倍數
+)
+METHOD_KEYS = {("ledger", "band_center"): "band_center", ("vol", "model"): "vol"}
+METHOD_DEFAULTS = {METHOD_KEYS[(s, k)]: v[0] for s, k, v in METHOD_SPEC}
+
 # 時事分析（gfd/news_events.py；預設關閉）。(鍵, 型別, 下限, 上限)
 NE_SPEC = (
     ("enabled", "bool", None, None),
@@ -262,7 +273,7 @@ def _knowledge_defaults():
 def default_norm():
     """程式預設的完整設定（正規化後的形狀）。"""
     ai = dict(AI_DEFAULTS, prompt=DEFAULT_PROMPT)
-    return dict(rules=_rule_defaults(), ai_face=ai, knowledge=_knowledge_defaults(), news_events=ne_default())
+    return dict(rules=_rule_defaults(), ai_face=ai, knowledge=_knowledge_defaults(), news_events=ne_default(), methods=dict(METHOD_DEFAULTS))
 
 
 def ne_default():
@@ -274,6 +285,9 @@ def _canon(norm):
     # 時事分析區塊＝程式預設時不算進版本（加這一區之前的版本號不變）；沒有這一區的舊設定（history、last_good）也一樣
     if norm.get("news_events") == ne_default() or "news_events" not in norm:
         norm = {k: v for k, v in norm.items() if k != "news_events"}
+    # 方法開關全部＝程式預設時不算進版本（加開關之前的版本號不變）
+    if "methods" in norm and norm["methods"] == METHOD_DEFAULTS:
+        norm = {k: v for k, v in norm.items() if k != "methods"}
     return json.dumps(norm, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
@@ -299,6 +313,7 @@ class Settings:
         self.model, self.chain, self.ledger, self.cascade = R["model"], R["chain"], R["ledger"], R["cascade"]
         self.ai_face = norm["ai_face"]
         self.news_events = norm.get("news_events") or ne_default()      # 沒有這一區的舊設定（2026-11-09 以前的 history）＝程式預設
+        self.methods = dict(METHOD_DEFAULTS, **(norm.get("methods") or {}))   # 沒有這一區的舊設定（2026-11-10 以前）＝程式預設（現行行為）
         K = norm["knowledge"]
         tm = {t["id"]: t for t in K["triggers"]}
         home = {}
@@ -438,15 +453,17 @@ def _norm_rules(raw, base, errs, loc):
     out = copy.deepcopy(base)
     spec = {(s, k): (kind, lo, hi, lo_o, hi_o) for s, k, kind, lo, hi, lo_o, hi_o in RULES}
     for sec, body in raw.items():
-        if sec in ("ai_face", "news_events"):
+        if sec in ("ai_face", "news_events", "vol"):
             continue
         if sec not in out:
-            errs.append(f"{loc.where(loc.sec(sec), f'[{sec}]')}：不認得的區塊（可用：model、chain、ledger、cascade、ai_face、news_events）")
+            errs.append(f"{loc.where(loc.sec(sec), f'[{sec}]')}：不認得的區塊（可用：model、chain、ledger、cascade、vol、ai_face、news_events）")
             continue
         if not isinstance(body, dict):
             errs.append(f"{loc.where(None, sec)}：要是 [{sec}] 區塊")
             continue
         for k, v in body.items():
+            if (sec, k) in METHOD_KEYS:
+                continue                                  # 方法開關（[ledger].band_center）由 _norm_methods 處理
             if (sec, k) not in spec:
                 errs.append(f"{loc.where(loc.sec(sec, k), f'[{sec}].{k}')}：不認得的鍵（打錯字？可用：{'、'.join(kk for ss, kk in spec if ss == sec)}）")
                 continue
@@ -466,6 +483,46 @@ def _norm_rules(raw, base, errs, loc):
     if pu0 >= th:
         errs.append(f"{loc.where(loc.sec('ledger', 'flat_k'), '[ledger].flat_k')}：持平帶 {k} 太窄——預估值＝0 時 P漲 已經約 {pu0:.0f}%，"
                     f"≥ 機率門檻 prob_th {th}%，所有面都會判漲（要 P漲 < 門檻：加大 flat_k 或提高 prob_th）")
+    return out
+
+
+def _norm_methods(raw, base, errs, loc):
+    """方法開關（[ledger].band_center、[vol].model）→ norm["methods"]（沒寫的鍵用 base）。"""
+    out = dict(base)
+    vol = (raw or {}).get("vol")
+    if vol is not None and not isinstance(vol, dict):
+        errs.append(f"{loc.where(None, 'vol')}：要是 [vol] 區塊")
+        vol = None
+    for k in (vol or {}):
+        if ("vol", k) not in METHOD_KEYS:
+            errs.append(f"{loc.where(loc.sec('vol', k), f'[vol].{k}')}：不認得的鍵（可用：model）")
+    for sec, k, allowed in METHOD_SPEC:
+        body = (raw or {}).get(sec)
+        if not isinstance(body, dict) or k not in body:
+            continue
+        v = body[k]
+        if v not in allowed:
+            errs.append(f"{loc.where(loc.sec(sec, k), f'[{sec}].{k}')}：要是 {'、'.join(repr(a) for a in allowed)} 其中一個，現在是 {v!r}")
+            continue
+        out[METHOD_KEYS[(sec, k)]] = v
+    return out
+
+
+def overlay(norm, overrides, where="覆寫"):
+    """在一份正規化設定上套用覆寫（和 scenario.toml 同形狀的 dict，例 {"ledger": {"band_center": "normal"}, "vol": {"model": "garch"}}）。
+    給歷史重播（gfd/replay.py）用：同一套驗證（型別、範圍、可用值）；只能改判斷規則與方法開關，知識庫與 AI 判讀面要用另一份 settings 目錄。
+    回新的 norm；有錯就丟 ValueError（列出每一個錯）。"""
+    errs = []
+    loc = _Loc(where, "")
+    bad = [s for s in (overrides or {}) if s in ("ai_face", "news_events")]
+    if bad:
+        errs.append(f"{where}：不能在覆寫裡改 {'、'.join(bad)}（重播一律關閉 AI 判讀面）")
+    raw = {s: v for s, v in (overrides or {}).items() if s not in bad}
+    out = copy.deepcopy(norm)
+    out["rules"] = _norm_rules(raw, norm["rules"], errs, loc)
+    out["methods"] = _norm_methods(raw, dict(METHOD_DEFAULTS, **(norm.get("methods") or {})), errs, loc)
+    if errs:
+        raise ValueError("；".join(errs))
     return out
 
 
@@ -881,11 +938,12 @@ def _from_files(sdir, base, today):
         errs.append(f"settings/{F_SCEN}：news_events 要是 [news_events] 區塊")
         ne_raw = None
     ne = _norm_news(ne_raw, base["news_events"], errs, locs["scen"], root)
+    methods = _norm_methods(raw_s, base["methods"], errs, locs["scen"])
     parts = dict(triggers=t_top.get("trigger"), chains=c_top.get("chain"), categories=e_top.get("category"), events=e_top.get("event"))
     K = _knowledge(parts, base["knowledge"], errs, locs, today)
     if errs:
         return None, errs, any_file
-    return dict(rules=rules, ai_face=ai, knowledge=K, news_events=ne), [], any_file
+    return dict(rules=rules, ai_face=ai, knowledge=K, news_events=ne, methods=methods), [], any_file
 
 
 def _check_norm(norm, today):
@@ -914,6 +972,17 @@ def _check_norm(norm, today):
                 if k not in NE_DEFAULTS and k != "prompt":
                     errs.append(f"news_events.{k}：不認得的鍵")
             errs += _check_prompt(ne_in.get("prompt", ""), "news_events.prompt", NE_PLACEHOLDERS)
+    m_in = norm.get("methods")                           # 2026-11-10 以前的設定沒有這一區＝程式預設
+    if m_in is not None:
+        allowed = {METHOD_KEYS[(s, k)]: v for s, k, v in METHOD_SPEC}
+        if not isinstance(m_in, dict):
+            errs.append("methods：格式不對")
+        else:
+            for k, v in m_in.items():
+                if k not in allowed:
+                    errs.append(f"methods.{k}：不認得的鍵")
+                elif v not in allowed[k]:
+                    errs.append(f"methods.{k}：不認得的值 {v!r}")
     K = norm["knowledge"]
     parts = dict(triggers=K.get("triggers"), chains=K.get("chains"), categories=K.get("categories"), events=K.get("events"))
     if any(v is None for v in parts.values()):
@@ -1189,6 +1258,11 @@ def diff(a, b):
             out.append(f"時事分析 prompt 內容不同：{len(la)} 行 → {len(lb)} 行（新增 {len(set(lb) - set(la))} 行、刪除 {len(set(la) - set(lb))} 行）")
         else:
             out.append(f"時事分析 [news_events].{k}：{va!r} → {vb!r}")
+    ma_, mb_ = dict(METHOD_DEFAULTS, **(a.get("methods") or {})), dict(METHOD_DEFAULTS, **(b.get("methods") or {}))
+    for sec, k, _v in METHOD_SPEC:
+        mk = METHOD_KEYS[(sec, k)]
+        if ma_[mk] != mb_[mk]:
+            out.append(f"方法開關 [{sec}].{k}：{ma_[mk]!r} → {mb_[mk]!r}")
     for kind, name in (("triggers", "觸發訊號"), ("chains", "傳導鏈"), ("categories", "事件分類"), ("events", "歷史事件")):
         la, lb = a["knowledge"].get(kind, []), b["knowledge"].get(kind, [])
         ma, mb = {x["id"]: x for x in la}, {x["id"]: x for x in lb}
@@ -1645,6 +1719,45 @@ def _selftest():
         lines = []
         check_fn(*fresh("ne_check"), lines.append, today)
         check("(k) --check 印出時事分析開關與模型", any("時事分析 關、模型 sonnet" in x for x in lines), lines[:4])
+        # (l) 方法開關（2026-11-10）：[ledger].band_center、[vol].model
+        sd, ss = fresh("m_base")
+        txt = (sd / F_SCEN).read_text(encoding="utf-8")
+        cut = txt.replace('band_center = "zero"\n', "")
+        cut = cut[:cut.index("# ── 波動模型")] + cut[cut.index("# ── 事件衝擊"):]
+        (sd / F_SCEN).write_text(cut, encoding="utf-8")
+        st_cut = load(sd, ss, today)
+        check("(l) 方法開關＝程式預設（zero、hist）時不影響版本：寫出來與整個拿掉的版本相同（＝程式預設），st.methods＝程式預設",
+              st_cut.version == D.version and st_cut.methods == METHOD_DEFAULTS == {"band_center": "zero", "vol": "hist"} and load(*fresh("m_b2"), today).version == D.version)
+        sd, ss = fresh("m_on")
+        edit(sd, F_SCEN, 'band_center = "zero"', 'band_center = "normal"')
+        st_n = load(sd, ss, today)
+        edit(sd, F_SCEN, 'model = "hist"', 'model = "garch"')
+        st_ng = load(sd, ss, today)
+        dl = diff(D.norm, st_ng.norm)
+        check("(l) 打開 band_center → 新版本；再打開 GARCH → 另一個新版本；值讀進 st.methods；--check 的差異寫出兩個開關",
+              st_n.ok and st_n.methods["band_center"] == "normal" and st_n.version != D.version and st_ng.methods == {"band_center": "normal", "vol": "garch"}
+              and st_ng.version not in (D.version, st_n.version) and "方法開關 [ledger].band_center：'zero' → 'normal'" in dl and "方法開關 [vol].model：'hist' → 'garch'" in dl, dl)
+        for name, brk, needles in (("center", lambda sd: edit(sd, F_SCEN, 'band_center = "zero"', 'band_center = "mean"'), ["[ledger].band_center", "其中一個"]),
+                                   ("vol", lambda sd: edit(sd, F_SCEN, 'model = "hist"', 'model = "egarch"'), ["[vol].model", "其中一個"]),
+                                   ("volkey", lambda sd: edit(sd, F_SCEN, 'model = "hist"', 'model = "hist"\np = 1'), ["[vol].p", "不認得的鍵"])):
+            sdx, ssx = fresh("m_bad_" + name)
+            good = activate(lambda *_: None, sdx, ssx, today)
+            brk(sdx)
+            logs = []
+            st = activate(logs.append, sdx, ssx, today + dt.timedelta(days=1))
+            txt = "\n".join(logs)
+            check(f"(l) 方法開關弄壞（{name}）→ 退回上一版、警告含 {needles}",
+                  st.source == "last_good" and st.version == good.version and all(n in txt for n in needles), txt[-300:])
+        ov = overlay(D.norm, {"ledger": {"band_center": "normal", "flat_k": 0.5}, "vol": {"model": "garch"}})
+        try:
+            overlay(D.norm, {"ai_face": {"enabled": True}})
+            ov_bad = False
+        except ValueError as e:
+            ov_bad = "ai_face" in str(e)
+        check("(l) overlay（歷史重播用）：同一套驗證；規則與開關都改得到；不能改 AI 判讀面；舊 history（沒有 methods）驗證通過、版本不變",
+              ov["methods"] == {"band_center": "normal", "vol": "garch"} and ov["rules"]["ledger"]["flat_k"] == 0.5 and ov_bad
+              and not _check_norm(old_norm, today) and version_of({k: v for k, v in D.norm.items() if k != "methods"}) == D.version
+              and _check_norm(dict(D.norm, methods={"vol": "x"}), today))
     finally:
         shutil.rmtree(work, ignore_errors=True)
         shutil.rmtree(sealed, ignore_errors=True)

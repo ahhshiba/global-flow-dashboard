@@ -55,7 +55,8 @@ const SCENARIO_SUMMARY = lazyTab("scenario", (root) => {
   const targetsHost = h("div", { class: "span-12" });     // 確切標的（67-targets.js），同樣隨期間切換
   const relHost = h("div", { class: "span-12" });         // 可信度計分板（68-reliability.js）
   const setCard = scSettingsCard(S);                      // 目前設定（63-settings.js）：版本、生效日、主要規則數字、知識庫筆數、AI 判讀面
-  g.append(storyHost, relHost, targetsHost, ...(setCard ? [setCard.el] : []), h("div", { class: "st-divider span-12" }, h("b", {}, "研究細節"),
+  const methCard = methodsCard(S);                        // 方法成績（68-reliability.js；歷史重播，沒有資料就不顯示）
+  g.append(storyHost, relHost, ...(methCard ? [methCard.el] : []), targetsHost, ...(setCard ? [setCard.el] : []), h("div", { class: "st-divider span-12" }, h("b", {}, "研究細節"),
     h("span", {}, "上面每一步是怎麼算出來的：亮著的訊號、傳導鏈、避險、期望值模型、對答案、回測。用詞比較專門，FAQ 分頁有說明。")));
 
   // ── 1. 現在亮著的訊號：每個訊號一列，原因點開才有 ──
