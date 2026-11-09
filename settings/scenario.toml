@@ -93,7 +93,7 @@ prompt_file = "settings/prompts/ai_face.md"
 #    這一區的值與 prompt 檔算進設定版本；整區＝程式預設時不影響版本號（加這一區之前的版本號不變）。改了任何一個鍵，下一次 analyze 起換新版本（沙盤推演帳本的統計也會分版本）。
 [news_events]
 # 時事分析開關；true／false；預設 false（關閉時不呼叫 claude、不建新的一天，已記帳的判斷照樣到期對答案；其他產出和沒有這一區時完全相同）。
-enabled = false
+enabled = true
 # 傳給 claude --model 的值（例 "sonnet"、"opus"、"haiku"）；只能用英數字與 . _ - : [ ]。換模型＝新設定版本。
 model = "sonnet"
 # 一次呼叫最多等幾秒；單位：秒；範圍 10～3600。逾時就砍掉這次呼叫（整個行程群組），當天記「不可用：逾時」，不重試。
