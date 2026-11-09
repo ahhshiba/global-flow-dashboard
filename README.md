@@ -64,6 +64,8 @@ crontab 每天跑兩次（安裝前的備份：`~/crontab.bak_20260915_223816_pr
 
 每次都會更新月資料的當月數字與日線、重算分析、匯入鉅亨網、重新產出 `dashboard.html`；外匯存底、美債持有、公司現金流這類年度資料超過 7 天才重抓。`run_daily.sh` 有檔案鎖，上一次還沒跑完就略過。log 在 `logs/daily_YYYYMM.log`。要停用就刪掉那兩行 crontab。
 
+**失敗看得到（2026-11-09）**：`gfd.py all` 各步驟（抓歷史、重算分析、鉅亨每日、時事分析、產出網頁）各自失敗不擋後面，網頁照樣產出、沿用失敗步驟上一次的產物，頁首顯示「部分步驟失敗」；只有產出網頁失敗才算整體失敗（不部署）。結束碼 0 成功、3 部分失敗、1 失敗、75 另一個更新正在跑（`gfd.py all` 自己也拿 `logs/.run_daily.lock`，手動執行不會和排程撞在一起）。`run_daily.sh` 外包整體逾時 45 分鐘（`GFD_TIMEOUT` 秒；近 30 次實際 3～14 分鐘），log 寫結束碼，結果寫進 `data/status/last_run.json`（開始、結束、ok／partial／failed／timeout、失敗步驟、錯誤最後一行、部署結果；執行中的進度在 `progress.json`），有問題就跳本機桌面通知（notify-send，拿不到桌面 session 就略過）。網頁在瀏覽器端依頁面產出時間判斷：超過 30 小時沒更新就在頁首提醒（排程掛掉時不會重新部署，所以要在看的人那端算）。鉅亨每日重抓若新聞或報價明顯比舊檔少（新聞 0 則或不到一半、報價不到一半），不覆寫舊檔，只在 log 與該檔 errors 記一句。測試：`python3 tests/test_week_fixes.py`、`python3 tests/test_run_alert.py`。
+
 線上 Artifact 連結不會被排程自動更新，只有本機檔案會。
 
 ## 發佈到 GitHub Pages
@@ -72,6 +74,7 @@ crontab 每天跑兩次（安裝前的備份：`~/crontab.bak_20260915_223816_pr
 - `python3 gfd.py build --public` 產生 `docs/index.html`：和本機版相同，但**新聞只留標題與原文連結、不含摘要**，避免公開轉載鉅亨網內文；頁尾會標示這是公開示範版。
 - 公開版另外產生 `docs/data/*.json`：事件衝擊、訊號劇本、沙盤推演、完整日線、鉅亨每日（最新一天／全部）這幾塊占了資料的八成以上，拆出來**用到才下載**，頁面本身約 0.9 MB（gzip 後約 0.27 MB）。頁面裡的資料網址帶內容雜湊（`?v=`），內容沒變就沿用瀏覽器快取。頁面畫好、瀏覽器閒下來後，會在背景先下載事件衝擊、訊號劇本、沙盤推演、最新一天的鉅亨每日（省流量模式與 2G／3G 連線不會）；完整日線在打開「單一標的」時才下載。本機版 `dashboard.html` 仍是單一檔案（file:// 不能下載其他檔），同樣的資料放在頁面裡另外的 JSON 區塊，用到才解析。
 - `./deploy_pages.sh` 把 `docs/index.html` 與 `docs/data/*.json` 推上 `gh-pages`（推之前檢查頁面引用的資料檔都在、雜湊對得上，不對就不推）；`run_daily.sh` 每天更新完會自動呼叫它，所以 demo 跟著本機一起更新（電腦關機那天就不會更新）。
+- 部署後 `git_maintenance.sh` 清 `refs/remotes/origin/gh-pages` 三天前的 reflog（其他 ref 的 reflog 不碰）、`git prune --expire=3.days.ago`，每 7 天或 loose 物件超過 1000 個時 `git repack -a -d`（不用 `git gc`，它會清所有分支的 reflog）。舊部署 commit 只被這個 reflog 引用，只 prune 清不掉。
 - 推送用 `gh` 的 git credential helper，不需要另外存 token。要停止公開更新：刪掉 `run_daily.sh` 裡呼叫 `deploy_pages.sh` 那段，或在 GitHub 設定關掉 Pages。
 - `data/`、`logs/`、`docs/` 都不進版控，repo 只有原始碼（33 個檔案）。
 

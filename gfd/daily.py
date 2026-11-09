@@ -168,10 +168,52 @@ def run(day=None, log=print):
                rules=dict(mover_z=C.MOVER_Z, highlight_score=C.HIGHLIGHT_SCORE))
     DAILY.mkdir(parents=True, exist_ok=True)
     path = DAILY / f"{day.isoformat()}.json"
-    path.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     if errors:
         log(f"[daily] {len(errors)} 個錯誤，第一個：{errors[0]}")
+    old = _read_old(path)
+    why = keep_old_reason(old, out)
+    if why:
+        # 2026-11-09：鉅亨／網路故障時重抓會拿到空的新聞或大量缺報價，以前無條件覆寫，會把完整的舊檔蓋掉（時事分析也跟著讀到空檔）
+        note = f"{dt.datetime.now(TPE).strftime('%m-%d %H:%M')} 重抓{why}，保留先前較完整的資料（這次的錯誤 {len(errors)} 個）"
+        log(f"[daily] {day} 警告：{note}")
+        prev = [e for e in (old.get("errors") or []) if not str(e).endswith(KEEP_NOTE_TAIL)][-20:]
+        notes = [e for e in (old.get("errors") or []) if str(e).endswith(KEEP_NOTE_TAIL)][-4:]
+        kept = dict(old, errors=prev + notes + [note + KEEP_NOTE_TAIL])
+        _write_atomic(path, kept)
+        return kept
+    _write_atomic(path, out)
     return out
+
+
+KEEP_NOTE_TAIL = "（未覆寫）"
+
+
+def _read_old(path):
+    try:
+        d = json.loads(path.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else None
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+
+
+def keep_old_reason(old, new):
+    """新結果明顯比舊檔殘缺就回傳原因（不覆寫），否則 None。
+    規則：舊檔有新聞而新的 0 則或不到一半；或報價數不到舊檔一半。舊檔不存在或讀不到一律寫新的。"""
+    if not old:
+        return None
+    on, nn = len(old.get("news") or []), len(new.get("news") or [])
+    oq, nq = len(old.get("quotes") or []), len(new.get("quotes") or [])
+    if on > 0 and (nn == 0 or nn * 2 < on):
+        return f"只拿到新聞 {nn} 則（舊檔 {on} 則）"
+    if oq > 0 and nq * 2 < oq:
+        return f"只拿到報價 {nq} 檔（舊檔 {oq} 檔）"
+    return None
+
+
+def _write_atomic(path, obj):
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(obj, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    tmp.replace(path)
 
 
 def backfill(days, log=print):

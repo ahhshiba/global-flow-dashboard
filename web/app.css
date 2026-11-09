@@ -95,6 +95,12 @@ button { font: inherit; color: inherit; }
 .brand-mark path:nth-child(2) { opacity: 0.6; } .brand-mark path:nth-child(3) { opacity: 0.32; }
 .brand h1 { margin: 0; font: 700 32px/1.05 var(--f-disp); letter-spacing: 0.04em; text-wrap: balance; }
 .brand-sub { margin: 8px 0 0 46px; color: var(--ink-2); font-size: 13px; letter-spacing: 0.06em; }
+/* 資料過期／部分步驟失敗的提醒（90-boot.js gfdRunAlert）：警示色底、深色字，亮暗兩色都用 --warn-* 代幣 */
+.run-alert { margin: 0 0 14px; padding: 10px 14px; border: 1px solid var(--warn); border-left-width: 4px; border-radius: var(--radius-sm);
+  background: var(--warn-soft); color: var(--warn-ink); font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.run-alert[hidden] { display: none; }
+.run-alert p { margin: 0; }
+.run-alert p + p { margin-top: 4px; }
 .mast-side { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 22px; }
 .stamps { display: grid; gap: 2px; margin: 0; font-size: 12px; }
 .stamps > div { display: grid; grid-template-columns: 4.5em auto; gap: 10px; }

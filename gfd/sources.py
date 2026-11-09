@@ -52,7 +52,7 @@ def yahoo_chart(symbol, *, interval, start=None, rng=None, adjusted=True, comple
     """completed_only=True：交易時段還沒結束的最後一根（盤中價，期貨晚盤價）不算收盤，捨棄。
     with_raw=True：每列多回一個未還原收盤（Yahoo quote close，只調整分割，不調整配息；人工查價用），
     回傳 ([(日期, 還原價, 未還原收盤)], meta, events)；events＝dict(dividends=[[YYYY-MM-DD, 每股金額], ...]、
-    splits=[[YYYY-MM-DD, "分子:分母"], ...])，依日期排序，日期用 meta 的 gmtoffset 換成當地日期（和收盤日期同口徑）。
+    splits=[[YYYY-MM-DD, "分子:分母"], ...])，依日期排序，日期和收盤日期同口徑（見 _yahoo_day）。
     同一次請求的同一份回應，不多打請求；預設（with_raw=False）回傳形狀不變：(列, meta)。"""
     q = {"interval": interval, "events": "div,split"}
     if rng:
@@ -69,13 +69,13 @@ def yahoo_chart(symbol, *, interval, start=None, rng=None, adjusted=True, comple
     ts = r.get("timestamp") or []
     close = r["indicators"]["quote"][0].get("close") or []
     adj = (r["indicators"].get("adjclose") or [{}])[0].get("adjclose") if adjusted else None
-    off = r["meta"].get("gmtoffset") or 0
+    to_day = _yahoo_day(r["meta"])
     out, last_t = [], None
     for i, t in enumerate(ts):
         v = adj[i] if adj and i < len(adj) and adj[i] is not None else (close[i] if i < len(close) else None)
         if v is None:
             continue
-        day = dt.datetime.fromtimestamp(t + off, dt.timezone.utc).date()
+        day = to_day(t)
         if with_raw:
             rc = close[i] if i < len(close) else None
             out.append((day, float(v), float(rc) if rc is not None else None))
@@ -88,13 +88,35 @@ def yahoo_chart(symbol, *, interval, start=None, rng=None, adjusted=True, comple
             and last_t >= reg["start"] and time.time() < reg["end"]:
         out.pop()
     if with_raw:
-        return out, r["meta"], _yahoo_events(r.get("events") or {}, off)
+        return out, r["meta"], _yahoo_events(r.get("events") or {}, to_day)
     return out, r["meta"]
 
 
-def _yahoo_events(ev, off):
-    """Yahoo 回應的 events（已帶 events=div,split）→ 配息與分割，依日期排序；壞掉的單筆略過。"""
-    day = lambda t: dt.datetime.fromtimestamp(int(t) + off, dt.timezone.utc).date().isoformat()  # noqa: E731
+def _yahoo_day(meta):
+    """Yahoo 時間戳 → 交易所當地日期。用 meta 的 exchangeTimezoneName 逐筆換算（夏令／標準時間各用各的時差）；
+    2026-11-09 以前一律用 gmtoffset（抓取當下的時差）套全部歷史，倫敦 00:00 的匯率 K 棒、月線等在另半年會差一天。
+    沒有時區名稱或 zoneinfo 載入失敗才退回 gmtoffset。"""
+    off = (meta or {}).get("gmtoffset") or 0
+    tz = None
+    name = (meta or {}).get("exchangeTimezoneName")
+    if name:
+        try:
+            import zoneinfo
+            tz = zoneinfo.ZoneInfo(name)
+        except Exception:  # noqa: BLE001 - 時區資料庫缺或名稱不認得：退回 gmtoffset
+            tz = None
+    if tz is not None:
+        return lambda t: dt.datetime.fromtimestamp(int(t), tz).date()
+    return lambda t: dt.datetime.fromtimestamp(int(t) + off, dt.timezone.utc).date()
+
+
+def _yahoo_events(ev, to_day):
+    """Yahoo 回應的 events（已帶 events=div,split）→ 配息與分割，依日期排序；壞掉的單筆略過。
+    to_day：_yahoo_day(meta) 的換算函式（舊呼叫法傳整數 gmtoffset 也接受）。"""
+    if not callable(to_day):
+        off = to_day or 0
+        to_day = lambda t: dt.datetime.fromtimestamp(int(t) + off, dt.timezone.utc).date()  # noqa: E731
+    day = lambda t: to_day(t).isoformat()  # noqa: E731
     num = lambda x: str(int(x)) if float(x) == int(float(x)) else f"{float(x):g}"  # noqa: E731
     divs, splits = [], []
     for k, v in (ev.get("dividends") or {}).items():

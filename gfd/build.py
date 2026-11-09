@@ -81,7 +81,9 @@ def _detail_tail(items):
     return out
 
 
-def run(log=print, public=False):
+def run(log=print, public=False, run_status=None):
+    """run_status：gfd.py all 傳入這次更新的狀態 dict(failed=[步驟...], at=ISO)；有失敗步驟時頁首顯示「部分步驟失敗」（90-boot.js）。
+    只放步驟名稱，不放錯誤訊息（公開版看得到）。"""
     ana_path = ROOT / "data" / "analysis.json"
     if not ana_path.exists():
         raise SystemExit("找不到 data/analysis.json，請先執行：python3 gfd.py analyze")
@@ -147,7 +149,8 @@ def run(log=print, public=False):
     payload = dict(built_at=dt.datetime.now(TPE).isoformat(timespec="seconds"), analysis=core, latest=latest, day_index=day_index,
                    sections=[dict(id=a, label=b) for a, b in C.SECTIONS],
                    detail=_detail_tail(detail_items), detail_fetched_at=detail.get("fetched_at"), public=public,
-                   glossary=GL.payload(), faq=FQ.payload(), lazy=lazy_src)
+                   glossary=GL.payload(), faq=FQ.payload(), lazy=lazy_src,
+                   run_status=dict(failed=list((run_status or {}).get("failed") or []), at=(run_status or {}).get("at")) if run_status else None)
     data = _json(payload).replace("</", "<\\/")
     js = "\n;\n".join(p.read_text(encoding="utf-8") for p in sorted((WEB / "js").glob("*.js")))
 

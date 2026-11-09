@@ -1,5 +1,34 @@
 /* 啟動：分頁切換、報價帶、資料時間戳 */
 
+// 資料過期／部分步驟失敗提醒（2026-11-09：11-02～11-09 排程因例外停更一週卻沒人發現）。
+// 依內嵌的頁面產出時間 GFD.built_at 在瀏覽器端算：排程掛掉時頁面不會重建，只能由看的人那端判斷。放在最前面、自己包 try，
+// 後面任何分頁壞掉都不影響它。GFD_STALE_HOURS 超過就提醒；GFD.run_status.failed 是這次更新失敗的步驟（gfd.py all 寫入）。
+const GFD_STALE_HOURS = 30;
+const GFD_STEP_LABEL = { history: "抓歷史資料", analyze: "重算分析", daily: "匯入鉅亨每日", news: "時事分析", build: "產出網頁" };
+function gfdRunAlert(now) {
+  const el = document.getElementById("run-alert");
+  if (!el) return;
+  const msgs = [];
+  const built = Date.parse(GFD.built_at || "");
+  const fmt = (iso) => String(iso || "").replace("T", " ").slice(5, 16);
+  if (isFinite(built)) {
+    const hrs = ((now === undefined ? Date.now() : now) - built) / 3600000;
+    if (hrs > GFD_STALE_HOURS) {
+      const days = Math.floor(hrs / 24);
+      msgs.push(`資料最後更新 ${fmt(GFD.built_at)}，${days >= 2 ? `已 ${days} 天` : "已超過一天"}沒有更新。`);
+    }
+  }
+  const rs = GFD.run_status;
+  if (rs && rs.failed && rs.failed.length) {
+    const names = rs.failed.map((s) => GFD_STEP_LABEL[s] || s).join("、");
+    const ana = GFD.analysis && GFD.analysis.generated_at ? `（分析結果產出於 ${fmt(GFD.analysis.generated_at)}）` : "";
+    msgs.push(`這次更新有部分步驟失敗：${names}；相關內容沿用上一次的結果${rs.failed.includes("analyze") ? ana : ""}。`);
+  }
+  el.replaceChildren(...msgs.map((m) => { const p = document.createElement("p"); p.textContent = m; return p; }));
+  el.hidden = !msgs.length;
+}
+try { gfdRunAlert(); } catch (e) { console.error(e); }
+
 (function boot() {
   const tabBtns = [...document.querySelectorAll('.tabs [role="tab"]')];
   const ids = tabBtns.map((b) => b.dataset.tab);

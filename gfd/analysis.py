@@ -761,7 +761,10 @@ def run(log=print):
         events_cfg=[dict(id=a, name=b, start=c, end=d) for a, b, c, d in C.EVENTS],
     )
     OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    # 原子寫入（2026-11-09）：gfd.py all 在分析失敗時讓網頁沿用上一次的 analysis.json，所以它不能被寫到一半
+    tmp = OUT.with_name(OUT.name + ".tmp")
+    tmp.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    tmp.replace(OUT)
     log(f"[analysis] {len(series)} 條序列、{len(pr)} 組配對、{len(out['findings'])} 則重點 → {OUT} "
         f"({OUT.stat().st_size / 1024:.0f} KB)")
     return out

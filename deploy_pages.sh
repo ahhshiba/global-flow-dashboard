@@ -29,9 +29,9 @@ fi
 TREE=$(printf '%s\n' "$ENTRIES" | git mktree)
 COMMIT=$(git commit-tree "$TREE" -m "deploy: $(date '+%Y-%m-%d %H:%M') 資金流向觀測台公開示範版")
 git push -q --force origin "$COMMIT":refs/heads/gh-pages
-# 每次部署都在本機 .git 寫一份新的頁面與資料 blob，舊的部署 commit 推上去後就不再被任何分支引用；
-# 清掉三天以上的無引用物件（git gc 預設要等兩週），避免 .git 每天長十幾 MB
-git prune --expire=3.days.ago 2>/dev/null || true
+# 每次部署都在本機 .git 寫一份新的頁面與資料 blob，舊的部署 commit 推上去後只剩 origin/gh-pages 的 reflog 引用；
+# git_maintenance.sh 先清這個 ref 的三天前 reflog、再 prune，定期打包（2026-11-09：只 prune 清不掉，.git 長到 230MB）。失敗不影響部署
+./git_maintenance.sh || true
 DATA_SIZE=0
 if [ "${#DATA_FILES[@]}" -gt 0 ]; then DATA_SIZE=$(du -ch "${DATA_FILES[@]}" | tail -1 | cut -f1); fi
 echo "已部署 gh-pages（commit ${COMMIT:0:7}，頁面 $(du -h docs/index.html | cut -f1)，資料 ${DATA_SIZE}）"

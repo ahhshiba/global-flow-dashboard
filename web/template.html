@@ -24,6 +24,9 @@
     </div>
   </header>
 
+  <!-- 資料過期／部分步驟失敗的提醒（90-boot.js 依內嵌的頁面產出時間在瀏覽器端判斷；排程掛掉時不會重新部署，所以不能在建置時算） -->
+  <div class="run-alert" id="run-alert" role="status" hidden></div>
+
   <nav class="tabs" role="tablist" aria-label="分頁">
     <span class="tab-ink" aria-hidden="true"></span>
     <button role="tab" id="t-overview" data-tab="overview" aria-controls="tab-overview">總覽</button>
