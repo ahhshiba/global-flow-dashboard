@@ -43,6 +43,8 @@ SCENARIO_SIMPLE = ("scenario_simple.xlsx", "scenario_simple.csv")   # 簡表：x
 SCENARIO_BATCH_RE = re.compile(r"^scenario_simple_(SC-\d{4}-\d{2})\.(xlsx|csv)$")
 # 每週一份 xlsx（data/forecast/weekly/forecast_<ISO週>.xlsx）：公開版複製到 docs/data/，檔名不變
 FORECAST_WEEKLY = ROOT / "data" / "forecast" / "weekly"
+# 橫斷面排名帳本（gfd/xsection.py，2026-11-10）的三份 CSV：公開版原樣複製到 docs/data/
+XSECTION_CSVS = ("xsection.csv", "xsection_ranks.csv", "xsection_stats.csv")
 LAZY_KEYS = ("cascade", "playbook", "scenario", "detail", "daily_latest", "daily", "news_events")
 # 時事分析（gfd/news_events.py，2026-11-09）：網站資料 site.json（延後載入鍵 news_events；沒有就是 null）與三份 CSV（公開版複製到 docs/data/）
 NEWS_DIR = ROOT / "data" / "news_events"
@@ -121,7 +123,7 @@ def run(log=print, public=False, run_status=None):
         scen_dir = ROOT / "data" / "scenario"
         per_batch = sorted(p for p in scen_dir.iterdir() if SCENARIO_BATCH_RE.match(p.name)) if scen_dir.exists() else []
         for src in ([ROOT / "data" / "forecast" / n for n in FORECAST_CSVS] + [scen_dir / n for n in SCENARIO_CSVS + SCENARIO_SIMPLE]
-                    + per_batch + weekly + [NEWS_DIR / n for n in NEWS_CSVS]):
+                    + per_batch + weekly + [NEWS_DIR / n for n in NEWS_CSVS] + [ROOT / "data" / "xsection" / n for n in XSECTION_CSVS]):
             if src.exists():
                 dest = OUT_PUBLIC_DATA / src.name
                 tmp = dest.with_name(dest.name + ".tmp")

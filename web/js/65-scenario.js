@@ -56,6 +56,7 @@ const SCENARIO_SUMMARY = lazyTab("scenario", (root) => {
   const relHost = h("div", { class: "span-12" });         // 可信度計分板（68-reliability.js）
   const setCard = scSettingsCard(S);                      // 目前設定（63-settings.js）：版本、生效日、主要規則數字、知識庫筆數、AI 判讀面
   const methCard = methodsCard(S);                        // 方法成績（68-reliability.js；歷史重播，沒有資料就不顯示）
+  const xsEl = methCard && xsLines(S); if (xsEl) methCard.body.append(xsEl);   // 排名能力與實盤帳本成績（68x-xsection.js）
   g.append(storyHost, relHost, ...(methCard ? [methCard.el] : []), targetsHost, ...(setCard ? [setCard.el] : []), h("div", { class: "st-divider span-12" }, h("b", {}, "研究細節"),
     h("span", {}, "上面每一步是怎麼算出來的：亮著的訊號、傳導鏈、避險、期望值模型、對答案、回測。用詞比較專門，FAQ 分頁有說明。")));
 

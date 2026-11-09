@@ -9,6 +9,7 @@ const nePill = (j, extra) => h("span", { class: `pill ${NE_CLS[j] || "pill-bad"}
 const nePct = (v) => (fin(v) ? `${v.toFixed(0)}%` : "—");
 const neProbs = (u, f, d) => (fin(u) ? `${u.toFixed(0)}／${f.toFixed(0)}／${d.toFixed(0)}` : "—");
 
+const neOffReason = (st) => String(st || "").replace(/^不可用[:：]?\s*/, "") || "沒有原因";
 function neNotes(N) {
   return h("div", { class: "ne-notes", role: "note" },
     h("b", {}, "先看這裡："), h("ul", {}, (N.notes || []).map((t) => h("li", {}, t))));
@@ -108,7 +109,7 @@ function neRecentCard(N) {
   for (const e of N.recent || []) (evByDate[e.date] = evByDate[e.date] || []).push(e);
   const rows = (N.recent_days || []).map((d) => h("tr", {},
     h("td", { class: "n" }, d.date),
-    h("td", {}, d.status && d.status.startsWith("不可用") ? h("span", { class: "pill pill-warn" }, d.status) : d.status),
+    h("td", {}, d.status && d.status.startsWith("不可用") ? [h("span", { class: "pill pill-warn" }, "不可用"), h("span", { class: "sub ne-off-sub" }, neOffReason(d.status))] : d.status),
     h("td", {}, (evByDate[d.date] || []).map((e) => h("div", {}, e.title, h("span", { class: "sub" }, `${e.cat_name}・${e.has_prec ? `先例 ${e.n_prec} 個・判斷 ${e.n_judged} 列` : "沒有可循的先例"}`))))));
   c.body.append(rows.length ? h("div", { class: "tbl-wrap" }, h("table", { class: "data" }, h("thead", {}, h("tr", {}, h("th", { class: "n" }, "日期"), h("th", {}, "狀態"), h("th", {}, "時事"))), h("tbody", {}, rows)))
     : h("p", { class: "empty" }, "近 30 天還沒有紀錄。"));
@@ -138,9 +139,10 @@ TABS.news = lazyTab("news", (root) => {
   if (L) {
     const ok = L.status && !L.status.startsWith("不可用");
     sc.body.append(h("div", { class: "chips" },
-      h("span", { class: `pill ${ok ? "pill-ok" : "pill-warn"}` }, L.status),
+      h("span", { class: `pill ${ok ? "pill-ok" : "pill-warn"}` }, ok ? L.status : "不可用"),
       h("span", { class: "pill pill-neutral" }, `新聞 ${L.news_n ?? 0} 則`),
       h("span", { class: "pill pill-neutral" }, `時事 ${L.n_events ?? 0} 件・判斷 ${L.n_judgments ?? 0} 列`)),
+      ok ? null : h("p", { class: "ne-what ne-why-off" }, neOffReason(L.status)),   // 原因放在膠囊外面（膠囊不換行，長原因在手機上會撐出橫捲）
       L.note ? h("p", { class: "ne-what" }, L.note) : null);
   } else sc.body.append(h("p", { class: "empty" }, "還沒有任何一天的紀錄。"));
   g.append(sc.el);

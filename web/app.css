@@ -970,6 +970,9 @@ table.sim-mx th.c { color: var(--accent); font-size: 14px; }
 .mc-table td:first-child { white-space: normal; }
 .mc-table tr.mc-on td { font-weight: 600; }
 .mc-pill { margin-left: 6px; }
+.xs-lines { margin-top: 12px; }
+.xs-line { margin: 4px 0; line-height: 1.6; }
+.xs-pill { margin-left: 6px; }
 
 /* ── 預測帳本 v2（2026-10-10）：沙盤推演的「預測帳本」檢視，web/js/69-ledger.js ──
    漲跌色用站上的 --up／--down（紅漲綠跌）；可信度與「只記錄」用 accent／warn／灰，不用紅綠（紅綠會被讀成好壞） */
@@ -1165,6 +1168,7 @@ button.fc-entry .sub { font-size: 12.5px; color: var(--ink-2); }
 .ne-h { margin: 16px 0 6px; font-size: 13px; font-weight: 600; color: var(--ink-2); letter-spacing: 0.03em; }
 .ne-h:first-child { margin-top: 0; }
 .ne-what { margin: 0 0 6px; font-size: 14.5px; line-height: 1.7; max-width: 60em; }
+.ne-why-off, .ne-off-sub { overflow-wrap: anywhere; }
 .ne-news { margin: 0; padding-left: 1.1em; font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
 .ne-cons { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .ne-tile { background: var(--surface-2); border-radius: 8px; padding: 10px 12px; min-width: 0; }

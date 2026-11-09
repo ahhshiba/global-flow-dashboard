@@ -739,6 +739,13 @@ def run(log=print):
             scen["settings"] = ST.summary(st)
         except Exception as exc:      # noqa: BLE001
             log(f"[settings] 警告：目前設定的摘要失敗，網頁不顯示這張卡：{exc!r}")
+        # 橫斷面排名帳本（2026-11-10，方法升級第三期，gfd/xsection.py）：只讀沙盤推演帳本，31 資產排名到期算 IC；失敗只少這一塊
+        try:
+            from . import xsection as XS
+            scen["xsection"] = XS.build(g, series, log=log)
+        except Exception as exc:      # noqa: BLE001
+            log(f"[xsection] 警告：橫斷面排名帳本失敗，這次略過：{exc!r}")
+            scen["xsection"] = None
         # 總覽「各市場重點」的避險一則（總覽不下載沙盤推演那包，所以在這裡先組好）；它失敗只少這一則
         try:
             hf = HG.finding(scen["hedge"])

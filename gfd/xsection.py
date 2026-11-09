@@ -53,8 +53,9 @@ MIN_N = 10                          # 一個橫斷面至少 10 個資產有分�
 LATE = 3                            # 到期後 3 個月還有資產沒結算（資料斷了）→ 用已結算的資產結算
 PENDING, DONE = "未到期", "已結算"
 SEC_PRED = ("id", "batch", "start", "h", "due", "created", "settings_version", "items")
-SEC_RES = ("status", "settled_on", "n", "actual", "ic", "ic_mom", "spread", "spread_mom", "rand_q05", "rand_q95", "rand_p")
-ITEM_KEYS = ("sid", "name", "score", "rank", "mom", "mom_rank")
+SEC_RES = ("status", "settled_on", "n", "actual", "ic", "ic_mom", "spread", "spread_mom", "rand_q05", "rand_q95", "rand_p", "ic_base", "spread_base")
+ITEM_KEYS = ("sid", "name", "score", "rank", "mom", "mom_rank", "base")
+BASES = ("mom", "base")      # 基準：12-1 動能、平常報酬（帳本列的 base＝該資產 h 個月的歷史平均報酬，「什麼都不看、只看平常誰漲得多」）
 CSV_FILES = ("xsection.csv", "xsection_ranks.csv", "xsection_stats.csv")
 HISTORY = "history.json"
 
@@ -158,17 +159,19 @@ def evaluate(key, items, actual):
     mean = sum(a for _, a in got) / len(got)
     exc = {it["sid"]: a - mean for it, a in got}
     sc = [(it["score"], exc[it["sid"]]) for it, _a in got if it.get("score") is not None]
-    mo = [(it["mom"], exc[it["sid"]]) for it, _a in got if it.get("mom") is not None]
     if len(sc) < MIN_N:
         return None
     s, e = [a for a, _ in sc], [b for _, b in sc]
     ic = spearman(s, e)
     pi = perm_ics(key, s, e)
     out = dict(n=len(sc), ic=_r(ic), spread=_r(spread(s, e), 2),
-               ic_mom=_r(spearman([a for a, _ in mo], [b for _, b in mo])) if len(mo) >= MIN_N else None,
-               spread_mom=_r(spread([a for a, _ in mo], [b for _, b in mo]), 2) if len(mo) >= MIN_N else None,
                rand_q05=_r(float(np.quantile(pi, 0.05))), rand_q95=_r(float(np.quantile(pi, 0.95))),
                rand_p=_r(float((pi >= (ic if ic is not None else 0) - 1e-12).mean()), 3))
+    for k in BASES:
+        mo = [(it[k], exc[it["sid"]]) for it, _a in got if it.get(k) is not None]
+        ok = len(mo) >= MIN_N
+        out[f"ic_{k}"] = _r(spearman([a for a, _ in mo], [b for _, b in mo])) if ok else None
+        out[f"spread_{k}"] = _r(spread([a for a, _ in mo], [b for _, b in mo]), 2) if ok else None
     return out, pi
 
 
@@ -206,17 +209,20 @@ def stats_block(secs, h, perms=None):
     ic = [s["ic"] for s in S]
     st = [s["start"] for s in S]
     lo, hi = _boot_mean(st, ic)
-    M = [s for s in S if s.get("ic_mom") is not None]
     out = dict(h=h, sections=len(S), n_eff=round(len(S) / h, 1), start=min(st), end=max(st),
                ic=_r(float(np.mean(ic))), ic_sd=_r(float(np.std(ic, ddof=1))) if len(ic) > 1 else None, ir=_r(_ir(ic, h), 3),
                ic_lo=_r(lo), ic_hi=_r(hi), hit=_r(100 * sum(1 for x in ic if x > 0) / len(ic), 1),
                spread=_r(float(np.mean([s["spread"] for s in S if s.get("spread") is not None])), 2))
-    if M:
-        im = [s["ic_mom"] for s in M]
-        d = [s["ic"] - s["ic_mom"] for s in M]
+    for k in BASES:
+        M = [s for s in S if s.get(f"ic_{k}") is not None]
+        if not M:
+            continue
+        im = [s[f"ic_{k}"] for s in M]
+        d = [s["ic"] - s[f"ic_{k}"] for s in M]
         dlo, dhi = _boot_mean([s["start"] for s in M], d)
-        out.update(ic_mom=_r(float(np.mean(im))), ir_mom=_r(_ir(im, h), 3), d_mom=_r(float(np.mean(d))), d_lo=_r(dlo), d_hi=_r(dhi),
-                   spread_mom=_r(float(np.mean([s["spread_mom"] for s in M if s.get("spread_mom") is not None])), 2))
+        lo_k, hi_k = ("d_lo", "d_hi") if k == "mom" else (f"d_{k}_lo", f"d_{k}_hi")      # 動能沿用 d_lo／d_hi（判讀用）
+        out.update({f"ic_{k}": _r(float(np.mean(im))), f"ir_{k}": _r(_ir(im, h), 3), f"d_{k}": _r(float(np.mean(d))), lo_k: _r(dlo), hi_k: _r(dhi),
+                    f"spread_{k}": _r(float(np.mean([s[f"spread_{k}"] for s in M if s.get(f"spread_{k}") is not None])), 2)})
     if perms:
         P = np.mean([perms[s["id"]] for s in S], axis=0)
         out.update(rand_q05=_r(float(np.quantile(P, 0.05))), rand_q95=_r(float(np.quantile(P, 0.95))),
@@ -242,16 +248,22 @@ def _pooled(sub, rows, perms):
     if not S:
         return dict(h=0, sections=0)
     lo, hi = _boot_mean([s["start"] for s in S], [s["ic"] for s in S])
-    M = [s for s in S if s.get("ic_mom") is not None]
-    d = [s["ic"] - s["ic_mom"] for s in M]
-    dlo, dhi = _boot_mean([s["start"] for s in M], d) if M else (None, None)
     irs = [r["ir"] for r in rows if r.get("ir") is not None]
-    irm = [r["ir_mom"] for r in rows if r.get("ir_mom") is not None]
     out = dict(h=0, sections=len(S), n_eff=round(sum(r.get("n_eff") or 0 for r in rows), 1), start=min(s["start"] for s in S),
                end=max(s["start"] for s in S), ic=_r(float(np.mean([s["ic"] for s in S]))), ic_lo=_r(lo), ic_hi=_r(hi),
                ir=_r(float(np.mean(irs)), 3) if irs else None,
-               ic_mom=_r(float(np.mean([s["ic_mom"] for s in M]))) if M else None, ir_mom=_r(float(np.mean(irm)), 3) if irm else None,
-               d_mom=_r(float(np.mean(d))) if d else None, d_lo=_r(dlo), d_hi=_r(dhi))
+               spread=_r(float(np.mean([s["spread"] for s in S if s.get("spread") is not None])), 2))
+    for k in BASES:
+        M = [s for s in S if s.get(f"ic_{k}") is not None]
+        if not M:
+            continue
+        d = [s["ic"] - s[f"ic_{k}"] for s in M]
+        dlo, dhi = _boot_mean([s["start"] for s in M], d)
+        irm = [r[f"ir_{k}"] for r in rows if r.get(f"ir_{k}") is not None]
+        lo_k, hi_k = ("d_lo", "d_hi") if k == "mom" else (f"d_{k}_lo", f"d_{k}_hi")
+        out.update({f"ic_{k}": _r(float(np.mean([s[f"ic_{k}"] for s in M]))), f"ir_{k}": _r(float(np.mean(irm)), 3) if irm else None,
+                    f"d_{k}": _r(float(np.mean(d))), lo_k: _r(dlo), hi_k: _r(dhi),
+                    f"spread_{k}": _r(float(np.mean([s[f"spread_{k}"] for s in M if s.get(f"spread_{k}") is not None])), 2)})
     if perms:
         P = np.mean([perms[s["id"]] for s in S], axis=0)
         out.update(rand_q05=_r(float(np.quantile(P, 0.05))), rand_q95=_r(float(np.quantile(P, 0.95))),
@@ -292,14 +304,15 @@ def make_section(batch, h, rows, g, today):
     """一個新的橫斷面（預測欄）：rows＝沙盤推演帳本同一批同一期間的資產列；動能用起算月以前的月資料。"""
     start = rows[0]["start"]
     T = g.pos.get(start)
-    items = [dict(sid=r["sid"], name=r["name"], score=score_of(r), mom=momentum(g, r["sid"], T) if T is not None else None) for r in rows]
+    items = [dict(sid=r["sid"], name=r["name"], score=score_of(r), mom=momentum(g, r["sid"], T) if T is not None else None,
+                  base=r.get("base")) for r in rows]
     for key, rk in (("score", "rank"), ("mom", "mom_rank")):
         for it, k in zip(items, desc_rank([it[key] for it in items])):
             it[rk] = k
     return dict(id=_sec_id(batch, h), batch=batch, start=start, h=h, due=rows[0]["due"], created=today.isoformat(),
                 settings_version=rows[0].get("settings_version"), items=[{k: it[k] for k in ITEM_KEYS} for it in items],
                 status=PENDING, settled_on=None, n=None, actual=None, ic=None, ic_mom=None, spread=None, spread_mom=None,
-                rand_q05=None, rand_q95=None, rand_p=None)
+                rand_q05=None, rand_q95=None, rand_p=None, ic_base=None, spread_base=None)
 
 
 def settle_section(sec, rows, last_month, today):
@@ -405,14 +418,17 @@ def update(g, sled, today, dirpath, log=print):
 SEC_COLS = [("id", "編號"), ("batch", "沙盤推演批次"), ("start", "起算月"), ("h", "期間（月）"), ("due", "到期月"), ("created", "建立日"),
             ("settings_version", "設定版本"), ("status", "狀態"), ("settled_on", "結算日"), ("n", "排名資產數"),
             ("ic", "IC（綜合機率排名 vs 實際超額，Spearman）"), ("ic_mom", "動能 IC（12-1）"), ("spread", "前1/3減後1/3（%）"),
-            ("spread_mom", "動能 前1/3減後1/3（%）"), ("rand_q05", "隨機排名 IC 5%"), ("rand_q95", "隨機排名 IC 95%"), ("rand_p", "隨機 p 值")]
-RANK_HEAD = ["編號", "資產代號", "名稱", "分數（P漲−P跌）", "排名（1＝最看好）", "動能 12-1（%）", "動能排名", "實際報酬（%）", "超額（%，減同期等權平均）"]
+            ("spread_mom", "動能 前1/3減後1/3（%）"), ("rand_q05", "隨機排名 IC 5%"), ("rand_q95", "隨機排名 IC 95%"), ("rand_p", "隨機 p 值"),
+            ("ic_base", "平常報酬 IC（只看歷史平均報酬排名）"), ("spread_base", "平常報酬 前1/3減後1/3（%）")]
+RANK_HEAD = ["編號", "資產代號", "名稱", "分數（P漲−P跌）", "排名（1＝最看好）", "動能 12-1（%）", "動能排名", "實際報酬（%）", "超額（%，減同期等權平均）",
+             "平常報酬（%，h 個月歷史平均）"]
 STAT_COLS = [("source", "來源"), ("period", "期間"), ("h", "持有（月；0＝三個期間合併）"), ("sections", "橫斷面數"), ("n_eff", "有效樣本數（÷h）"),
              ("start", "最早起算月"), ("end", "最晚起算月"), ("ic", "平均 IC"), ("ic_lo", "平均 IC 90% 區間下界"), ("ic_hi", "平均 IC 90% 區間上界"),
              ("ic_sd", "IC 標準差"), ("ir", "IR（平均÷標準差×√(12/h)）"), ("hit", "IC > 0 比例（%）"), ("spread", "前1/3減後1/3（%）"),
              ("ic_mom", "動能 平均 IC"), ("ir_mom", "動能 IR"), ("spread_mom", "動能 前1/3減後1/3（%）"), ("d_mom", "模型減動能 平均 IC 差"),
              ("d_lo", "差 90% 區間下界"), ("d_hi", "差 90% 區間上界"), ("rand_q05", "隨機排名 平均 IC 5%"), ("rand_q95", "隨機排名 平均 IC 95%"),
-             ("rand_p", "隨機 p 值")]
+             ("rand_p", "隨機 p 值"), ("ic_base", "平常報酬 平均 IC"), ("ir_base", "平常報酬 IR"), ("spread_base", "平常報酬 前1/3減後1/3（%）"),
+             ("d_base", "模型減平常報酬 平均 IC 差"), ("d_base_lo", "差 90% 區間下界"), ("d_base_hi", "差 90% 區間上界")]
 
 
 def _cell(v):
@@ -444,7 +460,7 @@ def ranks_csv(secs):
         for it in s["items"]:
             a = act.get(it["sid"])
             out.append([s["id"], it["sid"], it["name"], it["score"], it["rank"], it["mom"], it["mom_rank"], a,
-                        None if a is None else round(a - mean, 2)])
+                        None if a is None else round(a - mean, 2), it.get("base")])
     return _csv(RANK_HEAD, out)
 
 
@@ -491,11 +507,31 @@ def run_history(variant="base", replay_dir=None, raw_dir=None, out_dir=None, log
     out = dict(version=VERSION, variant=variant, replay_settings=meta.get("settings_version"), replay_created=meta.get("created"),
                select=list(SELECT), confirm_start=CONFIRM_START, perm=PERM, boot=BOOT, block=BLOCK, sections=len(secs),
                stats=st, verdict=ver, created=dt.datetime.now().isoformat(timespec="seconds"),
-               per_section=[[s["id"], s["start"], s["h"], s["n"], s["ic"], s["ic_mom"], s["spread"], s["spread_mom"]] for s in secs])
+               per_section_cols=["id", "start", "h", "n", "ic", "ic_mom", "ic_base", "spread", "spread_mom", "spread_base"],
+               per_section=[[s[k] for k in ("id", "start", "h", "n", "ic", "ic_mom", "ic_base", "spread", "spread_mom", "spread_base")] for s in secs])
     out_dir.mkdir(parents=True, exist_ok=True)
     _atomic_write(out_dir / HISTORY, json.dumps(out, ensure_ascii=False, indent=1) + "\n")
     log(format_stats(st, ver))
     return out
+
+
+def leakcheck(t, variant="base", replay_dir=None, raw_dir=None, log=print):
+    """真實資料的偷看檢查：起算月 t 的橫斷面，用全部資料算、和「t 之後的月資料換成亂數」算，預測欄（分數、動能、平常報酬、名次）必須完全相同。"""
+    from . import analysis as A
+    replay_dir = pathlib.Path(replay_dir) if replay_dir else ROOT / "data" / "replay"
+    raw_dir = pathlib.Path(raw_dir) if raw_dir else ROOT / "data" / "raw"
+    rows = [r for r in json.loads(gzip.decompress((replay_dir / variant / "rows.json.gz").read_bytes())) if r["start"] == t]
+    values = json.loads((raw_dir / "series.json").read_text(encoding="utf-8"))["values"]
+    rng = np.random.default_rng(1)
+    junk = {sid: {m: (v if m <= t else float(rng.uniform(1, 1e6))) for m, v in d.items()} for sid, d in values.items()}
+    g0, g1 = A.Grid(values), A.Grid(junk)
+    bad = 0
+    for h in HORIZONS:
+        rs = [r for r in rows if r["h"] == h]
+        a, b = make_section(rs[0]["batch"], h, rs, g0, dt.date(2000, 1, 1)), make_section(rs[0]["batch"], h, rs, g1, dt.date(2000, 1, 1))
+        bad += a != b
+    log(f"[xsection] 偷看檢查 {t}：{'通過（t 之後換成亂數，橫斷面不變）' if not bad else f'失敗（{bad} 個期間不同）'}")
+    return bad == 0
 
 
 def load_history(path, log=print):
@@ -516,15 +552,16 @@ def _f(v, nd=3, sign=True):
 
 
 def format_stats(st, ver=None):
-    lines = ["| 期間 | 持有 | 橫斷面 | 有效樣本 | 模型 IC [90%] | IR | 動能 IC | 動能 IR | 模型−動能 [90%] | 前−後1/3 模型／動能 | 隨機 90% 帶 | p |",
-             "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    lines = ["| 期間 | 持有 | 橫斷面 | 有效樣本 | 模型 IC [90%] | IR | 動能 IC | 動能 IR | 模型−動能 [90%] | 平常報酬 IC | 模型−平常 [90%] | 前−後1/3 模型／動能／平常 | 隨機 90% 帶 |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in st:
         if not r.get("sections"):
             continue
         hh = "合併" if r["h"] == 0 else f"{r['h']} 個月"
         lines.append(f"| {r['period']} | {hh} | {r['sections']} | {r.get('n_eff')} | {_f(r.get('ic'))} [{_f(r.get('ic_lo'))}, {_f(r.get('ic_hi'))}] | "
                      f"{_f(r.get('ir'), 2)} | {_f(r.get('ic_mom'))} | {_f(r.get('ir_mom'), 2)} | {_f(r.get('d_mom'))} [{_f(r.get('d_lo'))}, {_f(r.get('d_hi'))}] | "
-                     f"{_f(r.get('spread'), 2)}／{_f(r.get('spread_mom'), 2)} | {_f(r.get('rand_q05'))}～{_f(r.get('rand_q95'))} | {_f(r.get('rand_p'), 3, False)} |")
+                     f"{_f(r.get('ic_base'))} | {_f(r.get('d_base'))} [{_f(r.get('d_base_lo'))}, {_f(r.get('d_base_hi'))}] | "
+                     f"{_f(r.get('spread'), 2)}／{_f(r.get('spread_mom'), 2)}／{_f(r.get('spread_base'), 2)} | {_f(r.get('rand_q05'))}～{_f(r.get('rand_q95'))} |")
     if ver:
         lines.append("判讀：" + "；".join(f"{'合併' if k == '0' else k + ' 個月'} {v['rank']}、{v['vs_mom']}" for k, v in ver.items()))
     return "\n".join(lines)
@@ -564,7 +601,7 @@ def summary(res, sled):
         pick = lambda p: next((r for r in st if r["period"] == p and r["h"] == 0), None)   # noqa: E731
         a, s, c = pick("全部"), pick("選擇期"), pick("確認期")
         if a and a.get("sections"):
-            head = dict(ic=a.get("ic"), ic_mom=a.get("ic_mom"), ir=a.get("ir"), ir_mom=a.get("ir_mom"), rand_q95=a.get("rand_q95"),
+            head = dict(ic=a.get("ic"), ic_mom=a.get("ic_mom"), ic_base=a.get("ic_base"), base_select=s and s.get("ic_base"), base_confirm=c and c.get("ic_base"), ir=a.get("ir"), ir_mom=a.get("ir_mom"), rand_q95=a.get("rand_q95"),
                         ic_select=s and s.get("ic"), ic_confirm=c and c.get("ic"), mom_select=s and s.get("ic_mom"), mom_confirm=c and c.get("ic_mom"),
                         start=a.get("start"), end=a.get("end"), sections=a.get("sections"),
                         verdict=(hist.get("verdict") or {}).get("0"))
@@ -744,9 +781,12 @@ def main(argv=None):
     ap.add_argument("--raw-dir")
     ap.add_argument("--out-dir")
     ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--leakcheck", metavar="YYYY-MM", help="真實資料的偷看檢查（起算月）")
     a = ap.parse_args(argv)
     if a.selftest:
         return _selftest()
+    if a.leakcheck:
+        return 0 if leakcheck(a.leakcheck, a.variant, a.replay_dir, a.raw_dir) else 1
     if a.history:
         run_history(a.variant, a.replay_dir, a.raw_dir, a.out_dir)
         return 0
