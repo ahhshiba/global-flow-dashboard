@@ -453,7 +453,8 @@ def make_card(cmp_, metas):
     on = [LABELS.get(n, n) for n, d in cmp_["decision"].items() if d["enable"]]
     b = cmp_["variants"][cmp_["base"]]["select"]["score"]
     lead = (f"把 {metas[cmp_['base']]['start']}～{metas[cmp_['base']]['end']} 每個月重新推演一次、到期對答案：綜合機率比「照歷史頻率猜」"
-            + ("好一點" if (b.get("rpss") or 0) > 0 else "沒有比較好") + f"（RPSS {_f(b.get('rpss'), 3)}，> 0 才算有本事）。"
+            + ("好一點" if (b.get("rpss") or 0) >= 0.005 else "還差一點" if (b.get("rpss") or 0) <= -0.005 else "差不多")
+            + f"（2005–2015 的 RPSS {_f(b.get('rpss'), 3)}；> 0 才算比照歷史頻率猜好）。"
             + (f"採用：{'、'.join(on)}。" if on else "新方法都沒有通過事前定好的門檻，維持現行做法。"))
     return dict(title="方法成績", lead=lead, note="歷史重播，非實盤：每個月只用當時已知的資料重算，但用的是現在的歷史資料（不是當時的版本）。",
                 period=dict(select=list(SELECT), confirm=[CONFIRM_START, metas[cmp_["base"]]["end"]]), rows=rows,
@@ -600,6 +601,10 @@ def main(argv=None):
     p.add_argument("--leakcheck", metavar="YYYY-MM")
     p.add_argument("--selftest", action="store_true")
     a = p.parse_args(argv)
+    try:
+        sys.stdout.reconfigure(line_buffering=True)     # 導到檔案時也逐行寫出（看得到進度）
+    except (AttributeError, ValueError):
+        pass
     if a.selftest:
         return 0 if _selftest() else 1
     if a.leakcheck:

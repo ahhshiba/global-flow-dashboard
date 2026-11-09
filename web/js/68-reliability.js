@@ -69,7 +69,7 @@ function methodsCard(S) {
   const head = h("tr", {}, h("th", {}, "方法"), h("th", {}, `RPSS 對氣候（${y(P.select)}／${y(P.confirm)}）`),
     h("th", {}, "80% 區間涵蓋率"), h("th", {}, "有效樣本"));
   const body = M.rows.map((r) => h("tr", { class: r.enabled ? "mc-on" : "" },
-    h("td", {}, r.name, r.enabled ? h("span", { class: "pill pill-ok mc-pill" }, "採用") : null),
+    h("td", {}, r.name, r.enabled ? h("span", { class: "pill pill-ok mc-pill" }, "使用中") : null),
     h("td", { class: "num" }, pair(r.rpss_select, r.rpss_confirm, rs)),
     h("td", { class: "num" }, pair(r.cov_select, r.cov_confirm, pc)),
     h("td", { class: "num" }, fin(r.n_eff) ? fmtNum(r.n_eff, 0) : "—")));
