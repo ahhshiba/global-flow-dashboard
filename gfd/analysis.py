@@ -647,7 +647,8 @@ def findings(series, comp, pr, flow, vix, tic_blk, res):
     dxy = (series.get("fx_dxy") or {}).get("stats")
     if dxy and dxy.get("c3") is not None:
         add("fx", "neutral", f"美元指數近 3 個月 {dxy['c3']:+.1f}%",
-            f"近 12 個月 {dxy['c12']:+.1f}%，目前位於 1995 年以來第 {dxy['pct']:.0f} 百分位。"
+            (f"近 12 個月 {dxy['c12']:+.1f}%，" if dxy.get("c12") is not None else "")       # 來源缺 12 個月前那一筆時（例 Yahoo 缺 2025-11）只略過這句，不能讓整次分析失敗
+            + (f"目前位於 1995 年以來第 {dxy['pct']:.0f} 百分位。" if dxy.get("pct") is not None else "")
             + "匯率變化本身不足以判定跨境資金淨流量。")
     if tic_blk:
         parts = [f"{h['name']} {h['c12']:+.0f}" for h in tic_blk["holders"] if h["c12"] is not None and h["key"] != "grand total"]
