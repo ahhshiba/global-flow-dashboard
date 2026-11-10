@@ -41,6 +41,7 @@ import math
 import os
 import pathlib
 import random
+import shutil
 import sys
 import tempfile
 import time
@@ -50,11 +51,14 @@ import numpy as np
 
 from . import analysis as A
 from . import chains as CH
+from . import facecorr as FCR
+from . import hmm as HMM
 from . import playbook as PB
 from . import scenario as SC
 from . import scenario_ledger as SL
 from . import settings as ST
 from . import targets as TG
+from . import vixterm as VT
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 RDIR = ROOT / "data" / "replay"
@@ -65,7 +69,9 @@ BOOT = 2000
 BLOCK = 12                             # 區塊自助法：以「起算月」為單位，12 個月一塊（同一塊內 31 資產 × 3 期間一起抽）
 SEED = 20261110
 S_KEYS = ("asof", "assets", "paths", "wave", "within")
-LABELS = {"base": "現行（中心 0、歷史波動）", "normal": "持平帶以歷史中位數為中心", "garch": "GARCH(1,1) 波動", "both": "中位數中心＋GARCH"}
+LABELS = {"base": "現行（中心 0、歷史波動）", "normal": "持平帶以歷史中位數為中心", "garch": "GARCH(1,1) 波動", "both": "中位數中心＋GARCH",
+          "vix": "VIX 期限結構與 VRP 訊號", "hmm": "市場狀態面（HMM）投票", "pca": "獨立資訊投票權重", "p2all": "第二期過關者合併"}
+VIX_TRIGGERS = ROOT / "research" / "variants" / "vix_triggers.toml"   # 第二期 VIX 期限結構／VRP 的觸發訊號（預設不在 settings/，--add-triggers 疊上去）
 _DATA = {}
 
 
@@ -135,11 +141,34 @@ def install(st):
     ST._HIST_CACHE[st.version] = st
 
 
-def model_key(st):
-    """沙盤推演模型（S）的快取鍵：只和 [model]、[chain]、知識庫與模型程式本身有關（帳本規則、方法開關不影響 S）。"""
-    src = "".join((ROOT / "gfd" / f).read_text(encoding="utf-8") for f in ("scenario.py", "playbook.py", "chains.py", "targets.py", "analysis.py", "config.py"))
-    blob = json.dumps(dict(v=CACHE_V, model=st.model, chain=st.chain, knowledge=st.norm["knowledge"]), ensure_ascii=False, sort_keys=True)
+def model_key(st, data=""):
+    """沙盤推演模型（S）的快取鍵：只和 [model]、[chain]、知識庫、模型程式本身與輸入資料內容（data＝data_sha）有關（帳本規則、方法開關不影響 S）。"""
+    src = "".join((ROOT / "gfd" / f).read_text(encoding="utf-8") for f in ("scenario.py", "playbook.py", "chains.py", "targets.py", "analysis.py", "config.py", "vixterm.py"))
+    blob = json.dumps(dict(v=CACHE_V, model=st.model, chain=st.chain, knowledge=st.norm["knowledge"], data=data), ensure_ascii=False, sort_keys=True)
     return hashlib.sha256((blob + src).encode("utf-8")).hexdigest()[:12]
+
+
+def data_sha(st, raw_dir=None):
+    """輸入資料的內容雜湊（模型快取鍵的一部分，2026-11-10 第一期驗收者發現：資料更新後不能再用舊快取）：series.json；
+    觸發訊號用到 VIX 期限結構／VRP 時再加 vix_term.json 與 daily_cascade.json（VRP 的原料）。"""
+    raw_dir = pathlib.Path(raw_dir) if raw_dir else ROOT / "data" / "raw"
+    h = hashlib.sha256((raw_dir / "series.json").read_bytes())
+    if VT.needed(st):
+        for f in (VT.TERM_FILE, "daily_cascade.json"):
+            p = raw_dir / f
+            h.update(p.read_bytes() if p.exists() else b"-")
+    return h.hexdigest()[:12]
+
+
+def with_triggers(extra, sdir=None):
+    """把額外的觸發訊號（[[trigger]] 的 TOML 檔）接在一份 settings 的 triggers.toml 後面（順序＝模型欄位順序，接在最後），
+    寫到暫存目錄（<暫存>/settings/），回傳那個 settings 目錄。不碰 settings/。"""
+    src = pathlib.Path(sdir) if sdir else ROOT / "settings"
+    td = pathlib.Path(tempfile.mkdtemp(prefix="gfd_replay_settings_")) / "settings"
+    shutil.copytree(src, td)
+    tp = td / "knowledge" / "triggers.toml"
+    tp.write_text(tp.read_text(encoding="utf-8").rstrip("\n") + "\n\n" + pathlib.Path(extra).read_text(encoding="utf-8"), encoding="utf-8")
+    return td
 
 
 # ───────────────────────── 時點資料 ─────────────────────────
@@ -188,8 +217,9 @@ def _atomic_gz(path, obj):
     os.replace(tmp, path)
 
 
-def batch_at(t, values, st, daily, cache_dir=None):
-    """t 月一批：資產列（make_batch，和正式排程同一個函式；AI 關閉）。回 (列, 是否用了快取, 秒數)。"""
+def batch_at(t, values, st, daily, cache_dir=None, face_hist=None):
+    """t 月一批：資產列（make_batch，和正式排程同一個函式；AI 關閉）。回 (列, 是否用了快取, 秒數)。
+    face_hist＝各面訊號的歷史（獨立資訊權重；make_batch 只用起算月 < t 的列）。"""
     t0 = time.time()
     g, series = grid_at(values, t)
     S, hit = None, False
@@ -206,23 +236,24 @@ def batch_at(t, values, st, daily, cache_dir=None):
     trig = PB._triggers(series)
     tmap = {x["id"]: x for x in trig}
     lowbase_fn = lambda sid: TG._lowbase_hist(g, sid, series[sid]["kind"], False)     # noqa: E731
-    _b, arows, _e = SL.make_batch(g, series, S, tmap, _month_end(t), log=_q, lowbase_fn=lowbase_fn, daily=daily)
+    _b, arows, _e = SL.make_batch(g, series, S, tmap, _month_end(t), log=_q, lowbase_fn=lowbase_fn, daily=daily, face_hist=face_hist)
     return arows, hit, time.time() - t0
 
 
 def _worker(t):
     d = _DATA
     try:
-        rows, hit, sec = batch_at(t, d["values"], d["st"], d["daily"], d["cache"])
+        rows, hit, sec = batch_at(t, d["values"], d["st"], d["daily"], d["cache"], d.get("face_hist"))
         return t, rows, hit, sec, None
     except Exception as e:                      # noqa: BLE001
         import traceback
         return t, [], False, 0.0, f"{type(e).__name__}: {e} ⏎ " + " ⏎ ".join(traceback.format_exc().strip().splitlines()[-4:])
 
 
-def load_inputs(raw_dir=None):
+def load_inputs(raw_dir=None, st=None):
+    """月資料（＋生效設定用到時的 VIX 期限結構／VRP 原料，vixterm.augment）與日線。"""
     raw_dir = pathlib.Path(raw_dir) if raw_dir else ROOT / "data" / "raw"
-    values = json.loads((raw_dir / "series.json").read_text(encoding="utf-8"))["values"]
+    values = VT.augment(json.loads((raw_dir / "series.json").read_text(encoding="utf-8"))["values"], st or ST.cur(), raw_dir=raw_dir)
     daily = SL.load_daily(raw_dir / "daily_cascade.json", log=print)
     return values, daily
 
@@ -240,22 +271,32 @@ def settle_rows(rows, values, st, today=None):
     return n, g.months[g.end]
 
 
-def run(variant, overrides=None, toml_path=None, sdir=None, start="2005-01", end=None, step=1, jobs=None, out_dir=None, log=print):
-    """重播一個 variant：每個 t 建一批 → 全部到期對答案 → 寫 rows／meta／score。回 meta。"""
+def run(variant, overrides=None, toml_path=None, sdir=None, start="2005-01", end=None, step=1, jobs=None, out_dir=None, log=print, add_triggers=None, signals=None):
+    """重播一個 variant：每個 t 建一批 → 全部到期對答案 → 寫 rows／meta／score。回 meta。
+    add_triggers＝額外觸發訊號的 TOML（接在 triggers.toml 後面）；signals＝各面訊號歷史檔（預設 data/replay/face_signals.json.gz，沒有就不算權重）。"""
     T0 = time.time()
-    st, ov = variant_settings(overrides, toml_path, sdir)
+    sdir_eff = with_triggers(add_triggers, sdir) if add_triggers else sdir
+    try:
+        st, ov = variant_settings(overrides, toml_path, sdir_eff)
+    finally:
+        if add_triggers:
+            shutil.rmtree(pathlib.Path(sdir_eff).parent, ignore_errors=True)
     install(st)
-    values, daily = load_inputs()
+    values, daily = load_inputs(st=st)
+    sig_path = pathlib.Path(signals) if signals else FCR.SIG_FILE
+    face_hist = FCR.load(sig_path, log=log) if sig_path.exists() else None
+    if st.methods.get("vote_w") == "pca" and not face_hist:
+        raise ValueError(f"[vote].weighting＝pca 要先有各面訊號的歷史（{sig_path}；python3 -m gfd.replay --signals base）")
     g_full = A.Grid(values)
     last = g_full.months[g_full.end]
     end = end or SL._madd(last, -13)
     ts = months_between(start, end, step)
-    key = model_key(st)
+    key = model_key(st, data_sha(st))
     cache = RDIR / "_cache" / f"S-{key}"
     out_dir = pathlib.Path(out_dir) if out_dir else RDIR / variant
     log(f"[replay] {variant}：設定 {st.version}（覆寫 {json.dumps(ov, ensure_ascii=False)}），{ts[0]}～{ts[-1]} 每 {step} 個月共 {len(ts)} 批；"
         f"模型快取 {cache.relative_to(ROOT) if cache.is_relative_to(ROOT) else cache}；資料到 {last}")
-    _DATA.update(values=values, st=st, daily=daily, cache=cache)
+    _DATA.update(values=values, st=st, daily=daily, cache=cache, face_hist=face_hist)
     jobs = jobs or max(1, min(len(ts), (os.cpu_count() or 2) - 2))
     rows, errs, hits, secs = [], [], 0, []
     if jobs > 1:
@@ -284,6 +325,8 @@ def run(variant, overrides=None, toml_path=None, sdir=None, start="2005-01", end
     t2 = time.time()
     score = score_rows(rows)
     meta = dict(variant=variant, settings_version=st.version, overrides=ov, toml=str(toml_path) if toml_path else None,
+                add_triggers=str(add_triggers) if add_triggers else None, signals=str(sig_path) if face_hist else None,
+                n_triggers=len(st.triggers),
                 settings_dir=str(sdir) if sdir else None, methods=st.methods, start=ts[0], end=ts[-1], step=step, batches=len(ts),
                 rows=len(rows), settled=n_set, data_end=data_end, errors=errs, cache=str(cache), cache_hits=hits, jobs=jobs,
                 seconds=dict(total=round(time.time() - T0, 1), batches=round(t1 - T0, 1), settle=round(t2 - t1, 1),
@@ -442,6 +485,18 @@ def format_compare(cmp_):
     return "\n".join(lines)
 
 
+def neff_line(sig_path=None):
+    """「四面其實約等於 N 個獨立意見」：重播的各面訊號（全部期間）的有效獨立意見數 n²÷(1ᵀR1)。沒有訊號檔 → None。"""
+    p = pathlib.Path(sig_path) if sig_path else FCR.SIG_FILE
+    if not p.exists():
+        return None
+    w = FCR.load(p).weights("9999-12", ("macro", "chain", "analog", "level"))
+    if w["neff"] is None:
+        return None
+    return dict(neff=w["neff"], months=w["months"], weights=w["w"],
+                text=f"四面其實約等於 {w['neff']:.1f} 個獨立意見（四面的判斷彼此相關；歷史重播 {w['months']} 個月的各面訊號）。")
+
+
 def make_card(cmp_, metas):
     """網頁「方法成績」小卡（data/replay/methods_card.json；scenario_ledger.build 讀它）。數字＝確認期與選擇期分開、白話一句。"""
     rows = []
@@ -456,30 +511,50 @@ def make_card(cmp_, metas):
             + ("好一點" if (b.get("rpss") or 0) >= 0.005 else "還差一點" if (b.get("rpss") or 0) <= -0.005 else "差不多")
             + f"（2005–2015 的 RPSS {_f(b.get('rpss'), 3)}；> 0 才算比照歷史頻率猜好）。"
             + (f"採用：{'、'.join(on)}。" if on else "新方法都沒有通過事前定好的門檻，維持現行做法。"))
-    return dict(title="方法成績", lead=lead, note="歷史重播，非實盤：每個月只用當時已知的資料重算，但用的是現在的歷史資料（不是當時的版本）。",
+    return dict(title="方法成績", lead=lead, indep=neff_line(), note="歷史重播，非實盤：每個月只用當時已知的資料重算，但用的是現在的歷史資料（不是當時的版本）。",
                 period=dict(select=list(SELECT), confirm=[CONFIRM_START, metas[cmp_["base"]]["end"]]), rows=rows,
                 created=dt.datetime.now().isoformat(timespec="seconds"))
 
 
 # ───────────────────────── 偷看檢查 ─────────────────────────
 
-def leakcheck(t, log=print):
-    """t 月一批：原始資料 vs. 把 t 之後的月資料換成亂數、日線換成亂數 → 資產列的預測欄必須完全相同。"""
-    st, _ov = variant_settings({"ledger": {"band_center": "normal"}, "vol": {"model": "garch"}})
+def leakcheck(t, log=print, add_triggers=VIX_TRIGGERS, signals=None):
+    """t 月一批：原始資料 vs. 把 t 之後的月資料換成亂數、日線換成亂數、各面訊號歷史 t 以後換成垃圾 → 資產列的預測欄必須完全相同。
+    所有方法都開（中位數中心、GARCH、狀態面投票、pca 權重、VIX 期限結構／VRP 觸發訊號），一次檢查全部。"""
+    sd = with_triggers(add_triggers) if add_triggers else None
+    try:
+        st, _ov = variant_settings({"ledger": {"band_center": "normal"}, "vol": {"model": "garch"},
+                                    "hmm": {"enabled": True, "include_in_vote": True}, "vote": {"weighting": "pca"}}, sdir=sd)
+    finally:
+        if sd:
+            shutil.rmtree(pathlib.Path(sd).parent, ignore_errors=True)
     install(st)
-    values, daily = load_inputs()
+    values, daily = load_inputs(st=st)
+    sig_path = pathlib.Path(signals) if signals else FCR.SIG_FILE
+    if sig_path.exists():
+        items = json.loads(gzip.decompress(sig_path.read_bytes()))
+    else:                                               # 還沒有重播訊號：用合成的歷史（檢查的是「t 以後的列不影響 t」）
+        rr = random.Random(2)
+        items = [[SL._madd("1999-01", i // 30), dict(macro=rr.gauss(0, 20), analog=rr.gauss(0, 20), level=rr.gauss(0, 20), chain=1.0, hmm=rr.gauss(0, 10))]
+                 for i in range(30 * 400)]
+    hist_a = FCR.History(items)
+    hist_b = FCR.History([x if x[0] < t else [x[0], dict(macro=99.0, analog=-99.0, level=3.0, chain=-1.0, hmm=7.0)] for x in items])
     rng = random.Random(1)
     junk = {sid: {m: (v * (0.2 + 3 * rng.random()) if m > t and v is not None else v) for m, v in d.items()} for sid, d in values.items()}
     for sid in list(junk)[:5]:
         junk[sid]["2099-01"] = 1.0
     djunk = {sid: (ds, [(c * (0.2 + 3 * rng.random()) if d[:7] > t else c) for d, c in zip(ds, cs)]) for sid, (ds, cs) in (daily or {}).items()}
-    a, _h, s1 = batch_at(t, values, st, daily, None)
+    a, _h, s1 = batch_at(t, values, st, daily, None, hist_a)
     SL._GARCH_FITS.clear()
-    b, _h, s2 = batch_at(t, junk, st, djunk, None)
+    HMM._FITS.clear()
+    b, _h, s2 = batch_at(t, junk, st, djunk, None, hist_b)
     keys = [k for k in SL.A_PRED if k not in ("created",)]
     diff = [(x["id"], k) for x, y in zip(a, b) for k in keys if x.get(k) != y.get(k)]
-    ok = len(a) == len(b) > 0 and not diff
-    log(f"[replay] 偷看檢查 {t}：{len(a)} 列，t 之後的月資料與日線換成亂數 → 預測欄差異 {len(diff)} 處（{s1:.0f}＋{s2:.0f} 秒）"
+    used = dict(hmm=sum(r.get("j_hmm") not in (None, SL.NONE) for r in a), pca=sum(str(r.get("vote_w", "")).startswith("pca：") for r in a),
+                vix=sorted(x["id"] for x in st.triggers if x["sid"] in VT.OUT_SIDS))
+    ok = len(a) == len(b) > 0 and not diff and used["hmm"] > 0 and used["pca"] == len(a)
+    log(f"[replay] 偷看檢查 {t}：{len(a)} 列（狀態面有訊號 {used['hmm']} 列、pca 權重 {used['pca']} 列、VIX 觸發訊號 {used['vix']}），"
+        f"t 之後的月資料、日線與各面訊號換成亂數 → 預測欄差異 {len(diff)} 處（{s1:.0f}＋{s2:.0f} 秒）"
         + ("：PASS" if ok else f"：FAIL {diff[:5]}"))
     return ok
 
@@ -535,17 +610,18 @@ def _selftest():
     same_cov = dict(good, select=dict(good["select"], score=sc(0.03, 72.0)))
     check("(d) 準則：方法不動區間（涵蓋率相等）算通過第 2 條", decide(same_cov, vb)["checks"][1])
     # variant 設定：AI 關閉、覆寫驗證、模型快取鍵不受帳本規則影響
-    st0, _ = variant_settings()
-    st1, _ = variant_settings({"ledger": {"band_center": "normal"}, "vol": {"model": "garch"}})
-    st2, _ = variant_settings({"ledger": {"flat_k": 0.5}})
-    st3, _ = variant_settings({"model": {"lambda": 30.0}})
+    NOSET = pathlib.Path(tempfile.mkdtemp(prefix="gfd_replay_st_")) / "settings"     # 不存在的 settings/ → 程式預設（封閉：不吃現行開關）
+    st0, _ = variant_settings(sdir=NOSET)
+    st1, _ = variant_settings({"ledger": {"band_center": "normal"}, "vol": {"model": "garch"}}, sdir=NOSET)
+    st2, _ = variant_settings({"ledger": {"flat_k": 0.5}}, sdir=NOSET)
+    st3, _ = variant_settings({"model": {"lambda": 30.0}}, sdir=NOSET)
     check("(e) variant：AI 判讀面與時事分析一律關閉；方法開關進 st.methods、換版本號",
-          not st0.ai_face["enabled"] and not st1.news_events["enabled"] and st1.methods == {"band_center": "normal", "vol": "garch"}
+          not st0.ai_face["enabled"] and not st1.news_events["enabled"] and st1.methods == dict(ST.METHOD_DEFAULTS, band_center="normal", vol="garch")
           and st0.methods == ST.METHOD_DEFAULTS and st1.version != st0.version)
     check("(e) 模型快取鍵：只改帳本規則或方法開關 → 同一個；改 [model] → 不同",
           model_key(st0) == model_key(st1) == model_key(st2) != model_key(st3))
     try:
-        variant_settings({"vol": {"model": "egarch"}})
+        variant_settings({"vol": {"model": "egarch"}}, sdir=NOSET)
         bad = False
     except ValueError as e:
         bad = "[vol].model" in str(e)
@@ -553,8 +629,29 @@ def _selftest():
     with tempfile.TemporaryDirectory() as td:
         p = pathlib.Path(td) / "o.toml"
         p.write_text('[ledger]\nband_center = "normal"\n', encoding="utf-8")
-        st4, ov4 = variant_settings({"vol": {"model": "garch"}}, toml_path=p)
-        check("(e) TOML 覆寫檔＋dict 覆寫合併", st4.methods == {"band_center": "normal", "vol": "garch"} and ov4 == {"ledger": {"band_center": "normal"}, "vol": {"model": "garch"}})
+        st4, ov4 = variant_settings({"vol": {"model": "garch"}}, toml_path=p, sdir=NOSET)
+        check("(e) TOML 覆寫檔＋dict 覆寫合併", st4.methods == dict(ST.METHOD_DEFAULTS, band_center="normal", vol="garch") and ov4 == {"ledger": {"band_center": "normal"}, "vol": {"model": "garch"}})
+    # 第二期：額外觸發訊號（接在最後）、模型快取鍵含資料內容
+    sd = with_triggers(VIX_TRIGGERS)
+    try:
+        st5, _ = variant_settings(sdir=sd)
+        st6, _ = variant_settings({"hmm": {"enabled": True, "include_in_vote": True}, "vote": {"weighting": "pca"}}, sdir=NOSET)
+    finally:
+        shutil.rmtree(pathlib.Path(sd).parent, ignore_errors=True)
+    ids0, ids5 = [x["id"] for x in st0.triggers], [x["id"] for x in st5.triggers]
+    check("(g) --add-triggers：原本的觸發訊號順序不變、新的接在最後；用到 VIX 序列 → vixterm.needed；模型快取鍵不同；settings/ 沒被改",
+          ids5[:len(ids0)] == ids0 and ids5[len(ids0):] == ["vix_ts_inv", "vix_ts_calm", "vrp_neg"] and VT.needed(st5) and not VT.needed(st0)
+          and model_key(st5) != model_key(st0) and "vix_ts_inv" not in (ROOT / "settings" / "knowledge" / "triggers.toml").read_text(encoding="utf-8"))
+    check("(g) 第二期方法開關（狀態面、pca）只影響帳本：模型快取鍵和現行相同", model_key(st6) == model_key(st0) and st6.methods["vote_w"] == "pca")
+    with tempfile.TemporaryDirectory() as td:
+        rd = pathlib.Path(td)
+        (rd / "series.json").write_text('{"values": {}}', encoding="utf-8")
+        k1 = data_sha(st0, rd)
+        (rd / "series.json").write_text('{"values": {"x": {}}}', encoding="utf-8")
+        k2 = data_sha(st0, rd)
+        (rd / VT.TERM_FILE).write_text("{}", encoding="utf-8")
+        check("(g) 模型快取鍵含資料內容（第一期驗收者發現）：series.json 變了 → 不同；vix_term.json 只在用到 VIX 序列時算進去",
+              k1 != k2 and data_sha(st0, rd) == k2 and data_sha(st5, rd) != k2 and model_key(st0, k1) != model_key(st0, k2))
     # 合成世界的一批：make_batch 用 variant 設定（帳本同一個函式）；t 之後的資料換成垃圾 → 預測欄不變（偷看檢查的封閉版）
     months, arr, series = SL._synth_world()
     E = 300
@@ -591,6 +688,8 @@ def main(argv=None):
     p.add_argument("--set", action="append", default=[], metavar="區塊.鍵=值", help="覆寫設定（可重複），例 vol.model=garch")
     p.add_argument("--toml", help="覆寫設定的 TOML 檔（和 scenario.toml 同樣的區塊）")
     p.add_argument("--settings-dir", help="另一份 settings/ 目錄（要改知識庫時用）")
+    p.add_argument("--add-triggers", metavar="TOML", help="額外的觸發訊號（[[trigger]]）接在 triggers.toml 後面，例 research/variants/vix_triggers.toml")
+    p.add_argument("--signals", metavar="VARIANT", help="把這個 variant 的各面訊號寫成 data/replay/face_signals.json.gz（獨立資訊權重的歷史）")
     p.add_argument("--start", default=SELECT[0])
     p.add_argument("--end", default=None, help="最後一個起算月（預設＝資料最後一個完整月往前 13 個月，三個期間都能結算）")
     p.add_argument("--step", type=int, default=1, help="每幾個月一批（先抽樣跑通可以用 3）")
@@ -609,6 +708,13 @@ def main(argv=None):
         return 0 if _selftest() else 1
     if a.leakcheck:
         return 0 if leakcheck(a.leakcheck) else 1
+    if a.signals:
+        rows = load_rows(a.signals)
+        FCR.write(FCR.SIG_FILE, rows)
+        H = FCR.load(FCR.SIG_FILE)
+        w = H.weights("9999-12", ("macro", "chain", "analog", "level"))
+        print(f"[replay] 各面訊號 {len(rows)} 列 → {FCR.SIG_FILE}；全部期間：{w['note']}")
+        return 0
     if a.compare:
         names = [x.strip() for x in a.compare.split(",") if x.strip()]
         cmp_ = compare(names)
@@ -623,7 +729,8 @@ def main(argv=None):
         return 0
     if not a.variant:
         p.error("要給 --variant、--compare、--leakcheck 或 --selftest")
-    run(a.variant, overrides=parse_sets(a.set), toml_path=a.toml, sdir=a.settings_dir, start=a.start, end=a.end, step=a.step, jobs=a.jobs, out_dir=a.out)
+    run(a.variant, overrides=parse_sets(a.set), toml_path=a.toml, sdir=a.settings_dir, start=a.start, end=a.end, step=a.step, jobs=a.jobs, out_dir=a.out,
+        add_triggers=a.add_triggers)
     return 0
 
 

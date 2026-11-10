@@ -973,6 +973,7 @@ table.sim-mx th.c { color: var(--accent); font-size: 14px; }
 .xs-lines { margin-top: 12px; }
 .xs-line { margin: 4px 0; line-height: 1.6; }
 .xs-pill { margin-left: 6px; }
+.mc-indep { margin: 0 0 8px; font-weight: 600; }
 
 /* ── 預測帳本 v2（2026-10-10）：沙盤推演的「預測帳本」檢視，web/js/69-ledger.js ──
    漲跌色用站上的 --up／--down（紅漲綠跌）；可信度與「只記錄」用 accent／warn／灰，不用紅綠（紅綠會被讀成好壞） */

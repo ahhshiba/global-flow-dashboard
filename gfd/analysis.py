@@ -17,6 +17,7 @@ from . import playbook as PB
 from . import scenario as SC
 from . import settings as ST
 from . import targets as TG
+from . import vixterm as VT
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 RAW = ROOT / "data" / "raw"
@@ -161,6 +162,14 @@ def build_series(g, raw_values):
     if "c_brent" in g.arr and "c_gold" in g.arr:
         derived.append(("d_oil_au", "原油/黃金 比值", "price", "比值", g.arr["c_brent"] / g.arr["c_gold"],
                         "上升＝通膨與景氣動能強於避險"))
+    # VIX 期限結構與 VRP（2026-11-10，gfd/vixterm.py）：原料只在有觸發訊號用到時才放進月格（vixterm.augment），預設不會有這兩條
+    if "v_vix" in g.arr and "v_vix3m" in g.arr:
+        with np.errstate(all="ignore"):
+            derived.append(("d_vix_ts", "VIX ÷ VIX3M（期限結構）", "level", "比值", g.arr["v_vix"] / g.arr["v_vix3m"],
+                            "≥ 1＝倒掛：未來 30 天的隱含波動高於未來 3 個月（短期恐慌）"))
+    if "x_vrp" in g.arr:
+        derived.append(("d_vrp", "波動風險溢酬 VRP", "yield", "%²（月）", g.arr["x_vrp"].copy(),
+                        "VIX²÷12 − 過去 21 個交易日 S&P 500 實現變異；< 0＝實際波動大於市場定價"))
     for sid, name, kind, unit, a, note in derived:
         g.arr[sid] = a
         out[sid] = dict(name=name, group="derived", kind=kind, unit=unit, note=note,
@@ -668,8 +677,9 @@ def run(log=print):
     sraw = _load("series.json")
     if not sraw or not sraw.get("values"):
         raise SystemExit("找不到 data/raw/series.json，請先執行：python3 gfd.py history")
-    g = Grid(sraw["values"])
-    series = build_series(g, sraw["values"])
+    vals = VT.augment(sraw["values"], st, log=log)           # 有觸發訊號用到 VIX 期限結構／VRP 才加原料（預設原樣）
+    g = Grid(vals)
+    series = build_series(g, vals)
     comp = composite(g)
     pr = pairs(g, series)
     flow = flowmap(g, series)

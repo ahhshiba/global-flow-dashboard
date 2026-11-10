@@ -43,6 +43,8 @@ import numpy as np
 
 from . import ai_face as AIF
 from . import chains as CH
+from . import facecorr as FCR
+from . import hmm as HMM
 from . import config as C
 from . import forecast as FC
 from . import playbook as PB
@@ -221,6 +223,25 @@ ASSET_COLS = [
     ("sh_rpsc_ng", "影子氣候 RPS：中位數中心／GARCH σ", "f2", "系統（到期）", "0～1", "同上"),
     ("sh_in80_h", "影子：落在 80% 區間（歷史 σ）", "txt", "系統（到期）", "是／否", "預測報酬＋歷史第 10／90 百分位離差"),
     ("sh_in80_g", "影子：落在 80% 區間（GARCH）", "txt", "系統（到期）", "是／否", "預測報酬＋歷史離差 × GARCH 倍數"),
+    # ── 2026-11-10 起再加在最後面：方法升級第二期（狀態面 HMM、獨立資訊投票權重）。不論開關都記（影子）；這一天以前建立的列空白 ──
+    ("f_hmm", "狀態面 預估%", "f2", "系統", _P, "依現在的市場狀態機率（HMM 濾波機率）加權，各狀態下歷史 h 個月報酬的平均"),
+    ("pu_hmm", "狀態面 P漲%", "f2", "系統", _PP, "Σ 狀態機率 × 該狀態下歷史 h 個月報酬 > 中心＋持平帶 的比例（歷史起算月依當時的濾波機率加權）"),
+    ("pf_hmm", "狀態面 P持平%", "f2", "系統", _PP, "100 − P漲 − P跌"),
+    ("pd_hmm", "狀態面 P跌%", "f2", "系統", _PP, "同 P漲，< 中心−持平帶 的比例"),
+    ("j_hmm", "狀態面 判斷", "txt", "系統", _PJ, _JP.split("（")[0] + "（同一個規則）；HMM 沒有估計或某個狀態的歷史樣本 < 12 個月＝無訊號"),
+    ("n_hmm", "狀態面 依據", "txt", "系統", "文字", "現在動盪狀態的機率、各狀態的歷史樣本（濾波機率加總）"),
+    ("hmm_on", "狀態面 角色", "txt", "系統", "關閉／只記錄／投票",
+     "[hmm].enabled、include_in_vote：關閉＝只當影子記錄（不寫進原因、不投票）；只記錄＝寫進原因與統計；投票＝參加投票與綜合機率"),
+    ("vote_w", "投票權重", "txt", "系統", "文字", "等權（[vote].weighting＝equal，現行）；pca＝依面與面的相關給的獨立資訊權重（只用起算月以前的各面訊號）"),
+    ("sh_w_pca", "影子：獨立資訊權重", "txt", "系統", "文字", "不論開關都記：各面權重（平均 1）與有效獨立意見數；歷史不足時寫原因"),
+    ("sh_neff", "影子：有效獨立意見數", "f2", "系統", "個", "n² ÷ (1ᵀR1)：投票的 n 面彼此相關，平均起來約等於幾個獨立意見"),
+    ("sh_cpu_pca", "影子：加權綜合 P漲%", "f2", "系統", _PP, "有機率的面依獨立資訊權重加權平均（權重在有訊號的面之間正規化）"),
+    ("sh_cpf_pca", "影子：加權綜合 P持平%", "f2", "系統", _PP, "同上"),
+    ("sh_cpd_pca", "影子：加權綜合 P跌%", "f2", "系統", _PP, "同上"),
+    ("ok_hmm", "狀態面對錯", "txt", "系統（到期）", "對／錯／不判", "判斷＝實際分類 → 對；無訊號 → 不判"),
+    ("sh_rps_hmm", "影子 RPS：狀態面", "f2", "系統（到期）", "0～1", "狀態面自己的三類機率的 RPS（和氣候 RPS 比＝它有沒有資訊）"),
+    ("sh_rps_hmmv", "影子 RPS：綜合含狀態面", "f2", "系統（到期）", "0～1", "狀態面也參加綜合機率（等權）時的 RPS"),
+    ("sh_rps_pca", "影子 RPS：獨立資訊加權", "f2", "系統（到期）", "0～1", "加權綜合機率的 RPS"),
 ]
 EVENT_COLS = [
     ("id", "推演編號", "txt", "系統", "文字", "SC-<資料月份>-E-<觸發代碼>-H<期限>，唯一"),
@@ -279,12 +300,17 @@ METHOD_A_PRED = ("band_c", "vol_model", "sh_med", "sh_sig_hist", "sh_sig_garch",
 SH_VARIANTS = (("zh", "zero", "hist"), ("nh", "normal", "hist"), ("zg", "zero", "garch"), ("ng", "normal", "garch"))
 METHOD_A_RES = (("rps", "rps_clim") + tuple(f"sh_rps_{k}" for k, _c, _v in SH_VARIANTS) + tuple(f"sh_rpsc_{k}" for k, _c, _v in SH_VARIANTS)
                 + ("sh_in80_h", "sh_in80_g"))
-METHOD_COL_KEYS = set(METHOD_A_PRED + METHOD_A_RES)
+METHOD2_A_PRED = ("f_hmm", "pu_hmm", "pf_hmm", "pd_hmm", "j_hmm", "n_hmm", "hmm_on", "vote_w", "sh_w_pca", "sh_neff", "sh_cpu_pca", "sh_cpf_pca", "sh_cpd_pca")
+METHOD2_A_RES = ("ok_hmm", "sh_rps_hmm", "sh_rps_hmmv", "sh_rps_pca")
+HMM_FACE = ("hmm", "狀態面")
+HMM_OFF, HMM_REC, HMM_VOTE = "關閉", "只記錄", "投票"
+W_EQUAL = "等權"
+METHOD_COL_KEYS = set(METHOD_A_PRED + METHOD_A_RES + METHOD2_A_PRED + METHOD2_A_RES)
 METHOD_STATS_COLS = ["RPS（平均）", "氣候基準 RPS（平均）", "RPSS（對氣候基準）", "有效樣本數（判定數÷期間月數）"]
 STATS_COLS = BASE_STATS_COLS + ["設定版本"] + METHOD_STATS_COLS     # 2026-11-10 起最後面再加 RPS 四欄
 AI_FACE = ("ai", AIF.FACE_NAME)                      # 第五面：開啟時參加診斷（FACE_SPLIT／ALL_WRONG 的「哪一面對」）、統計另加一列
 STAT_OBJS = (("comp", "綜合判斷（投票）"), ("cprob", "綜合機率判斷"), ("macro", "總經面"), ("chain", "產業鏈面"), ("analog", "歷史類比面"), ("level", "位階面"), ("mag", "幅度推演"))
-A_PRED = [c[0] for c in ASSET_COLS[:ASSET_COLS.index(next(c for c in ASSET_COLS if c[0] == "status"))]] + list(LATE_COLS) + list(AI_A_PRED) + list(METHOD_A_PRED)   # 設定版本、AI 欄、方法欄是建立時寫入的預測欄
+A_PRED = [c[0] for c in ASSET_COLS[:ASSET_COLS.index(next(c for c in ASSET_COLS if c[0] == "status"))]] + list(LATE_COLS) + list(AI_A_PRED) + list(METHOD_A_PRED) + list(METHOD2_A_PRED)   # 設定版本、AI 欄、方法欄是建立時寫入的預測欄
 A_RES = [c[0] for c in ASSET_COLS if c[0] not in A_PRED]
 E_PRED = [c[0] for c in EVENT_COLS[:EVENT_COLS.index(next(c for c in EVENT_COLS if c[0] == "status"))]] + list(LATE_COLS) + list(AI_E_PRED)
 E_RES = [c[0] for c in EVENT_COLS if c[0] not in E_PRED]
@@ -593,6 +619,39 @@ def face_level(S, sid, h, sig, band, lowbase_fn=None, c=0.0):
                                  + ("（3 個月沿用 6 個月的表）" if h == 3 else "")), sig, band, c)
 
 
+def face_hmm(g, sid, kind, h, T, band, c, hs):
+    """狀態面（gfd/hmm.py）：hs＝這一批的 HMM 估計（state_at；None＝沒有估計）。"""
+    if hs is None:
+        return dict(est=None, p=None, j=NONE, note="沒有 HMM 估計（S&P 500 月資料不足）")
+    o = HMM.face_probs(CH.forward(g, sid, h, kind), T - h - CH.lag_of(sid), hs["filt"], T, band, c)
+    if o is None:
+        return dict(est=None, p=None, j=NONE, note="狀態面樣本不足（某個狀態的歷史少於 12 個月）")
+    pu, pd = _r2(o[0]), _r2(o[1])
+    p = (pu, _r2(100 - pu - pd), pd)
+    return dict(est=_r2(o[2]), p=p, j=pjudge(p), note=o[3])
+
+
+_NFACE = {1: "一面", 2: "兩面", 3: "三面", 4: "四面", 5: "五面", 6: "六面"}
+
+
+def vote_weighted(js, ws, faces="四面"):
+    """加權投票（[vote].weighting＝pca）：每個類別的得分＝判這一類的面的權重和；最高者勝，平手（差 < 1e-9）或全部無訊號 → 持平。
+    回傳形狀同 vote（票數仍是面數）。"""
+    cnt = {c: sum(1 for j in js if j == c) for c in CLASSES}
+    sc = {c: sum(w for j, w in zip(js, ws) if j == c) for c in CLASSES}
+    n = sum(cnt.values())
+    if not n:
+        return FLAT, 0, 0, 0, f"{faces}都沒有訊號", f"{faces}都沒有訊號，綜合記為持平"
+    top = max(sc.values())
+    win = [c for c in CLASSES if abs(sc[c] - top) < 1e-9]
+    txt = "、".join(f"{c} {cnt[c]}（權重 {sc[c]:.2f}）" for c in CLASSES if cnt[c])
+    if len(win) > 1:
+        return FLAT, cnt[UP], cnt[FLAT], cnt[DOWN], f"加權平手（{txt}）", f"加權投票 {txt} 平手，綜合記為持平"
+    tot = sum(sc.values())
+    return (win[0], cnt[UP], cnt[FLAT], cnt[DOWN], f"{cnt[win[0]]}／{n} 面同向（權重 {top:.2f}／{tot:.2f}）",
+            f"加權投票 {txt}，綜合判斷{win[0]}（權重 {top:.2f}／{tot:.2f}）")
+
+
 def vote(js, faces="四面"):
     """有訊號的面投票。回 (綜合, 漲票, 持平票, 跌票, 一致度, 說明)。平手或全部無訊號 → 持平。faces＝面數的寫法（AI 判讀面參加投票時是「五面」）。"""
     cnt = {c: sum(1 for j in js if j == c) for c in CLASSES}
@@ -729,7 +788,12 @@ def _spread_for(d10, d90, q):
     return _r2(d10 * q), _r2(d90 * q)
 
 
-def asset_row(g, series, S, tmap, sid, h, r, head, lowbase_fn=None, ai=None, daily=None):
+def _weights_txt(fw):
+    return "、".join(f"{FCR.NAMES[k]} {v:.2f}" for k, v in fw["w"].items())
+
+
+def asset_row(g, series, S, tmap, sid, h, r, head, lowbase_fn=None, ai=None, daily=None, hs=None, fw=None):
+    """hs＝這一批的 HMM 估計（狀態面）；fw＝這一批的獨立資訊權重（facecorr.History.weights；None＝沒有歷史）。"""
     kind = series[sid]["kind"]
     lag = CH.lag_of(sid)
     T = g.pos[head["start"]]
@@ -741,10 +805,32 @@ def asset_row(g, series, S, tmap, sid, h, r, head, lowbase_fn=None, ai=None, dai
     fa = face_analog(S, r, sid, h, sig, band, c)
     fl = face_level(S, sid, h, sig, band, lowbase_fn, c)
     af, aj, ap, a_in = ai_fields(ai, sid, h)
-    js = [fm["j"], fc["j"], fa["j"], fl["j"]] + ([aj] if a_in else [])
-    comp, vu, vf, vd, agree, vtxt = vote(js, "五面" if a_in else "四面")
-    cp, cpn = comp_probs([fm, fa, fl] + ([dict(p=ap)] if a_in and ap else []))
+    meth = ST.cur().methods
+    fh = face_hmm(g, sid, kind, h, T, band, c, hs)                    # 狀態面：不論開關都算（影子）
+    h_on = bool(meth.get("hmm"))
+    h_in = h_on and bool(meth.get("hmm_vote"))
+    vf_ = [("macro", fm), ("chain", fc), ("analog", fa), ("level", fl)] + ([("hmm", fh)] if h_in else [])
+    js = [f["j"] for _k, f in vf_] + ([aj] if a_in else [])
+    pf_ = [(k, f) for k, f in vf_ if k != "chain"] + ([("ai", dict(p=ap))] if a_in and ap else [])
+    wmap = (fw or {}).get("w")
+    wl = (lambda keys: [wmap.get(k, 1.0) if k != "ai" else 1.0 for k in keys]) if wmap else None   # AI 判讀面沒有歷史訊號：給平均權重 1
+    use_w = meth.get("vote_w") == "pca" and wl is not None
+    if use_w:
+        comp, vu, vf, vd, agree, vtxt = vote_weighted(js, wl([k for k, _f in vf_] + (["ai"] if a_in else [])), _NFACE[len(js)])
+        pw = [(f["p"], w) for (k, f), w in zip(pf_, wl([k for k, _f in pf_])) if f.get("p") is not None]
+        cp = FCR.wavg([p_ for p_, _w in pw], [w for _p, w in pw])
+        cpn = len(pw) if cp else 0
+        vtxt += f"（{fw['note']}）"
+    else:
+        comp, vu, vf, vd, agree, vtxt = vote(js, _NFACE[len(js)])
+        cp, cpn = comp_probs([f for _k, f in pf_])
     cpj = pjudge(cp)
+    if wl is not None:                                                  # 影子：獨立資訊加權的綜合機率（不論開關）
+        pw = [(f["p"], w) for (k, f), w in zip(pf_, wl([k for k, _f in pf_])) if f.get("p") is not None]
+        sh_cp = FCR.wavg([p_ for p_, _w in pw], [w for _p, w in pw])
+    else:
+        sh_cp = None
+    vote_w = W_EQUAL if meth.get("vote_w") != "pca" else ("pca：" + _weights_txt(fw) if use_w else f"{W_EQUAL}（pca 沒有權重：{(fw or {}).get('note') or '沒有各面訊號的歷史'}）")
     cal = r.get("ens_cal") is not None
     ens = r.get("ens_cal") if cal else r.get("ens")
     base = r.get("base")
@@ -761,8 +847,10 @@ def asset_row(g, series, S, tmap, sid, h, r, head, lowbase_fn=None, ai=None, dai
     ch_txt = (f"產業鏈面「{fc['chain_event']}」機率 {fc['chain_prob']:.0f}%、平常 {fc['chain_base']:.0f}%（{fc['j']}）"
               if fc["chain_trigger"] else "產業鏈面 無訊號")
     ai_txt = ""
+    if h_on:                                                             # 狀態面開啟時寫進原因（關閉時文字和原本一字不差）
+        ai_txt += f"、{face_txt('狀態面', fh)}" + ("" if h_in else "（只記錄、不投票）")
     if aj is not None:                                                   # AI 判讀面開啟時多一面（關閉時原因文字和沒有這一面時相同）
-        ai_txt = (f"、AI 判讀面 {pt(ap)} → {aj}" if ap else "、AI 判讀面 無訊號") + ("" if a_in else "（只記錄、不投票）")
+        ai_txt += (f"、AI 判讀面 {pt(ap)} → {aj}" if ap else "、AI 判讀面 無訊號") + ("" if a_in else "（只記錄、不投票）")
     btxt = (f"持平帶 ±{band:.2f}%（σ_h {sig:.2f}%×{fk}）" if c == 0.0 and bc["vol"] == "hist" else                 # 現行方法：文字和原本一字不差
             f"持平帶 {c:+.2f}% ±{band:.2f}%（中心＝歷史中位報酬）" if bc["vol"] == "hist" else
             f"持平帶 {'' if c == 0.0 else f'{c:+.2f}% '}±{band:.2f}%（σ_h {sig:.2f}%＝歷史 {bc['sh_sig_hist']:.2f}%×GARCH 倍數 {bc['q']:.2f}，×{fk}）") \
@@ -785,7 +873,12 @@ def asset_row(g, series, S, tmap, sid, h, r, head, lowbase_fn=None, ai=None, dai
         lo=lo, hi=hi, mlo=mlo, mhi=mhi, reason=reason, lag=lag, chain_dir=fc["chain_dir"], chain_window=fc["chain_window"],
         settings_version=head.get("settings_version"), **af,
         band_c=c if band is not None else None, vol_model=bc["vol"], sh_med=bc["sh_med"], sh_sig_hist=bc["sh_sig_hist"], sh_sig_garch=bc["sh_sig_garch"],
-        sh_garch=bc["sh_garch"], status=PENDING, **{k: None for k in A_RES if k != "status"})
+        sh_garch=bc["sh_garch"],
+        f_hmm=fh["est"], pu_hmm=P(fh["p"], 0), pf_hmm=P(fh["p"], 1), pd_hmm=P(fh["p"], 2), j_hmm=fh["j"], n_hmm=fh["note"],
+        hmm_on=HMM_VOTE if h_in else HMM_REC if h_on else HMM_OFF, vote_w=vote_w,
+        sh_w_pca=(_weights_txt(fw) if wl is not None else (fw or {}).get("note") or "沒有各面訊號的歷史"),
+        sh_neff=(fw or {}).get("neff"), sh_cpu_pca=P(sh_cp, 0), sh_cpf_pca=P(sh_cp, 1), sh_cpd_pca=P(sh_cp, 2),
+        status=PENDING, **{k: None for k in A_RES if k != "status"})
 
 
 def event_cands(S):
@@ -939,8 +1032,24 @@ def _ai_inputs(g, series, S, head, recs_by_h, daily=None):
     return cells, cands, chains_overview(S)
 
 
-def make_batch(g, series, S, tmap, today, log=print, lowbase_fn=None, ai_dir=None, daily=None):
-    """一批：31 資產 × 3／6／12 個月、候選事件 × 6／12 個月。起算月＝建批時最後一個完整月（g.end）。"""
+def batch_hmm(g, daily, log=print):
+    """這一批的 HMM 估計（只用起算月以前）；任何錯誤都只讓狀態面沒有訊號。"""
+    try:
+        return HMM.state_at(g, g.end, daily)
+    except Exception as e:                                          # noqa: BLE001
+        log(f"[sc_ledger] 注意：HMM 估計失敗（{type(e).__name__}: {e}），這一批的狀態面沒有訊號")
+        return None
+
+
+def vote_faces(st=None):
+    """投票的面（獨立資訊權重要算的那幾面）：四面＋（狀態面參加投票時）狀態面。"""
+    m = (st or ST.cur()).methods
+    return ("macro", "chain", "analog", "level") + (("hmm",) if m.get("hmm") and m.get("hmm_vote") else ())
+
+
+def make_batch(g, series, S, tmap, today, log=print, lowbase_fn=None, ai_dir=None, daily=None, face_hist=None):
+    """一批：31 資產 × 3／6／12 個月、候選事件 × 6／12 個月。起算月＝建批時最後一個完整月（g.end）。
+    face_hist＝各面訊號的歷史（facecorr.History；投票權重只用起算月以前的列；None＝沒有歷史，權重影子空白）。"""
     start = g.months[g.end]
     if S["asof"] != start:
         log(f"[sc_ledger] 注意：資料月份 {S['asof']} 和最後一個完整月 {start} 不同；報酬從 {start} 月底起算（不偷看）")
@@ -961,7 +1070,14 @@ def make_batch(g, series, S, tmap, today, log=print, lowbase_fn=None, ai_dir=Non
             ai = AIF.Result(True, AIF.NA_PREFIX + f"程式錯誤（{type(e).__name__}）", ST.cur().ai_face["model"], bool(ST.cur().ai_face["include_in_vote"]))
         else:
             ai = AIF.for_batch(g, series, S, head, cells, cands, chains, today=today, log=log, rec_dir=ai_dir)
-    arows = [asset_row(g, series, S, tmap, sid, h, r, head, lowbase_fn, ai, daily) for h, sid, r in todo]
+    hs = batch_hmm(g, daily, log) if todo else None
+    fw = None
+    if todo and face_hist is not None:
+        try:
+            fw = face_hist.weights(start, vote_faces())
+        except Exception as e:                                      # noqa: BLE001
+            log(f"[sc_ledger] 注意：獨立資訊權重計算失敗（{type(e).__name__}: {e}），這一批用等權")
+    arows = [asset_row(g, series, S, tmap, sid, h, r, head, lowbase_fn, ai, daily, hs, fw) for h, sid, r in todo]
     erows = event_rows(S, tmap, head, ai)
     binfo = dict(id=head["batch"], asof=S["asof"], start=start, created=head["created"], n_assets=len(arows), n_events=len(erows),
                  settings_version=head["settings_version"], ai=ai.batch_info())
@@ -1086,7 +1202,20 @@ def settle_asset(row, g, series, tmap, ev_list, today, st=None):
                rps_clim=rps3(climate_probs(g, row["sid"], kind, row["h"], T, row["band"], row.get("band_c") or 0.0), act))
     if row.get("sh_sig_hist") is not None:                              # 2026-11-10 以後建立的列才有影子原料
         row.update(shadow_scores(row, g, kind, T, actual, st or ST.cur()))
+    if "j_hmm" in row:                                                  # 第二期（2026-11-10）以後建立的列
+        row.update(shadow_scores2(row, act))
     return True
+
+
+def shadow_scores2(row, act):
+    """第二期的影子成績：狀態面自己的 RPS、狀態面也參加綜合機率（等權）的 RPS、獨立資訊加權綜合機率的 RPS。"""
+    trip = lambda k: (row.get(f"pu_{k}"), row.get(f"pf_{k}"), row.get(f"pd_{k}"))   # noqa: E731
+    faces = [dict(p=trip(k) if row.get(f"pu_{k}") is not None else None) for k in ("macro", "analog", "level", "hmm")]
+    if row.get("ai_vote") == "是" and row.get("pu_ai") is not None:
+        faces.append(dict(p=trip("ai")))
+    hv = comp_probs(faces)[0]
+    return dict(ok_hmm=_okj(row.get("j_hmm") or NONE, act), sh_rps_hmm=rps3(trip("hmm"), act), sh_rps_hmmv=rps3(hv, act),
+                sh_rps_pca=rps3((row.get("sh_cpu_pca"), row.get("sh_cpf_pca"), row.get("sh_cpd_pca")), act))
 
 
 def shadow_cp(row, sig, band, c):
@@ -1164,6 +1293,11 @@ def has_ai(led):
     return any(r.get("ai_status") not in (None, "", AIF.OFF) for r in led.get("assets") or [])
 
 
+def has_hmm(led):
+    """帳本裡有沒有狀態面開啟（只記錄或投票）時建立的列（有才在統計最後面加狀態面那幾列；從來沒開過時產出不變）。"""
+    return any(r.get("hmm_on") in (HMM_REC, HMM_VOTE) for r in led.get("assets") or [])
+
+
 def stats_rows(led):
     """scenario_stats.csv 的列：先是「全部」一份（原本的列，位置不變），再依設定版本（帳本裡出現的順序）各一份；最後一欄＝設定版本。
     帳本有 AI 判讀面的列時，每一份最後面多 3 列（AI 判讀面 3／6／12 個月；加在最後面，原本的列位置不動）。"""
@@ -1195,6 +1329,10 @@ def _face_stats(A, objs):
                 rs, pk, ok_k, err = done, "comp", "comp_ok", lambda r: r.get("mag_err")
             elif key == "cprob":
                 rs, pk, ok_k, err, pkey = [r for r in done if r.get("cp_j", NONE) != NONE], "cp_j", "cp_ok", (lambda r: None), "cp"
+            elif key == "hmm":
+                rs = [r for r in done if r.get("j_hmm") not in (NONE, None)]
+                pk, ok_k, pkey = "j_hmm", "ok_hmm", "hmm"
+                err = lambda r: None if r.get("f_hmm") is None else _r2(r["actual"] - r["f_hmm"])     # noqa: E731
             elif key == "mag":
                 rs, pk, ok_k, err, pkey = done, "mag", "mag_ok", (lambda r: r.get("mag_err")), "mag"
             else:
@@ -1255,6 +1393,8 @@ def _stats_block(led, st=None, with_ai=False):
             out.append([blk, "全部", f"{code}：{desc}", k] + [None] * (len(BASE_STATS_COLS) - 7) + [None, len(done), ""] + [None] * len(METHOD_STATS_COLS))
     if with_ai:
         out += _face_stats(A, (AI_FACE,))
+    if has_hmm(led):
+        out += _face_stats(A, (HMM_FACE,))
     return out
 
 
@@ -1379,10 +1519,12 @@ def rules_rows(st=None, with_ai=None):
 def columns_rows(st=None):
     """欄位說明（scenario_columns.csv）：原本的列順序不變；2026-10-17 起加在最後面的欄（設定版本）的說明也放在最後面。"""
     P = _rp(st)
-    out, late, ai, meth = [], [], [], []
+    out, late, ai, meth, meth2 = [], [], [], [], []
+    m2 = set(METHOD2_A_PRED + METHOD2_A_RES)
     for tab, cols in (("資產", ASSET_COLS), ("事件", EVENT_COLS)):
         for i, (k, head, _f, who, unit, df) in enumerate(cols):
-            dst = ai if k in AI_COL_KEYS[tab] else late if k in LATE_COLS else meth if tab == "資產" and k in METHOD_COL_KEYS else out
+            dst = (ai if k in AI_COL_KEYS[tab] else late if k in LATE_COLS else meth2 if tab == "資產" and k in m2
+                   else meth if tab == "資產" and k in METHOD_COL_KEYS else out)
             dst.append([f"{tab}!{FC._col(i)}", head, _tt(df, P), unit, "到期對答案" if who.endswith("（到期）") else "推演", who])
     for i, head in enumerate(BASE_STATS_COLS):
         out.append([f"統計!{FC._col(i)}", head, "見規則 S-1", "", "統計", "系統"])
@@ -1394,7 +1536,7 @@ def columns_rows(st=None):
                       "同一批列的氣候基準 RPS 平均（到期時用起算月以前的歷史頻率算）",
                       "1 − RPS ÷ 氣候基準 RPS；> 0＝比「照歷史頻率猜」好",
                       "重疊期間折算：每 h 個月才算一個獨立樣本（資產之間的相關沒有再折算）"][i], "", "統計", "系統"])
-    return out + late + ai + meth   # AI 判讀面的欄（2026-10-17 第二部分）再放在設定版本那幾列之後；方法升級的欄（2026-11-10）放最後：舊列的位置都不動
+    return out + late + ai + meth + meth2   # 第二期（2026-11-10）的欄再放在最後；AI 判讀面的欄（2026-10-17 第二部分）再放在設定版本那幾列之後；方法升級的欄（2026-11-10）放最後：舊列的位置都不動
 
 
 # ───────────────────────── 帳本與 CSV ─────────────────────────
@@ -1494,7 +1636,7 @@ def _csv_ids(path):
     return [x[0] for x in rd if x]
 
 
-def update(g, series, scen, cascade, today, dirpath, log=print, lowbase_fn=None, ai_dir=None, daily_fn=None):
+def update(g, series, scen, cascade, today, dirpath, log=print, lowbase_fn=None, ai_dir=None, daily_fn=None, face_sig=None):
     """主流程：（新資料月份時）建一批 → 到期對答案 → 寫帳本與五份 CSV。scen＝None 時只對答案。
     daily_fn＝讀 GARCH 日線的函式（只在要建新批時呼叫；None＝GARCH 一律用月報酬，自我測試用）。"""
     dirpath.mkdir(parents=True, exist_ok=True)
@@ -1515,7 +1657,13 @@ def update(g, series, scen, cascade, today, dirpath, log=print, lowbase_fn=None,
                         daily = daily_fn()
                     except Exception as e:                      # noqa: BLE001  日線讀不到：GARCH 改用月報酬，其他照常
                         log(f"[sc_ledger] 注意：GARCH 日線讀取失敗（{type(e).__name__}），改用月報酬")
-                binfo, arows, erows = make_batch(g, series, scen, tmap, today, log=log, lowbase_fn=lowbase_fn, ai_dir=ai_dir, daily=daily)
+                fh = None
+                try:
+                    if face_sig is not None:
+                        fh = FCR.load(face_sig, ledger_rows=led["assets"], log=log)        # 獨立資訊權重的歷史：重播的各面訊號＋帳本已建立的列
+                except Exception as e:                          # noqa: BLE001
+                    log(f"[sc_ledger] 注意：各面訊號的歷史讀不到（{type(e).__name__}），投票權重的影子空白")
+                binfo, arows, erows = make_batch(g, series, scen, tmap, today, log=log, lowbase_fn=lowbase_fn, ai_dir=ai_dir, daily=daily, face_hist=fh)
                 if arows:
                     led["batches"].append(binfo)
                     led["assets"].extend(arows)
@@ -1583,7 +1731,8 @@ def build(g, series, scen, cascade=None, log=print, today=None, dirpath=None):
     from . import targets as TG
     today = today or dt.datetime.now(TPE).date()
     lowbase_fn = lambda sid: TG._lowbase_hist(g, sid, series[sid]["kind"], False)     # noqa: E731
-    res = update(g, series, scen, cascade, today, dirpath or SDIR, log=log, lowbase_fn=lowbase_fn, daily_fn=lambda: load_daily(log=log))
+    res = update(g, series, scen, cascade, today, dirpath or SDIR, log=log, lowbase_fn=lowbase_fn, daily_fn=lambda: load_daily(log=log),
+                 face_sig=(dirpath or SDIR).parent / "replay" / FCR.SIG_FILE.name)
     out = summarize(res["led"])
     d = dirpath or SDIR
     card = methods_card(d.parent / "replay" / METHODS_CARD, log=log)   # 方法成績（歷史重播，gfd/replay.py --compare --card 產生）；沒有這個檔就不放
@@ -2213,12 +2362,13 @@ def _selftest():
         r2 = update(g_now, series, S1, None, today, D, log=quiet)
         check("(e) 同一個資料月份重跑：不重複建批、帳本與五份 CSV 位元組不變",
               r2["new_batch"] is None and all((D / n).read_bytes() == b for n, b in files1.items()))
-        check("(e) CSV：UTF-8 無 BOM、標題列＝欄位常數、資產 105 欄、事件 35 欄（2026-10-17 起第 77／33 欄＝設定版本，其後是 AI 判讀面 10／2 欄；2026-11-10 起資產再加方法 18 欄）、% 欄兩位小數",
+        check("(e) CSV：UTF-8 無 BOM、標題列＝欄位常數、資產 122 欄、事件 35 欄（2026-10-17 起第 77／33 欄＝設定版本，其後是 AI 判讀面 10／2 欄；2026-11-10 起資產再加方法 18 欄、第二期 17 欄）、% 欄兩位小數",
               not files1["scenario_assets.csv"].startswith(b"\xef\xbb\xbf")
               and files1["scenario_assets.csv"].decode().splitlines()[0].split(",") == [c[1] for c in ASSET_COLS]
-              and len(ASSET_COLS) == 105 and len(EVENT_COLS) == 35 and ASSET_COLS[76][0] == EVENT_COLS[32][0] == "settings_version"
+              and len(ASSET_COLS) == 122 and len(EVENT_COLS) == 35 and ASSET_COLS[76][0] == EVENT_COLS[32][0] == "settings_version"
               and [c[0] for c in ASSET_COLS[77:87]] == list(AI_A_PRED + AI_A_RES) and [c[0] for c in EVENT_COLS[33:]] == list(AI_E_PRED)
-              and [c[0] for c in ASSET_COLS[87:]] == list(METHOD_A_PRED + METHOD_A_RES)
+              and [c[0] for c in ASSET_COLS[87:105]] == list(METHOD_A_PRED + METHOD_A_RES)
+              and [c[0] for c in ASSET_COLS[105:]] == list(METHOD2_A_PRED + METHOD2_A_RES)
               and re.fullmatch(r"-?\d+\.\d\d", files1["scenario_assets.csv"].decode().splitlines()[1].split(",")[9]) is not None)
         # 到期：資料往後走 12 個月（再多 1 個月給月均價序列）
         g_later = _G(months, {k: v.copy() for k, v in arr.items()}, E + 13)
@@ -2900,13 +3050,15 @@ def _selftest():
         P_ = _rp(old_st)
         cs_ = {r_[0]: r_[1:] for r_ in columns_rows()}
         n_ai = len(AI_A_PRED + AI_A_RES + AI_E_PRED)
-        n_m = len(METHOD_COL_KEYS) + len(METHOD_STATS_COLS)        # 方法升級的欄（2026-11-10）放在 AI 那幾列之後
-        cr_ = columns_rows()[:-n_m]
+        n_m2 = len(METHOD2_A_PRED) + len(METHOD2_A_RES)              # 第二期的欄（2026-11-10）放在最後
+        n_m = len(METHOD_COL_KEYS) - n_m2 + len(METHOD_STATS_COLS)   # 第一期的欄放在 AI 那幾列之後
+        cr_ = columns_rows()[:-n_m - n_m2]
         check("(n) 規則數字依版本填入：舊版本的 FLAT_MISS 定義寫 0.1 個持平帶、目前的寫 2；g_near 跟著 lift_gap；欄位說明：設定版本 3 列在 AI 判讀面 12 列之前、都在最後面",
               "0.1 個持平帶" in asset_codes(old_st)["FLAT_MISS"] and "2 個持平帶" in asset_codes()["FLAT_MISS"] and P_["K"] == "0.43" and P_["M"] == "0.18"
               and g_near() == G_NEAR and [x[1] for x in cr_[-n_ai - 3:-n_ai]] == ["設定版本"] * 3 and n_ai == 12
               and [x[1] for x in cr_[-n_ai:]] == [c[1] for c in ASSET_COLS[77:87]] + [c[1] for c in EVENT_COLS[33:]] and cs_
-              and [x[1] for x in columns_rows()[-n_m:]] == [c[1] for c in ASSET_COLS[87:]] + METHOD_STATS_COLS)
+              and [x[1] for x in columns_rows()[-n_m - n_m2:-n_m2]] == [c[1] for c in ASSET_COLS[87:105]] + METHOD_STATS_COLS
+              and [x[1] for x in columns_rows()[-n_m2:]] == [c[1] for c in ASSET_COLS[105:]])
 
         # (o) AI 判讀面（第五面，2026-10-17）：假的 claude 執行檔（絕不呼叫真的）；設定用暫時的設定物件（開啟／關閉、投票／不投票）
         import hashlib
@@ -3237,6 +3389,70 @@ def _selftest():
             (tmp / "bad.json").write_text("{", encoding="utf-8")
             check("(p) 方法成績卡：檔案有 rows 才放、沒有檔案或壞檔 → None（壞檔只記注意）",
                   methods_card(card_p) == dict(rows=[dict(name="x")]) and methods_card(tmp / "none.json") is None and methods_card(tmp / "bad.json", log=quiet) is None)
+            # (q) 第二期（2026-11-10）：狀態面 HMM、獨立資訊投票權重
+            ST._ACTIVE = st_def
+            trip3 = lambda r_, k_: (r_[f"pu_{k_}"], r_[f"pf_{k_}"], r_[f"pd_{k_}"]) if r_.get(f"pu_{k_}") is not None else None   # noqa: E731
+            check("(q) 預設設定：狀態面只當影子（角色「關閉」、原因沒有狀態面、票數與綜合機率＝四面）；投票權重「等權」；狀態面機率有算出來",
+                  all(r_["hmm_on"] == HMM_OFF and r_["vote_w"] == W_EQUAL and "狀態面" not in r_["reason"] and r_["sh_w_pca"] == "沒有各面訊號的歷史" for r_ in a0)
+                  and any(r_["pu_hmm"] is not None for r_ in a0) and not has_hmm(lp0) and len(stats_rows(lp0)) == 34 * 2)
+            st_hv = ST.Settings(ST.overlay(ST.default_norm(), {"hmm": {"enabled": True, "include_in_vote": True}}), "file")
+            ST._ACTIVE = st_hv
+            Dr = tmp / "methods_hmm"
+            update(_G(months, {k: v.copy() for k, v in arr.items()}, E), series, Sp, None, dt.date(2026, 11, 10), Dr, log=quiet)
+            lr = json.loads((Dr / "ledger.json").read_text(encoding="utf-8"))
+            pr_ = [(x, y) for x in a0 for y in lr["assets"] if x["id"] == y["id"]]
+            check("(q) 狀態面參加投票：其他四面一字不變、狀態面機率和影子相同；綜合機率＝四個機率面等權平均（手算）；原因多一段狀態面；統計最後多 3 列",
+                  len(pr_) == 9 and all(all(x[k_] == y[k_] for k_ in ("f_macro", "pu_macro", "j_macro", "j_chain", "pu_analog", "pu_level", "pu_hmm", "j_hmm")) for x, y in pr_)
+                  and all(y["hmm_on"] == HMM_VOTE and "狀態面" in y["reason"] for _x, y in pr_)
+                  and all(((y["cp_up"], y["cp_flat"], y["cp_down"]) if y["cp_up"] is not None else None)
+                          == comp_probs([dict(p=trip3(y, k_)) for k_ in ("macro", "analog", "level", "hmm")])[0] for _x, y in pr_)
+                  and any(y["cp_n"] == x["cp_n"] + 1 for x, y in pr_) and has_hmm(lr) and len(stats_rows(lr)) == 37 * 2)
+            update(_G(months, {k: v.copy() for k, v in arr.items()}, E + 13), series, None, None, dt.date(2027, 11, 10), Dr, log=quiet)
+            r1 = {r_["id"]: r_ for r_ in json.loads((Dr / "ledger.json").read_text(encoding="utf-8"))["assets"]}
+            a1x = {r_["id"]: r_ for r_ in a1}
+            check("(q) 到期：狀態面對錯、自己的 RPS；投票那份的 rps＝預設那份的影子「綜合含狀態面」RPS（影子可信）",
+                  all(r1[i_]["rps"] == a1x[i_]["sh_rps_hmmv"] and r1[i_]["sh_rps_hmm"] == a1x[i_]["sh_rps_hmm"]
+                      and r1[i_]["ok_hmm"] == _okj(r1[i_]["j_hmm"], r1[i_]["actual_cls"]) for i_ in r1 if r1[i_]["status"] == DONE)
+                  and sum(r_["status"] == DONE for r_ in r1.values()) == 9)
+            # 獨立資訊權重：合成的各面訊號歷史（總經≈類比）
+            hrng = np.random.default_rng(9)
+            items_ = []
+            for i_ in range(60):
+                z_ = hrng.normal(size=20)
+                for j_ in range(20):
+                    items_.append([months[E - 70 + i_], dict(macro=20 * z_[j_], analog=20 * z_[j_] + hrng.normal(), level=20 * hrng.normal(),
+                                                             chain=float(np.sign(hrng.normal())), hmm=10 * hrng.normal())])
+            Hf = FCR.History(items_)
+            trig_ = {t_["id"]: t_ for t_ in PB._triggers(series)}
+            ST._ACTIVE = st_def
+            _b, qa, _e = make_batch(_G(months, {k: v.copy() for k, v in arr.items()}, E), series, Sp, trig_, dt.date(2026, 11, 10), log=quiet, face_hist=Hf)
+            st_pca = ST.Settings(ST.overlay(ST.default_norm(), {"vote": {"weighting": "pca"}}), "file")
+            ST._ACTIVE = st_pca
+            _b, qb, _e = make_batch(_G(months, {k: v.copy() for k, v in arr.items()}, E), series, Sp, trig_, dt.date(2026, 11, 10), log=quiet, face_hist=Hf)
+            wq = Hf.weights(months[E], ("macro", "chain", "analog", "level"))["w"]
+            hand = lambda y: FCR.wavg([trip3(y, k_) for k_ in ("macro", "analog", "level") if trip3(y, k_)], [wq[k_] for k_ in ("macro", "analog", "level") if trip3(y, k_)])   # noqa: E731
+            check("(q) pca 權重：總經與類比（幾乎一樣）權重低於位階；綜合機率＝加權平均（手算）；預設那批的影子加權機率＝開啟那批的綜合機率；投票權重欄寫 pca",
+                  wq["macro"] < wq["level"] and wq["analog"] < wq["level"]
+                  and all(((y["cp_up"], y["cp_flat"], y["cp_down"]) if y["cp_up"] is not None else None) == hand(y) for y in qb)
+                  and all((x["sh_cpu_pca"], x["sh_cpd_pca"]) == (y["cp_up"], y["cp_down"]) and x["vote_w"] == W_EQUAL and y["vote_w"].startswith("pca：") for x, y in zip(qa, qb))
+                  and all("獨立資訊權重" in y["reason"] for y in qb), str([(y["cp_up"], hand(y)) for y in qb[:2]]))
+            check("(q) 加權投票：權重和最高的類別勝、平手 → 持平；票數仍是面數",
+                  vote_weighted([UP, DOWN, DOWN], [2.5, 1.0, 1.0])[:4] == (UP, 1, 0, 2) and vote_weighted([UP, DOWN], [1.0, 1.0])[0] == FLAT
+                  and vote_weighted([NONE, NONE], [1.0, 1.0])[0] == FLAT)
+            # 偷看檢查（狀態面＋pca 都開）：起算月之後的月資料換成亂數、各面訊號歷史起算月以後換成垃圾 → 預測欄完全相同
+            st_all = ST.Settings(ST.overlay(ST.default_norm(), {"hmm": {"enabled": True, "include_in_vote": True}, "vote": {"weighting": "pca"}}), "file")
+            ST._ACTIVE = st_all
+            HMM._FITS.clear()
+            _b, la, _e = make_batch(_G(months, {k: v.copy() for k, v in arr.items()}, E), series, Sp, trig_, dt.date(2026, 11, 10), log=quiet, face_hist=Hf)
+            junk_i = [x if x[0] < months[E] else [x[0], dict(macro=99.0, analog=-99.0, level=1.0, chain=1.0, hmm=-5.0)] for x in items_]
+            junk_i += [[months[E + 3], dict(macro=50.0, analog=50.0, level=-50.0, chain=-1.0, hmm=3.0)]] * 300
+            gm_ = _G(months, {k: v.copy() for k, v in arr_mess.items()}, len(months) - 1)
+            gm_.end = E
+            HMM._FITS.clear()
+            _b, lb, _e = make_batch(gm_, series, Sp, trig_, dt.date(2026, 11, 10), log=quiet, face_hist=FCR.History(junk_i))
+            dif = [(x["id"], k_) for x, y in zip(la, lb) for k_ in A_PRED if x.get(k_) != y.get(k_)]
+            check("(q) 偷看檢查（狀態面投票＋pca）：起算月之後的資料與各面訊號換成垃圾 → 每一列的預測欄完全相同",
+                  len(la) == 9 and not dif and all(y["hmm_on"] == HMM_VOTE and y["vote_w"].startswith("pca：") for y in la), str(dif[:4]))
         finally:
             ST._ACTIVE = base_st
             _GARCH_FITS.clear()

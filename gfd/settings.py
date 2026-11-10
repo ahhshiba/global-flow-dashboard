@@ -24,6 +24,8 @@
   加這一區之前的版本號一個都不變（帳本舊列記的版本照樣查得到），改了任何一個鍵或 prompt 才換新版本。
   方法開關（2026-11-10，沙盤推演方法升級第一期）：[ledger].band_center（持平帶中心）與 [vol].model（波動模型）存在 norm["methods"]，
   一樣「全部＝程式預設（zero、hist）時不放進版本的計算」：加開關之前的版本號不變，打開任何一個才換新版本。
+  第二期（2026-11-10）再加 [hmm].enabled、[hmm].include_in_vote（狀態面）與 [vote].weighting（投票權重 equal／pca）：
+  這三個＝程式預設時同樣不算進版本（第一期的版本號一個都不變）。
 - 生效：analysis.run() 一開始呼叫 activate()（記 history／last_good／active）；其他行程（build、自我測試）用 cur() 唯讀載入。
 
 指令：
@@ -60,7 +62,7 @@ README_ANCHOR = "README.md「怎麼調整沙盤推演」"
 THEMES = ("利率", "匯率", "股市", "原物料", "信用與恐慌")      # 和 web/js/64-story.js 的 SC_THEMES 相同（自我測試逐字比對）
 PLACEHOLDERS = ("asof", "horizons", "assets", "signals", "chains", "news", "events", "similar", "levels", "output_schema")   # AI 判讀面 prompt 的十個佔位符（gfd/ai_face.py 填入）
 NE_PLACEHOLDERS = ("date", "news", "assets", "event_categories", "output_schema")   # 時事分析 prompt 的五個佔位符（gfd/news_events.py 填入）
-DERIVED_SIDS = ("d_curve", "d_cu_au", "d_oil_au")             # analysis.build_series 由其他序列算出來的序列
+DERIVED_SIDS = ("d_curve", "d_cu_au", "d_oil_au", "d_vix_ts", "d_vrp")   # analysis.build_series 由其他序列算出來的序列（d_vix_ts／d_vrp：gfd/vixterm.py，2026-11-10）
 SRC_LABEL = {"file": "設定檔", "nofile": "程式預設（沒有設定檔）", "last_good": "上一版（設定檔有錯）", "default": "程式預設（設定檔有錯、也沒有上一版）"}
 ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 OP_RE = re.compile(r"^(level|chg([1-9]|1[0-9]|2[0-4]))$")
@@ -151,9 +153,16 @@ DEFAULT_PROMPT = """你是總體經濟與跨市場資金流向的分析助手。
 METHOD_SPEC = (
     ("ledger", "band_center", ("zero", "normal")),     # 持平帶中心：zero＝以 0 為中心（現行）；normal＝以該資產該期間歷史中位報酬為中心
     ("vol", "model", ("hist", "garch")),                # 波動模型：hist＝歷史 σ_h（現行）；garch＝歷史 σ_h × GARCH(1,1) 的現在／長期波動倍數
+    # 第二期（2026-11-10）：HMM 市場狀態面、投票權重
+    ("hmm", "enabled", (False, True)),                  # 狀態面（gfd/hmm.py）：true＝寫進判斷原因與統計；影子欄不論開關都記
+    ("hmm", "include_in_vote", (False, True)),          # 狀態面參加投票與綜合機率（要 enabled 也是 true 才有作用）
+    ("vote", "weighting", ("equal", "pca")),            # 投票與綜合機率的面權重：equal＝等權（現行）；pca＝依面與面的相關（只用起算月以前的訊號）給獨立資訊權重
 )
-METHOD_KEYS = {("ledger", "band_center"): "band_center", ("vol", "model"): "vol"}
+METHOD_KEYS = {("ledger", "band_center"): "band_center", ("vol", "model"): "vol",
+               ("hmm", "enabled"): "hmm", ("hmm", "include_in_vote"): "hmm_vote", ("vote", "weighting"): "vote_w"}
 METHOD_DEFAULTS = {METHOD_KEYS[(s, k)]: v[0] for s, k, v in METHOD_SPEC}
+METHOD_P1 = ("band_center", "vol")                      # 第一期的開關：版本計算沿用原本的形狀（第二期的鍵＝預設時不算進版本，第一期的版本號一個都不變）
+METHOD_SECS = ("vol", "hmm", "vote")                    # 只放方法開關的區塊
 
 # 時事分析（gfd/news_events.py；預設關閉）。(鍵, 型別, 下限, 上限)
 NE_SPEC = (
@@ -286,8 +295,12 @@ def _canon(norm):
     if norm.get("news_events") == ne_default() or "news_events" not in norm:
         norm = {k: v for k, v in norm.items() if k != "news_events"}
     # 方法開關全部＝程式預設時不算進版本（加開關之前的版本號不變）
-    if "methods" in norm and norm["methods"] == METHOD_DEFAULTS:
-        norm = {k: v for k, v in norm.items() if k != "methods"}
+    if "methods" in norm:
+        m = {k: v for k, v in norm["methods"].items() if k in METHOD_P1 or v != METHOD_DEFAULTS.get(k)}
+        if {k: v for k, v in m.items()} == {k: METHOD_DEFAULTS[k] for k in METHOD_P1}:
+            norm = {k: v for k, v in norm.items() if k != "methods"}
+        elif m != norm["methods"]:
+            norm = dict(norm, methods=m)
     return json.dumps(norm, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
@@ -453,10 +466,10 @@ def _norm_rules(raw, base, errs, loc):
     out = copy.deepcopy(base)
     spec = {(s, k): (kind, lo, hi, lo_o, hi_o) for s, k, kind, lo, hi, lo_o, hi_o in RULES}
     for sec, body in raw.items():
-        if sec in ("ai_face", "news_events", "vol"):
+        if sec in ("ai_face", "news_events") + METHOD_SECS:
             continue
         if sec not in out:
-            errs.append(f"{loc.where(loc.sec(sec), f'[{sec}]')}：不認得的區塊（可用：model、chain、ledger、cascade、vol、ai_face、news_events）")
+            errs.append(f"{loc.where(loc.sec(sec), f'[{sec}]')}：不認得的區塊（可用：model、chain、ledger、cascade、vol、hmm、vote、ai_face、news_events）")
             continue
         if not isinstance(body, dict):
             errs.append(f"{loc.where(None, sec)}：要是 [{sec}] 區塊")
@@ -489,19 +502,20 @@ def _norm_rules(raw, base, errs, loc):
 def _norm_methods(raw, base, errs, loc):
     """方法開關（[ledger].band_center、[vol].model）→ norm["methods"]（沒寫的鍵用 base）。"""
     out = dict(base)
-    vol = (raw or {}).get("vol")
-    if vol is not None and not isinstance(vol, dict):
-        errs.append(f"{loc.where(None, 'vol')}：要是 [vol] 區塊")
-        vol = None
-    for k in (vol or {}):
-        if ("vol", k) not in METHOD_KEYS:
-            errs.append(f"{loc.where(loc.sec('vol', k), f'[vol].{k}')}：不認得的鍵（可用：model）")
+    for ms in METHOD_SECS:
+        body = (raw or {}).get(ms)
+        if body is not None and not isinstance(body, dict):
+            errs.append(f"{loc.where(None, ms)}：要是 [{ms}] 區塊")
+            continue
+        for k in (body or {}):
+            if (ms, k) not in METHOD_KEYS:
+                errs.append(f"{loc.where(loc.sec(ms, k), f'[{ms}].{k}')}：不認得的鍵（可用：{'、'.join(kk for ss, kk in METHOD_KEYS if ss == ms)}）")
     for sec, k, allowed in METHOD_SPEC:
         body = (raw or {}).get(sec)
         if not isinstance(body, dict) or k not in body:
             continue
         v = body[k]
-        if v not in allowed:
+        if v not in allowed or type(v) is not type(allowed[0]):
             errs.append(f"{loc.where(loc.sec(sec, k), f'[{sec}].{k}')}：要是 {'、'.join(repr(a) for a in allowed)} 其中一個，現在是 {v!r}")
             continue
         out[METHOD_KEYS[(sec, k)]] = v
@@ -981,7 +995,7 @@ def _check_norm(norm, today):
             for k, v in m_in.items():
                 if k not in allowed:
                     errs.append(f"methods.{k}：不認得的鍵")
-                elif v not in allowed[k]:
+                elif v not in allowed[k] or type(v) is not type(allowed[k][0]):
                     errs.append(f"methods.{k}：不認得的值 {v!r}")
     K = norm["knowledge"]
     parts = dict(triggers=K.get("triggers"), chains=K.get("chains"), categories=K.get("categories"), events=K.get("events"))
@@ -1457,7 +1471,8 @@ SWITCH_RE = re.compile(r"^(\s*enabled\s*=\s*)true\b", re.M)
 
 def _switches_off(text):
     """scenario.toml 的原文：把每一區的 enabled = true 換成程式預設 false（自我測試不吃現行的開關）。"""
-    return SWITCH_RE.sub(r"\1false", text)
+    text = SWITCH_RE.sub(r"\1false", text)
+    return re.sub(r"(\[hmm\][^\[]*?include_in_vote = )true", r"\1false", text)      # 狀態面（方法開關，2026-11-10 起開啟）也換回程式預設
 
 
 def _norm_switches_off(norm):
@@ -1465,6 +1480,8 @@ def _norm_switches_off(norm):
     n["ai_face"]["enabled"] = AI_DEFAULTS["enabled"]
     if "news_events" in n:
         n["news_events"]["enabled"] = NE_DEFAULTS["enabled"]
+    if "methods" in n:
+        n["methods"] = dict(n["methods"], hmm=METHOD_DEFAULTS["hmm"], hmm_vote=METHOD_DEFAULTS["hmm_vote"])
     return n
 
 
@@ -1727,7 +1744,7 @@ def _selftest():
         (sd / F_SCEN).write_text(cut, encoding="utf-8")
         st_cut = load(sd, ss, today)
         check("(l) 方法開關＝程式預設（zero、hist）時不影響版本：寫出來與整個拿掉的版本相同（＝程式預設），st.methods＝程式預設",
-              st_cut.version == D.version and st_cut.methods == METHOD_DEFAULTS == {"band_center": "zero", "vol": "hist"} and load(*fresh("m_b2"), today).version == D.version)
+              st_cut.version == D.version and st_cut.methods == METHOD_DEFAULTS and {k: METHOD_DEFAULTS[k] for k in METHOD_P1} == {"band_center": "zero", "vol": "hist"} and load(*fresh("m_b2"), today).version == D.version)
         sd, ss = fresh("m_on")
         edit(sd, F_SCEN, 'band_center = "zero"', 'band_center = "normal"')
         st_n = load(sd, ss, today)
@@ -1735,7 +1752,7 @@ def _selftest():
         st_ng = load(sd, ss, today)
         dl = diff(D.norm, st_ng.norm)
         check("(l) 打開 band_center → 新版本；再打開 GARCH → 另一個新版本；值讀進 st.methods；--check 的差異寫出兩個開關",
-              st_n.ok and st_n.methods["band_center"] == "normal" and st_n.version != D.version and st_ng.methods == {"band_center": "normal", "vol": "garch"}
+              st_n.ok and st_n.methods["band_center"] == "normal" and st_n.version != D.version and {k: st_ng.methods[k] for k in METHOD_P1} == {"band_center": "normal", "vol": "garch"}
               and st_ng.version not in (D.version, st_n.version) and "方法開關 [ledger].band_center：'zero' → 'normal'" in dl and "方法開關 [vol].model：'hist' → 'garch'" in dl, dl)
         for name, brk, needles in (("center", lambda sd: edit(sd, F_SCEN, 'band_center = "zero"', 'band_center = "mean"'), ["[ledger].band_center", "其中一個"]),
                                    ("vol", lambda sd: edit(sd, F_SCEN, 'model = "hist"', 'model = "egarch"'), ["[vol].model", "其中一個"]),
@@ -1755,9 +1772,34 @@ def _selftest():
         except ValueError as e:
             ov_bad = "ai_face" in str(e)
         check("(l) overlay（歷史重播用）：同一套驗證；規則與開關都改得到；不能改 AI 判讀面；舊 history（沒有 methods）驗證通過、版本不變",
-              ov["methods"] == {"band_center": "normal", "vol": "garch"} and ov["rules"]["ledger"]["flat_k"] == 0.5 and ov_bad
+              ov["methods"] == dict(METHOD_DEFAULTS, band_center="normal", vol="garch") and ov["rules"]["ledger"]["flat_k"] == 0.5 and ov_bad
               and not _check_norm(old_norm, today) and version_of({k: v for k, v in D.norm.items() if k != "methods"}) == D.version
               and _check_norm(dict(D.norm, methods={"vol": "x"}), today))
+        # (m) 第二期方法開關（2026-11-10）：[hmm].enabled／include_in_vote、[vote].weighting
+        p1_norm = dict(D.norm, methods={"band_center": "normal", "vol": "hist"})          # 第一期寫進 history 的形狀（沒有第二期的鍵）
+        check("(m) 第二期的鍵＝預設時不影響版本：程式預設、第一期形狀的 history（只有兩個鍵）都和加鍵之前同一個版本",
+              version_of(dict(D.norm, methods=dict(METHOD_DEFAULTS))) == D.version
+              and version_of(dict(D.norm, methods=dict(METHOD_DEFAULTS, band_center="normal"))) == version_of(p1_norm))
+        sd, ss = fresh("m2_on")
+        edit(sd, F_SCEN, "enabled = false\ninclude_in_vote = false", "enabled = true\ninclude_in_vote = true")
+        st_h = load(sd, ss, today)
+        edit(sd, F_SCEN, 'weighting = "equal"', 'weighting = "pca"')
+        st_hp = load(sd, ss, today)
+        dl2 = diff(D.norm, st_hp.norm)
+        check("(m) 打開狀態面 → 新版本；再改 pca 權重 → 另一個新版本；--check 的差異寫出開關",
+              st_h.ok and st_h.methods["hmm"] is True and st_h.methods["hmm_vote"] is True and st_h.version != D.version
+              and st_hp.methods["vote_w"] == "pca" and st_hp.version not in (D.version, st_h.version)
+              and "方法開關 [vote].weighting：'equal' → 'pca'" in dl2 and "方法開關 [hmm].enabled：False → True" in dl2, str(dl2) + str(st_h.errors))
+        for name, ovr, needle in (("hmm 不是布林", {"hmm": {"enabled": 1}}, "[hmm].enabled"), ("權重值", {"vote": {"weighting": "pc"}}, "[vote].weighting"),
+                                  ("hmm 鍵", {"hmm": {"states": 3}}, "不認得的鍵")):
+            try:
+                overlay(D.norm, ovr)
+                okx = False
+            except ValueError as e:
+                okx = needle in str(e)
+            check(f"(m) overlay 弄壞（{name}）→ ValueError 指出 {needle}", okx)
+        ov2 = overlay(D.norm, {"hmm": {"enabled": True, "include_in_vote": True}, "vote": {"weighting": "pca"}})
+        check("(m) overlay：第二期開關改得到", ov2["methods"] == dict(METHOD_DEFAULTS, hmm=True, hmm_vote=True, vote_w="pca"))
     finally:
         shutil.rmtree(work, ignore_errors=True)
         shutil.rmtree(sealed, ignore_errors=True)

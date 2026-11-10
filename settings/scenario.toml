@@ -120,3 +120,19 @@ horizon_days = 21
 news_max_items = 150
 # prompt 模板檔（相對於專案根目錄，要在 settings/ 底下）。必須含 {date}、{news}、{assets}、{event_categories}、{output_schema} 五個佔位符，其他大括號要寫兩個（{{、}}）。改 prompt 內容算新版本。
 prompt_file = "settings/prompts/news_events.md"
+
+# ── 市場狀態面（2026-11-10 方法升級第二期；gfd/hmm.py）。只影響之後新建的批次。
+#    2 狀態高斯 HMM（Baum-Welch），輸入 S&P 500 月報酬與月實現波動；只用濾波機率（每個月只看到那個月以前的資料）。
+#    狀態面＝依現在各狀態的機率，加權該資產在各狀態下歷史 h 個月報酬的分類頻率 → P漲／持平／跌。不論開關，帳本都記狀態面的影子結果。
+#    enabled：狀態面開關（true／false，程式預設 false；true＝寫進判斷原因與統計，仍不投票）。
+#    include_in_vote：狀態面參加投票與綜合機率（true／false，程式預設 false；要 enabled 也是 true 才有作用）。
+#    2026-11-10 歷史重播（python3 -m gfd.replay --compare base,hmm）通過事前定好的開啟準則（選擇期 ΔRPSS +0.0125 [+0.0008, +0.0248]、
+#    確認期 +0.0065、涵蓋率不變）→ 兩個都開。只影響之後新建的批次。
+[hmm]
+enabled = true
+include_in_vote = true
+
+# ── 投票權重（2026-11-10 方法升級第二期；gfd/facecorr.py）。只影響之後新建的批次。
+[vote]
+# "equal"（各面等權，現行）或 "pca"（依面與面之間的相關給權重：權重∝相關矩陣逆矩陣的列和，負值截為 0；只用起算月以前的各面訊號）。預設 "equal"。
+weighting = "equal"

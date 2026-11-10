@@ -1,0 +1,42 @@
+# 方法升級第二期（2026-11-10）：VIX 期限結構與波動風險溢酬的觸發訊號。**不在現行設定裡**：
+#   python3 -m gfd.replay --variant vix --add-triggers research/variants/vix_triggers.toml
+# 把這幾個 [[trigger]] 接在 settings/knowledge/triggers.toml 最後面重播（順序＝模型欄位順序，接在最後不動原本 39 個的順序）。
+# 門檻在看重播結果之前就定好（文獻與市場慣例），不拿重播結果挑。序列見 gfd/vixterm.py：
+#   d_vix_ts＝VIX ÷ VIX3M（月底，2006-07 以前空值 → 不亮）；d_vrp＝VIX²÷12 − 過去 21 個交易日 S&P 500 實現變異（%²，月）。
+# 過了 gfd/replay.py decide 的開啟準則才併入 settings/knowledge/triggers.toml（並讓排程抓 ^VIX3M，見 README）。
+
+# ── 期限結構倒掛：短期恐慌高於 3 個月
+[[trigger]]
+id = "vix_ts_inv"
+sid = "d_vix_ts"
+op = "level"
+cmp = ">="
+thr = 1.0
+label = "VIX ÷ VIX3M 月底 ≥ 1（期限結構倒掛）"
+why = "未來 30 天的隱含波動高於未來 3 個月，市場在為眼前的壓力付溢價"
+plain = "波動期限結構倒掛"
+theme = "信用與恐慌"
+
+# ── 期限結構很陡：市場很安穩（自滿）
+[[trigger]]
+id = "vix_ts_calm"
+sid = "d_vix_ts"
+op = "level"
+cmp = "<="
+thr = 0.85
+label = "VIX ÷ VIX3M 月底 ≤ 0.85（期限結構陡峭）"
+why = "短期隱含波動遠低於 3 個月，市場對眼前很放心"
+plain = "波動期限結構陡峭"
+theme = "信用與恐慌"
+
+# ── 波動風險溢酬轉負：實際波動比市場定價的還大
+[[trigger]]
+id = "vrp_neg"
+sid = "d_vrp"
+op = "level"
+cmp = "<="
+thr = 0.0
+label = "VRP 月底 ≤ 0（實現波動高於隱含波動）"
+why = "過去一個月的實際波動超過 VIX 定價的，通常出現在急跌中"
+plain = "波動風險溢酬轉負"
+theme = "信用與恐慌"
