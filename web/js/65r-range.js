@@ -11,10 +11,9 @@ function rgDetail(R, r) {
   const cp = Array.isArray(r.cp) && r.cp.every(fin) ? `P漲 ${fmtNum(r.cp[0], 0)}%・P持平 ${fmtNum(r.cp[1], 0)}%・P跌 ${fmtNum(r.cp[2], 0)}%` : null;
   return h("div", { class: "rg-detail" },
     h("p", {}, h("b", {}, "一半的機會："), `落在 ${rgSpan(r.lo50, r.hi50)}。`),
-    R.risk_shown && fin(r.mult) ? h("p", { class: "rg-mult" }, h("b", {}, `波動目標倍數 ${fmtNum(r.mult, 2)}`),
-      `：想讓這個部位的波動維持平常的大小，約要放平常的 ${fmtNum(r.mult, 2)} 倍（最多 1.5 倍；風險比 ${fmtNum(r.ratio, 2)}）。`,
+    R.risk_shown && fin(r.mult) ? h("p", { class: "rg-mult" }, h("b", {}, `部位大小參考：平常的 ${fmtNum(r.mult, 2)} 倍`),
+      `。最近的波動是平常的 ${fmtNum(r.ratio, 2)} 倍；想讓這個部位的起伏維持平常的大小，就照這個比例放大或縮小（最多 1.5 倍）。`,
       h("span", { class: "muted" }, "研究紀錄，不是投資建議。")) : null,
-    fin(r.p_crash) && R.risk_shown ? h("p", {}, `跌破歷史上最差一成的機率約 ${fmtNum(r.p_crash, 0)}%（平常 10%）。`) : null,
     h("p", { class: "rg-dir" }, h("b", {}, "漲跌判斷（次要）："),
       r.comp ? `四面投票「${r.comp}」` : "這一格沒有帳本判斷",
       r.cp_j ? `、綜合機率「${r.cp_j}」${cp ? `（${cp}）` : ""}` : "",

@@ -1878,7 +1878,7 @@ def methods_card(path, log=print):
         return None
 
 
-RANGE_NOTE_B = "區間＝歷史上常見的範圍，沒有量到能預測波動變化（隨情況把範圍調寬調窄，歷史重播裡反而更差）；「風險比平常高／低」只用來比相對大小。"
+RANGE_NOTE_B = "範圍＝這個資產歷史上常見的漲跌範圍，不會隨最近的情況調寬調窄（試過，反而更不準）。標「風險比平常高」時要打折看：過去這種時候約十次只有六到七次落在範圍內，標「低」約八到九次。高風險多半出現在 2008、2020、2022 這類全面動盪的時候。"
 
 
 def range_live(g, series, scen, led, log=print, rng_path=None, daily=None):
