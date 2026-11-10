@@ -23,6 +23,9 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 RAW = ROOT / "data" / "raw"
 OUT = ROOT / "data" / "analysis.json"
 TPE = dt.timezone(dt.timedelta(hours=8))
+# 分析本身成功、但某個要持續累積的帳本這次沒更新（2026-11-10 起：避險前向帳本）：[(步驟名, 例外)]，
+# gfd.py all 讀它把這次執行記成 partial（data/status/last_run.json），不讓帳本無聲停擺。每次 run() 開頭清空
+SOFT_FAILS = []
 ROLL = 36
 
 
@@ -672,6 +675,7 @@ def findings(series, comp, pr, flow, vix, tic_blk, res):
 
 
 def run(log=print):
+    SOFT_FAILS.clear()
     # 沙盤推演的可調設定（2026-10-17，settings/）：先決定這次用哪一版；設定檔壞了只記警告、退回上一版，不會讓這裡失敗
     st = ST.activate(log=log)
     sraw = _load("series.json")
@@ -720,6 +724,18 @@ def run(log=print):
             import traceback
             log(f"[hedge] 失敗，這次略過避險：{exc!r}\n{traceback.format_exc()}")
             scen["hedge"] = None
+        # 日線避險加深（2026-11-10，gfd/hedge_deep.py）：掃描＋前向帳本，放在 hedge 裡的新鍵 deep（既有鍵不動）。
+        # 失敗只記警告、不讓分析失敗；但帳本因此停擺不能無聲：記進 SOFT_FAILS，gfd.py all 會把這次記成 partial
+        if scen.get("hedge") is not None:
+            try:
+                from . import hedge_deep as HD      # 在 try 裡載入：連模組本身壞掉也只記警告
+                scen["hedge"]["deep"] = HD.build(_load("daily_cascade.json"), _load("daily_hedge.json"), log=log)
+            except Exception as exc:  # noqa: BLE001
+                import traceback
+                tb = " ⏎ ".join(x for x in traceback.format_exc().strip().splitlines()[-6:] if x.strip())
+                log(f"[hedge_deep] 警告：避險掃描／前向帳本失敗，這次略過（其他分析不受影響）：{exc!r}｜{tb}")
+                scen["hedge"]["deep"] = None
+                SOFT_FAILS.append(("hedge_ledger", exc))
         # 確切標的、低基期、更詳細的推演（2026-10-03）；失敗只略過這一塊
         try:
             scen["targets"] = TG.build(g, series, scen, _load("daily_targets.json"), log=log)

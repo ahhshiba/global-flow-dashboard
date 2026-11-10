@@ -4,7 +4,7 @@
 // 依內嵌的頁面產出時間 GFD.built_at 在瀏覽器端算：排程掛掉時頁面不會重建，只能由看的人那端判斷。放在最前面、自己包 try，
 // 後面任何分頁壞掉都不影響它。GFD_STALE_HOURS 超過就提醒；GFD.run_status.failed 是這次更新失敗的步驟（gfd.py all 寫入）。
 const GFD_STALE_HOURS = 30;
-const GFD_STEP_LABEL = { history: "抓歷史資料", analyze: "重算分析", daily: "匯入鉅亨每日", news: "時事分析", build: "產出網頁" };
+const GFD_STEP_LABEL = { history: "抓歷史資料", analyze: "重算分析", daily: "匯入鉅亨每日", news: "時事分析", build: "產出網頁", hedge_ledger: "避險帳本" };
 function gfdRunAlert(now) {
   const el = document.getElementById("run-alert");
   if (!el) return;

@@ -662,6 +662,10 @@ table.data td .sub.keep { word-break: keep-all; }   /* 短註記：只在標點�
 .hg-gauge .base { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--ink); }
 .hg-tile-s { font-size: 12px; color: var(--ink-2); line-height: 1.45; }
 .hg-why { margin-top: 12px; font-size: 13px; }
+/* 站得住的避險（2026-11-10）：表在上、可信度一句常駐 */
+.hd-cred { margin: 12px 0 0; font-size: 13.5px; line-height: 1.7; color: var(--ink-2); max-width: 60em; }
+.hd-cred b { color: var(--ink); margin-right: 4px; }
+table.data td.hd-none { text-align: center; color: var(--ink-2); padding: 14px 8px; }
 .hg-why > summary { cursor: pointer; color: var(--accent); width: fit-content; }
 .hg-list { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 6px; color: var(--ink-2); line-height: 1.65; max-width: 52em; }
 .hg-sel { font: inherit; font-size: 13px; padding: 3px 8px; border-radius: var(--radius-sm); border: 1px solid var(--line-strong);

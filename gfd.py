@@ -86,7 +86,10 @@ def run_all(force_history=False):
         else:
             history.refresh_daily()  # 月資料的當月數字與日線每天更新；年度資料一週一次
     step("history", hist)
-    step("analyze", analysis.run)
+    if step("analyze", analysis.run):
+        # 分析成功但要持續累積的帳本失敗（例：避險前向帳本）：記成失敗的步驟 → 這次是 partial，頁首與通知都會看到
+        for name, exc in list(getattr(analysis, "SOFT_FAILS", [])):
+            prog.fail(name, exc)
     now = dt.datetime.now(daily.TPE)
 
     def dly():

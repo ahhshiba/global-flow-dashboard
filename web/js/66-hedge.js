@@ -75,6 +75,88 @@ function hgMulti(targets, R, label) {
     + `p ≤ 0.01 的有 ${k2} 個（運氣約 ${Math.round(ps.length * 0.01)} 個）`;
 }
 
+/* 最上面「站得住的避險」（2026-11-10，gfd/hedge_deep.py）：事前定好的標準（2016 年前找、2016 年後驗、兩段都比平常好、
+   一次看很多對要校正運氣），過了的才列在表裡；可信度一句常駐；沒過的、怎麼算的收進點開。資料在 hedge.deep，沒有就不顯示。 */
+const hdPts = (v) => (fin(v) ? `${Math.abs(v).toFixed(1)} 點` : "—");
+const hdYears = (spans, now) => spans.map(([a, b]) => (b >= now ? `${a} 年起` : `${a}–${b} 年`)).join("、");
+function hdEffect(r) {
+  if (!fin(r.saved)) return "—";
+  return h("span", {}, `平均${r.saved >= 0 ? "少跌" : "多跌"} ${hdPts(r.saved)}`,
+    h("span", { class: "sub" }, `最大回撤 ${hgPct(r.mdd_un)} → ${hgPct(r.mdd_h)}`));
+}
+function hdDrag(r) {
+  if (!fin(r.drag)) return "—";
+  return h("span", {}, `${r.drag < 0 ? "拖累" : "多賺"} ${Math.abs(r.drag).toFixed(1)}%`,
+    h("span", { class: "sub" }, `含跌的時候合計 ${hgPct(r.net)}`));
+}
+function hdRow(r, now) {
+  return h("tr", {},
+    h("td", {}, `${r.pname} → ${r.hname}`, h("span", { class: "sub" }, r.fails.length ? `失效：${hdYears(r.fails, now)}` : "滾動 5 年都沒失效")),
+    h("td", { class: "n" }, `${r.up}/${r.n}`),
+    h("td", { class: "n" }, `${r.up_post}/${r.n_post}`),
+    h("td", { class: "n" }, fin(r.ratio) ? `${Math.round(r.ratio * 100)} 元` : "—"),
+    h("td", { class: "n" }, hdEffect(r)),
+    h("td", { class: "n" }, hdDrag(r)));
+}
+const hdHead = () => h("thead", {}, h("tr", {}, h("th", {}, "保護什麼 → 用什麼"), h("th", { class: "n" }, "歷史上漲"), h("th", { class: "n" }, "2016 後上漲"),
+  h("th", { class: "n" }, "每 100 元配"), h("th", { class: "n" }, "2016 後跌的時候"), h("th", { class: "n" }, "平常每年")));
+
+function hedgeDeepCard(H) {
+  const X = H && H.deep;
+  if (!X) return null;
+  const now = Number(String(H.asof || "").slice(0, 4)) || new Date().getFullYear();
+  const split = X.split.slice(0, 4);
+  const c = card({ title: "站得住的避險", span: 12,
+    sub: `${split} 年以前的資料找、${split} 年以後驗：兩段跌的時候都要漲、而且比平常同樣長的期間好；一次看 ${X.m} 對，再校正一次運氣。` });
+  c.el.classList.add("hd-card");
+  const body = X.rows.length ? X.rows.map((r) => hdRow(r, now))
+    : [h("tr", {}, h("td", { colspan: "6", class: "hd-none" }, `目前沒有任何一對通過（${X.m} 對都沒過）。`))];
+  c.body.append(h("div", { class: "tbl-wrap" }, h("table", { class: "data hd-table" }, hdHead(), h("tbody", {}, body))));
+  // 可信度（常駐）：過了幾對、最接近的差多少、哪些年代失效、成本
+  const w = X.watch[0];
+  const groups = {};
+  for (const b of X.broke) {
+    const last = b.fails.filter(([, e]) => e >= Number(split)).pop();
+    if (!last) continue;
+    const g = groups[b.hname] = groups[b.hname] || { p: [], a: last[0], b: last[1] };
+    g.p.push(b.pname); g.a = Math.min(g.a, last[0]); g.b = Math.max(g.b, last[1]);
+  }
+  const broke = Object.entries(groups).map(([k, g]) => `${k}——保護 ${g.p.join("、")}，${hdYears([[g.a, g.b]], now)}`);
+  c.body.append(h("p", { class: "hd-cred" }, h("b", {}, `${X.m} 對裡過了 ${X.n_pass} 對。`),
+    w && !X.n_pass ? `最接近的是${w.pname} → ${w.hname}：歷史 ${w.up}/${w.n} 次跌的時候它上漲、${split} 後 ${w.up_post}/${w.n_post} 次，兩段各自都比平常好（${scP(w.p_pre)}、${scP(w.p_post)}），`
+      + `但一次看 ${X.m} 對，要 p ≤ ${fmtNum(w.need, 4)} 才算數——${split} 後只有 ${w.n_post} 次下跌，樣本還太少。` : "",
+    broke.length ? `以前有效、後來失效：${broke.join("；")}。` : "",
+    `已扣成本每年 ${fmtNum(X.cost, 0)}%。下方舊的「穩定避險」標籤是每一對各自檢定、沒有分前後段、沒有校正，標準比這裡寬。歷史統計，不是預測。`));
+  if (X.ledger) {
+    const L = X.ledger;
+    c.body.append(h("p", { class: "note" }, `前向帳本：${L.first || "—"} 起每週記一次清單（已 ${L.weeks} 週）；之後每次新的下跌見底，自動記這些避險有沒有漲（已 ${L.events} 次）。`));
+  }
+  const base = (p) => p.split("/").pop();
+  if (X.watch.length) {
+    c.body.append(h("details", { class: "hg-why" }, h("summary", {}, `方向對、但校正後沒過的 ${X.watch.length} 對（只供參考）`),
+      h("p", { class: "note" }, "沒有通過事前定好的標準；比例與效果用和上表同一套算法算給你看：比例只用 2016 年以前的資料估、2016 年以後照用不調。"),
+      h("div", { class: "tbl-wrap" }, h("table", { class: "data hd-table" }, hdHead(), h("tbody", {}, X.watch.map((r) => hdRow(r, now)))))));
+  }
+  c.body.append(h("details", { class: "hg-why" }, h("summary", {}, `其他 ${X.others.length} 對（沒過）`),
+    h("div", { class: "tbl-wrap" }, h("table", { class: "data" },
+      h("thead", {}, h("tr", {}, h("th", {}, "保護什麼 → 用什麼"), h("th", { class: "n" }, `${split} 前上漲`), h("th", { class: "n" }, `${split} 後上漲`), h("th", {}, "沒過的原因"))),
+      h("tbody", {}, X.others.map((r) => h("tr", {}, h("td", {}, `${r.pname} → ${r.hname}`), h("td", { class: "n" }, `${r.up_pre}/${r.n_pre}`),
+        h("td", { class: "n" }, `${r.up_post}/${r.n_post}`), h("td", { title: r.why }, r.why_s || r.why)))))),
+    h("p", { class: "note" }, "跌時沒漲＝2016 年前或後，跌的時候它的中位數 ≤ 0；校正後沒過＝方向對，但比平常好的程度不夠排除運氣。")));
+  c.body.append(h("details", { class: "hg-why" }, h("summary", {}, "怎麼算的"), h("ul", { class: "hg-list" },
+    h("li", {}, `下跌：同上面的日線版（從波段高點跌超過門檻、反彈超過同一門檻才算見底），只算已經見底的；每次看同一段高點到低點避險工具漲跌多少。`),
+    h("li", {}, `比平常好：每一次下跌換成同樣長度、隨機起點的期間（同一段年份裡抽 ${X.perm} 次），看實際的中位數有多常被隨機超過（p）。`),
+    h("li", {}, `站得住＝${split} 年前、後各至少 ${X.min_n} 次下跌，兩段的中位數都 > 0，兩段的 p 取較大的那個，${X.m} 對一起做 Benjamini-Hochberg（q＝${X.q}）後仍過。這些標準在跑結果之前就定好。`),
+    h("li", {}, `每 100 元配多少：只用 ${split} 年以前、下跌期間每 5 個交易日的報酬，算讓波動最小的比例（最多 100 元）；${split} 年以後照用不調。`),
+    h("li", {}, `成本：避險部位每年扣 ${fmtNum(X.cost, 0)}%（ETF 內扣、換匯價差、持有低利率貨幣的利差）；美元比新台幣多的利息沒有算進來。「平常每年」＝不在下跌期間的日子，避險部位每年的報酬貢獻。`),
+    h("li", {}, `失效：滾動 ${X.roll} 年裡至少 3 次下跌、上漲不到一半的年份。`),
+    Object.keys(X.spikes || {}).length ? h("li", {}, `日線錯價已拿掉：${Object.entries(X.spikes).map(([k, v]) => `${k} ${v.join("、")}`).join("；")}。上面的日線版沒有拿掉，數字可能差一兩次。`) : null),
+    h("div", { class: "fc-links" }, GFD.public
+      ? (X.csv || []).map((x) => h("a", { class: "tool", href: x.path, download: base(x.path) }, `下載 CSV：${x.kind}`))
+      : [h("span", { class: "muted" }, "本機檔案："), ...(X.csv || []).map((x) => h("code", {}, (X.local_dir || "data/hedge_ledger/") + base(x.path)))])));
+  return c.el;
+}
+
 const HEDGE_VIEW = lazyTab("scenario", (root) => {
   const H = A.scenario && A.scenario.hedge;
   const R = H && H.rules;
@@ -99,6 +181,8 @@ const HEDGE_VIEW = lazyTab("scenario", (root) => {
   const leadEl = root.querySelector(".tab-lead");
   const g = h("div", { class: "grid" });
   root.append(g);
+  const deep = hedgeDeepCard(H);          // 最上面：站得住的避險（既有的卡片照原順序接在下面）
+  if (deep) g.append(deep);
 
   const st = { t: store.get("hgT", null), env: store.get("hgEnv", "all"), pick: store.get("hgPick", null), w: store.get("hgW", 20), all: false,
     mode: store.get("hgMode", "daily") };

@@ -24,7 +24,7 @@ LOCK_FD_ENV = "GFD_LOCK_FD"          # run_daily.sh 已持有鎖時設成那個 
 NOTIFY_ENV = "GFD_NOTIFY_CMD"        # 只給測試用：換掉 notify-send（例：寫檔的假程式）；設成空字串＝不通知
 TPE = dt.timezone(dt.timedelta(hours=8))
 STEP_LABEL = {"history": "抓歷史資料", "analyze": "重算分析", "daily": "匯入鉅亨每日", "news": "時事分析",
-              "build": "產出網頁", "deploy": "部署公開版"}
+              "build": "產出網頁", "deploy": "部署公開版", "hedge_ledger": "避險帳本"}
 
 
 def now_iso():
