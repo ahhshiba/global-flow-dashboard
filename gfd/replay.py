@@ -54,6 +54,7 @@ from . import chains as CH
 from . import facecorr as FCR
 from . import hmm as HMM
 from . import playbook as PB
+from . import rangerisk as RR
 from . import scenario as SC
 from . import scenario_ledger as SL
 from . import settings as ST
@@ -72,7 +73,7 @@ SEED = 20261110
 S_KEYS = ("asof", "assets", "paths", "wave", "within")
 LABELS = {"base": "現行（中心 0、歷史波動）", "normal": "持平帶以歷史中位數為中心", "garch": "GARCH(1,1) 波動", "both": "中位數中心＋GARCH",
           "vix": "VIX 期限結構與 VRP 訊號", "hmm": "市場狀態面（HMM）投票", "pca": "獨立資訊投票權重", "p2all": "第二期過關者合併",
-          "shrink": "綜合機率往歷史頻率收縮"}
+          "shrink": "綜合機率往歷史頻率收縮", "range": "可能範圍＋風險高低（第五期，五個區間方法的影子）"}
 VIX_TRIGGERS = ROOT / "research" / "variants" / "vix_triggers.toml"   # 第二期 VIX 期限結構／VRP 的觸發訊號（預設不在 settings/，--add-triggers 疊上去）
 _DATA = {}
 
@@ -219,7 +220,7 @@ def _atomic_gz(path, obj):
     os.replace(tmp, path)
 
 
-def batch_at(t, values, st, daily, cache_dir=None, face_hist=None, shr_hist=None):
+def batch_at(t, values, st, daily, cache_dir=None, face_hist=None, shr_hist=None, rng_hist=None):
     """t 月一批：資產列（make_batch，和正式排程同一個函式；AI 關閉）。回 (列, 是否用了快取, 秒數)。
     face_hist＝各面訊號的歷史（獨立資訊權重；make_batch 只用起算月 < t 的列）；shr_hist＝收縮的歷史（shrink.History；只用到期月 ≤ t 的列）。"""
     t0 = time.time()
@@ -239,14 +240,14 @@ def batch_at(t, values, st, daily, cache_dir=None, face_hist=None, shr_hist=None
     tmap = {x["id"]: x for x in trig}
     lowbase_fn = lambda sid: TG._lowbase_hist(g, sid, series[sid]["kind"], False)     # noqa: E731
     _b, arows, _e = SL.make_batch(g, series, S, tmap, _month_end(t), log=_q, lowbase_fn=lowbase_fn, daily=daily, face_hist=face_hist,
-                                 shr_hist=shr_hist)
+                                 shr_hist=shr_hist, rng_hist=rng_hist)
     return arows, hit, time.time() - t0
 
 
 def _worker(t):
     d = _DATA
     try:
-        rows, hit, sec = batch_at(t, d["values"], d["st"], d["daily"], d["cache"], d.get("face_hist"), d.get("shr_hist"))
+        rows, hit, sec = batch_at(t, d["values"], d["st"], d["daily"], d["cache"], d.get("face_hist"), d.get("shr_hist"), d.get("rng_hist"))
         return t, rows, hit, sec, None
     except Exception as e:                      # noqa: BLE001
         import traceback
@@ -303,6 +304,8 @@ def run(variant, overrides=None, toml_path=None, sdir=None, start="2005-01", end
     if st.methods.get("shrink") == "adaptive" and shr_warn:
         raise ValueError(f"[shrink].mode＝adaptive 要先有 base 的重播列：{shr_warn}")
     log(f"[replay] 收縮的歷史：{shr_hist.source}")
+    rng_hist, _rw = RR.load(pathlib.Path(shr_hist_path) if shr_hist_path else RDIR / "base" / "rows.json.gz", log=log)   # 第五期：區間校準（E）的歷史（同一份 base 的列）
+    log(f"[replay] 區間校準的歷史：{rng_hist.source}")
     g_full = A.Grid(values)
     last = g_full.months[g_full.end]
     end = end or SL._madd(last, -13)
@@ -312,7 +315,7 @@ def run(variant, overrides=None, toml_path=None, sdir=None, start="2005-01", end
     out_dir = pathlib.Path(out_dir) if out_dir else RDIR / variant
     log(f"[replay] {variant}：設定 {st.version}（覆寫 {json.dumps(ov, ensure_ascii=False)}），{ts[0]}～{ts[-1]} 每 {step} 個月共 {len(ts)} 批；"
         f"模型快取 {cache.relative_to(ROOT) if cache.is_relative_to(ROOT) else cache}；資料到 {last}")
-    _DATA.update(values=values, st=st, daily=daily, cache=cache, face_hist=face_hist, shr_hist=shr_hist)
+    _DATA.update(values=values, st=st, daily=daily, cache=cache, face_hist=face_hist, shr_hist=shr_hist, rng_hist=rng_hist)
     jobs = jobs or max(1, min(len(ts), (os.cpu_count() or 2) - 2))
     rows, errs, hits, secs = [], [], 0, []
     if jobs > 1:
@@ -342,6 +345,7 @@ def run(variant, overrides=None, toml_path=None, sdir=None, start="2005-01", end
     score = score_rows(rows)
     meta = dict(variant=variant, settings_version=st.version, overrides=ov, toml=str(toml_path) if toml_path else None,
                 add_triggers=str(add_triggers) if add_triggers else None, signals=str(sig_path) if face_hist else None, shr_hist=shr_hist.source,
+                rng_hist=rng_hist.source,
                 n_triggers=len(st.triggers),
                 settings_dir=str(sdir) if sdir else None, methods=st.methods, start=ts[0], end=ts[-1], step=step, batches=len(ts),
                 rows=len(rows), settled=n_set, data_end=data_end, errors=errs, cache=str(cache), cache_hits=hits, jobs=jobs,
@@ -634,6 +638,198 @@ def format_shrink(rep):
     return "\n".join(lines)
 
 
+# ───────────────────────── 第五期：可能範圍＋風險高低的評分與開啟準則（事前定好） ─────────────────────────
+
+RNG_SEEDS, RNG_BLOCKS = SHR_SEEDS, SHR_BLOCKS          # 4 個種子 × 區塊 12／24 個月（和第四期相同）
+RNG_COV = (75.0, 85.0)                                 # 兩段的 80% 涵蓋率都要在這個範圍（含端點）
+RNG_CANDS = ("A", "C", "D", "E")                       # 和基準 B 比的候選
+PERIODS = (("select", SELECT[0], SELECT[1]), ("confirm", CONFIRM_START, "9999-12"))
+
+
+def _boot_vec(k, stat, B=BOOT, seed=SEED):
+    """和 _boot 同一套抽樣（同一個亂數序列：每次抽 k 個區塊、可重複），但 stat 吃「每個區塊被抽到幾次」的權重向量（可加總的統計量用區塊加總算，快很多）。
+    回 (第 5, 第 95 百分位)；有效值不到一半 → (None, None)。自我測試檢查和 _boot 結果相同。"""
+    rng = random.Random(seed)
+    vals = []
+    for _ in range(B):
+        w = np.bincount([rng.randrange(k) for _ in range(k)], minlength=k).astype(float)
+        v = stat(w)
+        if v is not None and math.isfinite(v):
+            vals.append(v)
+    if len(vals) < B // 2:
+        return None, None
+    vals.sort()
+    return round(vals[int(0.05 * len(vals))], 4), round(vals[min(len(vals) - 1, int(0.95 * len(vals)))], 4)
+
+
+def _bsum(rows, blocks, f):
+    """每個區塊的 Σf(列)（f 回 None 的列算 0）→ np.array。"""
+    return np.array([sum((f(rows[i]) or 0.0) for i in b) for b in blocks], float)
+
+
+def _q4(r, m):
+    return tuple(r.get(f"sh_q{q}_{m.lower()}") for q in RR.QS)
+
+
+def range_rows(rows, a, b):
+    """已結算、五個方法的分位數都有、有歷史 σ_h 的列（同一批列比較五個方法）。"""
+    return [r for r in rows if r["status"] == SL.DONE and a <= r["start"] <= b and r.get("actual") is not None and r.get("sh_sig_hist")
+            and all(x is not None for m in RR.METHODS for x in _q4(r, m))]
+
+
+def _isn(r, m, alpha=0.2):
+    q = _q4(r, m)
+    lo, hi = (q[0], q[3]) if alpha == 0.2 else (q[1], q[2])
+    return RR.interval_score(lo, hi, r["actual"], alpha) / r["sh_sig_hist"]
+
+
+def _event(r):
+    """風險事件：實際報酬落在無條件 80% 區間（B）之外。"""
+    return r["actual"] < r["sh_q10_b"] or r["actual"] > r["sh_q90_b"]
+
+
+def range_metrics(P, m):
+    if not P:
+        return {}
+    n = len(P)
+    q = [_q4(r, m) for r in P]
+    y = [r["actual"] for r in P]
+    return dict(n=n, n_eff=round(sum(1 / r["h"] for r in P), 1),
+                cov80=round(100 * sum(a[0] <= v <= a[3] for a, v in zip(q, y)) / n, 2), cov50=round(100 * sum(a[1] <= v <= a[2] for a, v in zip(q, y)) / n, 2),
+                isn80=round(sum(_isn(r, m) for r in P) / n, 4), isn50=round(sum(_isn(r, m, 0.5) for r in P) / n, 4),
+                is80=round(sum(RR.interval_score(a[0], a[3], v, 0.2) for a, v in zip(q, y)) / n, 3),
+                pin=round(sum(RR.pinball(a, v) for a, v in zip(q, y)) / n, 4), pinn=round(sum(RR.pinball(a, v) / r["sh_sig_hist"] for a, v, r in zip(q, y, P)) / n, 4),
+                width80n=round(sum((a[3] - a[0]) / r["sh_sig_hist"] for a, r in zip(q, P)) / n, 4))
+
+
+def range_compare(name="range", base_dir=None, rows=None):
+    """第五期的成績：兩段各自，五個方法的涵蓋率（80／50）、區間分數（÷歷史 σ_h）、分位數損失；候選（A、C、D、E）對基準 B 的成對改善
+    Δ＝平均 (IS80_B − IS80_X)÷σ_h 的 8 種 bootstrap 區間；風險分級（高／正常／低）的事件發生率與「高 − 低」的 8 種區間；大跌事件的 Brier 技術分數。"""
+    rows = rows if rows is not None else load_rows(name, base_dir)
+    out = {}
+    for per, a, b in PERIODS:
+        P = range_rows(rows, a, b)
+        met = {m: range_metrics(P, m) for m in RR.METHODS}
+        o = dict(n=len(P), metrics=met, delta={}, grid={}, by_h={})
+        for h in SL.HORIZONS:
+            Ph = [r for r in P if r["h"] == h]
+            o["by_h"][str(h)] = {m: {k: v for k, v in range_metrics(Ph, m).items() if k in ("n", "cov80", "cov50", "isn80")} for m in RR.METHODS}
+        for blk in RNG_BLOCKS:
+            bl = _blocks(P, blk)
+            cnt = np.array([len(x) for x in bl], float)
+            isb = _bsum(P, bl, lambda r: _isn(r, "B"))
+            for X in RNG_CANDS:
+                dX = isb - _bsum(P, bl, lambda r, X=X: _isn(r, X))
+                if blk == RNG_BLOCKS[0]:
+                    o["delta"][X] = round(float(dX.sum() / cnt.sum()), 4) if P else None
+                for sd in RNG_SEEDS:
+                    lo, hi = _boot_vec(len(bl), lambda w, dX=dX: float(w @ dX / (w @ cnt)), seed=sd) if P else (None, None)
+                    o["grid"].setdefault(X, []).append(dict(seed=sd, block=blk, lo=lo, hi=hi))
+        # 風險分級
+        lv = {k: [r for r in P if r.get("risk_lvl") == k] for k in (RR.HIGH, RR.NORMAL, RR.LOW)}
+        rate = {k: (round(100 * sum(_event(r) for r in v) / len(v), 2) if v else None) for k, v in lv.items()}
+        o["risk"] = dict(n={k: len(v) for k, v in lv.items()}, rate=rate, rate_all=round(100 * sum(_event(r) for r in P) / len(P), 2) if P else None,
+                         diff=round(rate[RR.HIGH] - rate[RR.LOW], 2) if rate[RR.HIGH] is not None and rate[RR.LOW] is not None else None,
+                         monotone=None if None in rate.values() else rate[RR.HIGH] >= rate[RR.NORMAL] >= rate[RR.LOW], grid=[])
+        for blk in RNG_BLOCKS:
+            bl = _blocks(P, blk)
+            eh = _bsum(P, bl, lambda r: float(r.get("risk_lvl") == RR.HIGH and _event(r)))
+            nh = _bsum(P, bl, lambda r: float(r.get("risk_lvl") == RR.HIGH))
+            el = _bsum(P, bl, lambda r: float(r.get("risk_lvl") == RR.LOW and _event(r)))
+            nl = _bsum(P, bl, lambda r: float(r.get("risk_lvl") == RR.LOW))
+            st_ = lambda w, eh=eh, nh=nh, el=el, nl=nl: (100 * (w @ eh / (w @ nh) - w @ el / (w @ nl))) if w @ nh > 0 and w @ nl > 0 else None   # noqa: E731
+            for sd in RNG_SEEDS:
+                lo, hi = _boot_vec(len(bl), st_, seed=sd) if P else (None, None)
+                o["risk"]["grid"].append(dict(seed=sd, block=blk, lo=lo, hi=hi))
+        # 大跌事件（資訊用，不進準則）
+        C_ = [r for r in P if r.get("p_crash") is not None]
+        if C_:
+            bl = _blocks(C_, BLOCK)
+            bs = _bsum(C_, bl, lambda r: (r["p_crash"] / 100 - (r["actual"] < r["sh_q10_b"])) ** 2)
+            bc = _bsum(C_, bl, lambda r: (RR.CRASH_CLIM / 100 - (r["actual"] < r["sh_q10_b"])) ** 2)
+            o["crash"] = dict(n=len(C_), rate=round(100 * sum(r["actual"] < r["sh_q10_b"] for r in C_) / len(C_), 2),
+                              p_mean=round(sum(r["p_crash"] for r in C_) / len(C_), 2), bs=round(float(bs.sum() / len(C_)), 4), bs_clim=round(float(bc.sum() / len(C_)), 4),
+                              bss=round(float(1 - bs.sum() / bc.sum()), 4), bss_ci90=list(_boot_vec(len(bl), lambda w: float(1 - (w @ bs) / (w @ bc)))))
+        out[per] = o
+    out["decision"] = decide_range(out)
+    out["risk_decision"] = decide_risk(out)
+    return out
+
+
+def decide_range(c):
+    """區間方法的開啟準則（2026-11-10 事前定好：先 commit 進程式與 README，之後才跑重播；看到結果後不得再改）。
+    候選 X ∈ A（現行）、C（GARCH）、D（EWMA）、E（校準），對基準 B（無條件歷史區間）的成對改善 Δ＝平均 (IS80_B − IS80_X)÷歷史 σ_h：
+    1. 4 個種子 × 區塊 12／24 個月共 8 種設定、選擇期與確認期兩段，16 個 bootstrap 90% 區間下界都 > 0；
+    2. 兩段的 80% 涵蓋率都在 75%～85%（含端點）。
+    兩條都過＝通過。多個通過 → 取選擇期平均 IS80÷σ_h 最小的（確認期不得用來挑）。都不通過 → B（網頁寫明「區間＝歷史上常見的範圍，沒有量到能預測波動變化」）。"""
+    passed, why, checks = [], [], {}
+    for X in RNG_CANDS:
+        lows = [g["lo"] for per in ("select", "confirm") for g in c[per]["grid"][X]]
+        bad = sum(lo is None or not lo > 0 for lo in lows)
+        cov = [c[per]["metrics"][X].get("cov80") for per in ("select", "confirm")]
+        ok_c = all(v is not None and RNG_COV[0] <= v <= RNG_COV[1] for v in cov)
+        checks[X] = [bad == 0 and len(lows) == 16, ok_c]
+        if all(checks[X]):
+            passed.append(X)
+        why.append(f"{X}：16 個下界 ≤ 0 的有 {bad} 個、涵蓋率 {cov[0]}%／{cov[1]}%" + ("（過）" if all(checks[X]) else "（不過）"))
+    chosen = min(passed, key=lambda X: c["select"]["metrics"][X]["isn80"]) if passed else "B"
+    return dict(method=chosen, passed=passed, checks=checks, why="；".join(why) + f" → 採用 {chosen}" + ("" if passed else "（都不通過，用無條件歷史區間）"))
+
+
+def decide_risk(c):
+    """風險分級的顯示準則（事前定好）：選擇期與確認期，「高組事件發生率 − 低組」的 8 種 bootstrap 90% 區間下界都 > 0（共 16 個）才在網頁顯示分級與波動目標倍數。
+    事件＝實際報酬落在無條件 80% 區間（B）之外；分級＝風險比（EWMA 倍數）≥ 1.25 高、≤ 0.8 低。"""
+    lows = [g["lo"] for per in ("select", "confirm") for g in c[per]["risk"]["grid"]]
+    bad = sum(lo is None or not lo > 0 for lo in lows)
+    show = bad == 0 and len(lows) == 16
+    r = {per: c[per]["risk"] for per in ("select", "confirm")}
+    why = "；".join(f"{'選擇期' if per == 'select' else '確認期'} 高／正常／低 {v['rate'][RR.HIGH]}%／{v['rate'][RR.NORMAL]}%／{v['rate'][RR.LOW]}%（列數 {v['n'][RR.HIGH]}／{v['n'][RR.NORMAL]}／{v['n'][RR.LOW]}）"
+                   for per, v in r.items()) + f"；16 個下界 ≤ 0 的有 {bad} 個" + ("（過：顯示分級）" if show else "（不過：不顯示分級）")
+    return dict(show=show, bad=bad, why=why)
+
+
+def range_text(rc):
+    """網頁「方法成績」卡的一句話（白話、數字先）。"""
+    d = rc["decision"]
+    m = d["method"]
+    s, c = rc["select"]["metrics"][m], rc["confirm"]["metrics"][m]
+    t = f"可能範圍（80%）：實際落在範圍內 {s['cov80']:.0f}%／{c['cov80']:.0f}%（理想 80%）。"
+    if m == "B":
+        t += "沒有一個會隨情況調整寬度的方法穩定贏過「歷史上常見的範圍」，所以範圍＝歷史上常見的範圍，沒有量到能預測波動變化。"
+    else:
+        rel = lambda per: 100 * (1 - rc[per]["metrics"][m]["isn80"] / rc[per]["metrics"]["B"]["isn80"])    # noqa: E731
+        t += f"採用「{RR.NAMES[m]}」：區間分數比「歷史上常見的範圍」好 {rel('select'):.1f}%／{rel('confirm'):.1f}%（事前定好的門檻全過）。"
+    t += "風險高低分級：" + ("高風險組實際超出常見範圍的比例明顯高於低風險組，顯示分級。" if rc["risk_decision"]["show"] else "高低兩組的差別沒有通過事前定好的門檻，不顯示分級。")
+    return t
+
+
+def format_range(rc):
+    lines = ["[replay] 可能範圍＋風險高低（第五期）"]
+    for per, lab in (("select", "選擇期 2005–2015"), ("confirm", "確認期 2016+")):
+        o = rc[per]
+        lines.append(f"  {lab}（{o['n']} 列）")
+        lines.append("    方法  80%涵蓋  50%涵蓋  IS80÷σ   IS50÷σ   pinball÷σ  寬度80÷σ  Δ對B     [主要設定 90%]")
+        for m in RR.METHODS:
+            x = o["metrics"][m]
+            g0 = next((g for g in o["grid"].get(m, []) if g["seed"] == SEED and g["block"] == BLOCK), None)
+            lines.append(f"    {m}    {x['cov80']:6.2f}%  {x['cov50']:6.2f}%  {x['isn80']:.4f}  {x['isn50']:.4f}  {x['pinn']:.4f}     {x['width80n']:.4f}   "
+                         + (f"{o['delta'][m]:+.4f} [{_f(g0['lo'])}, {_f(g0['hi'])}]" if m in o["delta"] else "—"))
+        for X in RNG_CANDS:
+            lines.append(f"    {X} 的 8 個下界：" + "、".join(f"種子{g['seed'] - SEED}/區塊{g['block']} {_f(g['lo'])}" for g in o["grid"][X]))
+        for h, v in o["by_h"].items():
+            lines.append(f"    {h} 個月：" + "；".join(f"{m} 涵蓋 {v[m].get('cov80')}%" for m in RR.METHODS))
+        r = o["risk"]
+        lines.append(f"    風險分級 事件率 高／正常／低 {r['rate']}（全部 {r['rate_all']}%）列數 {r['n']}；高−低 {r['diff']}；單調 {r['monotone']}")
+        lines.append("      8 個下界：" + "、".join(f"種子{g['seed'] - SEED}/區塊{g['block']} {_f(g['lo'], 2)}" for g in r["grid"]))
+        if o.get("crash"):
+            x = o["crash"]
+            lines.append(f"    大跌事件 發生率 {x['rate']}%、平均預測 {x['p_mean']}%；Brier {x['bs']}／氣候 10% {x['bs_clim']} → BSS {x['bss']} {x['bss_ci90']}")
+    lines.append(f"  區間決定：{rc['decision']['why']}")
+    lines.append(f"  分級決定：{rc['risk_decision']['why']}")
+    lines.append(f"  網頁一句話：{range_text(rc)}")
+    return "\n".join(lines)
+
+
 def format_compare(cmp_):
     lines = [f"[replay] 比較（基準 {cmp_['base']}）"]
     for name, lab in (("select", "2005–2015 選擇期"), ("confirm", "2016 以後 確認期")):
@@ -706,6 +902,16 @@ def make_card(cmp_, metas, prev=None, shr=None):
     return card
 
 
+def range_card(rc, meta=None):
+    """方法成績卡的「可能範圍」一列（第五期）：採用的方法、兩段 80% 涵蓋率、對無條件區間的改善（區間分數，%）、是否顯示分級、一句話。"""
+    m = rc["decision"]["method"]
+    rel = lambda per: round(100 * (1 - rc[per]["metrics"][m]["isn80"] / rc[per]["metrics"]["B"]["isn80"]), 1)    # noqa: E731
+    return dict(name=f"可能範圍：{RR.NAMES[m]}", method=m, cov_select=rc["select"]["metrics"][m]["cov80"], cov_confirm=rc["confirm"]["metrics"][m]["cov80"],
+                rel_select=rel("select"), rel_confirm=rel("confirm"), risk_shown=bool(rc["risk_decision"]["show"]),
+                n_eff=round(rc["select"]["metrics"][m]["n_eff"] + rc["confirm"]["metrics"][m]["n_eff"], 1), text=range_text(rc),
+                variant=(meta or {}).get("variant"), created=dt.datetime.now().isoformat(timespec="seconds"))
+
+
 # ───────────────────────── 偷看檢查 ─────────────────────────
 
 def leakcheck(t, log=print, add_triggers=VIX_TRIGGERS, signals=None):
@@ -716,7 +922,7 @@ def leakcheck(t, log=print, add_triggers=VIX_TRIGGERS, signals=None):
     try:
         st, _ov = variant_settings({"ledger": {"band_center": "normal"}, "vol": {"model": "garch"},
                                     "hmm": {"enabled": True, "include_in_vote": True}, "vote": {"weighting": "pca"},
-                                    "shrink": {"mode": "adaptive"}}, sdir=sd)
+                                    "shrink": {"mode": "adaptive"}, "range": {"method": "E", "risk_levels": True}}, sdir=sd)
     finally:
         if sd:
             shutil.rmtree(pathlib.Path(sd).parent, ignore_errors=True)
@@ -745,17 +951,28 @@ def leakcheck(t, log=print, add_triggers=VIX_TRIGGERS, signals=None):
         sh_a = SHR.History(sitems)
     sh_b = SHR.History([x if x[1] <= t else (x[0], x[1], x[2], (0.0, 0.0, 100.0), (100.0, 0.0, 0.0), SL.UP) for x in sitems]
                        + [(SL._madd(t, -1), SL._madd(t, h), h, (100.0, 0.0, 0.0), (0.0, 0.0, 100.0), SL.DOWN) for h in SL.HORIZONS for _ in range(300)])
-    a, _h, s1 = batch_at(t, values, st, daily, None, hist_a, sh_a)
+    rh_a, _w = RR.load(RDIR / "base" / "rows.json.gz", log=log)          # 第五期：區間校準（E）的歷史；垃圾版把到期月 > t 的列換成垃圾、再加一批假的未到期列
+    zitems = [x for v in rh_a.by_h.values() for x in v]
+    if not zitems:
+        rr = random.Random(4)
+        zitems = [(SL._madd("2000-01", i), SL._madd("2000-01", i + h), h, rr.gauss(0, 1.2)) for i in range(150) for h in SL.HORIZONS for _ in range(5)]
+        rh_a = RR.ConfHistory(zitems)
+    rh_b = RR.ConfHistory([x if x[1] <= t else (x[0], x[1], x[2], 99.0) for x in zitems] + [(SL._madd(t, -1), SL._madd(t, h), h, -55.0) for h in SL.HORIZONS for _ in range(300)])
+    a, _h, s1 = batch_at(t, values, st, daily, None, hist_a, sh_a, rh_a)
     SL._GARCH_FITS.clear()
+    SL._EWMA_FITS.clear()
     HMM._FITS.clear()
-    b, _h, s2 = batch_at(t, junk, st, djunk, None, hist_b, sh_b)
+    b, _h, s2 = batch_at(t, junk, st, djunk, None, hist_b, sh_b, rh_b)
     keys = [k for k in SL.A_PRED if k not in ("created",)]
     diff = [(x["id"], k) for x, y in zip(a, b) for k in keys if x.get(k) != y.get(k)]
     used = dict(hmm=sum(r.get("j_hmm") not in (None, SL.NONE) for r in a), pca=sum(str(r.get("vote_w", "")).startswith("pca：") for r in a),
                 vix=sorted(x["id"] for x in st.triggers if x["sid"] in VT.OUT_SIDS),
-                shr=sum(r.get("shr_mode") == "adaptive" and str(r.get("sh_wn_shr", "")).startswith("依 ") for r in a))
-    ok = len(a) == len(b) > 0 and not diff and used["hmm"] > 0 and used["pca"] == len(a) and used["shr"] > 0
-    log(f"[replay] 偷看檢查 {t}：{len(a)} 列（狀態面有訊號 {used['hmm']} 列、pca 權重 {used['pca']} 列、收縮 w 有估計 {used['shr']} 列、VIX 觸發訊號 {used['vix']}），"
+                shr=sum(r.get("shr_mode") == "adaptive" and str(r.get("sh_wn_shr", "")).startswith("依 ") for r in a),
+                rng=sum(r.get("rng_method") == "E" and str(r.get("sh_conf", "")).startswith("依 ") for r in a),
+                ewd=sum("日報酬" in str(r.get("sh_ewma", "")) for r in a), ewm=sum("月報酬" in str(r.get("sh_ewma", "")) and r.get("risk_ratio") is not None for r in a))
+    ok = len(a) == len(b) > 0 and not diff and used["hmm"] > 0 and used["pca"] == len(a) and used["shr"] > 0 and used["rng"] > 0 and used["ewd"] + used["ewm"] > 0
+    log(f"[replay] 偷看檢查 {t}：{len(a)} 列（狀態面有訊號 {used['hmm']} 列、pca 權重 {used['pca']} 列、收縮 w 有估計 {used['shr']} 列、VIX 觸發訊號 {used['vix']}、"
+        f"區間校準 E 有估計 {used['rng']} 列、EWMA 日線 {used['ewd']}／月資料 {used['ewm']} 列），"
         f"t 之後的月資料、日線與各面訊號換成亂數 → 預測欄差異 {len(diff)} 處（{s1:.0f}＋{s2:.0f} 秒）"
         + ("：PASS" if ok else f"：FAIL {diff[:5]}"))
     return ok
@@ -827,6 +1044,52 @@ def _selftest():
           and not decide_shrink(g3)["enable"] and not decide_shrink(g4)["enable"])
     blk24 = _blocks([dict(start=SL._madd("2005-01", i)) for i in range(60)], 24)
     check("(d2) 區塊長度 24：60 個起算月 → 3 塊（24、24、12）", [len(b) for b in blk24] == [24, 24, 12])
+    # 第五期：可能範圍＋風險高低（事前定好的準則）
+    blk_ = _blocks(noisy)
+    cnt_ = np.array([len(b) for b in blk_], float)
+    sm_ = np.array([sum(noisy[i]["rps"] for i in b) for b in blk_], float)
+    check("(d3) 向量化自助法＝_boot（同一個亂數序列；可加總的統計量）",
+          _boot_vec(len(blk_), lambda w: float(w @ sm_ / (w @ cnt_)), seed=SEED + 2) == _boot(blk_, lambda idx: sum(noisy[i]["rps"] for i in idx) / len(idx), seed=SEED + 2))
+    gg = lambda lo: [dict(seed=sd, block=bk, lo=lo, hi=1.0) for bk in RNG_BLOCKS for sd in RNG_SEEDS]       # noqa: E731
+    met = lambda cov, isn: dict(cov80=cov, isn80=isn)                                                     # noqa: E731
+    def rcmk(lowC, lowD, covD=(80.0, 80.0), isC=1.0, isD=0.9, riskl=0.5):
+        out = {}
+        for k, per in enumerate(("select", "confirm")):
+            out[per] = dict(metrics=dict(A=met(75.0, 1.2), B=met(80.0, 1.3), C=met(79.0, isC), D=met(covD[k], isD), E=met(70.0, 1.1)),
+                            grid=dict(A=gg(-0.1), C=gg(lowC), D=gg(lowD), E=gg(0.2)), risk=dict(grid=gg(riskl), rate={RR.HIGH: 30, RR.NORMAL: 20, RR.LOW: 10}, n={RR.HIGH: 1, RR.NORMAL: 1, RR.LOW: 1}))
+        return out
+    d1 = decide_range(rcmk(0.01, 0.02))
+    check("(k) 區間準則：C、D 兩個都過 → 取選擇期 IS÷σ 較小的 D；E 下界 > 0 但涵蓋率 70% → 不過；A 下界 < 0 → 不過",
+          d1["method"] == "D" and d1["passed"] == ["C", "D"] and d1["checks"]["E"] == [True, False] and d1["checks"]["A"][0] is False)
+    check("(k) 區間準則：D 的涵蓋率 85.0 算過、85.1 不過；只看選擇期挑（確認期 IS 不參與）",
+          decide_range(rcmk(-0.01, 0.02, covD=(85.0, 75.0)))["method"] == "D" and decide_range(rcmk(-0.01, 0.02, covD=(85.1, 80.0)))["method"] == "B"
+          and decide_range(rcmk(0.01, 0.02, isC=0.8))["method"] == "C")
+    r3 = rcmk(0.01, -0.01)
+    r3["confirm"]["grid"]["C"][7]["lo"] = 0.0
+    check("(k) 區間準則：一個下界 ＝ 0（確認期、種子 4、區塊 24）→ 不過；都不過 → B", decide_range(r3)["method"] == "B" and decide_range(r3)["passed"] == [])
+    r4 = rcmk(0.01, 0.02, riskl=0.3)
+    r4["select"]["risk"]["grid"][3]["lo"] = None
+    check("(k) 分級準則：16 個下界都 > 0 → 顯示；一個算不出來（None）→ 不顯示", decide_risk(rcmk(0.01, 0.02))["show"] and not decide_risk(r4)["show"])
+    # 合成列走一次 range_compare：E＝完美校準、B 偏寬 → 至少可以算；風險高組事件率較高
+    srng = random.Random(9)
+    syn = []
+    for i in range(24 * 12):
+        st_m = SL._madd("2005-01", i)
+        for j in range(6):
+            hi_r = j % 3 == 0
+            sig = 10.0
+            y = srng.gauss(0, sig * (1.6 if hi_r else 0.7 if j % 3 == 1 else 1.0))
+            base = dict(id=f"x{i}-{j}", status=SL.DONE, start=st_m, h=3, actual=y, sh_sig_hist=sig, risk_lvl=RR.HIGH if hi_r else RR.LOW if j % 3 == 1 else RR.NORMAL,
+                        p_crash=20.0 if hi_r else 5.0)
+            for m, k_ in (("a", 1.0), ("b", 1.6), ("c", 1.0), ("d", 1.6 if hi_r else 0.7 if j % 3 == 1 else 1.0), ("e", 1.0)):
+                for q, z in zip(RR.QS, (-1.2816, -0.6745, 0.6745, 1.2816)):
+                    base[f"sh_q{q}_{m}"] = round(z * sig * k_, 2)
+            syn.append(base)
+    rc_ = range_compare(rows=syn)
+    check("(k) range_compare（合成，2005–2028）：兩段都有列、8 種設定 × 4 個候選、風險高組事件率 > 低組、配合波動調寬的 D 改善 > 0",
+          rc_["select"]["n"] > 0 and rc_["confirm"]["n"] > 0 and all(len(rc_[p_]["grid"][X]) == 8 for p_ in ("select", "confirm") for X in RNG_CANDS)
+          and rc_["select"]["risk"]["rate"][RR.HIGH] > rc_["select"]["risk"]["rate"][RR.LOW] and rc_["select"]["delta"]["D"] > 0 and "crash" in rc_["select"]
+          and isinstance(range_text(rc_), str), str({k: rc_["select"][k] for k in ("n", "delta")}))
     # variant 設定：AI 關閉、覆寫驗證、模型快取鍵不受帳本規則影響
     NOSET = pathlib.Path(tempfile.mkdtemp(prefix="gfd_replay_st_")) / "settings"     # 不存在的 settings/ → 程式預設（封閉：不吃現行開關）
     st0, _ = variant_settings(sdir=NOSET)
@@ -915,6 +1178,7 @@ def main(argv=None):
     p.add_argument("--out", default=None)
     p.add_argument("--compare", help="逗號分隔的 variant 名稱；第一個是基準")
     p.add_argument("--card", action="store_true", help="和 --compare 一起：寫網頁「方法成績」卡（data/replay/methods_card.json）")
+    p.add_argument("--range", metavar="VARIANT", help="第五期：可能範圍＋風險高低的成績與事前定好的準則（data/replay/range_report.json）；和 --card 一起：把區間成績寫進方法成績卡")
     p.add_argument("--leakcheck", metavar="YYYY-MM")
     p.add_argument("--selftest", action="store_true")
     a = p.parse_args(argv)
@@ -932,6 +1196,22 @@ def main(argv=None):
         H = FCR.load(FCR.SIG_FILE)
         w = H.weights("9999-12", ("macro", "chain", "analog", "level"))
         print(f"[replay] 各面訊號 {len(rows)} 列 → {FCR.SIG_FILE}；全部期間：{w['note']}")
+        return 0
+    if a.range:
+        rc = range_compare(a.range)
+        print(format_range(rc))
+        RDIR.mkdir(parents=True, exist_ok=True)
+        (RDIR / "range_report.json").write_text(json.dumps(rc, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        print(f"[replay] → {RDIR / 'range_report.json'}")
+        if a.card:
+            cp_ = RDIR / SL.METHODS_CARD
+            card = json.loads(cp_.read_text(encoding="utf-8")) if cp_.exists() else None
+            if not card:
+                print("[replay] 還沒有方法成績卡（先跑 --compare … --card），這次不寫")
+                return 1
+            card["range"] = range_card(rc, json.loads((RDIR / a.range / "meta.json").read_text(encoding="utf-8")))
+            cp_.write_text(json.dumps(card, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+            print(f"[replay] 方法成績卡加上區間成績 → {cp_}")
         return 0
     if a.compare:
         names = [x.strip() for x in a.compare.split(",") if x.strip()]

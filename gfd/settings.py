@@ -27,6 +27,7 @@
   第二期（2026-11-10）再加 [hmm].enabled、[hmm].include_in_vote（狀態面）與 [vote].weighting（投票權重 equal／pca）：
   這三個＝程式預設時同樣不算進版本（第一期的版本號一個都不變）。
   第四期（2026-11-10）再加 [shrink].mode（綜合機率往氣候基準收縮 off／adaptive，gfd/shrink.py）：＝程式預設時同樣不算進版本。
+  第五期（2026-11-10）再加 [range].method（off／A～E）與 [range].risk_levels（可能範圍＋風險高低，gfd/rangerisk.py）：＝程式預設時同樣不算進版本。
 - 生效：analysis.run() 一開始呼叫 activate()（記 history／last_good／active）；其他行程（build、自我測試）用 cur() 唯讀載入。
 
 指令：
@@ -160,13 +161,16 @@ METHOD_SPEC = (
     ("vote", "weighting", ("equal", "pca")),            # 投票與綜合機率的面權重：equal＝等權（現行）；pca＝依面與面的相關（只用起算月以前的訊號）給獨立資訊權重
     # 第四期（2026-11-10）：綜合機率往氣候基準收縮（gfd/shrink.py）
     ("shrink", "mode", ("off", "adaptive")),            # off＝現行；adaptive＝cp'＝(1−w)·cp＋w·氣候機率，w 每個起算月、每個期間用已到期的歷史列估（影子欄不論開關都記）
+    # 第五期（2026-11-10）：可能範圍＋風險高低（gfd/rangerisk.py）
+    ("range", "method", ("off", "A", "B", "C", "D", "E")),   # off＝現行（網頁不顯示範圍卡，帳本範圍欄＝A）；A～E＝網頁主輸出與帳本範圍欄用這個區間方法（影子欄不論開關都記五組）
+    ("range", "risk_levels", (False, True)),           # 網頁顯示風險分級（高／正常／低）與波動目標倍數；帳本的風險比、分級不論開關都記
 )
 METHOD_KEYS = {("ledger", "band_center"): "band_center", ("vol", "model"): "vol",
                ("hmm", "enabled"): "hmm", ("hmm", "include_in_vote"): "hmm_vote", ("vote", "weighting"): "vote_w",
-               ("shrink", "mode"): "shrink"}
+               ("shrink", "mode"): "shrink", ("range", "method"): "range", ("range", "risk_levels"): "risk_show"}
 METHOD_DEFAULTS = {METHOD_KEYS[(s, k)]: v[0] for s, k, v in METHOD_SPEC}
 METHOD_P1 = ("band_center", "vol")                      # 第一期的開關：版本計算沿用原本的形狀（第二期的鍵＝預設時不算進版本，第一期的版本號一個都不變）
-METHOD_SECS = ("vol", "hmm", "vote", "shrink")                    # 只放方法開關的區塊
+METHOD_SECS = ("vol", "hmm", "vote", "shrink", "range")                  # 只放方法開關的區塊
 
 # 時事分析（gfd/news_events.py；預設關閉）。(鍵, 型別, 下限, 上限)
 NE_SPEC = (
@@ -473,7 +477,7 @@ def _norm_rules(raw, base, errs, loc):
         if sec in ("ai_face", "news_events") + METHOD_SECS:
             continue
         if sec not in out:
-            errs.append(f"{loc.where(loc.sec(sec), f'[{sec}]')}：不認得的區塊（可用：model、chain、ledger、cascade、vol、hmm、vote、shrink、ai_face、news_events）")
+            errs.append(f"{loc.where(loc.sec(sec), f'[{sec}]')}：不認得的區塊（可用：model、chain、ledger、cascade、vol、hmm、vote、shrink、range、ai_face、news_events）")
             continue
         if not isinstance(body, dict):
             errs.append(f"{loc.where(None, sec)}：要是 [{sec}] 區塊")
@@ -1819,6 +1823,24 @@ def _selftest():
             okx = "[shrink].mode" in str(e)
         check("(m) overlay 弄壞（[shrink].mode 不認得的值）→ ValueError 指出鍵；改得到 adaptive",
               okx and overlay(D.norm, {"shrink": {"mode": "adaptive"}})["methods"] == dict(METHOD_DEFAULTS, shrink="adaptive"))
+        # (m) 第五期方法開關（2026-11-10）：[range].method、[range].risk_levels
+        sd, ss = fresh("m5_on")
+        edit(sd, F_SCEN, 'method = "off"', 'method = "B"')
+        st_r = load(sd, ss, today)
+        sd, ss = fresh("m5_risk")
+        edit(sd, F_SCEN, "risk_levels = false", "risk_levels = true")
+        st_k = load(sd, ss, today)
+        check("(m) 第五期：[range].method 預設 off、risk_levels 預設 false、不算進版本；改 B → 新版本、--check 寫出開關；打開分級 → 另一個版本",
+              D.methods["range"] == "off" and D.methods["risk_show"] is False and version_of(dict(D.norm, methods=dict(METHOD_DEFAULTS))) == D.version
+              and st_r.ok and st_r.methods["range"] == "B" and st_r.version != D.version and st_k.ok and st_k.methods["risk_show"] is True
+              and st_k.version not in (D.version, st_r.version) and "方法開關 [range].method：'off' → 'B'" in diff(D.norm, st_r.norm), str(st_r.errors + st_k.errors))
+        try:
+            overlay(D.norm, {"range": {"method": "F"}})
+            okx = False
+        except ValueError as e:
+            okx = "[range].method" in str(e)
+        check("(m) overlay 弄壞（[range].method 不認得的值）→ ValueError 指出鍵；改得到 E 與分級",
+              okx and overlay(D.norm, {"range": {"method": "E", "risk_levels": True}})["methods"] == dict(METHOD_DEFAULTS, range="E", risk_show=True))
     finally:
         shutil.rmtree(work, ignore_errors=True)
         shutil.rmtree(sealed, ignore_errors=True)
