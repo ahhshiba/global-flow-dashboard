@@ -57,6 +57,7 @@ from . import playbook as PB
 from . import scenario as SC
 from . import scenario_ledger as SL
 from . import settings as ST
+from . import shrink as SHR
 from . import targets as TG
 from . import vixterm as VT
 
@@ -70,7 +71,8 @@ BLOCK = 12                             # 區塊自助法：以「起算月」為
 SEED = 20261110
 S_KEYS = ("asof", "assets", "paths", "wave", "within")
 LABELS = {"base": "現行（中心 0、歷史波動）", "normal": "持平帶以歷史中位數為中心", "garch": "GARCH(1,1) 波動", "both": "中位數中心＋GARCH",
-          "vix": "VIX 期限結構與 VRP 訊號", "hmm": "市場狀態面（HMM）投票", "pca": "獨立資訊投票權重", "p2all": "第二期過關者合併"}
+          "vix": "VIX 期限結構與 VRP 訊號", "hmm": "市場狀態面（HMM）投票", "pca": "獨立資訊投票權重", "p2all": "第二期過關者合併",
+          "shrink": "綜合機率往歷史頻率收縮"}
 VIX_TRIGGERS = ROOT / "research" / "variants" / "vix_triggers.toml"   # 第二期 VIX 期限結構／VRP 的觸發訊號（預設不在 settings/，--add-triggers 疊上去）
 _DATA = {}
 
@@ -217,9 +219,9 @@ def _atomic_gz(path, obj):
     os.replace(tmp, path)
 
 
-def batch_at(t, values, st, daily, cache_dir=None, face_hist=None):
+def batch_at(t, values, st, daily, cache_dir=None, face_hist=None, shr_hist=None):
     """t 月一批：資產列（make_batch，和正式排程同一個函式；AI 關閉）。回 (列, 是否用了快取, 秒數)。
-    face_hist＝各面訊號的歷史（獨立資訊權重；make_batch 只用起算月 < t 的列）。"""
+    face_hist＝各面訊號的歷史（獨立資訊權重；make_batch 只用起算月 < t 的列）；shr_hist＝收縮的歷史（shrink.History；只用到期月 ≤ t 的列）。"""
     t0 = time.time()
     g, series = grid_at(values, t)
     S, hit = None, False
@@ -236,14 +238,15 @@ def batch_at(t, values, st, daily, cache_dir=None, face_hist=None):
     trig = PB._triggers(series)
     tmap = {x["id"]: x for x in trig}
     lowbase_fn = lambda sid: TG._lowbase_hist(g, sid, series[sid]["kind"], False)     # noqa: E731
-    _b, arows, _e = SL.make_batch(g, series, S, tmap, _month_end(t), log=_q, lowbase_fn=lowbase_fn, daily=daily, face_hist=face_hist)
+    _b, arows, _e = SL.make_batch(g, series, S, tmap, _month_end(t), log=_q, lowbase_fn=lowbase_fn, daily=daily, face_hist=face_hist,
+                                 shr_hist=shr_hist)
     return arows, hit, time.time() - t0
 
 
 def _worker(t):
     d = _DATA
     try:
-        rows, hit, sec = batch_at(t, d["values"], d["st"], d["daily"], d["cache"], d.get("face_hist"))
+        rows, hit, sec = batch_at(t, d["values"], d["st"], d["daily"], d["cache"], d.get("face_hist"), d.get("shr_hist"))
         return t, rows, hit, sec, None
     except Exception as e:                      # noqa: BLE001
         import traceback
@@ -271,7 +274,16 @@ def settle_rows(rows, values, st, today=None):
     return n, g.months[g.end]
 
 
-def run(variant, overrides=None, toml_path=None, sdir=None, start="2005-01", end=None, step=1, jobs=None, out_dir=None, log=print, add_triggers=None, signals=None):
+def shr_history(values, path=None, log=print):
+    """收縮的歷史（第四期）：重播 base 的列（預設 data/replay/base/rows.json.gz；列裡沒有氣候機率時用現在的資料重算，仍是時點資料）。"""
+    g = A.Grid(values)
+    series = A.build_series(g, values)
+    H, warn = SHR.load(pathlib.Path(path) if path else RDIR / "base" / "rows.json.gz", clim_fn=SL.clim_fn(g, series), log=log)
+    return H, warn
+
+
+def run(variant, overrides=None, toml_path=None, sdir=None, start="2005-01", end=None, step=1, jobs=None, out_dir=None, log=print, add_triggers=None, signals=None,
+        shr_hist_path=None):
     """重播一個 variant：每個 t 建一批 → 全部到期對答案 → 寫 rows／meta／score。回 meta。
     add_triggers＝額外觸發訊號的 TOML（接在 triggers.toml 後面）；signals＝各面訊號歷史檔（預設 data/replay/face_signals.json.gz，沒有就不算權重）。"""
     T0 = time.time()
@@ -287,6 +299,10 @@ def run(variant, overrides=None, toml_path=None, sdir=None, start="2005-01", end
     face_hist = FCR.load(sig_path, log=log) if sig_path.exists() else None
     if st.methods.get("vote_w") == "pca" and not face_hist:
         raise ValueError(f"[vote].weighting＝pca 要先有各面訊號的歷史（{sig_path}；python3 -m gfd.replay --signals base）")
+    shr_hist, shr_warn = shr_history(values, shr_hist_path, log=log)
+    if st.methods.get("shrink") == "adaptive" and shr_warn:
+        raise ValueError(f"[shrink].mode＝adaptive 要先有 base 的重播列：{shr_warn}")
+    log(f"[replay] 收縮的歷史：{shr_hist.source}")
     g_full = A.Grid(values)
     last = g_full.months[g_full.end]
     end = end or SL._madd(last, -13)
@@ -296,7 +312,7 @@ def run(variant, overrides=None, toml_path=None, sdir=None, start="2005-01", end
     out_dir = pathlib.Path(out_dir) if out_dir else RDIR / variant
     log(f"[replay] {variant}：設定 {st.version}（覆寫 {json.dumps(ov, ensure_ascii=False)}），{ts[0]}～{ts[-1]} 每 {step} 個月共 {len(ts)} 批；"
         f"模型快取 {cache.relative_to(ROOT) if cache.is_relative_to(ROOT) else cache}；資料到 {last}")
-    _DATA.update(values=values, st=st, daily=daily, cache=cache, face_hist=face_hist)
+    _DATA.update(values=values, st=st, daily=daily, cache=cache, face_hist=face_hist, shr_hist=shr_hist)
     jobs = jobs or max(1, min(len(ts), (os.cpu_count() or 2) - 2))
     rows, errs, hits, secs = [], [], 0, []
     if jobs > 1:
@@ -325,7 +341,7 @@ def run(variant, overrides=None, toml_path=None, sdir=None, start="2005-01", end
     t2 = time.time()
     score = score_rows(rows)
     meta = dict(variant=variant, settings_version=st.version, overrides=ov, toml=str(toml_path) if toml_path else None,
-                add_triggers=str(add_triggers) if add_triggers else None, signals=str(sig_path) if face_hist else None,
+                add_triggers=str(add_triggers) if add_triggers else None, signals=str(sig_path) if face_hist else None, shr_hist=shr_hist.source,
                 n_triggers=len(st.triggers),
                 settings_dir=str(sdir) if sdir else None, methods=st.methods, start=ts[0], end=ts[-1], step=step, batches=len(ts),
                 rows=len(rows), settled=n_set, data_end=data_end, errors=errs, cache=str(cache), cache_hits=hits, jobs=jobs,
@@ -352,10 +368,10 @@ def _period(rows, a, b):
     return [r for r in rows if r["status"] == SL.DONE and a <= r["start"] <= b]
 
 
-def _blocks(rows):
-    """區塊自助法的區塊：依起算月排序後每 BLOCK 個月一塊（回 [列的序號清單]）。"""
+def _blocks(rows, block=BLOCK):
+    """區塊自助法的區塊：依起算月排序後每 block 個月一塊（回 [列的序號清單]）。"""
     ms = sorted({r["start"] for r in rows})
-    pos = {m: i // BLOCK for i, m in enumerate(ms)}
+    pos = {m: i // block for i, m in enumerate(ms)}
     out = {}
     for i, r in enumerate(rows):
         out.setdefault(pos[r["start"]], []).append(i)
@@ -445,6 +461,10 @@ def compare(names, base=None, base_dir=None, period=None):
                 d = dict(drpss=round(diff(range(len(ids))), 4), ci90=list(_boot(blocks, diff)), n=len(ids))
             out["variants"].setdefault(n, {})[name] = dict(score=s, delta=d)
     out["decision"] = {n: decide(out["variants"][n], out["variants"][base]) for n in names if n != base}
+    if "shrink" in names and base != "shrink":                          # 第四期：收縮用自己事前定好的準則（decide_shrink），不用 decide
+        sc_ = shrink_compare(base, "shrink", base_dir)
+        out["decision"]["shrink"] = sc_["decision"]
+        out["shrink"] = sc_
     return out
 
 
@@ -467,6 +487,151 @@ def decide(v, b):
     why.append(f"確認期 ΔRPSS {_f(c['delta'] and c['delta']['drpss'])}、涵蓋率 {c['score'].get('cov80')}%（現行 {b['confirm']['score'].get('cov80')}%）"
                + ("（過）" if ok3 else "（不過）"))
     return dict(enable=ok1 and ok2 and ok3, checks=[ok1, ok2, ok3], why="；".join(why))
+
+
+# ───────────────────────── 第四期：綜合機率往氣候基準收縮的開啟準則（事前定好） ─────────────────────────
+
+SHR_SEEDS = (SEED, SEED + 1, SEED + 2, SEED + 3)     # 4 個亂數種子
+SHR_BLOCKS = (12, 24)                                # 區塊長度（起算月）
+SHR_DIR_TOL = 1.0                                    # 方向命中率最多可以比現行低幾個百分點
+
+
+def shrink_compare(base="base", name="shrink", base_dir=None):
+    """收縮（name）對現行（base）的成對比較：兩段（選擇期、確認期）各自的 ΔRPSS 點估計，與 4 個種子 × 區塊 12／24 個月共 8 種設定的
+    配對區塊自助法 90% 區間（同一批 id、同一批起算月一起抽，各 BOOT 次）；成績（score_block）。回 dict(select=…, confirm=…, decision=…)。"""
+    R = {n: {r["id"]: r for r in load_rows(n, base_dir)} for n in (base, name)}
+    out = {}
+    for per, a, b in (("select", SELECT[0], SELECT[1]), ("confirm", CONFIRM_START, "9999-12")):
+        ids = sorted(set.intersection(*[{i for i, r in R[n].items() if r["status"] == SL.DONE and a <= r["start"] <= b
+                                          and r.get("rps") is not None and r.get("rps_clim") is not None} for n in (base, name)]))
+        rb, rn = [R[base][i] for i in ids], [R[name][i] for i in ids]
+        diff = lambda idx: _rpss(rn, idx) - _rpss(rb, idx)                 # noqa: E731
+        grid = []
+        for blk in SHR_BLOCKS:
+            bl = _blocks(rb, blk)
+            for sd in SHR_SEEDS:
+                lo, hi = _boot(bl, diff, seed=sd)
+                grid.append(dict(seed=sd, block=blk, lo=lo, hi=hi))
+        sc = {n: score_block([r for r in R[n].values() if r["status"] == SL.DONE and a <= r["start"] <= b]) for n in (base, name)}
+        out[per] = dict(n=len(ids), drpss=round(diff(range(len(ids))), 4) if ids else None, grid=grid, score=sc[name], score_base=sc[base])
+    out["decision"] = decide_shrink(out)
+    return out
+
+
+def decide_shrink(c):
+    """收縮的開啟準則（2026-11-10 事前定好：先 commit 進程式與 README，之後才跑重播；看到結果後不得再改）。對現行的成對 ΔRPSS：
+    1. 選擇期（2005–2015）與確認期（2016 以後）兩段，主要設定（種子 SEED、區塊 12 個月）的 90% 區間下界都 > 0；
+    2. 4 個種子 × 區塊 12 與 24 個月共 8 種設定，兩段的下界每一個都 > 0；
+    3. 方向命中率（綜合機率判漲／跌的列裡判對的比例）兩段都不比現行低超過 1 個百分點（收縮後沒有任何漲／跌判斷＝算不出來＝不過）。
+    三條都過 → 開啟；否則維持關閉、只記影子。"""
+    why, oks = [], []
+    lo_ok = lambda x: x["lo"] is not None and x["lo"] > 0                 # noqa: E731
+    main = {p: next(x for x in c[p]["grid"] if x["seed"] == SEED and x["block"] == BLOCK) for p in ("select", "confirm")}
+    ok1 = all(lo_ok(main[p]) for p in main)
+    why.append("主要設定下界：選擇期 " + _f(main["select"]["lo"]) + "、確認期 " + _f(main["confirm"]["lo"]) + ("（過）" if ok1 else "（不過）"))
+    bad = [f"{p} 種子 {x['seed']} 區塊 {x['block']}：{_f(x['lo'])}" for p in ("select", "confirm") for x in c[p]["grid"] if not lo_ok(x)]
+    ok2 = not bad
+    why.append(f"8 種設定 × 兩段：下界 ≤ 0 的有 {len(bad)} 個" + (f"（{'；'.join(bad[:6])}{'…' if len(bad) > 6 else ''}）" if bad else "") + ("（過）" if ok2 else "（不過）"))
+    ok3 = True
+    for p in ("select", "confirm"):
+        dn, db = c[p]["score"].get("dir_hit"), c[p]["score_base"].get("dir_hit")
+        okp = dn is not None and db is not None and dn >= db - SHR_DIR_TOL
+        ok3 = ok3 and okp
+        why.append(f"{'選擇期' if p == 'select' else '確認期'}方向命中 {_f(dn, 1)}%（現行 {_f(db, 1)}%）" + ("（過）" if okp else "（不過）"))
+    oks = [ok1, ok2, ok3]
+    return dict(enable=all(oks), checks=oks, why="；".join(why))
+
+
+def _shr_fixed(rows, w):
+    """資訊用（不進準則）：固定 w 的收縮（用每一列記下的收縮前機率與氣候機率重算）→ 只換 rps 與 cp_j 的列。"""
+    out = []
+    for r in rows:
+        cp = SHR.mix(SHR.raw_cp(r), SHR.clim_of(r), w)
+        out.append(dict(r, rps=SL.rps3(cp, r.get("actual_cls")) if cp else None, cp_j=SL.pjudge(cp)))
+    return out
+
+
+def shrink_report(base="base", name="shrink", base_dir=None, sc=None):
+    """回報與網頁用的摘要（不影響開關）：收縮後對氣候基準的 RPSS 與區間、w 的時間序列摘要、判斷分布（現行 vs 收縮）、
+    命中率與「一直猜最常見類別」對照、固定 w＝0.5／1 的資訊用成績（w＝1 的 RPSS 必為 0，當檢查）。"""
+    sc = sc or shrink_compare(base, name, base_dir)
+    Rb, Rn = load_rows(base, base_dir), load_rows(name, base_dir)
+    out = dict(decision=sc["decision"], periods={})
+    wm = {}
+    for r in Rn:
+        wm.setdefault(r["h"], {})[r["start"]] = (r.get("sh_w_shr"), str(r.get("sh_wn_shr") or "").startswith("依 "))
+    wsum = {}
+    for h, d in sorted(wm.items()):
+        ms = sorted(d)
+        est = [d[m][0] for m in ms if d[m][1]]
+        sel = [d[m][0] for m in ms if d[m][1] and m <= SELECT[1]]
+        con = [d[m][0] for m in ms if d[m][1] and m >= CONFIRM_START]
+        med = lambda v: round(float(np.median(v)), 3) if v else None      # noqa: E731
+        wsum[str(h)] = dict(first_est=next((m for m in ms if d[m][1]), None), n_default=sum(not d[m][1] for m in ms), median=med(est),
+                            median_select=med(sel), median_confirm=med(con), last=ms[-1], last_w=d[ms[-1]][0],
+                            share_ge_09=round(100 * sum(x >= 0.9 for x in est) / len(est), 1) if est else None, min=min(est) if est else None,
+                            max=max(est) if est else None)
+    out["w"] = wsum
+    near1 = all(v["median"] is not None and v["median"] >= 0.9 for v in wsum.values())
+    out["w_near_1"] = near1
+    for per, a, b in (("select", SELECT[0], SELECT[1]), ("confirm", CONFIRM_START, "9999-12")):
+        Pb, Pn = _period(Rb, a, b), _period(Rn, a, b)
+        dist = lambda P: {c: round(100 * sum(r.get("cp_j") == c for r in P) / len(P), 1) for c in (SL.UP, SL.FLAT, SL.DOWN, SL.NONE)} if P else {}   # noqa: E731
+        acc = lambda P: round(100 * sum(r.get("cp_j") == r.get("actual_cls") for r in P if r.get("cp_j") in SL.CLASSES) / max(1, sum(r.get("cp_j") in SL.CLASSES for r in P)), 1)  # noqa: E731
+        act = {c: sum(r.get("actual_cls") == c for r in Pb) for c in SL.CLASSES}
+        top = max(act, key=act.get)
+        s_n = sc[per]["score"]
+        info = {}
+        idsb = {r["id"]: r for r in Pb}
+        for w in (0.5, 1.0):
+            fx = [r for r in _shr_fixed(Pn, w) if r.get("rps") is not None and r.get("rps_clim") is not None and r["id"] in idsb and idsb[r["id"]].get("rps") is not None]
+            rb_ = [idsb[r["id"]] for r in fx]
+            bl = _blocks(rb_)
+            d = lambda idx: _rpss(fx, idx) - _rpss(rb_, idx)               # noqa: E731
+            info[f"w{w:g}"] = dict(rpss=round(_rpss(fx, range(len(fx))), 4) if fx else None, drpss=round(d(range(len(fx))), 4) if fx else None,
+                                   ci90=list(_boot(bl, d)) if fx else None, dist=dist(fx))
+        out["periods"][per] = dict(rpss=s_n.get("rpss"), rpss_ci90=s_n.get("rpss_ci90"), rpss_base=sc[per]["score_base"].get("rpss"),
+                                   drpss=sc[per]["drpss"], grid=sc[per]["grid"], dir_hit=s_n.get("dir_hit"), dir_hit_base=sc[per]["score_base"].get("dir_hit"),
+                                   dist_base=dist(Pb), dist_shrink=dist(Pn), acc_base=acc(Pb), acc_shrink=acc(Pn),
+                                   most_common=top, acc_most_common=round(100 * act[top] / max(1, sum(act.values())), 1), cov80=s_n.get("cov80"),
+                                   n=len(Pn), info=info)
+    s, c = out["periods"]["select"], out["periods"]["confirm"]
+    info_lo = [p["rpss_ci90"][0] for p in (s, c) if p.get("rpss_ci90")]
+    out["has_info"] = bool(info_lo) and len(info_lo) == 2 and all(x is not None and x > 0 for x in info_lo)
+    return out
+
+
+def shrink_text(rep):
+    """網頁卡片的一句話（白話、數字先）：收縮後對「照歷史頻率猜」的成績、w、有沒有氣候基準以外的資訊、決定。"""
+    s, c = rep["periods"]["select"], rep["periods"]["confirm"]
+    wm = [v["median"] for v in rep["w"].values() if v["median"] is not None]
+    wl = [v["last_w"] for v in rep["w"].values()]
+    ci = lambda p: f"{p['rpss']:+.3f}（90% 區間 {p['rpss_ci90'][0]:+.3f}～{p['rpss_ci90'][1]:+.3f}）"   # noqa: E731
+    t = (f"往歷史頻率收縮：w 中位數 {min(wm):.2f}～{max(wm):.2f}（最近一個月 {min(wl):.2f}～{max(wl):.2f}），收縮後比「照歷史頻率猜」{ci(s)}／{ci(c)}。")
+    if rep["w_near_1"]:
+        t += "w 長期貼近 1：四面目前沒有量得到的額外資訊，綜合機率等於照歷史頻率猜。"
+    elif rep["has_info"]:
+        t += "兩段的下界都 > 0：模型有氣候基準以外的資訊。"
+    else:
+        t += "區間含 0 或以下：量不到氣候基準以外的資訊。"
+    t += "採用（事前定好的門檻全過）。" if rep["decision"]["enable"] else "沒有通過事前定好的門檻，只記錄、不採用。"
+    return t
+
+
+def format_shrink(rep):
+    lines = ["[replay] 收縮（第四期）"]
+    for per, lab in (("select", "選擇期 2005–2015"), ("confirm", "確認期 2016+")):
+        p = rep["periods"][per]
+        lines.append(f"  {lab}：收縮後 RPSS 對氣候 {_f(p['rpss'])} {p['rpss_ci90']}（現行 {_f(p['rpss_base'])}）；ΔRPSS {_f(p['drpss'])}；方向命中 {_f(p['dir_hit'], 1)}%（現行 {_f(p['dir_hit_base'], 1)}%）")
+        lines.append("    8 種設定的下界：" + "、".join(f"種子{x['seed'] - SEED}/區塊{x['block']} {_f(x['lo'])}" for x in p["grid"]))
+        lines.append(f"    判斷分布 現行 {p['dist_base']} → 收縮 {p['dist_shrink']}；命中率（三類）現行 {p['acc_base']}%、收縮 {p['acc_shrink']}%、一直猜{p['most_common']} {p['acc_most_common']}%")
+        lines.append("    資訊用：" + "；".join(f"{k} RPSS {_f(v['rpss'])} ΔRPSS {_f(v['drpss'])} {v['ci90']}" for k, v in p["info"].items()))
+    for h, v in rep["w"].items():
+        lines.append(f"  w（{h} 個月）：中位數 {v['median']}（選擇期 {v['median_select']}、確認期 {v['median_confirm']}）、範圍 {v['min']}～{v['max']}、≥0.9 佔 {v['share_ge_09']}%、"
+                     f"最後一個月 {v['last']} {v['last_w']}；0.5（歷史不足）{v['n_default']} 個月，第一次估計 {v['first_est']}")
+    lines.append(f"  決定：{'開啟' if rep['decision']['enable'] else '維持關閉（只記影子）'}——{rep['decision']['why']}")
+    lines.append(f"  網頁一句話：{shrink_text(rep)}")
+    return "\n".join(lines)
 
 
 def format_compare(cmp_):
@@ -497,34 +662,61 @@ def neff_line(sig_path=None):
                 text=f"四面其實約等於 {w['neff']:.1f} 個獨立意見（四面的判斷彼此相關；歷史重播 {w['months']} 個月的各面訊號）。")
 
 
-def make_card(cmp_, metas):
-    """網頁「方法成績」小卡（data/replay/methods_card.json；scenario_ledger.build 讀它）。數字＝確認期與選擇期分開、白話一句。"""
+OVERRULED = {"hmm": "2026-11-10 獨立驗收改判不開（下界對種子與區塊長度敏感、氣候基準當第四面更好、六選一的多重比較）"}
+
+
+def make_card(cmp_, metas, prev=None, shr=None):
+    """網頁「方法成績」小卡（data/replay/methods_card.json；scenario_ledger.build 讀它）。數字＝確認期與選擇期分開、白話一句。
+    prev＝既有的卡（這次沒有比較的方法的列照舊保留，同一個 key 用這次的）；shr＝shrink_report（第四期：卡片多一行、第一句改寫成結論）。
+    OVERRULED 的方法一律標「不使用」（照數字過了準則，但獨立驗收改判）。"""
     rows = []
     for n, v in cmp_["variants"].items():
         rows.append(dict(key=n, name=LABELS.get(n, n), rpss_select=v["select"]["score"].get("rpss"), rpss_confirm=v["confirm"]["score"].get("rpss"),
                          cov_select=v["select"]["score"].get("cov80"), cov_confirm=v["confirm"]["score"].get("cov80"),
                          n_eff=round((v["select"]["score"].get("n_eff") or 0) + (v["confirm"]["score"].get("n_eff") or 0), 1),
-                         enabled=(n == cmp_["base"]) if n == cmp_["base"] else bool(cmp_["decision"][n]["enable"])))
-    on = [LABELS.get(n, n) for n, d in cmp_["decision"].items() if d["enable"]]
+                         enabled=(n == cmp_["base"]) if n == cmp_["base"] else bool(cmp_["decision"][n]["enable"]) and n not in OVERRULED))
+    if prev and prev.get("rows"):
+        mine = {r["key"]: r for r in rows}
+        rows = [mine.pop(r["key"], r) for r in prev["rows"]] + list(mine.values())
+    rows = [dict(r, enabled=False) if r["key"] in OVERRULED else r for r in rows]
+    on = [r["name"] for r in rows if r["enabled"] and r["key"] != cmp_["base"]]
+    n_try = sum(r["key"] != cmp_["base"] for r in rows)
     b = cmp_["variants"][cmp_["base"]]["select"]["score"]
-    lead = (f"把 {metas[cmp_['base']]['start']}～{metas[cmp_['base']]['end']} 每個月重新推演一次、到期對答案：綜合機率比「照歷史頻率猜」"
-            + ("好一點" if (b.get("rpss") or 0) >= 0.005 else "還差一點" if (b.get("rpss") or 0) <= -0.005 else "差不多")
-            + f"（2005–2015 的 RPSS {_f(b.get('rpss'), 3)}；> 0 才算比照歷史頻率猜好）。"
-            + (f"採用：{'、'.join(on)}。" if on else "新方法都沒有通過事前定好的門檻，維持現行做法。"))
-    return dict(title="方法成績", lead=lead, indep=neff_line(), note="歷史重播，非實盤：每個月只用當時已知的資料重算，但用的是現在的歷史資料（不是當時的版本）。",
+    ctx = (f"把 {metas[cmp_['base']]['start']}～{metas[cmp_['base']]['end']} 每個月重新推演一次、到期對答案：現行綜合機率比「照歷史頻率猜」"
+           + ("好一點" if (b.get("rpss") or 0) >= 0.005 else "還差一點" if (b.get("rpss") or 0) <= -0.005 else "差不多")
+           + f"（2005–2015 的 RPSS {_f(b.get('rpss'), 3)}；> 0 才算比照歷史頻率猜好）。"
+           + (f"試過 {n_try} 種改法，採用：{'、'.join(on)}。" if on else f"試過 {n_try} 種改法，沒有一種站得住，全部只記錄、不採用。"))
+    if shr:
+        if shr["w_near_1"]:
+            first = "結論：四面目前沒有量得到的額外資訊，綜合機率最好的做法等於照歷史頻率猜。"
+        elif shr["decision"]["enable"]:
+            first = "結論：把綜合機率往歷史頻率收縮比現行好，已採用。"
+        elif shr["has_info"]:
+            first = "結論：模型有一點歷史頻率以外的資訊，但往歷史頻率收縮的進步沒有通過事前定好的門檻，維持現行做法。"
+        else:
+            first = "結論：量不到歷史頻率以外的資訊；往歷史頻率收縮也沒有通過事前定好的門檻，維持現行做法。"
+        lead = first + ctx
+    else:
+        lead = ctx
+    card = dict(title="方法成績", lead=lead, indep=neff_line(), note="歷史重播，非實盤：每個月只用當時已知的資料重算，但用的是現在的歷史資料（不是當時的版本）。",
                 period=dict(select=list(SELECT), confirm=[CONFIRM_START, metas[cmp_["base"]]["end"]]), rows=rows,
                 created=dt.datetime.now().isoformat(timespec="seconds"))
+    if shr:
+        card["shrink"] = dict(text=shrink_text(shr), enabled=bool(shr["decision"]["enable"]), w={h: v["last_w"] for h, v in shr["w"].items()})
+    return card
 
 
 # ───────────────────────── 偷看檢查 ─────────────────────────
 
 def leakcheck(t, log=print, add_triggers=VIX_TRIGGERS, signals=None):
     """t 月一批：原始資料 vs. 把 t 之後的月資料換成亂數、日線換成亂數、各面訊號歷史 t 以後換成垃圾 → 資產列的預測欄必須完全相同。
-    所有方法都開（中位數中心、GARCH、狀態面投票、pca 權重、VIX 期限結構／VRP 觸發訊號），一次檢查全部。"""
+    所有方法都開（中位數中心、GARCH、狀態面投票、pca 權重、VIX 期限結構／VRP 觸發訊號、第四期收縮），一次檢查全部。
+    收縮的歷史：base 的重播列（沒有就合成）；垃圾版把到期月 > t 的列（含起算月 < t 但還沒到期的）換成垃圾、再加一批假的未到期列。"""
     sd = with_triggers(add_triggers) if add_triggers else None
     try:
         st, _ov = variant_settings({"ledger": {"band_center": "normal"}, "vol": {"model": "garch"},
-                                    "hmm": {"enabled": True, "include_in_vote": True}, "vote": {"weighting": "pca"}}, sdir=sd)
+                                    "hmm": {"enabled": True, "include_in_vote": True}, "vote": {"weighting": "pca"},
+                                    "shrink": {"mode": "adaptive"}}, sdir=sd)
     finally:
         if sd:
             shutil.rmtree(pathlib.Path(sd).parent, ignore_errors=True)
@@ -544,16 +736,26 @@ def leakcheck(t, log=print, add_triggers=VIX_TRIGGERS, signals=None):
     for sid in list(junk)[:5]:
         junk[sid]["2099-01"] = 1.0
     djunk = {sid: (ds, [(c * (0.2 + 3 * rng.random()) if d[:7] > t else c) for d, c in zip(ds, cs)]) for sid, (ds, cs) in (daily or {}).items()}
-    a, _h, s1 = batch_at(t, values, st, daily, None, hist_a)
+    sh_a, _w = shr_history(values, log=log)
+    sitems = [x for v in sh_a.by_h.values() for x in v]
+    if not sitems:                                      # 還沒有 base 的重播列：合成
+        rr = random.Random(3)
+        sitems = [(SL._madd("2000-01", i), SL._madd("2000-01", i + h), h, (40.0 + rr.uniform(-20, 20), 30.0, 30.0), (40.0, 30.0, 30.0), rr.choice(SL.CLASSES))
+                  for i in range(150) for h in SL.HORIZONS for _ in range(5)]
+        sh_a = SHR.History(sitems)
+    sh_b = SHR.History([x if x[1] <= t else (x[0], x[1], x[2], (0.0, 0.0, 100.0), (100.0, 0.0, 0.0), SL.UP) for x in sitems]
+                       + [(SL._madd(t, -1), SL._madd(t, h), h, (100.0, 0.0, 0.0), (0.0, 0.0, 100.0), SL.DOWN) for h in SL.HORIZONS for _ in range(300)])
+    a, _h, s1 = batch_at(t, values, st, daily, None, hist_a, sh_a)
     SL._GARCH_FITS.clear()
     HMM._FITS.clear()
-    b, _h, s2 = batch_at(t, junk, st, djunk, None, hist_b)
+    b, _h, s2 = batch_at(t, junk, st, djunk, None, hist_b, sh_b)
     keys = [k for k in SL.A_PRED if k not in ("created",)]
     diff = [(x["id"], k) for x, y in zip(a, b) for k in keys if x.get(k) != y.get(k)]
     used = dict(hmm=sum(r.get("j_hmm") not in (None, SL.NONE) for r in a), pca=sum(str(r.get("vote_w", "")).startswith("pca：") for r in a),
-                vix=sorted(x["id"] for x in st.triggers if x["sid"] in VT.OUT_SIDS))
-    ok = len(a) == len(b) > 0 and not diff and used["hmm"] > 0 and used["pca"] == len(a)
-    log(f"[replay] 偷看檢查 {t}：{len(a)} 列（狀態面有訊號 {used['hmm']} 列、pca 權重 {used['pca']} 列、VIX 觸發訊號 {used['vix']}），"
+                vix=sorted(x["id"] for x in st.triggers if x["sid"] in VT.OUT_SIDS),
+                shr=sum(r.get("shr_mode") == "adaptive" and str(r.get("sh_wn_shr", "")).startswith("依 ") for r in a))
+    ok = len(a) == len(b) > 0 and not diff and used["hmm"] > 0 and used["pca"] == len(a) and used["shr"] > 0
+    log(f"[replay] 偷看檢查 {t}：{len(a)} 列（狀態面有訊號 {used['hmm']} 列、pca 權重 {used['pca']} 列、收縮 w 有估計 {used['shr']} 列、VIX 觸發訊號 {used['vix']}），"
         f"t 之後的月資料、日線與各面訊號換成亂數 → 預測欄差異 {len(diff)} 處（{s1:.0f}＋{s2:.0f} 秒）"
         + ("：PASS" if ok else f"：FAIL {diff[:5]}"))
     return ok
@@ -609,6 +811,22 @@ def _selftest():
         check(f"(d) 準則：{nm} → 不開", not decide(v, vb)["enable"])
     same_cov = dict(good, select=dict(good["select"], score=sc(0.03, 72.0)))
     check("(d) 準則：方法不動區間（涵蓋率相等）算通過第 2 條", decide(same_cov, vb)["checks"][1])
+    # 第四期收縮的準則（事前定好）
+    mkg = lambda lo: [dict(seed=sd, block=bk, lo=lo, hi=0.05) for bk in SHR_BLOCKS for sd in SHR_SEEDS]   # noqa: E731
+    per = lambda lo, dn, db: dict(grid=mkg(lo), score=dict(dir_hit=dn), score_base=dict(dir_hit=db))       # noqa: E731
+    gd = dict(select=per(0.002, 40.0, 40.5), confirm=per(0.001, 41.0, 41.0))
+    check("(d2) 收縮準則：兩段 8 種設定下界都 > 0、方向命中沒低超過 1 點 → 開啟", decide_shrink(gd)["enable"] and len(gd["select"]["grid"]) == 8)
+    g1 = copy.deepcopy(gd)
+    g1["confirm"]["grid"][5]["lo"] = -0.0001
+    g2 = copy.deepcopy(gd)
+    g2["select"]["grid"][0]["lo"] = 0.0
+    g3 = dict(gd, confirm=per(0.001, 39.9, 41.0))
+    g4 = dict(gd, select=per(0.002, None, 40.0))
+    check("(d2) 收縮準則：確認期一種設定下界 ≤ 0 → 不開（第 2 條）；主要設定下界 ＝ 0 → 不開（第 1、2 條）；方向命中低 1.1 點 → 不開；沒有漲跌判斷 → 不開",
+          decide_shrink(g1)["checks"] == [True, False, True] and decide_shrink(g2)["checks"] == [False, False, True]
+          and not decide_shrink(g3)["enable"] and not decide_shrink(g4)["enable"])
+    blk24 = _blocks([dict(start=SL._madd("2005-01", i)) for i in range(60)], 24)
+    check("(d2) 區塊長度 24：60 個起算月 → 3 塊（24、24、12）", [len(b) for b in blk24] == [24, 24, 12])
     # variant 設定：AI 關閉、覆寫驗證、模型快取鍵不受帳本規則影響
     NOSET = pathlib.Path(tempfile.mkdtemp(prefix="gfd_replay_st_")) / "settings"     # 不存在的 settings/ → 程式預設（封閉：不吃現行開關）
     st0, _ = variant_settings(sdir=NOSET)
@@ -721,9 +939,16 @@ def main(argv=None):
         print(format_compare(cmp_))
         RDIR.mkdir(parents=True, exist_ok=True)
         (RDIR / "compare.json").write_text(json.dumps(cmp_, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        shr = None
+        if "shrink" in cmp_:
+            shr = shrink_report(cmp_["base"], "shrink", sc=cmp_["shrink"])
+            (RDIR / "shrink_report.json").write_text(json.dumps(shr, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+            print(format_shrink(shr))
         if a.card:
             metas = {n: json.loads((RDIR / n / "meta.json").read_text(encoding="utf-8")) for n in names}
-            card = make_card(cmp_, metas)
+            cp_ = RDIR / SL.METHODS_CARD
+            prev = json.loads(cp_.read_text(encoding="utf-8")) if cp_.exists() else None
+            card = make_card(cmp_, metas, prev=prev, shr=shr)
             (RDIR / SL.METHODS_CARD).write_text(json.dumps(card, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
             print(f"[replay] 方法成績卡 → {RDIR / SL.METHODS_CARD}")
         return 0

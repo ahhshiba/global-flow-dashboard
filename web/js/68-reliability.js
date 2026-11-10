@@ -75,6 +75,7 @@ function methodsCard(S) {
     h("td", { class: "num" }, fin(r.n_eff) ? fmtNum(r.n_eff, 0) : "—")));
   c.body.append(
     h("p", { class: "mc-tag" }, h("span", { class: "pill pill-meh" }, "歷史重播，非實盤")),
+    ...(M.shrink && M.shrink.text ? [h("p", { class: "mc-shrink" }, M.shrink.text)] : []),
     ...(M.indep && M.indep.text ? [h("p", { class: "mc-indep" }, M.indep.text)] : []),
     h("div", { class: "tbl-wrap" }, h("table", { class: "data mc-table" }, h("thead", {}, head), h("tbody", {}, body))),
     h("p", { class: "note" }, "RPSS > 0＝比「照歷史頻率猜」好，0＝一樣，< 0＝更差；80% 區間理想上涵蓋約 80%。斜線前後＝選方法用的期間／事後確認的期間（確認期只看一次，不拿來調參）。"

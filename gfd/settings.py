@@ -26,6 +26,7 @@
   一樣「全部＝程式預設（zero、hist）時不放進版本的計算」：加開關之前的版本號不變，打開任何一個才換新版本。
   第二期（2026-11-10）再加 [hmm].enabled、[hmm].include_in_vote（狀態面）與 [vote].weighting（投票權重 equal／pca）：
   這三個＝程式預設時同樣不算進版本（第一期的版本號一個都不變）。
+  第四期（2026-11-10）再加 [shrink].mode（綜合機率往氣候基準收縮 off／adaptive，gfd/shrink.py）：＝程式預設時同樣不算進版本。
 - 生效：analysis.run() 一開始呼叫 activate()（記 history／last_good／active）；其他行程（build、自我測試）用 cur() 唯讀載入。
 
 指令：
@@ -157,12 +158,15 @@ METHOD_SPEC = (
     ("hmm", "enabled", (False, True)),                  # 狀態面（gfd/hmm.py）：true＝寫進判斷原因與統計；影子欄不論開關都記
     ("hmm", "include_in_vote", (False, True)),          # 狀態面參加投票與綜合機率（要 enabled 也是 true 才有作用）
     ("vote", "weighting", ("equal", "pca")),            # 投票與綜合機率的面權重：equal＝等權（現行）；pca＝依面與面的相關（只用起算月以前的訊號）給獨立資訊權重
+    # 第四期（2026-11-10）：綜合機率往氣候基準收縮（gfd/shrink.py）
+    ("shrink", "mode", ("off", "adaptive")),            # off＝現行；adaptive＝cp'＝(1−w)·cp＋w·氣候機率，w 每個起算月、每個期間用已到期的歷史列估（影子欄不論開關都記）
 )
 METHOD_KEYS = {("ledger", "band_center"): "band_center", ("vol", "model"): "vol",
-               ("hmm", "enabled"): "hmm", ("hmm", "include_in_vote"): "hmm_vote", ("vote", "weighting"): "vote_w"}
+               ("hmm", "enabled"): "hmm", ("hmm", "include_in_vote"): "hmm_vote", ("vote", "weighting"): "vote_w",
+               ("shrink", "mode"): "shrink"}
 METHOD_DEFAULTS = {METHOD_KEYS[(s, k)]: v[0] for s, k, v in METHOD_SPEC}
 METHOD_P1 = ("band_center", "vol")                      # 第一期的開關：版本計算沿用原本的形狀（第二期的鍵＝預設時不算進版本，第一期的版本號一個都不變）
-METHOD_SECS = ("vol", "hmm", "vote")                    # 只放方法開關的區塊
+METHOD_SECS = ("vol", "hmm", "vote", "shrink")                    # 只放方法開關的區塊
 
 # 時事分析（gfd/news_events.py；預設關閉）。(鍵, 型別, 下限, 上限)
 NE_SPEC = (
@@ -469,7 +473,7 @@ def _norm_rules(raw, base, errs, loc):
         if sec in ("ai_face", "news_events") + METHOD_SECS:
             continue
         if sec not in out:
-            errs.append(f"{loc.where(loc.sec(sec), f'[{sec}]')}：不認得的區塊（可用：model、chain、ledger、cascade、vol、hmm、vote、ai_face、news_events）")
+            errs.append(f"{loc.where(loc.sec(sec), f'[{sec}]')}：不認得的區塊（可用：model、chain、ledger、cascade、vol、hmm、vote、shrink、ai_face、news_events）")
             continue
         if not isinstance(body, dict):
             errs.append(f"{loc.where(None, sec)}：要是 [{sec}] 區塊")
@@ -1800,6 +1804,21 @@ def _selftest():
             check(f"(m) overlay 弄壞（{name}）→ ValueError 指出 {needle}", okx)
         ov2 = overlay(D.norm, {"hmm": {"enabled": True, "include_in_vote": True}, "vote": {"weighting": "pca"}})
         check("(m) overlay：第二期開關改得到", ov2["methods"] == dict(METHOD_DEFAULTS, hmm=True, hmm_vote=True, vote_w="pca"))
+        # (m) 第四期方法開關（2026-11-10）：[shrink].mode
+        sd, ss = fresh("m4_on")
+        edit(sd, F_SCEN, 'mode = "off"', 'mode = "adaptive"')
+        st_s = load(sd, ss, today)
+        check("(m) 第四期：[shrink].mode 預設 off、不算進版本（repo 設定檔＝程式預設版本）；改 adaptive → 新版本、--check 寫出開關",
+              D.methods["shrink"] == "off" and version_of(dict(D.norm, methods=dict(METHOD_DEFAULTS))) == D.version
+              and st_s.ok and st_s.methods["shrink"] == "adaptive" and st_s.version != D.version
+              and "方法開關 [shrink].mode：'off' → 'adaptive'" in diff(D.norm, st_s.norm), str(st_s.errors))
+        try:
+            overlay(D.norm, {"shrink": {"mode": "fixed"}})
+            okx = False
+        except ValueError as e:
+            okx = "[shrink].mode" in str(e)
+        check("(m) overlay 弄壞（[shrink].mode 不認得的值）→ ValueError 指出鍵；改得到 adaptive",
+              okx and overlay(D.norm, {"shrink": {"mode": "adaptive"}})["methods"] == dict(METHOD_DEFAULTS, shrink="adaptive"))
     finally:
         shutil.rmtree(work, ignore_errors=True)
         shutil.rmtree(sealed, ignore_errors=True)

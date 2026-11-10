@@ -50,6 +50,9 @@ def main():
     if (cj.get("indep") or {}).get("text"):         # 第二期（2026-11-10）：「四面其實約等於 N 個獨立意見」那一行也要畫出來
         T.PROBE = T.PROBE.replace('!!tab.querySelector(".mc-tag")', '(!!tab.querySelector(".mc-tag") && !!tab.querySelector(".mc-indep"))')
         assert ".mc-indep" in T.PROBE, "探針替換失敗"
+    if (cj.get("shrink") or {}).get("text"):        # 第四期（2026-11-10）：「往歷史頻率收縮」那一行也要畫出來
+        T.PROBE = T.PROBE.replace('!!tab.querySelector(".mc-tag")', '(!!tab.querySelector(".mc-tag") && !!tab.querySelector(".mc-shrink"))', 1)
+        assert ".mc-shrink" in T.PROBE, "探針替換失敗"
     sys.argv = [sys.argv[0], "--root", str(root)]
     rc = T.main()
     print(f"（方法成績卡應有 {n} 列；上面「時事卡」數字＝卡片表格列數）")
