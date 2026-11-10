@@ -43,7 +43,7 @@ const SCENARIO_SUMMARY = lazyTab("scenario", (root) => {
     + "期望值把所有亮著的訊號一起放進模型（每個標的之後 3／6／12 個月的報酬減掉它平常的平均，對全部訊號做收縮迴歸），"
     + "同時亮著、彼此重疊的訊號會分攤效果、不重複計算。模型值再乘上「樣本外校準斜率」（過去樣本外實際超額大約是模型值的幾倍），"
     + "得到比較實際的數字。最後附上事件衝擊（日線）裡相關事件類型的短期反應。全部是歷史統計，不是投資建議，也沒有計入交易成本。",
-    false, null, S ? storyLead(S, hz) : null));
+    false, null, S ? (rgData(S) ? `${RG_QUESTION}　` : "") + storyLead(S, hz) : null));
   if (!S || !S.active) { root.append(h_empty("尚未產生沙盤推演，請執行 python3 gfd.py analyze")); return; }
   scSyncSettings(S);                                      // 設定檔的白話名稱與門檻（63-settings.js；載入時已做過，沒有延後載入的舊頁面靠這一行）
   const g = h("div", { class: "grid" });
@@ -52,12 +52,13 @@ const SCENARIO_SUMMARY = lazyTab("scenario", (root) => {
 
   // ── 0. 一頁看懂（64-story.js；隨期間切換重畫，在 draw() 裡）＋「研究細節」分隔 ──
   const storyHost = h("div", { class: "span-12" });
+  const rangeHost = h("div", { class: "span-12" });       // 可能範圍＋風險高低（65r-range.js，第五期；[range].method ≠ off 才有資料）
   const targetsHost = h("div", { class: "span-12" });     // 確切標的（67-targets.js），同樣隨期間切換
   const relHost = h("div", { class: "span-12" });         // 可信度計分板（68-reliability.js）
   const setCard = scSettingsCard(S);                      // 目前設定（63-settings.js）：版本、生效日、主要規則數字、知識庫筆數、AI 判讀面
   const methCard = methodsCard(S);                        // 方法成績（68-reliability.js；歷史重播，沒有資料就不顯示）
   const xsEl = methCard && xsLines(S); if (xsEl) methCard.body.append(xsEl);   // 排名能力與實盤帳本成績（68x-xsection.js）
-  g.append(storyHost, relHost, ...(methCard ? [methCard.el] : []), targetsHost, ...(setCard ? [setCard.el] : []), h("div", { class: "st-divider span-12" }, h("b", {}, "研究細節"),
+  g.append(rangeHost, storyHost, relHost, ...(methCard ? [methCard.el] : []), targetsHost, ...(setCard ? [setCard.el] : []), h("div", { class: "st-divider span-12" }, h("b", {}, "研究細節"),
     h("span", {}, "上面每一步是怎麼算出來的：亮著的訊號、傳導鏈、避險、期望值模型、對答案、回測。用詞比較專門，FAQ 分頁有說明。")));
 
   // ── 1. 現在亮著的訊號：每個訊號一列，原因點開才有 ──
@@ -474,7 +475,10 @@ const SCENARIO_SUMMARY = lazyTab("scenario", (root) => {
   function draw() {
     store.set("scH", hz);
     const lead = root.querySelector(":scope > .tab-head .tab-lead");
-    if (lead) lead.textContent = storyLead(S, hz);
+    if (lead) lead.textContent = (rgData(S) ? `${RG_QUESTION}　` : "") + storyLead(S, hz);
+    const rc = rangeCard(S, hz);
+    rangeHost.replaceChildren(...(rc ? [rc.el] : []));
+    rangeHost.hidden = !rc;
     storyHost.replaceChildren(storyCard(S, hz).el);
     relHost.replaceChildren(reliabilityCard(S, hz).el);
     const tc = targetsCard(S, hz);

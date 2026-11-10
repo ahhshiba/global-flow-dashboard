@@ -1480,7 +1480,9 @@ SWITCH_RE = re.compile(r"^(\s*enabled\s*=\s*)true\b", re.M)
 def _switches_off(text):
     """scenario.toml 的原文：把每一區的 enabled = true 換成程式預設 false（自我測試不吃現行的開關）。"""
     text = SWITCH_RE.sub(r"\1false", text)
-    return re.sub(r"(\[hmm\][^\[]*?include_in_vote = )true", r"\1false", text)      # 狀態面（方法開關，2026-11-10 起開啟）也換回程式預設
+    text = re.sub(r"(\[hmm\][^\[]*?include_in_vote = )true", r"\1false", text)      # 狀態面（方法開關，2026-11-10 起開啟）也換回程式預設
+    text = re.sub(r'(\[range\][^\[]*?\nmethod = )"[A-E]"', r'\1"off"', text)            # 可能範圍（第五期，2026-11-10 起採用 B）也換回程式預設
+    return re.sub(r"(\[range\][^\[]*?\nrisk_levels = )true", r"\1false", text)
 
 
 def _norm_switches_off(norm):
@@ -1489,7 +1491,8 @@ def _norm_switches_off(norm):
     if "news_events" in n:
         n["news_events"]["enabled"] = NE_DEFAULTS["enabled"]
     if "methods" in n:
-        n["methods"] = dict(n["methods"], hmm=METHOD_DEFAULTS["hmm"], hmm_vote=METHOD_DEFAULTS["hmm_vote"])
+        n["methods"] = dict(n["methods"], hmm=METHOD_DEFAULTS["hmm"], hmm_vote=METHOD_DEFAULTS["hmm_vote"], range=METHOD_DEFAULTS["range"],
+                            risk_show=METHOD_DEFAULTS["risk_show"])
     return n
 
 

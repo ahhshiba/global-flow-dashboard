@@ -1878,7 +1878,7 @@ def methods_card(path, log=print):
         return None
 
 
-RANGE_NOTE_B = "區間＝歷史上常見的範圍，沒有量到能預測波動變化。"
+RANGE_NOTE_B = "區間＝歷史上常見的範圍，沒有量到能預測波動變化（隨情況把範圍調寬調窄，歷史重播裡反而更差）；「風險比平常高／低」只用來比相對大小。"
 
 
 def range_live(g, series, scen, led, log=print, rng_path=None, daily=None):

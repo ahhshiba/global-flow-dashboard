@@ -73,8 +73,16 @@ function methodsCard(S) {
     h("td", { class: "num" }, pair(r.rpss_select, r.rpss_confirm, rs)),
     h("td", { class: "num" }, pair(r.cov_select, r.cov_confirm, pc)),
     h("td", { class: "num" }, fin(r.n_eff) ? fmtNum(r.n_eff, 0) : "—")));
+  const RG = M.range;                                     // 第五期：可能範圍的區間成績（RPSS 不適用；涵蓋率＋對無條件區間的改善）
+  if (RG) body.push(h("tr", { class: "mc-on mc-range-row" },
+    h("td", {}, RG.name, h("span", { class: "pill pill-ok mc-pill" }, "使用中"),
+      h("span", { class: "sub" }, `區間分數比「歷史上常見的範圍」${RG.method === "B" ? "（就是它本身）" : `好 ${fmtNum(RG.rel_select, 1)}%／${fmtNum(RG.rel_confirm, 1)}%`}`)),
+    h("td", { class: "num" }, "—"),
+    h("td", { class: "num" }, pair(RG.cov_select, RG.cov_confirm, pc)),
+    h("td", { class: "num" }, fin(RG.n_eff) ? fmtNum(RG.n_eff, 0) : "—")));
   c.body.append(
     h("p", { class: "mc-tag" }, h("span", { class: "pill pill-meh" }, "歷史重播，非實盤")),
+    ...(RG && RG.text ? [h("p", { class: "mc-range" }, RG.text)] : []),
     ...(M.shrink && M.shrink.text ? [h("p", { class: "mc-shrink" }, M.shrink.text)] : []),
     ...(M.indep && M.indep.text ? [h("p", { class: "mc-indep" }, M.indep.text)] : []),
     h("div", { class: "tbl-wrap" }, h("table", { class: "data mc-table" }, h("thead", {}, head), h("tbody", {}, body))),

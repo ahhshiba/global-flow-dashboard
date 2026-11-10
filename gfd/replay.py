@@ -796,6 +796,8 @@ def range_text(rc):
     t = f"可能範圍（80%）：實際落在範圍內 {s['cov80']:.0f}%／{c['cov80']:.0f}%（理想 80%）。"
     if m == "B":
         t += "沒有一個會隨情況調整寬度的方法穩定贏過「歷史上常見的範圍」，所以範圍＝歷史上常見的範圍，沒有量到能預測波動變化。"
+        if rc["risk_decision"]["show"]:
+            t += "（但風險高低的排序量得到：見下一句。）"
     else:
         rel = lambda per: 100 * (1 - rc[per]["metrics"][m]["isn80"] / rc[per]["metrics"]["B"]["isn80"])    # noqa: E731
         t += f"採用「{RR.NAMES[m]}」：區間分數比「歷史上常見的範圍」好 {rel('select'):.1f}%／{rel('confirm'):.1f}%（事前定好的門檻全過）。"
