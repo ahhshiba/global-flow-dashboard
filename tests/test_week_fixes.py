@@ -183,18 +183,14 @@ class Lock(unittest.TestCase):
         shutil.copytree(ROOT / "gfd", proj / "gfd", ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copy(ROOT / "gfd.py", proj / "gfd.py")
         (proj / "logs").mkdir()
-        holder = subprocess.Popen(["flock", "-n", str(proj / "logs" / ".run_daily.lock"), "sleep", "30"])
+        import fcntl
+        holder = open(proj / "logs" / ".run_daily.lock", "w")      # 在同一個行程裡握鎖（原本用 flock 子行程加探測迴圈會搶輸，偶爾讓 gfd.py all 真的跑起來）
+        fcntl.flock(holder.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
-            for _ in range(50):
-                r = subprocess.run(["flock", "-n", str(proj / "logs" / ".run_daily.lock"), "true"])
-                if r.returncode != 0:
-                    break
-                subprocess.run(["sleep", "0.1"])
             env = {k: v for k, v in os.environ.items() if k not in (RS.LOCK_FD_ENV,)}
             r = subprocess.run([sys.executable, "gfd.py", "all"], cwd=proj, capture_output=True, text=True, env=env, timeout=60)
         finally:
-            holder.kill()
-            holder.wait()
+            holder.close()
         self.assertEqual(r.returncode, 75, r.stdout + r.stderr)
         self.assertIn("另一個更新正在跑", r.stdout)
         self.assertFalse((proj / "data" / "status" / "progress.json").exists())

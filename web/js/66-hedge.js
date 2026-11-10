@@ -134,7 +134,7 @@ function hedgeDeepCard(H) {
   const base = (p) => p.split("/").pop();
   if (X.watch.length) {
     c.body.append(h("details", { class: "hg-why" }, h("summary", {}, `方向對、但校正後沒過的 ${X.watch.length} 對（只供參考）`),
-      h("p", { class: "note" }, "沒有通過事前定好的標準；比例與效果用和上表同一套算法算給你看：比例只用 2016 年以前的資料估、2016 年以後照用不調。"),
+      h("p", { class: "note" }, "沒有通過事前定好的標準。這份名單的顯示規則是看過第一次結果之後才加的，不是判定；這幾對也是因為 2016 年以後表現好才被列出來，所以「2016 後少跌」會偏樂觀。比例只用 2016 年以前的資料估，數字只供參考，不是建議配置。"),
       h("div", { class: "tbl-wrap" }, h("table", { class: "data hd-table" }, hdHead(), h("tbody", {}, X.watch.map((r) => hdRow(r, now)))))));
   }
   c.body.append(h("details", { class: "hg-why" }, h("summary", {}, `其他 ${X.others.length} 對（沒過）`),
