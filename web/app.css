@@ -1209,3 +1209,17 @@ table.data td.ne-why > div + div { margin-top: 4px; }
   .rg-span { grid-column: 1 / -1; grid-row: 2; padding-left: 1.1em; }
   .rg-detail { padding-left: 12px; }
 }
+/* 時事：過去的時事（2026-11-11）——一天一行，點開才載入當天的時事卡；回補的日子標「回補」 */
+.ne-days { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+details.ne-day { border-bottom: 1px solid var(--line); }
+details.ne-day > summary { cursor: pointer; list-style: none; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 9px 2px; font-size: 13.5px; min-width: 0; }
+details.ne-day > summary::-webkit-details-marker { display: none; }
+details.ne-day > summary::before { content: "▸"; color: var(--accent); display: inline-block; transition: transform var(--dur-fast) var(--ease-out); }
+details.ne-day[open] > summary::before { transform: rotate(90deg); }
+.ne-day-date { font-variant-numeric: tabular-nums; font-weight: 600; }
+.ne-day-n { color: var(--ink-2); font-size: 12.5px; }
+.ne-day-t { flex: 1 1 16em; min-width: 0; overflow-wrap: anywhere; color: var(--ink); }
+.ne-day-body { padding: 4px 0 14px; }
+.ne-day-grid { margin-top: 4px; }
+.ne-low { color: var(--warn-ink); }
+@media (prefers-reduced-motion: reduce) { details.ne-day > summary::before { transition: none; } }

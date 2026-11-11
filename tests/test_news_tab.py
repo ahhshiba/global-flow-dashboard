@@ -106,6 +106,36 @@ PROBE = r"""<script>
 })();
 </script>
 """
+_BASE_PROBE = PROBE     # 別的網頁測試（test_range_card 等）會改 PROBE 再呼叫 main()：只有原樣的探針才加「過去的時事」那段
+
+# 2026-11-11「過去的時事」：多量幾個數，畫完先打開第一個有時事的日子（點開才載入 news_history），等時事卡畫出來再量（對比、橫捲也含點開的內容）
+NEWS_HISTORY_PATCH = (
+    ('      tables: tab ? tab.querySelectorAll("table").length : 0,',
+     '      days: tab ? tab.querySelectorAll("details.ne-day").length : 0, bf: tab ? tab.querySelectorAll("details.ne-day .ne-bf").length : 0,\n'
+     '      opened: tab ? tab.querySelectorAll(".ne-day-body .ne-event").length : 0, statRows: tab ? tab.querySelectorAll("table.ne-stats tbody tr").length : 0,\n'
+     '      tables: tab ? tab.querySelectorAll("table").length : 0,'),
+    ("if (ready || Date.now() - t0 > 15000) setTimeout(finish, 300); else setTimeout(poll, 100);\n  }",
+     "if (ready || Date.now() - t0 > 15000) setTimeout(openDay, 300); else setTimeout(poll, 100);\n  }\n"
+     "  function openDay() {\n"
+     "    var tab = document.getElementById(\"tab-news\");\n"
+     "    var det = tab ? Array.prototype.find.call(tab.querySelectorAll(\"details.ne-day\"), function (d) { return !d.querySelector(\".pill-warn\"); }) : null;\n"
+     "    if (!det) return finish();\n"
+     "    det.open = true;\n"
+     "    var t1 = Date.now();\n"
+     "    (function wait() {\n"
+     "      if (det.querySelector(\".ne-event\") || det.querySelector(\".ne-day-body .empty:not(.loading)\") || Date.now() - t1 > 10000) setTimeout(finish, 300);\n"
+     "      else setTimeout(wait, 100);\n"
+     "    })();\n"
+     "  }"),
+)
+
+
+def news_probe(probe):
+    for a, b in NEWS_HISTORY_PATCH:
+        if probe.count(a) != 1:
+            raise SystemExit("探針加「過去的時事」那段失敗（PROBE 改過了？）")
+        probe = probe.replace(a, b)
+    return probe
 
 
 def find_chrome():
@@ -123,8 +153,8 @@ def find_chrome():
     return None
 
 
-def inject(html, theme):
-    probe = PROBE.replace("__THEME__", theme).replace("__MIN_MAIN__", str(MIN_MAIN)).replace("__MIN_ANY__", str(MIN_ANY))
+def inject(html, theme, probe=None):
+    probe = (probe or PROBE).replace("__THEME__", theme).replace("__MIN_MAIN__", str(MIN_MAIN)).replace("__MIN_ANY__", str(MIN_ANY))
     m = re.search(r"<head>\s*(<meta charset=\"utf-8\">)?", html)
     if not m:
         raise SystemExit("頁面沒有 <head>，無法注入探針")
@@ -142,8 +172,15 @@ def run_chrome(chrome, url, width, profile):
     return json.loads(H.unescape(m.group(1))), None
 
 
-def judge(res):
+def judge(res, want_days=0):
+    """want_days：資料裡「過去的時事」應該列出的天數（最新一天以外）；> 0 時要全部列出來，而且點開第一天要畫出時事卡。"""
     fails = []
+    if want_days and res.get("days") != want_days:
+        fails.append(f"過去的時事列了 {res.get('days')} 天（資料有 {want_days} 天）")
+    if want_days and not res.get("opened"):
+        fails.append("過去的時事點開一天後沒有畫出時事卡（news_history 沒有載入？）")
+    if want_days and res.get("statRows") != 2:
+        fails.append(f"成績表應該是即時、回補兩行（現在 {res.get('statRows')} 行）")
     if res["errs"]:
         fails.append(f"JS 錯誤：{res['errs'][:3]}")
     if res["hidden"] is not False:
@@ -172,6 +209,13 @@ def main():
     if not local.exists() or not pub.exists():
         print(f"SKIP：{root} 沒有建好的 dashboard.html 或 docs/index.html（先 python3 gfd.py build && python3 gfd.py build --public）")
         return 2
+    hist = PROBE == _BASE_PROBE
+    probe, want_days = (news_probe(PROBE) if hist else PROBE), 0
+    nj = root / "docs" / "data" / "news_events.json"
+    if hist and nj.exists():
+        N = json.loads(nj.read_text(encoding="utf-8")) or {}
+        latest = (N.get("latest") or {}).get("date")
+        want_days = sum(1 for d in N.get("days") or [] if d.get("date") != latest)
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="gfd_webtest_"))
     results = []
     srv = None
@@ -186,11 +230,11 @@ def main():
             for theme in THEMES:
                 if mode == "file":
                     page = tmp / f"local_{theme}.html"
-                    page.write_text(inject(src_local, theme), encoding="utf-8")
+                    page.write_text(inject(src_local, theme, probe), encoding="utf-8")
                     url = page.as_uri()
                 else:
                     page = site / f"probe_{theme}.html"
-                    page.write_text(inject(src_pub, theme), encoding="utf-8")
+                    page.write_text(inject(src_pub, theme, probe), encoding="utf-8")
                     url = f"http://127.0.0.1:{port}/{page.name}"
                 for w in WIDTHS:
                     res, err = run_chrome(chrome, url, w, tmp / f"prof_{mode}_{theme}_{w}")
@@ -198,9 +242,10 @@ def main():
                     if res is None:
                         results.append((name, ["瀏覽器沒有回傳探針結果：" + (err or "")]))
                     else:
-                        f = judge(res)
+                        f = judge(res, want_days) if hist else judge(res)   # 別的測試換掉的 judge 只收一個參數
                         results.append((name, f))
-                        print(("  PASS " if not f else "  FAIL ") + f"{name}：時事卡 {res['cards']}、表格 {res['tables']}、檢查文字 {res['checked']} 個、"
+                        print(("  PASS " if not f else "  FAIL ") + f"{name}：時事卡 {res['cards']}、"
+                              + (f"過去 {res.get('days')} 天（回補 {res.get('bf')}、點開畫出 {res.get('opened')} 張）、" if hist else "") + f"表格 {res['tables']}、檢查文字 {res['checked']} 個、"
                               f"最低對比 一般 {res['minMain']:.2f}／全部 {res['minAny']:.2f}、頁寬 {res['sw']}／{res['cw']}、背景亮度 {res['bodyL']:.3f}"
                               + ("" if not f else "  ← " + "；".join(f)))
                         if theme == "dark" and res["bodyL"] > 0.2:

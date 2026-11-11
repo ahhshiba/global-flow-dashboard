@@ -28,11 +28,20 @@
             CSV：news_events.csv（時事）、news_judgments.csv（判斷）、news_stats.csv（統計），欄位只加在最後；網站資料 site.json。
             build --public 把三份 CSV 複製到 docs/data/，site.json 是網頁「時事」分頁延後載入的資料（news_events）。
 
+  7. 回補（2026-11-11）：python3 -m gfd.news_events --backfill START END [--dry-run] [--max N] [--no-wait]，過去的日子事後重做一次。
+            時點：新聞只用 <分析日−1>.json；價格、平常報酬、持平帶、起始價只用前一天（含）以前的收盤；先例的反應、各標的的平常變動、
+            分類的 21 日超額與先例持平帶的 σ 都由事件衝擊日線截到前一天重算（pit_cascade；即時那天也走同一段程式）；事件庫只用日期早於分析日的事件。
+            每列（天、時事、判斷）記 backfill（回補＝true，即時＝false；舊列沒有這欄＝false）與 made_at（實際建立時間）；成績依 backfill 分組，不混算。
+            同一天已有紀錄（成功或失敗）就跳過；一天一次呼叫、序列執行、每天寫一次帳本（中斷後重跑會接續）；到期的列立刻結算。
+            不在排程 07:30／18:30 前後 10 分鐘內呼叫（含一次呼叫最長的時間）：會跨入就等到時段結束（--no-wait＝直接停）。
+            限制：AI 不知道之後的價格，但用的是現在的 prompt、設定與事件庫；模型本身的知識可能涵蓋那段期間（網頁標「事後回補」）。
+
 限制（網頁與 README 也寫）：AI 判斷無法回測（只能往後累積）；新聞可能誤導或事後被更正；先例次數少、事件常同時伴隨其他事件；這是研究紀錄，不是投資建議。
 
 指令：
   python3 -m gfd.news_events                 依目前設定執行一次（同 gfd.py all 那一段；設定關閉時只對答案）
   python3 -m gfd.news_events --date YYYY-MM-DD [--no-call]
+  python3 -m gfd.news_events --backfill START END [--dry-run] [--max N] [--no-wait]   回補過去的日子（見 7.）
   python3 -m gfd.news_events --selftest      自我測試（封閉：程式預設設定、假的 claude、全部寫在暫存）
 """
 import copy
@@ -233,6 +242,33 @@ def casc_sigma(cascade_raw, h=21):
     return out
 
 
+def pit_cascade(day, cascade_raw, st=None):
+    """時點正確的事件衝擊（2026-11-11）：事件衝擊日線截到分析日前一天（含），重算先例的 10／21／42 日反應（cascade.event_response，
+    事件後 42 個交易日到前一天還沒走完的事件沒有反應資料）、各標的的平常變動（cascade.baseline）、分類的 21 日超額中位數（cascade._categories，
+    只用日期早於分析日的事件）與先例持平帶的 σ。只算 CASCADE_MAP 用到的標的。回 (dict(universe, events, categories), sigmas)。"""
+    from . import cascade as CA
+    st = st or ST.cur()
+    last, ds = (day - dt.timedelta(days=1)).isoformat(), day.isoformat()
+    raw = {}
+    for sym, _sign in CASCADE_MAP.values():
+        v = (cascade_raw or {}).get(sym)
+        if not v or not v.get("dates") or sym in raw:
+            continue
+        k = bisect_right(v["dates"], last)
+        if k:
+            raw[sym] = dict(v, dates=list(v["dates"][:k]), closes=list(v["closes"][:k]), name=v.get("name") or sym, layer=v.get("layer"))
+    universe = [dict(id=s, name=r["name"], layer=r["layer"], base=CA.baseline(r, s)) for s, r in raw.items()]
+    base = {u["id"]: u["base"] for u in universe}
+    events = []
+    for ev in st.events:
+        if not ev.get("date") or ev["date"] >= ds:
+            continue
+        got = [a for a in (CA.event_response(r, s, ev["date"]) for s, r in raw.items()) if a]
+        if got:
+            events.append(dict(id=ev["id"], date=ev["date"], cat=ev["cat"], name=ev["name"], assets=got))
+    return dict(universe=universe, events=events, categories=CA._categories(events, universe, base)), casc_sigma(raw, 21)
+
+
 # ───────────────────────── 先例 ─────────────────────────
 
 def library(events, cats, cascade, sigmas, flat_k, before):
@@ -373,7 +409,7 @@ def context(day, news, stats, cascade, st, sch):
     names = {a["sid"]: a["name"] for a in assets()}
     c_lines = []
     for cid, cn in st.cats:
-        evs = [e["name"] for e in st.events if e["cat"] == cid]
+        evs = [e["name"] for e in st.events if e["cat"] == cid and e.get("date") and e["date"] < day.isoformat()]   # 只列分析日以前的事件
         line = f"- {cid}｜{cn}｜{len(evs)} 次（例：{'、'.join(evs[-3:]) or '—'}）"
         cc = cas_cats.get(cid)
         if cc:
@@ -459,13 +495,13 @@ def normalize(so, news, sids, cats, max_events, h, th):
 # ───────────────────────── 帳本 ─────────────────────────
 
 D_KEYS = ("date", "created_at", "settings_version", "model", "status", "news_file", "news_n", "n_events", "n_judgments", "call_file", "call_n",
-          "elapsed_sec", "total_cost_usd", "input_tokens", "output_tokens", "note", "warnings")
+          "elapsed_sec", "total_cost_usd", "input_tokens", "output_tokens", "note", "warnings", "backfill", "made_at")
 E_PRED = ("id", "date", "n", "title", "what", "cat", "cat_name", "keywords", "news", "has_prec", "prec_label", "prec", "near", "top_score",
-          "n_calls", "n_judged", "dropped", "settings_version")
+          "n_calls", "n_judged", "dropped", "settings_version", "backfill", "made_at")
 J_PRED = ("id", "event_id", "date", "sid", "name", "symbol", "h", "start_date", "start_close", "center", "sigma", "band", "n_hist",
           "pc_up", "pc_flat", "pc_down", "j_clim", "pu_ai", "pf_ai", "pd_ai", "j_ai", "from_precedent", "ai_inference",
           "n_prec", "prec_up", "prec_flat", "prec_down", "prec_agree_dir", "prec_agree_pct", "prec_med_exc", "pu_prec", "pf_prec", "pd_prec",
-          "j_prec", "same_dir", "settings_version")
+          "j_prec", "same_dir", "settings_version", "backfill", "made_at")      # backfill／made_at：2026-11-11 加（舊列沒有＝即時）
 J_RES = ("status", "settled", "actual", "excess", "act_cls", "ok_ai", "ok_prec", "ok_clim", "brier_ai", "brier_prec", "brier_clim", "settled_on")
 
 
@@ -505,6 +541,10 @@ def check_append_only(old, led):
         raise RuntimeError("時事分析帳本的天數清單被改動，拒絕寫入")
     if led["events"][:len(old["events"])] != old["events"]:
         raise RuntimeError("時事分析帳本的時事列被改動，拒絕寫入")
+    for key, field in (("days", "date"), ("events", "id"), ("judgments", "id")):   # 新列可以比既有列早（回補），但同一天／同一個編號不能出現兩次
+        vals = [r.get(field) for r in led[key]]
+        if len(set(vals)) != len(vals):
+            raise RuntimeError(f"時事分析帳本的 {key} 有重複的 {field}，拒絕寫入")
     if len(led["judgments"]) < len(old["judgments"]):
         raise RuntimeError("時事分析帳本的判斷列數變少，拒絕寫入")
     for i, o in enumerate(old["judgments"]):
@@ -544,13 +584,15 @@ def _prev_call(path):
 
 # ───────────────────────── 一天 ─────────────────────────
 
-def make_day(day, series, cascade, sigmas, st, log=print, call_dir=None, run_dir=None, daily_dir=None):
-    """建一天：新聞 → （呼叫或沿用紀錄）→ 正規化 → 先例 → 判斷列。回 (day_row, event_rows, judgment_rows)。不丟例外（錯誤記在當天的狀態）。"""
+def make_day(day, series, cascade, sigmas, st, log=print, call_dir=None, run_dir=None, daily_dir=None, cascade_raw=None, backfill=False):
+    """建一天：新聞 → （呼叫或沿用紀錄）→ 正規化 → 先例 → 判斷列。回 (day_row, event_rows, judgment_rows)。不丟例外（錯誤記在當天的狀態）。
+    cascade_raw（事件衝擊日線）有給 → 先例、分類超額與 σ 用 pit_cascade 截到前一天重算（忽略 cascade／sigmas）；backfill＝回補（每列標記）。"""
     cfg = st.news_events
     h, th, fk = int(cfg["horizon_days"]), float(st.ledger["prob_th"]), float(st.ledger["flat_k"])
     ds = day.isoformat()
     drow = {k: None for k in D_KEYS}
-    drow.update(date=ds, created_at=_now().isoformat(timespec="seconds"), settings_version=st.version, model=cfg["model"], warnings=[])
+    made = _now().isoformat(timespec="seconds")
+    drow.update(date=ds, created_at=made, settings_version=st.version, model=cfg["model"], warnings=[], backfill=bool(backfill), made_at=made)
     try:
         news, nfile = news_for(day, int(cfg["news_max_items"]), daily_dir)
         drow.update(news_file=nfile, news_n=len(news))
@@ -573,6 +615,8 @@ def make_day(day, series, cascade, sigmas, st, log=print, call_dir=None, run_dir
         if not stats:
             drow["status"] = NA_PREFIX + "沒有可判斷的資產（日線缺或過舊）"
             return drow, [], []
+        if cascade_raw is not None:
+            cascade, sigmas = pit_cascade(day, cascade_raw, st)
         cats = [c for c, _n in st.cats]
         sch = schema(int(cfg["max_events"]), list(stats), cats)
         prev = _prev_call(cpath)
@@ -587,7 +631,7 @@ def make_day(day, series, cascade, sigmas, st, log=print, call_dir=None, run_dir
             at = _now().isoformat(timespec="seconds")
             log(f"[news_events] {ds}：呼叫 claude（模型 {cfg['model']}，prompt {len(prompt):,} 字、新聞 {len(news)} 則、資產 {len(stats)} 個；最多等 {cfg['timeout_sec']} 秒）")
             r = AIF.call(prompt, cfg, run_dir or RUN_DIR, schema=sch, instruction=INSTRUCTION)
-            rec = dict(at=at, date=ds, settings_version=st.version, model=cfg["model"], timeout_sec=cfg["timeout_sec"], ok=r["ok"],
+            rec = dict(at=at, date=ds, backfill=bool(backfill), settings_version=st.version, model=cfg["model"], timeout_sec=cfg["timeout_sec"], ok=r["ok"],
                        status=OK_S if r["ok"] else NA_PREFIX + AIF._clean(r["reason"] or "原因不明"), reason=AIF._clean(r["reason"] or ""),
                        elapsed_sec=r["elapsed_sec"], exit_code=r["exit_code"], timeout=r["timeout"], auth=r.get("auth"), command=r["command"],
                        usage=r["usage"], total_cost_usd=r["cost"], prompt_chars=len(prompt), prompt=prompt, schema=sch,
@@ -631,7 +675,8 @@ def make_day(day, series, cascade, sigmas, st, log=print, call_dir=None, run_dir
                                start_close=s["start_close"], center=s["center"], sigma=s["sigma"], band=s["band"], n_hist=s["n_hist"],
                                pc_up=s["clim"][0], pc_flat=s["clim"][1], pc_down=s["clim"][2], j_clim=clim_judge(s["clim"]),
                                pu_ai=c["p"][0], pf_ai=c["p"][1], pd_ai=c["p"][2], j_ai=j_ai, from_precedent=c["from_precedent"] or None,
-                               ai_inference=c["ai_inference"] or None, **ps, same_dir=same, settings_version=st.version)
+                               ai_inference=c["ai_inference"] or None, **ps, same_dir=same, settings_version=st.version,
+                               backfill=bool(backfill), made_at=made)
                     row.update({k: None for k in J_RES})
                     row["status"] = PENDING
                     jr.append({k: row[k] for k in J_PRED + J_RES})
@@ -639,7 +684,7 @@ def make_day(day, series, cascade, sigmas, st, log=print, call_dir=None, run_dir
                               keywords=ev["keywords"], news=ev["news"], has_prec=has,
                               prec_label=f"有 {len(precs)} 個先例" if has else NO_PREC, prec=prec_rows, near=near,
                               top_score=near[0]["score"] if near else None, n_calls=len(sids), n_judged=len(jr),
-                              dropped=0 if has else len(sids), settings_version=st.version))
+                              dropped=0 if has else len(sids), settings_version=st.version, backfill=bool(backfill), made_at=made))
             jrows += jr
         drow.update(status=OK_S if erows else OK_S + "（沒有影響市場的時事）", n_events=len(erows), n_judgments=len(jrows))
         log(f"[news_events] {ds}：{drow['status']}；時事 {len(erows)} 件（有跡可循 {sum(e['has_prec'] for e in erows)}）、判斷 {len(jrows)} 列；"
@@ -699,25 +744,29 @@ def _agg(rows, key):
     return n_rows, len(groups), hit, (round(float(np.mean(bs)), 4) if bs else None)
 
 
-STATS_HEAD = ["區塊", "對象", "列數", "有效樣本數", "命中率%", "平均 Brier", "說明"]
+STATS_HEAD = ["區塊", "對象", "列數", "有效樣本數", "命中率%", "平均 Brier", "說明", "組別"]
+# 成績分組（2026-11-11）：即時（每天早上當場判斷）與回補（事後用當時的新聞重做）分開算；「全部」只是合計，網頁以即時為主
+GROUPS = (("即時", lambda r: not r.get("backfill")), ("回補", lambda r: bool(r.get("backfill"))), ("全部", lambda r: True))
+BACKFILL_NOTE = "事後用當時的新聞重做；AI 不知道之後的價格，但用的是現在的 prompt 與設定"
 
 
 def stats_rows(led):
-    done = [r for r in led["judgments"] if r["status"] == DONE]
-    both = [r for r in done if r.get("j_prec") not in (None, NONE)]
     out = []
-    for block, rows, why in (("全部已結算", done, "各自有判斷的列"), ("同一批列（三者都有判斷）", both, "只看先例也有判斷的列：三者比的是同一批")):
-        for key, name in STAT_OBJS:
-            n, ne, hit, bs = _agg(rows, key)
-            note = why + ("；樣本不足，勿解讀" if ne < LOW_N else "")
-            out.append([block, name, n, ne, hit, bs, note])
+    for gname, keep in GROUPS:
+        done = [r for r in led["judgments"] if r["status"] == DONE and keep(r)]
+        both = [r for r in done if r.get("j_prec") not in (None, NONE)]
+        for block, rows, why in (("全部已結算", done, "各自有判斷的列"), ("同一批列（三者都有判斷）", both, "只看先例也有判斷的列：三者比的是同一批")):
+            for key, name in STAT_OBJS:
+                n, ne, hit, bs = _agg(rows, key)
+                note = why + ("；" + BACKFILL_NOTE if gname == "回補" else "") + ("；樣本不足，勿解讀" if ne < LOW_N else "")
+                out.append([block, name, n, ne, hit, bs, note, gname])
     return out
 
 
 # ───────────────────────── CSV ─────────────────────────
 
 EVENTS_HEAD = ["事件編號", "日期", "序號", "標題", "發生什麼", "事件分類", "關鍵特徵詞", "引用新聞", "有跡可循", "先例數", "最高相似度",
-               "先例（日期 名稱 相似度）", "AI 給的資產數", "記帳的判斷數", "設定版本"]
+               "先例（日期 名稱 相似度）", "AI 給的資產數", "記帳的判斷數", "設定版本", "回補", "建立時間"]
 JUDG_COLS = [("id", "判斷編號"), ("event_id", "事件編號"), ("date", "日期"), ("sid", "資產代號"), ("name", "資產名稱"), ("symbol", "日線代號"),
              ("h", "期間（交易日）"), ("start_date", "起始日"), ("start_close", "起始收盤（還原）"), ("center", "平常報酬%"), ("sigma", "標準差%"),
              ("band", "持平帶±%"), ("n_hist", "歷史樣本數"), ("pc_up", "氣候P漲"), ("pc_flat", "氣候P持平"), ("pc_down", "氣候P跌"), ("j_clim", "氣候判斷"),
@@ -727,7 +776,7 @@ JUDG_COLS = [("id", "判斷編號"), ("event_id", "事件編號"), ("date", "日
              ("pu_prec", "先例P漲"), ("pf_prec", "先例P持平"), ("pd_prec", "先例P跌"), ("j_prec", "只用先例的判斷"), ("same_dir", "AI 與先例"),
              ("status", "狀態"), ("settled", "到期日"), ("actual", "實際報酬%"), ("excess", "實際減平常%"), ("act_cls", "實際分類"),
              ("ok_ai", "AI 對錯"), ("ok_prec", "先例對錯"), ("ok_clim", "氣候對錯"), ("brier_ai", "AI Brier"), ("brier_prec", "先例 Brier"),
-             ("brier_clim", "氣候 Brier"), ("settings_version", "設定版本")]
+             ("brier_clim", "氣候 Brier"), ("settings_version", "設定版本"), ("backfill", "回補"), ("made_at", "建立時間")]
 CSV_FILES = ("news_events.csv", "news_judgments.csv", "news_stats.csv")
 
 
@@ -756,12 +805,12 @@ def events_csv_text(led):
         rows.append([e["id"], e["date"], e["n"], e["title"], e["what"], e["cat_name"], "、".join(e["keywords"]),
                      "；".join(f"{n['date']} {n['time']} {n['title']}" for n in e["news"]), "是" if e["has_prec"] else NO_PREC,
                      len(e["prec"]), e["top_score"], "；".join(f"{p['date']} {p['name']} {p['score']}" for p in e["prec"]), e["n_calls"], e["n_judged"],
-                     e["settings_version"]])
+                     e["settings_version"], bool(e.get("backfill")), e.get("made_at")])
     return _csv(EVENTS_HEAD, rows)
 
 
 def judgments_csv_text(led):
-    return _csv([c[1] for c in JUDG_COLS], [[r.get(k) for k, _ in JUDG_COLS] for r in led["judgments"]])
+    return _csv([c[1] for c in JUDG_COLS], [[bool(r.get(k)) if k == "backfill" else r.get(k) for k, _ in JUDG_COLS] for r in led["judgments"]])
 
 
 def stats_csv_text(led):
@@ -784,48 +833,81 @@ def _csv_guard(path, body, id_rows=None):
 
 # ───────────────────────── 網站資料 ─────────────────────────
 
-NOTES = ["AI 的判斷無法回測：只能從開始記帳那天往後累積、到期對答案；之前沒有成績可看。",
+NOTES = ["AI 的判斷無法真正回測：即時的成績只能從開始記帳那天往後累積、到期對答案；標「回補」的日子是事後用當時的新聞重做，成績另外算、只供參考。",
          "新聞可能誤導、事後被更正，或只是單一說法；AI 也可能誤讀新聞。",
          "先例次數少，事件常同時伴隨其他事件，無法分離因果；相似度只看事件分類與關鍵詞，是粗略的對照。",
          "這是研究紀錄，不是投資建議。"]
 
 
-def site(led, st, today):
-    """網頁「時事」分頁的資料（data/news_events/site.json；公開版 docs/data/news_events.json）：只有新聞標題、連結與數字，沒有新聞摘要。"""
-    cfg = st.news_events
-    days = led["days"]
-    by_ev = {}
+def _ev_out(e, by_ev):
+    return dict({k: e.get(k) for k in ("id", "date", "n", "title", "what", "cat", "cat_name", "keywords", "news", "has_prec", "prec_label", "prec",
+                                       "near", "top_score", "n_calls", "n_judged", "dropped")}, backfill=bool(e.get("backfill")),
+                judgments=[{k: r.get(k) for k in J_PRED + J_RES if k not in ("settings_version", "made_at")} for r in by_ev.get(e["id"], [])])
+
+
+def _by_ev(led):
+    by = {}
     for r in led["judgments"]:
-        by_ev.setdefault(r["event_id"], []).append(r)
-    def ev_out(e):
-        return dict({k: e[k] for k in ("id", "date", "n", "title", "what", "cat", "cat_name", "keywords", "news", "has_prec", "prec_label", "prec",
-                                       "near", "top_score", "n_calls", "n_judged", "dropped")},
-                    judgments=[{k: r.get(k) for k in J_PRED + J_RES if k not in ("settings_version",)} for r in by_ev.get(e["id"], [])])
+        by.setdefault(r["event_id"], []).append(r)
+    return by
+
+
+def history(led):
+    """網頁「過去的時事」點開某一天才載入的資料（data/news_events/history.json；延後載入鍵 news_history）：{日期: [時事卡（含判斷）]}。"""
+    by = _by_ev(led)
+    out = {}
+    for e in led["events"]:
+        out.setdefault(e["date"], []).append(_ev_out(e, by))
+    return {d: sorted(v, key=lambda x: x["n"]) for d, v in sorted(out.items(), reverse=True)}
+
+
+def site(led, st, today):
+    """網頁「時事」分頁的資料（data/news_events/site.json；公開版 docs/data/news_events.json）：只有新聞標題、連結與數字，沒有新聞摘要。
+    最新一天＝日期最大的那天（回補的列附加在帳本後面，不能用最後一列）；days＝全部日子的一行摘要（新到舊），點開的內容在 history.json。"""
+    cfg = st.news_events
+    days = sorted(led["days"], key=lambda d: d["date"])
+    by_ev = _by_ev(led)
     latest = days[-1] if days else None
-    last_events = [ev_out(e) for e in led["events"] if latest and e["date"] == latest["date"]]
+    last_events = [_ev_out(e, by_ev) for e in led["events"] if latest and e["date"] == latest["date"]]
+    last_events.sort(key=lambda x: x["n"])
     cut = (today - dt.timedelta(days=30)).isoformat()
+    evs_sorted = sorted(led["events"], key=lambda e: (e["date"], e["n"]), reverse=True)
     recent = [dict(id=e["id"], date=e["date"], title=e["title"], cat_name=e["cat_name"], has_prec=e["has_prec"], n_judged=e["n_judged"],
-                   n_prec=len(e["prec"])) for e in reversed(led["events"]) if e["date"] >= cut]
+                   n_prec=len(e["prec"])) for e in evs_sorted if e["date"] >= cut]
     recent_days = [dict(date=d["date"], status=d["status"], n_events=d.get("n_events")) for d in reversed(days) if d["date"] >= cut]
+    titles = {}
+    for e in sorted(led["events"], key=lambda e: (e["date"], e["n"])):
+        titles.setdefault(e["date"], []).append(e["title"])
+    res = {}
+    for r in led["judgments"]:
+        x = res.setdefault(r["date"], dict(done=0, ok=0, n=0))
+        x["n"] += 1
+        if r["status"] == DONE and r.get("ok_ai") in (OK_T, BAD_T):
+            x["done"] += 1
+            x["ok"] += r["ok_ai"] == OK_T
+    all_days = [dict(date=d["date"], status=d["status"], backfill=bool(d.get("backfill")), n_events=d.get("n_events") or 0,
+                     n_judgments=d.get("n_judgments") or 0, titles=titles.get(d["date"], []), ai_done=res.get(d["date"], {}).get("done", 0),
+                     ai_ok=res.get(d["date"], {}).get("ok", 0)) for d in reversed(days)]
     J = led["judgments"]
     return dict(enabled=bool(cfg["enabled"]), model=cfg["model"], horizon=int(cfg["horizon_days"]), prec_k=int(cfg["prec_k"]),
                 min_similarity=float(cfg["min_similarity"]), min_prec=MIN_PREC, low_n=LOW_N, flat_k=float(st.ledger["flat_k"]),
                 prob_th=float(st.ledger["prob_th"]), weights=dict(cat=W_CAT, kw=W_KW, kw_full=KW_FULL), prec_prior=PREC_PRIOR,
-                latest=({k: latest.get(k) for k in ("date", "status", "news_n", "n_events", "n_judgments", "model", "elapsed_sec", "total_cost_usd", "note")}
-                        if latest else None),
-                events=last_events, recent=recent, recent_days=recent_days,
+                latest=(dict({k: latest.get(k) for k in ("date", "status", "news_n", "n_events", "n_judgments", "model", "elapsed_sec", "total_cost_usd", "note")},
+                             backfill=bool(latest.get("backfill"))) if latest else None),
+                events=last_events, recent=recent, recent_days=recent_days, days=all_days, backfill_note=BACKFILL_NOTE,
                 counts=dict(days=len(days), events=len(led["events"]), judgments=len(J), pending=sum(r["status"] == PENDING for r in J),
-                            done=sum(r["status"] == DONE for r in J)),
-                stats=[dict(zip(("block", "obj", "rows", "n_eff", "hit", "brier", "note"), x)) for x in stats_rows(led)],
+                            done=sum(r["status"] == DONE for r in J), backfill_days=sum(bool(d.get("backfill")) for d in days)),
+                stats=[dict(zip(("block", "obj", "rows", "n_eff", "hit", "brier", "note", "group"), x)) for x in stats_rows(led)],
                 csv=[dict(kind=k, path="data/" + n) for k, n in zip(("時事", "判斷", "統計"), CSV_FILES)], local_dir="data/news_events/",
                 notes=NOTES)
 
 
 # ───────────────────────── 主流程 ─────────────────────────
 
-def update(day, series, cascade, sigmas, st, ndir, today=None, log=print, allow_call=True, call_dir=None, run_dir=None, daily_dir=None):
-    """（設定開啟、允許呼叫、今天還沒有紀錄時）建這一天 → 到期對答案 → 寫帳本、三份 CSV、site.json。回 dict(led, new_day, settled, site)。
-    設定關閉且還沒有帳本 → 什麼都不寫（回 None）。"""
+def update(day, series, cascade, sigmas, st, ndir, today=None, log=print, allow_call=True, call_dir=None, run_dir=None, daily_dir=None,
+           cascade_raw=None, backfill=False):
+    """（設定開啟、允許呼叫、今天還沒有紀錄時）建這一天 → 到期對答案 → 寫帳本、三份 CSV、site.json、history.json。回 dict(led, new_day, settled, site)。
+    設定關閉且還沒有帳本 → 什麼都不寫（回 None）。cascade_raw、backfill 見 make_day。"""
     ndir = pathlib.Path(ndir)
     today = today or day
     lp = ndir / "ledger.json"
@@ -839,7 +921,7 @@ def update(day, series, cascade, sigmas, st, ndir, today=None, log=print, allow_
         ds = day.isoformat()
         if st.news_events["enabled"] and allow_call and ds not in {d["date"] for d in led["days"]}:
             drow, erows, jrows = make_day(day, series, cascade, sigmas, st, log=log, call_dir=call_dir or ndir / "calls",
-                                          run_dir=run_dir or ndir / "run", daily_dir=daily_dir)
+                                          run_dir=run_dir or ndir / "run", daily_dir=daily_dir, cascade_raw=cascade_raw, backfill=backfill)
             led["days"].append(drow)
             led["events"].extend(erows)
             led["judgments"].extend(jrows)
@@ -860,10 +942,11 @@ def update(day, series, cascade, sigmas, st, ndir, today=None, log=print, allow_
             if not f.exists() or f.read_text(encoding="utf-8") != body:
                 _atomic_write(f, body)
         sj = site(led, st, today)
-        text = json.dumps(sj, ensure_ascii=False, separators=(",", ":"))
-        f = ndir / "site.json"
-        if not f.exists() or f.read_text(encoding="utf-8") != text:
-            _atomic_write(f, text)
+        for name, obj in (("site.json", sj), ("history.json", history(led))):
+            text = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+            f = ndir / name
+            if not f.exists() or f.read_text(encoding="utf-8") != text:
+                _atomic_write(f, text)
     if n_set:
         log(f"[news_events] 到期對答案 {n_set} 列")
     return dict(led=led, new_day=new_day, settled=n_set, site=sj)
@@ -878,9 +961,8 @@ def run(log=print, today=None, allow_call=True):
             log("[news_events] 時事分析關閉（settings/scenario.toml 的 [news_events].enabled），略過")
             return None
         series, cas_raw = load_series()
-        cascade = (json.loads(ANALYSIS.read_text(encoding="utf-8")) if ANALYSIS.exists() else {}).get("cascade") or {}
-        sig = casc_sigma(cas_raw, 21)
-        res = update(day, series, cascade, sig, st, NDIR, today=day, log=log, allow_call=allow_call)
+        # 先例、分類超額與 σ 由事件衝擊日線截到前一天重算（pit_cascade，和回補同一段程式；不再讀 analysis.json 用全期算好的值）
+        res = update(day, series, None, None, st, NDIR, today=day, log=log, allow_call=allow_call, cascade_raw=cas_raw)
         if res and res["new_day"] is None and st.news_events["enabled"] and allow_call:
             log(f"[news_events] {day.isoformat()} 已經有紀錄，不再呼叫")
         return res
@@ -888,6 +970,94 @@ def run(log=print, today=None, allow_call=True):
         tb = " ⏎ ".join(x for x in traceback.format_exc().strip().splitlines()[-6:] if x.strip())
         log(f"[news_events] 警告：時事分析失敗，這次略過（其他產出不受影響）：{type(e).__name__}: {e}｜{tb}")
         return None
+
+
+# ───────────────────────── 回補 ─────────────────────────
+
+CRON_TIMES = ((7, 30), (18, 30))     # 排程 run_daily.sh 的時間（crontab；台北時間）
+CRON_GUARD_MIN = 10                  # 排程前後幾分鐘內不呼叫
+
+
+def cron_conflict(now, est_sec):
+    """這次呼叫（從 now 起最長 est_sec 秒）會不會碰到排程前後 CRON_GUARD_MIN 分鐘：會 → 回 (時段開始, 時段結束)，不會 → None。"""
+    g = dt.timedelta(minutes=CRON_GUARD_MIN)
+    end = now + dt.timedelta(seconds=est_sec)
+    for k in (-1, 0, 1):
+        d = now.date() + dt.timedelta(days=k)
+        for hh, mm in CRON_TIMES:
+            t = dt.datetime(d.year, d.month, d.day, hh, mm, tzinfo=now.tzinfo or TPE)
+            if now < t + g and end > t - g:
+                return t - g, t + g
+    return None
+
+
+def backfill(start, end, dry_run=False, max_n=None, wait=True, log=print, st=None, series=None, cascade_raw=None, ndir=None, daily_dir=None,
+             now_fn=None, sleep_fn=time.sleep):
+    """回補 start～end（含）之間、有前一天新聞檔、帳本還沒有的日子：一天一次呼叫、序列執行，每天寫一次帳本（中斷後重跑接續）。
+    回 dict(todo, done, skipped, stopped)。dry_run＝只列出要做的日子與估計，不呼叫、不寫。"""
+    now_fn = now_fn or _now
+    st = st or ST.cur()
+    cfg = st.news_events
+    ndir = pathlib.Path(ndir) if ndir else NDIR
+    dd = pathlib.Path(daily_dir) if daily_dir else DAILY_DIR
+    today = now_fn().date()
+    if end >= today:
+        raise ValueError(f"回補只能做今天（{today}）以前的日子；今天的由每天早上的排程做")
+    if start > end:
+        raise ValueError("START 晚於 END")
+    if not cfg["enabled"]:
+        log("[news_events] 時事分析關閉（[news_events].enabled＝false），不回補")
+        return dict(todo=[], done=[], skipped=[], stopped="設定關閉")
+    lp = ndir / "ledger.json"
+    have = {d["date"] for d in _load_ledger(lp)["days"]} if lp.exists() or (ndir / "ledger.prev.json").exists() else set()
+    todo, skipped = [], []
+    d = start
+    while d <= end:
+        ds = d.isoformat()
+        if ds in have:
+            skipped.append((ds, "已有紀錄"))
+        elif not (dd / f"{(d - dt.timedelta(days=1)).isoformat()}.json").exists():
+            skipped.append((ds, "沒有前一天的新聞檔"))
+        else:
+            todo.append(d)
+        d += dt.timedelta(days=1)
+    if max_n is not None:
+        todo = todo[:max(0, int(max_n))]
+    log(f"[news_events] 回補 {start}～{end}：要做 {len(todo)} 天、跳過 {len(skipped)} 天（已有紀錄 {sum(1 for x in skipped if x[1] == '已有紀錄')}、"
+        f"沒有前一天的新聞檔 {sum(1 for x in skipped if x[1] != '已有紀錄')}）；模型 {cfg['model']}")
+    if dry_run:
+        for x in todo:
+            log(f"  要做 {x.isoformat()}（新聞 {(x - dt.timedelta(days=1)).isoformat()}.json）")
+        for ds, why in skipped:
+            log(f"  跳過 {ds}：{why}")
+        log(f"[news_events] 試跑：不呼叫、不寫。估計約 {len(todo) * 1.7:.0f} 分鐘、約 {len(todo) * 0.3:.1f} 美元（以即時那兩天每次約 80～100 秒、0.26～0.29 美元估）")
+        return dict(todo=[x.isoformat() for x in todo], done=[], skipped=skipped, stopped=None)
+    if series is None or cascade_raw is None:
+        series, cascade_raw = load_series()
+    est = int(cfg["timeout_sec"]) + 60
+    done, stopped = [], None
+    for i, d in enumerate(todo, start=1):
+        while True:
+            now = now_fn()
+            w = cron_conflict(now, est)
+            if not w:
+                break
+            msg = (f"排程 {w[0].strftime('%H:%M')}～{w[1].strftime('%H:%M')} 前後不呼叫（一次最長 {est} 秒，現在 {now.strftime('%H:%M')} 開始會碰到）")
+            if not wait:
+                stopped = msg
+                log(f"[news_events] 回補停止：{msg}；之後重跑同一個命令會從 {d.isoformat()} 接續")
+                break
+            sec = max(1.0, (w[1] - now).total_seconds() + 5)
+            log(f"[news_events] 回補暫停 {sec / 60:.0f} 分鐘：{msg}")
+            sleep_fn(sec)
+        if stopped:
+            break
+        log(f"[news_events] 回補第 {i}／{len(todo)} 天：{d.isoformat()}")
+        res = update(d, series, None, None, st, ndir, today=now_fn().date(), log=log, cascade_raw=cascade_raw, backfill=True, daily_dir=dd)
+        if res and res["new_day"] is not None:
+            done.append(d.isoformat())
+    log(f"[news_events] 回補結束：完成 {len(done)} 天" + (f"；{stopped}" if stopped else ""))
+    return dict(todo=[x.isoformat() for x in todo], done=done, skipped=skipped, stopped=stopped)
 
 
 # ───────────────────────── 自我測試 ─────────────────────────
@@ -1190,6 +1360,122 @@ def _selftest():
         check("(i) 設定關閉：有帳本時不呼叫、不建新的一天（已記帳的照樣到期對答案）；沒有帳本時什麼都不寫",
               len(mains()) == n0 and r_off["new_day"] is None and len(r_off["led"]["days"]) == 1
               and update(day, series_now, cascade, sig, st_off, tmp / "ne_off_none", log=quiet) is None and not (tmp / "ne_off_none").exists())
+        # (k) 回補（2026-11-11）：時點正確（偷看檢查）、跳過已有日、早日期新列、分組統計、排程時段
+        from . import cascade as CA
+        bsym = {"^GSPC": "eq_spx", "GC=F": "c_gold", "JPY=X": "fx_usdjpy~inv"}
+        raw_full = {sym: dict(name=sym, layer="x", proxy=None, dates=list(dates), closes=[float(x) for x in series_full[sid].c]) for sym, sid in bsym.items()}
+        k_cut = bisect_right(dates, cut)
+
+        def garb_list(c):
+            return list(c[:k_cut]) + [0.001 * (j % 7 + 1) for j in range(len(c) - k_cut)]
+        raw_garb = {sym: dict(v, closes=garb_list(v["closes"])) for sym, v in raw_full.items()}
+        ser_garb = {sid: FC.Ser(v.d, garb_list(list(v.c)), garb_list(list(v.c)), [], []) for sid, v in series_full.items()}
+        norm_k = copy.deepcopy(norm)
+        norm_k["knowledge"]["events"] = [dict(id=f"k{i}", date=dates[j], cat="geo", name=f"油價事件{i}", note="戰事與油田")
+                                         for i, j in enumerate((300, 900, 1500, 2180), start=1)]
+        st_k = ST.Settings(dict(norm_k, news_events=dict(base.news_events, enabled=True, timeout_sec=10, prec_k=3)), "file")
+        pc_full, sg_full = pit_cascade(day, raw_full, st_k)
+        pc_garb, sg_garb = pit_cascade(day, raw_garb, st_k)
+        later = dt.date.fromisoformat(dates[2300])
+        check("(k) 偷看檢查：事件衝擊日線在前一天之後改成垃圾 → 先例反應、平常變動、分類超額、σ 完全不變；換成較晚的分析日就會變（垃圾真的被讀到）",
+              json.dumps([pc_full, sg_full], sort_keys=True) == json.dumps([pc_garb, sg_garb], sort_keys=True)
+              and json.dumps(pit_cascade(later, raw_full, st_k), sort_keys=True) != json.dumps(pit_cascade(later, raw_garb, st_k), sort_keys=True))
+        check("(k) 事件後 42 個交易日到前一天還沒走完的事件（k4，前一天之前 20 個交易日）沒有反應資料；用全期日線算就會有（以前 analysis.json 的偷看）",
+              [e["id"] for e in pc_full["events"]] == ["k1", "k2", "k3"]
+              and CA.event_response(raw_full["^GSPC"], "^GSPC", dates[2180]) is not None)
+        os.environ["FAKE_AI_MODE"] = "ok"
+        outs = []
+        for nm, ser_x, raw_x in (("pit_a", series_full, raw_full), ("pit_b", ser_garb, raw_garb)):
+            rx = update(day, ser_x, None, None, st_k, tmp / nm, today=day, log=quiet, daily_dir=dd, cascade_raw=raw_x, backfill=True)
+            cr = json.loads((tmp / nm / "calls" / f"{day}.json").read_text(encoding="utf-8"))["calls"][0]
+            outs.append((cr["prompt"], [{k: e.get(k) for k in E_PRED if k != "made_at"} for e in rx["led"]["events"]],
+                         [{k: r.get(k) for k in J_PRED if k != "made_at"} for r in rx["led"]["judgments"]], rx["led"]["days"][0]["status"]))
+        check("(k) 偷看檢查（整天）：日線與事件衝擊在前一天之後都改成垃圾 → prompt、時事列、判斷列的預測欄位完全相同；有先例、有判斷",
+              outs[0] == outs[1] and outs[0][3] == OK_S and len(outs[0][2]) == 2 and outs[0][1][0]["has_prec"], [o[3] for o in outs])
+        # 回補：已有即時的一天，往前補 4 天（其中 1 天沒有前一天的新聞檔）
+        dk = tmp / "ne_bf"
+        update(day, series_full, None, None, st_k, dk, today=day, log=quiet, daily_dir=dd, cascade_raw=raw_full)
+        ddk = tmp / "daily_bf"
+        shutil.copytree(dd, ddk)
+        src_news = json.loads((dd / f"{prev.isoformat()}.json").read_text(encoding="utf-8"))
+        for back in (2, 3, 4):                                # 分析日 day−1、day−2、day−3 的前一天
+            nd = day - dt.timedelta(days=back)
+            shift = int(dt.timedelta(days=back - 1).total_seconds())
+            (ddk / f"{nd.isoformat()}.json").write_text(json.dumps(dict(news=[dict(x, ts=x["ts"] - shift) for x in src_news["news"]]), ensure_ascii=False),
+                                                         encoding="utf-8")
+        clock = [dt.datetime(day.year, day.month, day.day, 12, 0, tzinfo=TPE) + dt.timedelta(days=30)]
+        n0 = len(mains())
+        b1 = backfill(day - dt.timedelta(days=4), day - dt.timedelta(days=1), st=st_k, series=series_full, cascade_raw=raw_full, ndir=dk, daily_dir=ddk,
+                      now_fn=lambda: clock[0], log=quiet)
+        led_b = _load_ledger(dk / "ledger.json")
+        bdays = [d["date"] for d in led_b["days"]]
+        exp = [day.isoformat()] + [(day - dt.timedelta(days=k)).isoformat() for k in (3, 2, 1)]
+        crb = json.loads((dk / "calls" / f"{exp[1]}.json").read_text(encoding="utf-8"))["calls"][0]
+        check("(k) 回補：有前一天新聞檔的 3 天各呼叫一次、沒有新聞檔的那天跳過（不記帳）；新列（比既有列早）附加在後面、通過只增不改；"
+              "天、時事、判斷三種列都標 backfill 與 made_at，呼叫紀錄也標回補；即時那天 backfill＝false",
+              b1["done"] == exp[1:] and len(mains()) - n0 == 3 and bdays == exp and ("沒有前一天的新聞檔" in [w for _d, w in b1["skipped"]])
+              and all(r.get("backfill") is True and r.get("made_at") for k in ("days", "events", "judgments") for r in led_b[k] if r["date"] != exp[0])
+              and all(r.get("backfill") is False for k in ("days", "events", "judgments") for r in led_b[k] if r["date"] == exp[0])
+              and crb.get("backfill") is True, (b1, bdays))
+        check("(k) 回補的判斷到期（日線已經有第 21 個交易日）就立刻結算；起始日＝各自分析日前一天以前最後一個收盤",
+              all(r["status"] == DONE for r in led_b["judgments"] if r["date"] != exp[0])
+              and all(r["start_date"] <= (dt.date.fromisoformat(r["date"]) - dt.timedelta(days=1)).isoformat() for r in led_b["judgments"]))
+        sjb = json.loads((dk / "site.json").read_text(encoding="utf-8"))
+        hjb = json.loads((dk / "history.json").read_text(encoding="utf-8"))
+        check("(k) 網站資料：最新一天＝日期最大的那天（不是帳本最後一列）、全部日子新到舊並標回補；history.json 每天的時事卡；成績分即時／回補／全部",
+              sjb["latest"]["date"] == exp[0] and [d["date"] for d in sjb["days"]] == sorted(exp, reverse=True)
+              and [d["backfill"] for d in sjb["days"]] == [False, True, True, True] and list(hjb) == sorted(exp, reverse=True)
+              and hjb[exp[1]][0]["backfill"] is True and {x["group"] for x in sjb["stats"]} == {"即時", "回補", "全部"}
+              and sjb["counts"]["backfill_days"] == 3)
+        hcsv = list(csv.reader(io.StringIO((dk / "news_judgments.csv").read_text(encoding="utf-8"))))
+        check("(k) CSV：回補與建立時間兩欄加在最後；即時的列「否」、回補的列「是」",
+              hcsv[0][-2:] == ["回補", "建立時間"] and hcsv[1][-2] == "否" and hcsv[-1][-2] == "是")
+        b_bytes = (dk / "ledger.json").read_bytes()
+        n1 = len(mains())
+        b2 = backfill(day - dt.timedelta(days=4), day - dt.timedelta(days=1), st=st_k, series=series_full, cascade_raw=raw_full, ndir=dk, daily_dir=ddk,
+                      now_fn=lambda: clock[0], log=quiet)
+        check("(k) 再跑一次：已有紀錄的日子全部跳過，不呼叫、帳本位元組不變", b2["todo"] == [] and len(mains()) == n1 and (dk / "ledger.json").read_bytes() == b_bytes)
+        dry = backfill(day - dt.timedelta(days=4), day - dt.timedelta(days=1), dry_run=True, st=st_k, ndir=tmp / "ne_dry", daily_dir=ddk,
+                       now_fn=lambda: clock[0], log=quiet)
+        check("(k) 試跑：列出要做的 3 天，不呼叫、不建帳本目錄", dry["todo"] == exp[1:] and len(mains()) == n1 and not (tmp / "ne_dry").exists())
+        check("(k) 回補不做今天以後的日子（今天的由排程做）",
+              _raises(lambda: backfill(day, clock[0].date(), st=st_k, ndir=tmp / "ne_x", daily_dir=ddk, now_fn=lambda: clock[0], log=quiet)))
+        # 只增不改：日期比現有列早的新列可以；同一天出現兩次不行
+        o_ = dict(days=[dict(date="2026-11-10")], events=[], judgments=[])
+        early = dict(days=[dict(date="2026-11-10"), dict(date="2026-09-16", backfill=True)], events=[], judgments=[])
+        dup = dict(days=[dict(date="2026-11-10"), dict(date="2026-11-10", backfill=True)], events=[], judgments=[])
+        check("(k) 只增不改：日期比現有列早的新列（回補）通過；同一天第二列 → 拒絕寫入",
+              not _raises(lambda: check_append_only(o_, early)) and _raises(lambda: check_append_only(o_, dup)))
+        # 分組統計
+        mkj = lambda d_, ok, bs, bf: dict(date=d_, sid="eq_spx", status=DONE, ok_ai=ok, brier_ai=bs, ok_prec=NA_T, brier_prec=None,   # noqa: E731
+                                           ok_clim=OK_T, brier_clim=0.5, j_prec=NONE, **({"backfill": bf} if bf is not None else {}))
+        led_g = dict(days=[], events=[], judgments=[mkj("2026-11-10", OK_T, 0.2, None), mkj("2026-10-01", BAD_T, 0.8, True), mkj("2026-10-02", BAD_T, 0.6, True)])
+        sg = {(x[7], x[0], x[1]): x for x in stats_rows(led_g)}
+        check("(k) 成績分組：即時（舊列沒有 backfill 欄＝即時）AI 1／1＝100%、回補 0／2＝0%（Brier 0.7）、全部 33.33%；回補那組附說明",
+              sg[("即時", "全部已結算", "AI 判斷")][2:6] == [1, 1, 100.0, 0.2] and sg[("回補", "全部已結算", "AI 判斷")][2:6] == [2, 2, 0.0, 0.7]
+              and sg[("全部", "全部已結算", "AI 判斷")][4] == 33.33 and "事後" in sg[("回補", "全部已結算", "AI 判斷")][6]
+              and "事後" not in sg[("即時", "全部已結算", "AI 判斷")][6], sg)
+        # 排程時段
+        T = lambda hh, mm: dt.datetime(2026, 11, 12, hh, mm, tzinfo=TPE)   # noqa: E731
+        check("(k) 排程時段：07:30／18:30 前後 10 分鐘＋一次呼叫最長時間不呼叫（07:25、07:10 起 11 分鐘、18:39 會碰到；07:41、07:05 起 11 分鐘、23:55 不會）",
+              cron_conflict(T(7, 25), 60) is not None and cron_conflict(T(7, 15), 60) is None and cron_conflict(T(7, 10), 660) is not None and cron_conflict(T(18, 39), 60) is not None
+              and cron_conflict(T(7, 41), 660) is None and cron_conflict(T(7, 5), 660) is None and cron_conflict(T(23, 55), 660) is None
+              and cron_conflict(T(6, 30), 3600) is not None and cron_conflict(T(7, 25), 60)[1] == T(7, 40))
+        dk2 = tmp / "ne_bf_win"
+        clock2 = [T(7, 25) + dt.timedelta(days=30)]
+        n2 = len(mains())
+        bs_ = backfill(day - dt.timedelta(days=3), day - dt.timedelta(days=1), wait=False, st=st_k, series=series_full, cascade_raw=raw_full, ndir=dk2,
+                       daily_dir=ddk, now_fn=lambda: clock2[0], log=quiet)
+        slept = []
+
+        def fake_sleep(sec):
+            slept.append(sec)
+            clock2[0] = clock2[0] + dt.timedelta(seconds=sec)
+        bw = backfill(day - dt.timedelta(days=3), day - dt.timedelta(days=1), max_n=1, st=st_k, series=series_full, cascade_raw=raw_full, ndir=dk2,
+                      daily_dir=ddk, now_fn=lambda: clock2[0], sleep_fn=fake_sleep, log=quiet)
+        check("(k) 排程時段內：--no-wait 直接停（不呼叫）；預設等到時段結束（07:40 之後）才呼叫；--max 1 只做 1 天",
+              bs_["stopped"] and bs_["done"] == [] and len(slept) == 1 and clock2[0].time() >= dt.time(7, 40) and bw["done"] == [exp[1]]
+              and len(mains()) - n2 == 1, (bs_, bw, slept))
         check("(j) 正式 data/news_events 沒有被這次自我測試碰到（目錄導到暫存）", not str(NDIR).startswith(str(real_ndir)))
     finally:
         for k, v in env_old.items():
@@ -1221,9 +1507,16 @@ def main(argv=None):
     ap.add_argument("--selftest", action="store_true", help="自我測試（封閉，不呼叫真的 claude、不寫 data/）")
     ap.add_argument("--date", help="分析日 YYYY-MM-DD（台北時間；新聞用前一天的）")
     ap.add_argument("--no-call", action="store_true", help="不呼叫 claude（只對答案、重產 CSV 與網站資料）")
+    ap.add_argument("--backfill", nargs=2, metavar=("START", "END"), help="回補 START～END（含）之間的日子（事後重做，標「回補」）")
+    ap.add_argument("--dry-run", action="store_true", help="回補試跑：只列出要做的日子，不呼叫、不寫")
+    ap.add_argument("--max", type=int, help="回補最多做幾天")
+    ap.add_argument("--no-wait", action="store_true", help="回補碰到排程前後的時段就停（預設等到時段結束）")
     a = ap.parse_args(argv)
     if a.selftest:
         return _selftest()
+    if a.backfill:
+        r = backfill(dt.date.fromisoformat(a.backfill[0]), dt.date.fromisoformat(a.backfill[1]), dry_run=a.dry_run, max_n=a.max, wait=not a.no_wait)
+        return 1 if r["stopped"] and r["stopped"] != "設定關閉" else 0
     run(today=dt.date.fromisoformat(a.date) if a.date else None, allow_call=not a.no_call)
     return 0
 

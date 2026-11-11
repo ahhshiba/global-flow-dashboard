@@ -47,8 +47,9 @@ FORECAST_WEEKLY = ROOT / "data" / "forecast" / "weekly"
 XSECTION_CSVS = ("xsection.csv", "xsection_ranks.csv", "xsection_stats.csv")
 # 避險掃描與前向帳本（gfd/hedge_deep.py，2026-11-10）的三份 CSV：公開版原樣複製到 docs/data/
 HEDGE_CSVS = ("hedge_scan.csv", "hedge_weekly.csv", "hedge_events.csv")
-LAZY_KEYS = ("cascade", "playbook", "scenario", "detail", "daily_latest", "daily", "news_events")
-# 時事分析（gfd/news_events.py，2026-11-09）：網站資料 site.json（延後載入鍵 news_events；沒有就是 null）與三份 CSV（公開版複製到 docs/data/）
+LAZY_KEYS = ("cascade", "playbook", "scenario", "detail", "daily_latest", "daily", "news_events", "news_history")
+# 時事分析（gfd/news_events.py，2026-11-09）：網站資料 site.json（延後載入鍵 news_events；沒有就是 null）與三份 CSV（公開版複製到 docs/data/）；
+# 2026-11-11 起「過去的時事」每一天的時事卡在 history.json（延後載入鍵 news_history；點開某一天才載入）
 NEWS_DIR = ROOT / "data" / "news_events"
 NEWS_CSVS = ("news_events.csv", "news_judgments.csv", "news_stats.csv")
 # 總覽 KPI 用到的日線尾巴：走勢小圖取日線最後 120 點（留 130）；「12 月」漲跌往回找「最新收盤日 − 365 天」以前
@@ -101,14 +102,19 @@ def run(log=print, public=False, run_status=None):
     detail = json.loads(detail_path.read_text(encoding="utf-8")) if detail_path.exists() else {}
     detail_items = detail.get("items", {})
     # 鉅亨每日分頁先只拿最新一天（daily_latest），選了別的日期才拿全部（daily）
-    news_site = None
+    news_site = news_hist = None
     try:
         if (NEWS_DIR / "site.json").exists():
             news_site = json.loads((NEWS_DIR / "site.json").read_text(encoding="utf-8"))
     except (ValueError, OSError, UnicodeDecodeError) as e:      # 時事分析的資料壞了只讓那一頁顯示「還沒有資料」
         log(f"[build] 警告：data/news_events/site.json 讀不到，時事分頁這次沒有資料：{e}")
+    try:
+        if (NEWS_DIR / "history.json").exists():
+            news_hist = json.loads((NEWS_DIR / "history.json").read_text(encoding="utf-8"))
+    except (ValueError, OSError, UnicodeDecodeError) as e:      # 過去的時事讀不到：只有點開某一天時顯示沒有資料
+        log(f"[build] 警告：data/news_events/history.json 讀不到，過去的時事這次點不開：{e}")
     lazy = dict(cascade=analysis.get("cascade"), playbook=analysis.get("playbook"), scenario=analysis.get("scenario"), detail=detail_items,
-                daily_latest=daily[0] if daily else None, daily=daily, news_events=news_site)
+                daily_latest=daily[0] if daily else None, daily=daily, news_events=news_site, news_history=news_hist)
     lazy_text = {k: _json(v) for k, v in lazy.items()}
     if public:
         # 公開版：大塊資料各自一個檔，網址帶內容雜湊，內容沒變就沿用瀏覽器快取

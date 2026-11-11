@@ -28,6 +28,7 @@ function applyLazy(key, v) {
   else if (key === "daily") GFD.daily = v;
   else if (key === "daily_latest") GFD.daily_latest = v;
   else if (key === "news_events") GFD.news_events = v;   // 時事分頁（45-news.js）
+  else if (key === "news_history") GFD.news_history = v; // 時事分頁「過去的時事」點開某一天才載入（45-news.js）
   else if (key === "detail") {
     Object.assign(DETAIL, v);                        // DETAIL 和 GFD.detail 是同一個物件：尾巴換成完整日線
     for (const k of Object.keys(INSTR_CACHE)) delete INSTR_CACHE[k];

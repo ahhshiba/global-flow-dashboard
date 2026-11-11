@@ -1,7 +1,8 @@
 /* 分頁：時事（2026-11-09，gfd/news_events.py）
    每天早上讀前一天的鉅亨新聞 → 歸納影響市場的時事 → 從歷史事件庫找可重算的先例與當時的資金反應 → 受影響資產 21 個交易日的漲／持平／跌與機率。
    資料＝GFD.news_events（build.py 的延後載入鍵 news_events；公開版 docs/data/news_events.json）。只有新聞標題、連結與數字，沒有新聞摘要。
-   版面：限制說明（常駐）→ 今天的事件卡（發生什麼 → 先例表 → 資金流向判斷 → 一致度與可信度）→ 近 30 天 → 已結算成績 → 下載。 */
+   版面：限制說明（常駐）→ 今天的事件卡（發生什麼 → 先例表 → 資金流向判斷 → 一致度與可信度）→ 過去的時事（全部日子，點開才載入
+   GFD.news_history＝延後載入鍵 news_history）→ 已結算成績（即時／回補分開）→ 下載。2026-11-11 起有「回補」的日子（事後用當時的新聞重做）。 */
 
 const NE_CLS = { "漲": "pill-up", "跌": "pill-down", "持平": "fc-flat", "無訊號": "pill-bad" };
 const NE_ARROW = { "漲": "▲ 漲", "跌": "▼ 跌", "持平": "— 持平", "無訊號": "無訊號" };
@@ -68,9 +69,12 @@ function neConsistency(ev, N) {
   return h("div", { class: "ne-cons" }, tiles.map(([k, v, s]) => h("div", { class: "ne-tile" }, h("div", { class: "lab" }, k), h("div", { class: "v" }, v), h("div", { class: "sub" }, s))));
 }
 
+const neBfPill = () => h("span", { class: "pill pill-neutral ne-bf", title: "事後用當時的新聞重做" }, "回補");
+
 function neEventCard(ev, N) {
   const c = card({ title: `${ev.n}. ${ev.title}`, span: 12, sub: `${ev.date}・${ev.cat_name}・關鍵詞：${(ev.keywords || []).join("、") || "—"}` });
   c.el.classList.add("ne-event");
+  if (ev.backfill) c.tools.append(neBfPill());
   c.tools.append(ev.has_prec ? h("span", { class: "pill pill-ok" }, ev.prec_label) : h("span", { class: "pill pill-warn" }, "沒有可循的先例"));
   c.body.append(
     h("h4", { class: "ne-h" }, "發生什麼"),
@@ -92,31 +96,62 @@ function neEventCard(ev, N) {
 
 function neStatsCard(N) {
   const c = card({ title: "已結算成績", span: 12,
-    sub: `AI 判斷、只用先例、氣候基準三者的命中率與多類 Brier（越低越好；三類各 1/3 時 0.667）。有效樣本＝同一天同一個資產只算一次。有效樣本少於 ${N.low_n} 時樣本不足，勿解讀。` });
-  const rows = (N.stats || []).map((s) => h("tr", {},
-    h("td", {}, s.block), h("td", {}, s.obj), h("td", { class: "n" }, String(s.rows)), h("td", { class: "n" }, String(s.n_eff)),
-    h("td", { class: "n" }, fin(s.hit) ? `${s.hit.toFixed(1)}%` : "—"), h("td", { class: "n" }, fin(s.brier) ? s.brier.toFixed(3) : "—"),
-    h("td", {}, s.n_eff < N.low_n ? h("span", { class: "pill pill-warn" }, "樣本不足，勿解讀") : s.note)));
-  c.body.append(h("p", { class: "muted ne-count" }, `已記帳 ${N.counts.judgments} 列：已結算 ${N.counts.done}、未到期 ${N.counts.pending}。`),
-    h("div", { class: "tbl-wrap" }, h("table", { class: "data" }, h("thead", {}, h("tr", {}, ["區塊", "對象", "列數", "有效樣本", "命中率", "平均 Brier", "說明"].map((t, i) => h("th", { class: i >= 2 && i <= 5 ? "n" : null }, t)))),
+    sub: `命中率越高越好；Brier 越低越好（亂猜約 0.667）。有效樣本少於 ${N.low_n} 時勿解讀。` });
+  const pick = (g, obj) => (N.stats || []).find((s) => s.group === g && s.block === "全部已結算" && s.obj.startsWith(obj));
+  const cell = (s) => h("td", {}, s && s.n_eff ? [h("span", {}, fin(s.hit) ? `${s.hit.toFixed(0)}%` : "—"),
+    h("span", { class: "sub" }, `Brier ${fin(s.brier) ? s.brier.toFixed(3) : "—"}`)] : h("span", { class: "muted" }, "—"));
+  const groups = (N.stats || []).some((s) => s.group) ? ["即時", "回補"] : [null];
+  const rows = groups.map((g) => {
+    const ai = g ? pick(g, "AI") : (N.stats || [])[0];
+    const n = ai ? ai.n_eff : 0;
+    return h("tr", {},
+      h("td", {}, g === "回補" ? [neBfPill(), h("span", { class: "sub" }, N.backfill_note || "事後用當時的新聞重做")] : h("b", {}, g || "全部")),
+      h("td", { class: "n" }, String(n), n < N.low_n ? h("span", { class: "sub ne-low" }, "樣本不足") : null),
+      cell(ai), cell(g ? pick(g, "只用先例") : null), cell(g ? pick(g, "氣候") : null));
+  });
+  c.body.append(h("p", { class: "muted ne-count" }, `已記帳 ${N.counts.judgments} 列：已結算 ${N.counts.done}、未到期 ${N.counts.pending}。即時與回補分開算。`),
+    h("div", { class: "tbl-wrap" }, h("table", { class: "data ne-stats" },
+      h("thead", {}, h("tr", {}, ["", "有效樣本", "AI 判斷", "只用先例", "氣候基準"].map((t, i) => h("th", { class: i === 1 ? "n" : null }, t)))),
       h("tbody", {}, rows))));
-  return c.el;
-}
-
-function neRecentCard(N) {
-  const c = card({ title: "近 30 天", span: 12, sub: "每天一次；不可用的日子寫原因（例如沒有前一天的新聞、呼叫逾時）。" });
-  const evByDate = {};
-  for (const e of N.recent || []) (evByDate[e.date] = evByDate[e.date] || []).push(e);
-  const rows = (N.recent_days || []).map((d) => h("tr", {},
-    h("td", { class: "n" }, d.date),
-    h("td", {}, d.status && d.status.startsWith("不可用") ? [h("span", { class: "pill pill-warn" }, "不可用"), h("span", { class: "sub ne-off-sub" }, neOffReason(d.status))] : d.status),
-    h("td", {}, (evByDate[d.date] || []).map((e) => h("div", {}, e.title, h("span", { class: "sub" }, `${e.cat_name}・${e.has_prec ? `先例 ${e.n_prec} 個・判斷 ${e.n_judged} 列` : "沒有可循的先例"}`))))));
-  c.body.append(rows.length ? h("div", { class: "tbl-wrap" }, h("table", { class: "data" }, h("thead", {}, h("tr", {}, h("th", { class: "n" }, "日期"), h("th", {}, "狀態"), h("th", {}, "時事"))), h("tbody", {}, rows)))
-    : h("p", { class: "empty" }, "近 30 天還沒有紀錄。"));
   const base = (p) => p.split("/").pop();
   c.body.append(h("div", { class: "fc-links ne-links" }, GFD.public
     ? (N.csv || []).map((x) => h("a", { class: "tool", href: x.path, download: base(x.path) }, `下載 CSV：${x.kind}`))
     : [h("span", { class: "muted" }, "本機檔案："), ...(N.csv || []).map((x) => h("code", {}, (N.local_dir || "data/news_events/") + base(x.path)))]));
+  return c.el;
+}
+
+function neDayBody(box, date, N) {
+  const draw = () => {
+    const evs = (GFD.news_history || {})[date] || [];
+    const g = h("div", { class: "grid ne-day-grid" });
+    for (const ev of evs) g.append(neEventCard(ev, N));
+    box.replaceChildren(evs.length ? g : h("p", { class: "empty" }, "這一天沒有記帳的時事。"));
+  };
+  if (dataReady("news_history")) return draw();
+  box.replaceChildren(loadingNote("載入中…"));
+  needData("news_history").then(() => { if (box.isConnected) draw(); },
+    (err) => { if (box.isConnected) box.replaceChildren(loadFailed(err, () => neDayBody(box, date, N))); });
+}
+
+function neHistoryCard(N) {
+  const latest = N.latest ? N.latest.date : null;
+  const days = (N.days || []).filter((d) => d.date !== latest);
+  const c = card({ title: "過去的時事", span: 12, sub: "點一天看當天的時事與判斷。標「回補」的是事後用當時的新聞重做。" });
+  if (!days.length) { c.body.append(h("p", { class: "empty" }, "還沒有更早的紀錄。")); return c.el; }
+  c.body.append(h("div", { class: "ne-days" }, days.map((d) => {
+    const off = d.status && d.status.startsWith("不可用");
+    const box = h("div", { class: "ne-day-body" });
+    const det = h("details", { class: "ne-day" },
+      h("summary", {},
+        h("span", { class: "ne-day-date" }, d.date),
+        d.backfill ? neBfPill() : null,
+        off ? h("span", { class: "pill pill-warn" }, "不可用") : h("span", { class: "ne-day-n" }, `${d.n_events} 件`),
+        d.ai_done ? h("span", { class: "ne-day-n" }, `AI 對 ${d.ai_ok}／${d.ai_done}`) : null,
+        h("span", { class: "ne-day-t" }, off ? neOffReason(d.status) : (d.titles || []).join("、") || "沒有影響市場的時事")),
+      box);
+    if (!off && d.n_events) det.addEventListener("toggle", () => { if (det.open && !box.firstChild) neDayBody(box, d.date, N); });
+    return det;
+  })));
   return c.el;
 }
 
@@ -134,7 +169,7 @@ TABS.news = lazyTab("news", (root) => {
   const g = h("div", { class: "grid" });
   root.append(g);
   const L = N.latest;
-  const sc = card({ title: L ? `${L.date} 的時事分析` : "時事分析", span: 12,
+  const sc = card({ title: L ? `${L.date} 的時事分析${L.backfill ? "（回補）" : ""}` : "時事分析", span: 12,
     sub: N.enabled ? `模型 ${N.model}；每天早上一次，同一天不重複呼叫。` : "目前關閉：不再產生新的一天，已記帳的判斷照樣到期對答案。" });
   if (L) {
     const ok = L.status && !L.status.startsWith("不可用");
@@ -147,5 +182,5 @@ TABS.news = lazyTab("news", (root) => {
   } else sc.body.append(h("p", { class: "empty" }, "還沒有任何一天的紀錄。"));
   g.append(sc.el);
   for (const ev of N.events || []) g.append(neEventCard(ev, N));
-  g.append(neRecentCard(N), neStatsCard(N));
+  g.append(neHistoryCard(N), neStatsCard(N));
 });
