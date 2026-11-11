@@ -1035,7 +1035,7 @@ def backfill(start, end, dry_run=False, max_n=None, wait=True, log=print, st=Non
     if series is None or cascade_raw is None:
         series, cascade_raw = load_series()
     est = int(cfg["timeout_sec"]) + 60
-    done, stopped = [], None
+    done, stopped, fails = [], None, 0
     for i, d in enumerate(todo, start=1):
         while True:
             now = now_fn()
@@ -1056,6 +1056,12 @@ def backfill(start, end, dry_run=False, max_n=None, wait=True, log=print, st=Non
         res = update(d, series, None, None, st, ndir, today=now_fn().date(), log=log, cascade_raw=cascade_raw, backfill=True, daily_dir=dd)
         if res and res["new_day"] is not None:
             done.append(d.isoformat())
+            # 連續兩天不可用（多半是登入或額度問題）就停，避免一次故障把剩下的日子全部記成不可用
+            fails = fails + 1 if str(res["new_day"].get("status") or "").startswith(NA_PREFIX) else 0
+            if fails >= 2:
+                stopped = f"連續 {fails} 天不可用（最後一次：{res['new_day'].get('status')}），先停下；檢查原因後重跑同一個命令會接續"
+                log(f"[news_events] 回補停止：{stopped}")
+                break
     log(f"[news_events] 回補結束：完成 {len(done)} 天" + (f"；{stopped}" if stopped else ""))
     return dict(todo=[x.isoformat() for x in todo], done=done, skipped=skipped, stopped=stopped)
 
