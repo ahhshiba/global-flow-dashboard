@@ -31,6 +31,7 @@ function applyLazy(key, v) {
   else if (key === "news_history") GFD.news_history = v; // 時事分頁「過去的時事」點開某一天才載入（45-news.js）
   else if (key === "casestudy") GFD.casestudy = v;       // 沙盤推演的「事件研究」檢視（71-casestudy.js）
   else if (key === "inst13f") GFD.inst13f = v;           // 大型對沖基金 13F（71-inst13f.js，事件研究分頁的一段）
+  else if (key === "policyflow") GFD.policyflow = v;     // 事件研究的「央行政策與資金流」那一段（71-policyflow.js）
   else if (key === "detail") {
     Object.assign(DETAIL, v);                        // DETAIL 和 GFD.detail 是同一個物件：尾巴換成完整日線
     for (const k of Object.keys(INSTR_CACHE)) delete INSTR_CACHE[k];

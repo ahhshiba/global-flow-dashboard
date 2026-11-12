@@ -1304,3 +1304,15 @@ details.ne-day[open] > summary::before { transform: rotate(90deg); }
 .i13-c-有 { color: var(--accent); }
 .i13-c-略過 { color: var(--warn-ink); }
 .i13-c-未抓, .i13-c-none { color: var(--muted); }
+/* 央行政策與資金流（71-policyflow.js，2026-11-12）：事件研究分頁的一段 */
+.pfw-lead { margin: 0 0 10px; font-size: 13.5px; line-height: 1.65; color: var(--ink-2); }
+.pfw-banks { display: grid; gap: 6px; }
+.pfw-bank { min-width: 0; }
+.pfw-bank > .ces-h { margin-top: 20px; }
+.pfw-meta { display: block; margin-top: 2px; font: 400 12.5px/1.5 var(--f-body); color: var(--muted); }
+.pfw-tbl { max-width: 720px; }
+.pfw-tbl td:first-child { min-width: 9em; }
+.pfw-pill { margin-top: 3px; }
+table.data td .pfw-pill { display: inline-flex; }
+.pfw-list td .tag { margin-left: 4px; }
+.pfw-banks + .note { margin-top: 18px; }
