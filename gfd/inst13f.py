@@ -396,8 +396,21 @@ def _kind(rest):
     return "PRN" if re.search(r"\bPRN\b", rest) else "SH"
 
 
-def _scan(body, loose):
+_SCI_RE = re.compile(r"\d\.\d+E\+\d")
+_INT_TOK = re.compile(r"(?<![\w.,$/\-+])\d+(?![\w.,%/\-])")
+_GLUED_RE = re.compile(r"(?<=[A-Z])([0-9][0-9A-Z]{7}[0-9])(?![0-9A-Z])")   # 類別黏在 CUSIP 前面（例 SH BEN INT NEW AD976391300）
+
+
+def _zero_stripped_doc(body):
+    """這份申報的 8 位純數字 CUSIP 是「前導 0 被吃掉的 9 碼」還是「沒有檢查碼的前 8 碼」：
+    補一個 0 後檢查碼正確的比例 ≥ 80% 才當成前者（隨機只有約 10% 會碰巧正確）。"""
+    toks = [m.group(1) for m in re.finditer(r"(?<![\w.,$/\-])(\d{8})(?=\s)", body.upper())]
+    return bool(toks) and sum(cusip_ok("0" + t) for t in toks) >= 0.8 * len(toks)
+
+
+def _scan(body, loose, known=frozenset()):
     rows = []
+    pad8 = loose and _zero_stripped_doc(body)
     for line in body.splitlines():
         up = line.upper()
         hit = None
@@ -406,17 +419,28 @@ def _scan(body, loose):
             if cusip_ok(c) and not (c.isdigit() and len(set(c)) == 1):
                 hit = (c, cm.start(), cm.end())
                 break
+        if hit is None:
+            for cm in _GLUED_RE.finditer(up):
+                if cm.start() >= 8 and cusip_ok(cm.group(1)):
+                    hit = (cm.group(1), cm.start(), cm.end())
+                    break
+        if hit is None and loose and _SCI_RE.search(up):
+            continue                                     # CUSIP 被改成科學記號（例 3.07E+108）：整列跳過，不讓後面的數字被誤當 CUSIP／市值
         if hit is None and loose:
             for cm in _LOOSE_RE.finditer(up):
                 c = cm.group(1)
                 if cm.start() >= 8 and sum(ch.isdigit() for ch in c) >= 3 and len(set(c)) > 1:
+                    if len(c) == 8 and c.isdigit() and cusip_ok("0" + c) and (pad8 or "0" + c in known):
+                        c = "0" + c                      # 37833100 → 037833100（AAPL），不要當成另一個前 8 碼；
+                        #  8 碼前綴格式的申報（Elliott）裡只有補 0 後是別處申報過的真 CUSIP 才補（例 84670108 → 084670108 BRK）
                     hit = (c, cm.start(), cm.end())
                     break
         if hit is None and loose:
-            # 被試算表吃掉前導 0 的 CUSIP（例 2824100＝002824100 ABBOTT）：名稱後第一個數字 5～8 位，補 0 到 9 碼且檢查碼正確才收
-            cm = re.search(r"(?<![\w.,$/\-])(\d{5,8})(?=\s)", up[8:])
-            if cm and cusip_ok(cm.group(1).zfill(9)):
-                hit = (cm.group(1).zfill(9), cm.start() + 8, cm.end() + 8)
+            # 被試算表吃掉前導 0 的 CUSIP（例 2824100＝002824100 ABBOTT）：名稱後第一個獨立整數、5～8 位，補 0 到 9 碼且檢查碼正確才收
+            # （品名／類別和它之間不能有別的獨立數字，否則可能是把市值跳過、把股數補 0）
+            first = _INT_TOK.search(up, 8)
+            if first and 5 <= len(first.group(0)) <= 8 and cusip_ok(first.group(0).zfill(9)):
+                hit = (first.group(0).zfill(9), first.start(), first.end())
         if hit is None:
             continue
         c, a, b = hit
@@ -437,7 +461,7 @@ def _scan(body, loose):
     return rows
 
 
-def _parse_text(docs):
+def _parse_text(docs, known=frozenset()):
     """2013 年以前的文字／HTML 資訊表：CUSIP 後面的前兩個數字＝市值（千美元）、股數。
     先用嚴格模式（9 碼、檢查碼正確）；總值對不上封面才試寬鬆模式（見 _LOOSE_RE）。兩種都要再過 parse_filing 的封面對帳。"""
     body = _plain("\n".join(t for _, t in docs))
@@ -447,13 +471,13 @@ def _parse_text(docs):
     entries = _num(m.group(1)) if m else None
     rows, mode = _scan(body, False), "strict"
     if total and abs(sum(r["value"] for r in rows) / total - 1) > VALUE_TOL:
-        lr = _scan(body, True)
+        lr = _scan(body, True, known)
         if abs(sum(r["value"] for r in lr) / total - 1) < abs(sum(r["value"] for r in rows) / total - 1):
             rows, mode = lr, "loose"
     return rows, total, entries, mode
 
 
-def parse_filing(text, filed):
+def parse_filing(text, filed, known=frozenset()):
     """完整申報文字檔 → dict(fmt, rows（金額已換成美元）, declared_total（美元）, entries, unit, unit_fixed, ok, why)。"""
     head, docs = _documents(text)
     info = next((t for typ, t in docs if re.search(r"<(?:\w+:)?informationTable\b", t, re.I)), None)
@@ -462,11 +486,13 @@ def parse_filing(text, filed):
         rows, total, entries = _parse_xml(info, prim)
         fmt = "xml"
     else:
-        rows, total, entries, mode = _parse_text(docs)
+        rows, total, entries, mode = _parse_text(docs, known)
         fmt = "text" if mode == "strict" else "text-loose"
     mult = 1.0 if filed >= DOLLAR_UNIT_FROM else 1000.0
     res = dict(fmt=fmt, n_rows=len(rows), entries=entries, unit="美元" if mult == 1 else "千美元", unit_fixed=False, ok=True, why="")
     raw_sum = sum(r["value"] for r in rows)
+    if fmt == "xml" and total and rows and abs(raw_sum / total - 1) > VALUE_TOL:
+        res.update(ok=False, why=f"XML：資訊表加總 {raw_sum:,.0f} 和封面 tableValueTotal {total:,.0f} 差 {100 * (raw_sum / total - 1):+.1f}%，略過不硬猜")
     res["confidential"] = bool(re.search(r"(?is)confidential\s+(?:information|treatment)|<isConfidentialOmitted>\s*true", text))
     if fmt.startswith("text"):
         if not rows and (total == 0 or entries == 0 or total is None and res["confidential"]):
@@ -669,10 +695,21 @@ def common_moves(diffs_by_inst, labels):
     return pack(adds), pack(cuts)
 
 
+def known_cusips(raw):
+    """快取裡所有 XML 資訊表出現過的 9 碼 CUSIP（檢查碼正確）：舊格式 8 位純數字要不要補前導 0 的參考。"""
+    out = set()
+    d = raw / "filings"
+    for f in sorted(d.rglob("*.txt.gz")) if d.exists() else []:
+        t = gzip.decompress(f.read_bytes()).decode("utf-8", "replace")
+        out.update(c for c in re.findall(r"<(?:\w+:)?cusip>\s*([0-9A-Za-z]{9})\s*<", t) if cusip_ok(c.upper()))
+    return frozenset(c.upper() for c in out)
+
+
 def analyze(raw=RAW, out=OUT, log=print, write=True):
     """只讀快取 → 年度整理、跨機構共同加碼 → site.json＋CSV。"""
     labels = {i["key"]: i["label"] for i in INSTITUTIONS}
     per_inst, coverage, stock = {}, [], {}
+    known = known_cusips(raw)
     for inst in INSTITUTIONS:
         picks, names = picks_for(inst, raw)
         years, cov = [], []
@@ -684,7 +721,7 @@ def analyze(raw=RAW, out=OUT, log=print, write=True):
                 continue
             text = gzip.decompress(p.read_bytes()).decode("utf-8", "replace")
             try:
-                parsed = parse_filing(text, r["filed"])
+                parsed = parse_filing(text, r["filed"], known)
             except ET.ParseError as e:
                 cov.append(dict(year=y, status="略過", why=f"XML 解析失敗：{e}", acc=r["acc"]))
                 continue
@@ -881,6 +918,27 @@ def _selftest():
           "選擇權 CUSIP、市值「-」＝0、黏在一起的市值｜股數用投票權加總拆開")
     p = parse_filing(odd.replace("$4,000", "$4,500"), "2008-02-14")
     check(not p["ok"], "寬鬆模式也一樣要對上封面總值")
+    # 驗收退回（2026-11-12）：Two Sigma 2010 的科學記號 CUSIP 不可把股數補 0 當 CUSIP；8 位純數字先試補一個 0；類別黏在 CUSIP 前
+    ts = ("<DOCUMENT>\n<TEXT>\nForm 13F Information Table Value Total: $5,000\n"
+          "AMERISOURCEBERGEN CORP        COM              3.07E+108     4025      117986            SOLE        *          117986  0     0\n"
+          "A H BELO CORP                 COM CL A         1282102       1000     52365          SOLE       *          52365  0        0\n"
+          "APPLE INC                     COM              37833100      3900     20000          SOLE       *          20000  0        0\n"
+          "WINTHROP RLTY TR             SH BEN INT NEW AD976391300     100  100924 SH       SOLE                   50500        0    50424\n"
+          "</TEXT>\n</DOCUMENT>\n")
+    p = parse_filing(ts, "2011-02-14")
+    byc = {r["cusip"]: r for r in p["rows"]}
+    check("000117986" not in byc and all(r["value"] != 117986 for r in p["rows"]), "科學記號 CUSIP 那一列整列跳過（不把股數補 0 當 CUSIP、不把投票權股數當市值）")
+    check("037833100" in byc and "03783310" not in byc and "001282102" in byc and "976391300" in byc and p["ok"],
+          f"8 位純數字先補一個 0 驗檢查碼（37833100→AAPL）、補 0 規則、類別黏在 CUSIP 前 {sorted(byc)}")
+    check(not _zero_stripped_doc("X  00846X10  1  2\nY  07986010  1  2\nZ  12541W20 1 2\nW  17296710  1  2\n"), "8 碼前綴格式（Elliott）不會被補 0")
+    el8 = ("<DOCUMENT>\n<TEXT>\nForm 13F Information Table Value Total: $3,000\n"
+           "AGILE SOFTWARE CORP DEL          COM               00846X10    1,000     295,614 SHS        DEFINED   01\n"
+           "BELLSOUTH CORP                   COM               07986010    1,000     378,640 SHS        DEFINED   01\n"
+           "BERKSHIRE HATHAWAY INC DEL       CL A              84670108    1,000          10 SHS        DEFINED   01\n</TEXT>\n</DOCUMENT>\n")
+    k8 = {r["cusip"] for r in parse_filing(el8, "2010-02-14", frozenset({"084670108"}))["rows"]}
+    check(k8 == {"00846X10", "07986010", "084670108"}, f"8 碼前綴格式裡，補 0 後是已知 CUSIP 的才補（BRK 84670108）{sorted(k8)}")
+    bad = _fake_xml([("APPLE INC", "037833100", 20_000_000, 100_000, "")], 30_000_000, 1)
+    check(not parse_filing(bad, "2025-02-14")["ok"], "XML 年份也要對上封面 tableValueTotal ±2%")
     el = ("<DOCUMENT>\n<TYPE>13F-HR\n<TEXT>\nForm 13F Information Table Value Total: $1,987,500\n"
           "APPLE COMPUTER INC         COM        037833100    1,487,500       100,000    SHS     DEFINED    01\n"
           "MICROSOFT CORP COM         COM        594918104      500,000        10,000    SHS     DEFINED    01\n</TEXT>\n</DOCUMENT>\n")
