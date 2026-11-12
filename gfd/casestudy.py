@@ -579,6 +579,18 @@ def _fmt(v, d=1, signed=False, unit=""):
     return s + unit
 
 
+def _usd(bn):
+    """十億美元 → 給人看的金額：≥1 兆寫「兆」、≥10 億寫「億」、更小寫「萬」（避免 0.02 十億顯示成 0）。"""
+    if bn is None:
+        return "—"
+    v = float(bn) * 1e9
+    if v >= 1e12:
+        return f"約 {v / 1e12:,.1f} 兆美元".replace(".0 兆", " 兆")
+    if v >= 1e8:
+        return f"約 {v / 1e8:,.0f} 億美元"
+    return f"約 {v / 1e4:,.0f} 萬美元"
+
+
 def _u(v, unit, d=1):
     return _fmt(v, 0 if unit == "bp" else d, True, {"%": "%", "bp": "bp", "pt": " 點"}.get(unit, ""))
 
@@ -883,13 +895,13 @@ def markdown(tab, trig_plain=None):
         hd = ext.get("headline")
         L.append(f"- 外部影響金額（研究整理，附來源；不同性質的數字不能相加）。{EXT_NOTE}")
         if hd and hd.get("usd_bn") is not None:
-            L.append(f"  - **代表數字**：{_fmt(hd['usd_bn'], 0)} 十億美元〔{KIND_LABEL.get(hd.get('kind'), '其他')}〕{hd.get('what') or ''}")
+            L.append(f"  - **代表數字**：{_usd(hd['usd_bn'])}〔{KIND_LABEL.get(hd.get('kind'), '其他')}〕{hd.get('what') or ''}")
         else:
             L.append("  - 代表數字：沒有（研究整理沒有挑出代表損失規模的一筆）")
         for i in ext["impacts"]:
             rng = i.get("range_bn")
-            L.append(f"  - 〔{KIND_LABEL.get(i.get('kind'), '其他')}〕{_fmt(i.get('usd_bn'), 0)} 十億美元"
-                     + (f"（範圍 {rng[0]}～{rng[1]}）" if rng else "") + f"：{i.get('what')}｜{i.get('source') or ''}"
+            L.append(f"  - 〔{KIND_LABEL.get(i.get('kind'), '其他')}〕{_usd(i.get('usd_bn'))}"
+                     + (f"（範圍 {_usd(rng[0])}～{_usd(rng[1])}）" if rng else "") + f"：{i.get('what')}｜{i.get('source') or ''}"
                      + (f"（{i.get('as_of')}）" if i.get("as_of") else "") + (f" {i.get('url')}" if i.get("url") else "")
                      + ("｜二手" if i.get("source_quality") == "secondary" else ""))
         if ext.get("notes"):

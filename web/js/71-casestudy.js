@@ -14,7 +14,13 @@ function cesU(v, unit, d) {
   return fmtSigned(v, d ?? (unit === "bp" ? 0 : 1), unit === "%" ? "%" : unit === "bp" ? "bp" : " 點");
 }
 const cesPct = (v) => (fin(v) ? `${fmtNum(v, 0)}%` : "—");
-const cesBn = (v) => (fin(v) ? fmtNum(v, v >= 100 ? 0 : 1) : "—");
+const cesBn = (v) => {   // 十億美元 → 約 N 兆／億／萬美元（避免 0.02 十億顯示成 0.0）
+  if (!fin(v)) return "—";
+  const x = v * 1e9;
+  if (x >= 1e12) return `約 ${fmtNum(x / 1e12, x >= 1e13 ? 0 : 1)} 兆美元`;
+  if (x >= 1e8) return `約 ${fmtNum(x / 1e8, 0)} 億美元`;
+  return `約 ${fmtNum(x / 1e4, 0)} 萬美元`;
+};
 const cesKind = (S, k) => ((S && S.kind_label) || {})[k] || "其他";
 const cesFname = (x) => [x.name, x.stock ? h("span", { class: "tag" }, "個股") : null];
 
@@ -67,7 +73,7 @@ function cesList(S, sel, onPick) {
         h("td", { class: "n" }, fin(r.vix_max) ? fmtNum(r.vix_max, 1) : "—", fin(r.vix0) ? h("span", { class: "sub" }, `事件前 ${fmtNum(r.vix0, 1)}`) : null),
         h("td", { class: "n" }, cesU(r.tnx, "bp")),
         h("td", { class: "n" }, fin(r.ext_max) ? `${cesBn(r.ext_max)}` : h("span", { class: "muted" }, "—"),
-          fin(r.ext_max) ? h("span", { class: "sub" }, `十億美元｜${cesKind(S, r.ext_kind)}`) : null))))));
+          fin(r.ext_max) ? h("span", { class: "sub" }, `${cesKind(S, r.ext_kind)}`) : null))))));
     more.textContent = showAll ? "只看前 15 個" : `顯示全部 ${rows.length} 個`;
     more.hidden = rows.length <= LIMIT;
   };
@@ -96,12 +102,12 @@ function cesBackground(T, S) {
       h("p", { class: "ces-extnote" }, S.ext_note || ""),
       HD && fin(HD.usd_bn)
         ? h("div", { class: "ces-head" }, h("div", { class: "ces-k" }, "代表數字（清單排序用）"),
-          h("div", { class: "ces-v" }, `${cesBn(HD.usd_bn)} 十億美元`, h("span", { class: "pill pill-neutral" }, cesKind(S, HD.kind))),
+          h("div", { class: "ces-v" }, `${cesBn(HD.usd_bn)}`, h("span", { class: "pill pill-neutral" }, cesKind(S, HD.kind))),
           h("p", {}, HD.what || ""), h("span", { class: "sub" }, HD.source || "", " ", link(HD.url)))
         : h("p", { class: "ces-none" }, "沒有代表損失規模的數字（下面的數字性質不同，不拿來排序）。"),
       h("ul", { class: "ces-ext" }, X.impacts.map((i) => h("li", {},
         h("span", { class: "pill pill-neutral" }, cesKind(S, i.kind)), " ",
-        h("b", {}, fin(i.usd_bn) ? `${cesBn(i.usd_bn)} 十億美元` : "沒有可靠數字"),
+        h("b", {}, fin(i.usd_bn) ? `${cesBn(i.usd_bn)}` : "沒有可靠數字"),
         i.range_bn && i.range_bn.length === 2 ? ` （範圍 ${cesBn(i.range_bn[0])}～${cesBn(i.range_bn[1])}）` : "",
         h("span", { class: "ces-what" }, i.what || ""),
         h("span", { class: "sub" }, [i.source, i.as_of].filter(Boolean).join("，"), " ", link(i.url),
