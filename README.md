@@ -615,13 +615,13 @@ python3 -m gfd.settings --add-proposals 提案.json
 **做法**：每年取申報期間 12-31 的 13F-HR 原始申報（不取 /A；當年沒有就取最後一季並標「不是第 4 季」），抓完整申報文字檔（一份含封面與資訊表）。2013 Q2 以後是 XML；以前的文字／HTML 表用「有效 CUSIP 後的前兩個數字＝市值、股數」逐行抓，**和封面的 Information Table Value Total 對帳，差 > 2% 整年略過**，不硬猜。金額單位：2023-01-03 以後申報的是美元、以前是千美元，一律換成美元；中位數每股市值不合理而換單位才合理時改單位並標明。每家每年：總市值（含選擇權列，對封面總值）、股票部位、檔數、前 10 大與權重、產業粗分（**公司名稱關鍵字，不是正式分類**）、和前一年比的新增／出清／加碼最多／減碼最多前 5。加碼金額＝(今年股數 − 去年股數×分割倍數)×今年每股市值；分割只靠申報本身判斷（≥3 家同時持有時看股數比中位數是否接近整數倍、每股市值比是否相反）。跨機構：每年 ≥3 家同時加碼（新買或股數 +10% 以上、每家 ≥ 500 萬美元）的標的，另列共同減碼。
 
 **指令**（13F 每季才變，**不在排程裡，不要每天抓**）：
-- `python3 -m gfd.inst13f --refresh`：連 SEC（只連 www.sec.gov 與 data.sec.gov，每秒 ≤4 次，User-Agent `global-flow-dashboard research tool`，**不含任何人的 email**）抓新申報，原始回應 gzip 快取在 `data/raw/inst13f/`（已有的不重抓），然後重算。SEC 回 403／429 就停下（結束碼 4），結果記在 `data/raw/inst13f/fetch_status.json`，網頁會顯示「資料沒有抓完」。
+- `python3 -m gfd.inst13f --refresh`：連 SEC（只連 www.sec.gov 與 data.sec.gov，每秒 ≤4 次）。SEC 要求 User-Agent 帶聯絡方式：信箱從環境變數 `GFD_SEC_CONTACT` 或不進版控的 `data/inst13f/contact.txt` 讀，UA＝`global-flow-dashboard research <信箱>`；**信箱絕不寫進程式碼、版控、輸出、log、網頁或 docs/**（狀態檔與錯誤訊息會先拿掉，重算後 `leak_check` 掃 data/inst13f、docs/、dashboard.html、logs/、程式碼，找到就結束碼 5）。都沒有時用 `global-flow-dashboard research tool`（www.sec.gov 會回 403）抓新申報，原始回應 gzip 快取在 `data/raw/inst13f/`（已有的不重抓），然後重算。SEC 回 403／429 就停下（結束碼 4），結果記在 `data/raw/inst13f/fetch_status.json`，網頁會顯示「資料沒有抓完」。
 - `python3 -m gfd.inst13f`：只讀快取重算 → `data/inst13f/site.json`＋五份 CSV（`inst13f_years／top10／changes／common／coverage.csv`）。`gfd.py build` 把 site.json 放成延後載入鍵 `inst13f`，`--public` 另把 CSV 複製到 docs/data/。
 - `python3 -m gfd.inst13f --selftest`：封閉測試（假 EDGAR 回應：XML 與舊文字格式各一、年度差異、分割、共同加碼、403 停下）。網頁測試 `tests/test_inst13f_section.py`。
 
-**2026-11-12 現況**：data.sec.gov 的 submissions 可以用（申報清單與覆蓋年份已有），但 **www.sec.gov 對這個不含聯絡方式的 User-Agent 回 403（Undeclared Automated Tool）**，申報檔一份都沒抓到，所以網頁上只有限制說明與覆蓋表。要抓需要擁有者決定 User-Agent 的聯絡方式（不能用個人 email 的話，可用專案／組織用的聯絡信箱），改 `inst13f.UA` 後跑 `--refresh`。
+**2026-11-12 現況**：data.sec.gov 的 submissions 可以用（申報清單與覆蓋年份已有），但 **www.sec.gov 對不含聯絡方式的 User-Agent 回 403（Undeclared Automated Tool）**，申報檔還沒抓，網頁上只有限制說明與覆蓋表。擁有者設好 `GFD_SEC_CONTACT`（或 contact.txt）後跑一次 `--refresh` 即可。
 
-**網頁怎麼接上**：`web/js/71-inst13f.js` 提供 `inst13fSection()`（回傳一張卡，畫的時候才載入 `inst13f`），並 push 到 `window.CS_EXTRA_SECTIONS`（`{id: "inst13f", title, render(host)}`）。事件研究分頁（另一個分支）合併後：若它讀 `window.CS_EXTRA_SECTIONS` 就自動出現；若掛點名稱不同，在它畫完自己的卡之後加一行 `host.append(inst13fSection())` 即可（`host` 是它的 `.grid`）。
+**網頁**：`web/js/71-inst13f.js` 往事件研究（`71-casestudy.js`）的掛點 `window.CS_EXTRA_SECTIONS` 放兩段：`scope: "page"` 的整段（事件清單下面：限制常駐 → 共同加碼 → 單一機構 → 點開才有的產業粗分／歷年／覆蓋表／下載），以及 `scope: "event"` 的「事件前後那兩年：各機構前 10 大」（事件那年的前一年年底 vs 當年年底，新進／掉出前 10 大、總市值；註明總市值變化多半是股價）。資料都在畫的時候才載入（延後載入鍵 `inst13f`）。
 
 ## 時事分析（2026-11-09，`gfd/news_events.py`）
 
