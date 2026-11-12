@@ -68,7 +68,7 @@ GAP = 0.5                                           # 每次請求間隔（秒�
 RETRY_WAITS = (10, 30, 90, 180)   # 5xx／逾時的重試等待秒數；403／429 不重試（直接停）
 DOLLAR_UNIT_FROM = "2023-01-03"                     # 這天以後申報的 13F 金額單位是美元，以前是千美元
 VALUE_TOL = 0.02                                    # 舊文字格式：解析出的總市值和封面申報總值差 > 2% 就略過那一年
-PRICE_OK = (0.5, 20000.0)                           # 中位數每股市值（美元）合理範圍：單位檢查用
+PRICE_OK = (0.5, 2000.0)                            # 中位數每股市值（美元）合理範圍：單位檢查用（Elliott 2000 以美元申報、誤當千美元時中位數約 4,000）
 SPLITS = (2, 3, 4, 5, 6, 8, 10, 15, 20, 25, 30, 40, 50)
 ADD_MIN = 0.10                                      # 股數增加 ≥ 10% 才算加碼（減少 ≥ 10% 才算減碼）
 ADD_USD_MIN = 5e6                                   # 跨機構共同加碼：每家的加碼金額至少 500 萬美元
@@ -372,7 +372,12 @@ def _parse_xml(info_doc, primary_doc):
 
 
 _CUSIP_RE = re.compile(r"(?<![0-9A-Z])([0-9A-Z]{6})[ \-]?([0-9A-Z]{2})[ \-]?([0-9])(?![0-9A-Z])")
-_NUM_RE = re.compile(r"(?<![\w.])\$?\d{1,3}(?:,\d{3})+(?![\w,])|(?<![\w.,$])\$?\d+(?![\w,.])")
+# 寬鬆模式（嚴格模式對不上封面總值時才用）：8 碼 CUSIP（沒有檢查碼，Elliott 2001–2011）、檢查碼不合的 9 碼（選擇權的替代 CUSIP，例 037833950）、
+# 前導 0 被吃掉的純數字 CUSIP（補 0 後檢查碼要正確，Two Sigma 2010–2011、SAC 1999–2003）
+_LOOSE_RE = re.compile(r"(?<![0-9A-Z.,$/\-])([0-9A-Z]{8,9})(?![0-9A-Z.,/\-])")
+# 數字：千分位或不分位，可帶小數（Bridgewater 2008–2011 的市值寫成 4826.304 千美元）
+_NUM_RE = re.compile(r"(?<![\w.,$/\-])\$?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?![\w,.%/\-])")
+_TOTAL_RE = re.compile(r"(?is)information\s+table\s+value(?:\s*\([^)]*\))?\s+total\s*[:\-]?\s*(?:\(\s*x?\s*\$?\s*1,?000\s*\))?\s*\$?\s*([\d,]+(?:\.\d+)?)")
 
 
 def _plain(text):
@@ -383,30 +388,69 @@ def _plain(text):
     return html.unescape(text).replace("\xa0", " ")
 
 
-def _parse_text(docs):
-    """2013 年以前的文字／HTML 資訊表：有效 CUSIP 後面的前兩個數字＝市值（千美元）、股數。"""
-    body = _plain("\n".join(t for _, t in docs))
-    m = re.search(r"(?is)information\s+table\s+value\s+total\s*[:\-]?\s*\$?\s*([\d,]+(?:\.\d+)?)", body)
-    total = _num(m.group(1)) if m else None
-    m = re.search(r"(?is)information\s+table\s+entry\s+total\s*[:\-]?\s*([\d,]+)", body)
-    entries = _num(m.group(1)) if m else None
+def _kind(rest):
+    if re.search(r"\bPUT\b|\bSHS?\s+P\b", rest):
+        return "PUT"
+    if re.search(r"\bCALL\b|\bSHS?\s+C\b", rest):
+        return "CALL"
+    return "PRN" if re.search(r"\bPRN\b", rest) else "SH"
+
+
+def _scan(body, loose):
     rows = []
     for line in body.splitlines():
         up = line.upper()
+        hit = None
         for cm in _CUSIP_RE.finditer(up):
             c = "".join(cm.groups())
-            if not cusip_ok(c) or c.isdigit() and len(set(c)) == 1:
+            if cusip_ok(c) and not (c.isdigit() and len(set(c)) == 1):
+                hit = (c, cm.start(), cm.end())
+                break
+        if hit is None and loose:
+            for cm in _LOOSE_RE.finditer(up):
+                c = cm.group(1)
+                if cm.start() >= 8 and sum(ch.isdigit() for ch in c) >= 3 and len(set(c)) > 1:
+                    hit = (c, cm.start(), cm.end())
+                    break
+        if hit is None and loose:
+            # 被試算表吃掉前導 0 的 CUSIP（例 2824100＝002824100 ABBOTT）：名稱後第一個數字 5～8 位，補 0 到 9 碼且檢查碼正確才收
+            cm = re.search(r"(?<![\w.,$/\-])(\d{5,8})(?=\s)", up[8:])
+            if cm and cusip_ok(cm.group(1).zfill(9)):
+                hit = (cm.group(1).zfill(9), cm.start() + 8, cm.end() + 8)
+        if hit is None:
+            continue
+        c, a, b = hit
+        rest = up[b:]
+        rest_n = re.sub(r"^\s+-(?=\s)", " 0", rest)      # 市值欄寫「-」＝0（Elliott 的權證、零值列）
+        nums = [x for x in (_num(t) for t in _NUM_RE.findall(rest_n)) if x is not None]
+        if len(nums) < 2:
+            continue
+        if nums[0] >= 1e10 and len(nums) >= 3:           # 固定欄寬：市值和股數黏在一起（例 109144316532000＝1091443｜16532000），用後面投票權股數（加總或單欄）拆開；拆不開就不收這一列
+            v0 = f"{nums[0]:.0f}"
+            cands = [sum(nums[1:4]), sum(nums[1:])] + nums[1:]        # 股數＝投票權三欄（單獨／共同／無）加總，或其中一欄
+            tail = next((f"{x:.0f}" for x in cands if x >= 1 and v0.endswith(f"{x:.0f}") and len(f"{x:.0f}") < len(v0)), None)
+            if tail is None:
                 continue
-            nums = [_num(x) for x in _NUM_RE.findall(up[cm.end():])]
-            nums = [x for x in nums if x is not None]
-            if len(nums) < 2:
-                continue
-            rest = up[cm.end():]
-            kind = "PUT" if re.search(r"\bPUT\b", rest) else "CALL" if re.search(r"\bCALL\b", rest) else ("PRN" if re.search(r"\bPRN\b", rest) else "SH")
-            pre = re.sub(r"\s{2,}", " ", line[:cm.start()]).strip(" |")
-            rows.append(dict(name=pre[:80], cls="", cusip=c, value=nums[0], shares=nums[1], kind=kind))
-            break
-    return rows, total, entries
+            nums = [float(v0[:-len(tail)]), float(tail)] + nums[1:]
+        pre = re.sub(r"\s{2,}", " ", line[:a]).strip(" |")
+        rows.append(dict(name=pre[:80], cls="", cusip=c, value=nums[0], shares=nums[1], kind=_kind(rest)))
+    return rows
+
+
+def _parse_text(docs):
+    """2013 年以前的文字／HTML 資訊表：CUSIP 後面的前兩個數字＝市值（千美元）、股數。
+    先用嚴格模式（9 碼、檢查碼正確）；總值對不上封面才試寬鬆模式（見 _LOOSE_RE）。兩種都要再過 parse_filing 的封面對帳。"""
+    body = _plain("\n".join(t for _, t in docs))
+    m = _TOTAL_RE.search(body)
+    total = _num(m.group(1)) if m else None
+    m = re.search(r"(?is)information\s+table\s+entry\s+total\s*[:\-]?\s*([\d,]+)", body)
+    entries = _num(m.group(1)) if m else None
+    rows, mode = _scan(body, False), "strict"
+    if total and abs(sum(r["value"] for r in rows) / total - 1) > VALUE_TOL:
+        lr = _scan(body, True)
+        if abs(sum(r["value"] for r in lr) / total - 1) < abs(sum(r["value"] for r in rows) / total - 1):
+            rows, mode = lr, "loose"
+    return rows, total, entries, mode
 
 
 def parse_filing(text, filed):
@@ -418,16 +462,26 @@ def parse_filing(text, filed):
         rows, total, entries = _parse_xml(info, prim)
         fmt = "xml"
     else:
-        rows, total, entries = _parse_text(docs)
-        fmt = "text"
+        rows, total, entries, mode = _parse_text(docs)
+        fmt = "text" if mode == "strict" else "text-loose"
     mult = 1.0 if filed >= DOLLAR_UNIT_FROM else 1000.0
     res = dict(fmt=fmt, n_rows=len(rows), entries=entries, unit="美元" if mult == 1 else "千美元", unit_fixed=False, ok=True, why="")
     raw_sum = sum(r["value"] for r in rows)
-    if fmt == "text":
-        if not rows or not total:
-            res.update(ok=False, why="舊文字格式：找不到持股列或封面總值，略過")
+    res["confidential"] = bool(re.search(r"(?is)confidential\s+(?:information|treatment)|<isConfidentialOmitted>\s*true", text))
+    if fmt.startswith("text"):
+        if not rows and (total == 0 or entries == 0 or total is None and res["confidential"]):
+            res.update(ok=False, why="公開申報沒有任何持股列（封面寫明機密資訊另行申報）")
+        elif not rows and entries:
+            res.update(ok=False, why=f"封面寫有 {entries:,.0f} 筆，但電子申報裡的資訊表是空的，略過")
+        elif not rows:
+            res.update(ok=False, why="舊文字格式：資訊表沒有可辨識的持股列，略過")
+        elif not total:
+            res.update(ok=False, why="封面沒有資訊表總值可以對帳，略過不硬猜")
         elif abs(raw_sum / total - 1) > VALUE_TOL:
-            res.update(ok=False, why=f"舊文字格式：解析總值 {raw_sum:,.0f} 和封面 {total:,.0f} 差 {100 * (raw_sum / total - 1):+.1f}%，略過不硬猜")
+            gap = raw_sum - total
+            typo = "（差額約整整 100 萬，疑似封面總值打錯一位數，但依規則不收）" if abs(abs(gap) - 1e6) <= 2 else ""
+            sci = "（有 CUSIP 被試算表改成科學記號，例 2.553E+109，救不回來）" if re.search(r"\b\d\.\d+E\+\d{2,3}\b", text) else ""
+            res.update(ok=False, why=f"舊文字格式：解析總值 {raw_sum:,.0f} 和封面 {total:,.0f} 差 {100 * (raw_sum / total - 1):+.1f}%{typo}{sci}，略過不硬猜")
     sh = [r for r in rows if r["kind"] == "SH" and r["shares"] > 0 and r["value"] > 0]
     if sh:
         med = statistics.median(r["value"] * mult / r["shares"] for r in sh)
@@ -460,9 +514,9 @@ SECTOR_RULES = [   # (產業, 名稱關鍵字)：依序比對，第一個中的�
             r"PHILLIPS 66|KINDER MORGAN|WILLIAMS COS|EOG|HESS|APACHE|ANADARKO|MIDSTREAM|PIPELINE|DRILLING|EXPLORATION|RESOURCES"),
     ("公用事業", r"UTILIT|ELECTRIC|\bPOWER\b|EDISON|DUKE ENERGY|SOUTHERN CO|NEXTERA|DOMINION|EXELON|WATER WORKS|AMERICAN WTR"),
     ("不動產", r"REIT|REALTY|PROPERTIES|PROPERTY|REAL ESTATE|AMERICAN TOWER|PROLOGIS|EQUINIX|SIMON PPTY|PUBLIC STORAGE|\bTOWER\b"),
-    ("原物料", r"CHEMICAL|STEEL|MINING|GOLD|COPPER|ALUMIN|METAL|MATERIAL|PAPER|DOW INC|DUPONT|LINDE|FREEPORT|NEWMONT|NUCOR|MOSAIC|NUTRIEN|FERTILIZ|LITHIUM|SHERWIN"),
+    ("原物料", r"CHEMICAL|STEEL|MINING|\bMNG\b|GOLD|COPPER|ALUMIN|METAL|MATERIAL|PAPER|DOW INC|DUPONT|LINDE|FREEPORT|NEWMONT|NUCOR|MOSAIC|NUTRIEN|FERTILIZ|LITHIUM|SHERWIN"),
     ("工業", r"BOEING|LOCKHEED|RAYTHEON|GENERAL ELECTRIC|HONEYWELL|CATERPILLAR|DEERE|3M|UNION PAC|UNITED PARCEL|FEDEX|NORTHROP|GENERAL DYNAMICS|"
-            r"AIRLINES|AIR LINES|RAILWAY|RAILROAD|AEROSPACE|DEFENSE|INDUSTR|MACHINE|EQUIPMENT|CONSTRUCTION|ENGINEERING|LOGISTICS|TRANSPORT|WASTE|EATON|EMERSON|ILLINOIS TOOL|UBER|"),
+            r"AIRLINES|AIR LINES|RAILWAY|RAILROAD|AEROSPACE|DEFENSE|INDUSTR|MACHINE|EQUIPMENT|CONSTRUCTION|ENGINEERING|LOGISTICS|TRANSPORT|WASTE|EATON|EMERSON|ILLINOIS TOOL|UBER"),
     ("消費", r"AMAZON|TESLA|WALMART|WAL-MART|WAL MART|HOME DEPOT|COSTCO|PROCTER|COCA|PEPSI|MCDONALD|NIKE|STARBUCKS|LOWES|TARGET|ALIBABA|BOOKING|"
             r"PHILIP MORRIS|ALTRIA|MONDELEZ|KRAFT|GENERAL MOTORS|FORD MTR|FORD MOTOR|RETAIL|STORES|FOODS|FOOD|BEVERAGE|RESTAURANT|HOTEL|RESORTS|CASINO|"
             r"APPAREL|AUTO|MOTORS|BRANDS|COLGATE|KIMBERLY|ESTEE|TJX|DOLLAR|EBAY|CHIPOTLE|MARRIOTT|HILTON|CRUISE|LULULEMON|ROSS STORES|BEST BUY|KROGER|SYSCO"),
@@ -482,9 +536,11 @@ def sector_of(name, cls=""):
 def positions(rows):
     """持股列（同一 CUSIP 可能分好幾列：不同經理人／投資裁量）→ {(cusip, kind): dict(name, cls, value, shares)}。"""
     out = {}
-    for r in rows:
-        k = (r["cusip"], r["kind"] if r["kind"] in ("PUT", "CALL") else ("PRN" if r["kind"] == "PRN" else "SH"))
-        p = out.setdefault(k, dict(name=r["name"], cls=r["cls"], value=0.0, shares=0.0))
+    for r in rows:   # 鍵用 CUSIP 前 8 碼（第 9 碼是檢查碼；Elliott 2001–2011 只申報 8 碼），顯示用第一次看到的完整 CUSIP
+        k = (r["cusip"][:8], r["kind"] if r["kind"] in ("PUT", "CALL") else ("PRN" if r["kind"] == "PRN" else "SH"))
+        p = out.setdefault(k, dict(name=" ".join((r["name"] or "").split()), cls=r["cls"], cusip=r["cusip"], value=0.0, shares=0.0))
+        if len(r["cusip"]) > len(p["cusip"]):
+            p["cusip"] = r["cusip"]
         p["value"] += r["value"]
         p["shares"] += r["shares"]
     return out
@@ -507,10 +563,10 @@ def year_summary(parsed, meta):
         sec[s] = sec.get(s, 0.0) + v["value"]
     total = parsed["sum_total"]
     return dict(year=meta["year"], report=meta["report"], filed=meta["filed"], acc=meta["acc"], cik=meta["cik"], not_q4=meta.get("not_q4", False),
-                fmt=parsed["fmt"], unit=parsed["unit"], unit_fixed=parsed["unit_fixed"], total=total, declared_total=parsed["declared_total"],
+                fmt=parsed["fmt"], unit=parsed["unit"], unit_fixed=parsed["unit_fixed"], confidential=parsed.get("confidential", False), total=total, declared_total=parsed["declared_total"],
                 check=(round(total / parsed["declared_total"] - 1, 6) if parsed["declared_total"] else None),
                 n_rows=parsed["n_rows"], entries=parsed["entries"], n_pos=len(st), equity=eq, options=opt,
-                top10=[dict(cusip=k, name=v["name"], value=v["value"], weight=v["value"] / eq if eq else None) for k, v in top],
+                top10=[dict(cusip=v["cusip"], name=v["name"], value=v["value"], weight=v["value"] / eq if eq else None) for k, v in top],
                 top10_weight=sum(v["value"] for _, v in top) / eq if eq else None,
                 sectors=[dict(sector=s, value=sec[s], weight=sec[s] / eq if eq else None) for s in SECTORS if s in sec])
 
@@ -561,10 +617,10 @@ def diff_year(prev, cur, ks, r_med):
     for c in set(prev) | set(cur):
         p, v = prev.get(c), cur.get(c)
         if p is None:
-            out.append(dict(cusip=c, name=v["name"], kind="new", delta=v["value"], value=v["value"], prev_value=0.0, ratio=None, split=1.0))
+            out.append(dict(key=c, cusip=v.get("cusip", c), name=v["name"], kind="new", delta=v["value"], value=v["value"], prev_value=0.0, ratio=None, split=1.0))
             continue
         if v is None:
-            out.append(dict(cusip=c, name=p["name"], kind="exit", delta=-p["value"], value=0.0, prev_value=p["value"], ratio=None, split=1.0))
+            out.append(dict(key=c, cusip=p.get("cusip", c), name=p["name"], kind="exit", delta=-p["value"], value=0.0, prev_value=p["value"], ratio=None, split=1.0))
             continue
         if not (p["shares"] > 0 and v["shares"] > 0):
             continue
@@ -573,7 +629,7 @@ def diff_year(prev, cur, ks, r_med):
         adj = s / k
         delta = (v["shares"] - p["shares"] * k) * (v["value"] / v["shares"])
         kind = "add" if adj >= 1 + ADD_MIN else "cut" if adj <= 1 - ADD_MIN else "hold"
-        out.append(dict(cusip=c, name=v["name"], kind=kind, delta=delta, value=v["value"], prev_value=p["value"], ratio=adj, split=k))
+        out.append(dict(key=c, cusip=v.get("cusip", c), name=v["name"], kind=kind, delta=delta, value=v["value"], prev_value=p["value"], ratio=adj, split=k))
     return out
 
 
@@ -596,17 +652,17 @@ def common_moves(diffs_by_inst, labels):
     adds, cuts, names = {}, {}, {}
     for key, diffs in diffs_by_inst.items():
         for d in diffs:
-            c = d["cusip"]
+            c = d.get("key", d["cusip"])
             if ":" in c:
                 continue
-            names.setdefault(c, d["name"])
+            names.setdefault(c, (d["name"], d["cusip"]))
             if d["kind"] in ("new", "add") and d["delta"] >= ADD_USD_MIN:
                 adds.setdefault(c, []).append((labels[key], d["delta"], d["kind"]))
             elif d["kind"] in ("exit", "cut") and -d["delta"] >= ADD_USD_MIN:
                 cuts.setdefault(c, []).append((labels[key], d["delta"], d["kind"]))
 
     def pack(m):
-        rows = [dict(cusip=c, name=names[c], n=len(v), usd=sum(x[1] for x in v), sector=sector_of(names[c]),
+        rows = [dict(cusip=names[c][1], name=names[c][0], n=len(v), usd=sum(x[1] for x in v), sector=sector_of(names[c][0]),
                      who=[dict(inst=x[0], usd=x[1], kind=x[2]) for x in sorted(v, key=lambda x: -abs(x[1]))])
                 for c, v in m.items() if len(v) >= COMMON_MIN]
         return sorted(rows, key=lambda r: (-r["n"], -abs(r["usd"])))
@@ -638,7 +694,8 @@ def analyze(raw=RAW, out=OUT, log=print, write=True):
             s = year_summary(parsed, meta)
             years.append(s)
             stock[(inst["key"], y)] = _stock(positions(parsed["rows"]))
-            note = "；".join(x for x in ("不是第 4 季（取當年最後一份）" if r.get("not_q4") else "", "單位依每股市值修正" if parsed["unit_fixed"] else "",
+            note = "；".join(x for x in ("不是第 4 季（取當年最後一份）" if r.get("not_q4") else "", "單位依每股市值修正" if parsed["unit_fixed"] else "", "部分持股以機密方式另報，公開表不完整" if parsed.get("confidential") else "",
+                                         "寬鬆模式解析（8 碼、選擇權或缺前導 0 的 CUSIP）" if parsed["fmt"] == "text-loose" else "",
                                          f"和封面總值差 {100 * s['check']:+.2f}%" if s["check"] is not None and abs(s["check"]) > 0.005 else "") if x)
             cov.append(dict(year=y, status="有", why=note, acc=r["acc"], fmt=parsed["fmt"]))
         per_inst[inst["key"]] = dict(years=years, coverage=cov, names=names)
@@ -657,7 +714,9 @@ def analyze(raw=RAW, out=OUT, log=print, write=True):
             ys = next(s for s in per_inst[k]["years"] if s["year"] == y)
             ys["changes"] = dict(changes_top(d), vs=y - 1)
         adds, cuts = common_moves(diffs, labels)
+        nq = sorted({next(s["report"] for s in per_inst[k]["years"] if s["year"] == y) for k in cur_by})
         common.append(dict(year=y, n_inst=len(cur_by), insts=[labels[k] for k in cur_by], adds=adds[:15], cuts=cuts[:10],
+                           not_q4=any(not r.endswith("-12-31") for r in nq), report=nq[-1],
                            n_adds=len(adds), n_cuts=len(cuts)))
     fs = raw / "fetch_status.json"
     site = dict(version=VERSION, built=dt.date.today().isoformat(), limits=LIMITS,
@@ -791,6 +850,8 @@ def _selftest():
         print(("PASS " if cond else "FAIL ") + msg)
         ok &= bool(cond)
 
+    check(sector_of("RANDOM XYZ CO") == "未分類" and sector_of("BARRICK MNG CORP") == "原物料"
+          and all(not (rx.endswith("|") or rx.startswith("|") or "||" in rx) for _, rx in SECTOR_RULES), "產業粗分沒有空的關鍵字（空的會吃掉所有未分類）")
     check(cusip_ok("037833100") and cusip_ok("594918104") and cusip_ok("67066G104") and not cusip_ok("037833101"), "CUSIP 檢查碼")
     # 文字格式（千美元）
     t = _fake_text([("APPLE INC", "037833100", 1000, 50000), ("MICROSOFT CORP", "594918104", 3000, 100000)], 4000)
@@ -805,7 +866,29 @@ def _selftest():
     p = parse_filing(x, "2025-02-14")
     check(p["fmt"] == "xml" and p["n_rows"] == 4 and p["sum_total"] == p["declared_total"] == 36_000_000 and p["unit"] == "美元", "XML 解析、美元單位、對上封面總值")
     pos = positions(p["rows"])
-    check(pos[("037833100", "SH")]["shares"] == 125_000 and ("67066G104", "CALL") in pos, "同 CUSIP 多列合併、選擇權分開")
+    check(pos[("03783310", "SH")]["shares"] == 125_000 and ("67066G10", "CALL") in pos and pos[("03783310", "SH")]["cusip"] == "037833100", "同 CUSIP 多列合併、選擇權分開")
+    # 真實舊格式的變體（2026-11-12 對真實申報改進）：(x $1000) 總值、小數市值、8 碼 CUSIP、選擇權替代 CUSIP、市值「-」、固定欄寬黏在一起
+    odd = ("<DOCUMENT>\n<TYPE>13F-HR\n<TEXT>\nForm 13F Information Table Entry Total:  5\nForm 13F Information Table Value (x $1000) Total:  $4,000\n"
+           "AGILE SOFTWARE CORP DEL          COM               00846X10    1,000     295,614 SHS        DEFINED   01       0        295,614\n"
+           "APPLE COMPUTER INC              Option     037833950      1,500.5       25,000           Put    Shared-Defined         1        25,000\n"
+           "CORMEDIX INC                 *W EXP 03/24/201 21900C118        -    390,720 SH       DEFINED    01          0    390,720    0\n"
+           "AMERICAN INTL GROUP INC      COM              026874107    100045920375 SH       SOLE                 7296400        0 38623975\n"
+           "MICROSOFT CORP              COM              594918104      499.5     10,000 SH  SOLE\n</TEXT>\n</DOCUMENT>\n")
+    p = parse_filing(odd, "2008-02-14")
+    byc = {r["cusip"]: r for r in p["rows"]}
+    check(p["ok"] and p["fmt"] == "text-loose" and p["n_rows"] == 5 and abs(p["sum_total"] - 4_000_000) < 1, f"寬鬆模式對上 (x $1000) 封面總值 {p['sum_total']} {p['why']}")
+    check(byc["037833950"]["kind"] == "PUT" and byc["21900C118"]["value"] == 0 and byc["026874107"]["value"] == 1_000_000 and byc["026874107"]["shares"] == 45_920_375,
+          "選擇權 CUSIP、市值「-」＝0、黏在一起的市值｜股數用投票權加總拆開")
+    p = parse_filing(odd.replace("$4,000", "$4,500"), "2008-02-14")
+    check(not p["ok"], "寬鬆模式也一樣要對上封面總值")
+    el = ("<DOCUMENT>\n<TYPE>13F-HR\n<TEXT>\nForm 13F Information Table Value Total: $1,987,500\n"
+          "APPLE COMPUTER INC         COM        037833100    1,487,500       100,000    SHS     DEFINED    01\n"
+          "MICROSOFT CORP COM         COM        594918104      500,000        10,000    SHS     DEFINED    01\n</TEXT>\n</DOCUMENT>\n")
+    p = parse_filing(el, "2001-02-14")
+    check(p["ok"] and p["unit_fixed"] and p["sum_total"] == 1_987_500, f"舊格式誤用美元申報（每股市值中位數 > 2,000）→ 改成美元 {p['sum_total']}")
+    p = parse_filing("<DOCUMENT>\n<TEXT>\nForm 13F Information Table Entry Total: 0\nForm 13F Information Table Value Total: $0\n"
+                     "Confidential information has been omitted from the public Form 13F report\n</TEXT>\n</DOCUMENT>\n", "2004-02-14")
+    check(not p["ok"] and "機密" in p["why"] and p["confidential"], "全部機密另報的申報：略過並寫明原因")
     p2 = parse_filing(x, "2022-02-14")
     check(p2["unit_fixed"] and p2["sum_total"] == 36_000_000, "2023 前申報但每股市值顯示已是美元 → 修正單位")
     # 年度差異與分割

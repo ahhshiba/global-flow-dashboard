@@ -33,22 +33,25 @@ function i13Select(label, items, cur, onPick) {
 function i13Common(D, box) {
   const years = (D.common || []).filter((y) => y.n_inst >= 3);
   if (!years.length) return box.replaceChildren(h("p", { class: "empty" }, "還沒有連續兩年都有資料、而且至少 3 家的年份，算不出共同加碼。"));
-  let cur = store.get("i13:cy", years[years.length - 1].year);
-  if (!years.some((y) => y.year === cur)) cur = years[years.length - 1].year;
+  const dflt = (years.filter((y) => !y.not_q4).pop() || years[years.length - 1]).year;   // 預設最近一個「年底比年底」
+  let cur = store.get("i13:cy", dflt);
+  if (!years.some((y) => y.year === cur)) cur = dflt;
   const draw = () => {
     const Y = years.find((y) => y.year === cur);
-    const rows = Y.adds.map((t) => h("tr", {},
+    const row = (t) => h("tr", {},
       h("td", {}, t.name, h("span", { class: "sub" }, `${t.sector}・CUSIP ${t.cusip}`),
         h("span", { class: "sub i13-who" }, t.who.map((w) => `${w.inst}${w.kind === "new" ? "（新買）" : ""} ${i13Signed(w.usd)}`).join("、"))),
       h("td", { class: "n" }, `${t.n} 家`),
-      h("td", { class: "n" }, i13Signed(t.usd))));
+      h("td", { class: "n" }, i13Signed(t.usd)));
+    const tbl = (list) => h("div", { class: "tbl-wrap" }, h("table", { class: "data i13-tbl" },
+      h("thead", {}, h("tr", {}, h("th", {}, "標的"), h("th", { class: "n" }, "家數"), h("th", { class: "n" }, "合計加碼"))), h("tbody", {}, list.map(row))));
+    const SHOW = 6;
     box.replaceChildren(
-      years.length > 1 ? i13Select("年", years.map((y) => [y.year, `${y.year}（比 ${y.year - 1}）`]), cur, (k) => { cur = k; store.set("i13:cy", k); draw(); }) : null,
+      years.length > 1 ? i13Select("年", years.map((y) => [y.year, y.not_q4 ? `${y.year}（${String(y.report).slice(5)} 比 ${y.year - 1} 年底）` : `${y.year}（比 ${y.year - 1}）`]), cur, (k) => { cur = k; store.set("i13:cy", k); draw(); }) : null,
       h("p", { class: "i13-lead" }, h("b", { class: "num" }, `${Y.n_adds} 檔`), `被至少 ${D.rules.common_min} 家同時加碼（${Y.n_inst} 家有資料：${Y.insts.join("、")}）；`,
         h("b", { class: "num" }, `${Y.n_cuts} 檔`), "被同時減碼。"),
-      rows.length ? h("div", { class: "tbl-wrap" }, h("table", { class: "data i13-tbl" },
-        h("thead", {}, h("tr", {}, h("th", {}, "標的"), h("th", { class: "n" }, "家數"), h("th", { class: "n" }, "合計加碼"))),
-        h("tbody", {}, rows))) : null,
+      Y.adds.length ? tbl(Y.adds.slice(0, SHOW)) : null,
+      Y.adds.length > SHOW ? moreBox(`再看 ${Y.adds.length - SHOW} 檔（依家數、金額排序）`, tbl(Y.adds.slice(SHOW))) : null,
       h("p", { class: "note" }, `加碼＝新買或股數增加 ≥ ${Math.round(100 * D.rules.add_min)}%，而且每家金額 ≥ ${i13Usd(D.rules.add_usd_min)}；金額＝股數變化 × 年底每股市值。`,
         "這是 13F 上的美股多頭部位變化，不等於這些機構的整體資金流向。"));
   };
@@ -72,7 +75,7 @@ function i13Inst(D, box) {
   let year = null;
   const draw = () => {
     const I = insts.find((i) => i.key === key);
-    if (!I.years.some((s) => s.year === year)) year = I.years[I.years.length - 1].year;
+    if (!I.years.some((s) => s.year === year)) year = (I.years.filter((s) => !s.not_q4).pop() || I.years[I.years.length - 1]).year;
     const S = I.years.find((s) => s.year === year);
     const top = S.top10.map((t, k) => h("tr", {}, h("td", { class: "n" }, String(k + 1)), h("td", {}, t.name),
       h("td", { class: "n" }, i13Usd(t.value)), h("td", { class: "n" }, i13Pct(t.weight))));
