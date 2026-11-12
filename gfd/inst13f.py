@@ -64,7 +64,8 @@ UA = "global-flow-dashboard research tool"          # 沒有聯絡信箱時的 U
 UA_WITH = "global-flow-dashboard research {}"       # 有聯絡信箱時（SEC 要求 User-Agent 帶聯絡方式）
 CONTACT_ENV = "GFD_SEC_CONTACT"
 CONTACT_FILE = OUT / "contact.txt"                  # data/ 整個不進版控（.gitignore）；信箱絕不寫進程式碼或會進版控的檔案
-GAP = 0.25                                          # 每次請求間隔（秒）＝每秒最多 4 次，SEC 上限是 10
+GAP = 0.5                                           # 每次請求間隔（秒）＝每秒最多 2 次（11-12 實跑每秒 4 次時 SEC 回 503，放慢）；SEC 上限是 10
+RETRY_WAITS = (10, 30, 90, 180)   # 5xx／逾時的重試等待秒數；403／429 不重試（直接停）
 DOLLAR_UNIT_FROM = "2023-01-03"                     # 這天以後申報的 13F 金額單位是美元，以前是千美元
 VALUE_TOL = 0.02                                    # 舊文字格式：解析出的總市值和封面申報總值差 > 2% 就略過那一年
 PRICE_OK = (0.5, 20000.0)                           # 中位數每股市值（美元）合理範圍：單位檢查用
@@ -144,10 +145,11 @@ class Refused(RuntimeError):
 class Fetcher:
     ALLOWED = ("https://www.sec.gov/", "https://data.sec.gov/")
 
-    def __init__(self, gap=GAP, opener=None, log=print, ua=None):
+    def __init__(self, gap=GAP, opener=None, log=print, ua=None, sleep=None):
         self.gap, self.log, self.n, self.bytes, self._last = gap, log, 0, 0, 0.0
         self.ua = ua or user_agent()
         self.opener = opener or urllib.request.urlopen
+        self.sleep = sleep or time.sleep
 
     def get(self, url):
         if not url.startswith(self.ALLOWED):
@@ -156,21 +158,32 @@ class Fetcher:
         if wait > 0:
             time.sleep(wait)
         req = urllib.request.Request(url, headers={"User-Agent": self.ua, "Accept-Encoding": "gzip", "Host": url.split("/")[2]})
-        self._last = time.monotonic()
-        self.n += 1
-        try:
-            with self.opener(req, timeout=120) as r:
-                body = r.read()
-                if (r.headers.get("Content-Encoding") or "").lower() == "gzip":
-                    body = gzip.decompress(body)
-        except urllib.error.HTTPError as e:
-            if e.code in (403, 429):
-                raise Refused(f"SEC 回 {e.code}：{url}（User-Agent {'帶聯絡信箱' if self.ua != UA else '＝' + repr(UA) + '，沒有聯絡信箱'}；依規定停下）") from None
-            if e.code == 404:
-                return None
-            raise
-        finally:
+        # 2026-11-12 實跑：SEC 偶爾回 503（伺服器忙），以前直接中斷整次抓取；改成 5xx／連線逾時等待後重試，最多 RETRY_WAITS 次
+        for attempt in range(len(RETRY_WAITS) + 1):
             self._last = time.monotonic()
+            self.n += 1
+            try:
+                with self.opener(req, timeout=120) as r:
+                    body = r.read()
+                    if (r.headers.get("Content-Encoding") or "").lower() == "gzip":
+                        body = gzip.decompress(body)
+                break
+            except urllib.error.HTTPError as e:
+                if e.code in (403, 429):
+                    raise Refused(f"SEC 回 {e.code}：{url}（User-Agent {'帶聯絡信箱' if self.ua != UA else '＝' + repr(UA) + '，沒有聯絡信箱'}；依規定停下）") from None
+                if e.code == 404:
+                    return None
+                if e.code < 500 or attempt >= len(RETRY_WAITS):
+                    raise
+                why = f"HTTP {e.code}"
+            except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+                if attempt >= len(RETRY_WAITS):
+                    raise
+                why = type(e).__name__
+            finally:
+                self._last = time.monotonic()
+            self.log(f"[inst13f] SEC {why}，{RETRY_WAITS[attempt]} 秒後重試（第 {attempt + 1}／{len(RETRY_WAITS)} 次）：{url}")
+            self.sleep(RETRY_WAITS[attempt])
         self.bytes += len(body)
         return body
 
