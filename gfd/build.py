@@ -47,13 +47,16 @@ FORECAST_WEEKLY = ROOT / "data" / "forecast" / "weekly"
 XSECTION_CSVS = ("xsection.csv", "xsection_ranks.csv", "xsection_stats.csv")
 # 避險掃描與前向帳本（gfd/hedge_deep.py，2026-11-10）的三份 CSV：公開版原樣複製到 docs/data/
 HEDGE_CSVS = ("hedge_scan.csv", "hedge_weekly.csv", "hedge_events.csv")
-LAZY_KEYS = ("cascade", "playbook", "scenario", "detail", "daily_latest", "daily", "news_events", "news_history", "casestudy")
+LAZY_KEYS = ("cascade", "playbook", "scenario", "detail", "daily_latest", "daily", "news_events", "news_history", "casestudy", "inst13f")
 # 事件研究（gfd/casestudy.py，2026-11-12）：data/casestudy/site.json＝事件清單＋全部研究表（延後載入鍵 casestudy；沒有就是 null）
 CASESTUDY_SITE = ROOT / "data" / "casestudy" / "site.json"
 # 時事分析（gfd/news_events.py，2026-11-09）：網站資料 site.json（延後載入鍵 news_events；沒有就是 null）與三份 CSV（公開版複製到 docs/data/）；
 # 2026-11-11 起「過去的時事」每一天的時事卡在 history.json（延後載入鍵 news_history；點開某一天才載入）
 NEWS_DIR = ROOT / "data" / "news_events"
 NEWS_CSVS = ("news_events.csv", "news_judgments.csv", "news_stats.csv")
+# 大型對沖基金 13F 年度整理（gfd/inst13f.py，2026-11-12）：site.json＝延後載入鍵 inst13f（沒有就是 null），五份 CSV 公開版複製到 docs/data/
+INST13F_DIR = ROOT / "data" / "inst13f"
+INST13F_CSVS = ("inst13f_years.csv", "inst13f_top10.csv", "inst13f_changes.csv", "inst13f_common.csv", "inst13f_coverage.csv")
 # 總覽 KPI 用到的日線尾巴：走勢小圖取日線最後 120 點（留 130）；「12 月」漲跌往回找「最新收盤日 − 365 天」以前
 # 最後一個週收盤，所以週線依日期截：最後一週往前 450 天，再多留一點在那之前（週線有缺口也找得到同一點）
 DETAIL_TAIL_D = 130
@@ -115,6 +118,12 @@ def run(log=print, public=False, run_status=None):
             news_hist = json.loads((NEWS_DIR / "history.json").read_text(encoding="utf-8"))
     except (ValueError, OSError, UnicodeDecodeError) as e:      # 過去的時事讀不到：只有點開某一天時顯示沒有資料
         log(f"[build] 警告：data/news_events/history.json 讀不到，過去的時事這次點不開：{e}")
+    inst13f = None
+    try:
+        if (INST13F_DIR / "site.json").exists():
+            inst13f = json.loads((INST13F_DIR / "site.json").read_text(encoding="utf-8"))
+    except (ValueError, OSError, UnicodeDecodeError) as e:      # 13F 整理壞了只讓那一段顯示「還沒有資料」
+        log(f"[build] 警告：data/inst13f/site.json 讀不到，13F 那一段這次沒有資料：{e}")
     case_site = None
     try:
         if CASESTUDY_SITE.exists():
@@ -131,7 +140,7 @@ def run(log=print, public=False, run_status=None):
                          table_src={k: f"data/casestudy_{k}.json?v={hashlib.sha256(t.encode('utf-8')).hexdigest()[:10]}"
                                     for k, t in case_tables.items()})
     lazy = dict(cascade=analysis.get("cascade"), playbook=analysis.get("playbook"), scenario=analysis.get("scenario"), detail=detail_items,
-                daily_latest=daily[0] if daily else None, daily=daily, news_events=news_site, news_history=news_hist, casestudy=case_site)
+                daily_latest=daily[0] if daily else None, daily=daily, news_events=news_site, news_history=news_hist, casestudy=case_site, inst13f=inst13f)
     lazy_text = {k: _json(v) for k, v in lazy.items()}
     if public:
         # 公開版：大塊資料各自一個檔，網址帶內容雜湊，內容沒變就沿用瀏覽器快取
@@ -151,7 +160,7 @@ def run(log=print, public=False, run_status=None):
         per_batch = sorted(p for p in scen_dir.iterdir() if SCENARIO_BATCH_RE.match(p.name)) if scen_dir.exists() else []
         for src in ([ROOT / "data" / "forecast" / n for n in FORECAST_CSVS] + [scen_dir / n for n in SCENARIO_CSVS + SCENARIO_SIMPLE]
                     + per_batch + weekly + [NEWS_DIR / n for n in NEWS_CSVS] + [ROOT / "data" / "xsection" / n for n in XSECTION_CSVS]
-                    + [ROOT / "data" / "hedge_ledger" / n for n in HEDGE_CSVS]):
+                    + [ROOT / "data" / "hedge_ledger" / n for n in HEDGE_CSVS] + [INST13F_DIR / n for n in INST13F_CSVS]):
             if src.exists():
                 dest = OUT_PUBLIC_DATA / src.name
                 tmp = dest.with_name(dest.name + ".tmp")

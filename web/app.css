@@ -1276,3 +1276,31 @@ details.ne-day[open] > summary::before { transform: rotate(90deg); }
 .ces-head .sub { font-size: 12px; color: var(--muted); }
 .ces-what { display: block; margin-top: 2px; }
 .ces-fbox .tag { margin-left: 3px; }
+
+/* 大型對沖基金公開持股（13F，2026-11-12，web/js/71-inst13f.js） */
+.i13 .i13-notes { margin-bottom: 14px; }
+.i13-warn { margin: 0 0 14px; padding: 10px 14px; border-radius: var(--radius-sm); background: var(--warn-soft); color: var(--ink); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.i13-warn b { color: var(--warn-ink); }
+.i13-chips { margin: 4px 0 10px; }
+.i13-row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 0 0 10px; }
+.i13-pick { display: inline-flex; gap: 6px; align-items: center; margin: 0 0 8px; }
+.i13-pick .lab { font-size: 12px; color: var(--muted); }
+.i13-sel { font: inherit; font-size: 13px; color: var(--ink); background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); padding: 3px 8px; }
+.i13-style { font-size: 12.5px; min-width: 0; overflow-wrap: anywhere; }
+.i13-lead { margin: 4px 0 8px; font-size: 13.5px; line-height: 1.6; }
+.i13-tbl .i13-who { margin-top: 2px; color: var(--ink-2); }
+.i13-chgs { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px 18px; }
+.i13-chg h4 { margin: 4px 0; font-size: 13px; font-weight: 600; }
+.i13-chg ol { margin: 0; padding-left: 1.4em; font-size: 12.5px; line-height: 1.7; }
+.i13-chg li { overflow-wrap: anywhere; }
+.i13-chg .i13-nm { margin-right: 6px; }
+.i13-bars { display: grid; gap: 4px; max-width: 36em; }
+.i13-bar { display: grid; grid-template-columns: 6.5em minmax(0, 1fr) 3em; gap: 8px; align-items: center; font-size: 12.5px; }
+.i13-bt { height: 8px; background: var(--surface-2); border-radius: 4px; overflow: hidden; }
+.i13-bt i { display: block; height: 100%; background: var(--accent); }
+.i13-bv { text-align: right; font-family: var(--f-mono); }
+.i13-cov { white-space: nowrap; font-family: var(--f-mono); letter-spacing: 0.5px; }
+.i13-c { display: inline-block; width: 1.05em; text-align: center; cursor: default; }
+.i13-c-有 { color: var(--accent); }
+.i13-c-略過 { color: var(--warn-ink); }
+.i13-c-未抓, .i13-c-none { color: var(--muted); }

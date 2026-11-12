@@ -1,0 +1,905 @@
+"""大型對沖基金的公開持股（SEC 13F-HR）年度整理（2026-11-12）。
+
+這是什麼、不是什麼（網頁上常駐同一段話，見 LIMITS）：
+  13F-HR 是美國 SEC 要求管理 1 億美元以上「13(f) 證券」的機構每季申報的持股表，只含美國上市股票（及部分 ETF、
+  可轉債、選擇權）的**多頭**部位，季末後 45 天才公布；看不到債券、匯率、期貨、交換、空單、海外股票、槓桿與現金。
+  Bridgewater 主要做宏觀（債券、匯率、期貨），Millennium／Citadel 大量用衍生品與槓桿——13F 只是冰山一角，
+  **不等於這些機構的整體資金流向**。
+
+做法：
+1. 機構清單事前寫死（INSTITUTIONS，CIK 用 EDGAR 公司搜尋查到、名稱以 submissions JSON 的 name 為準）。
+2. 抓取（只有 --refresh 才連網；只連 www.sec.gov 與 data.sec.gov；User-Agent 見 user_agent()：有聯絡信箱（環境變數
+   GFD_SEC_CONTACT，或不進版控的 data/inst13f/contact.txt）才帶，信箱只送給 SEC、不寫進任何輸出／log／網頁（scrub()＋selftest 檢查）；
+   每次請求間隔 ≥ GAP 秒 ≈ 每秒 4 次）：
+   data.sec.gov/submissions/CIK##########.json（＋較舊的分頁檔）列出申報 → 每年取「申報期間是 12-31」的 13F-HR
+   （不取 13F-HR/A 修正；同一期間有兩份原始申報取最早的）；那年沒有 Q4 就取當年最後一季並標明。
+   每份申報抓完整申報文字檔（Archives/edgar/data/<CIK>/<受理號>.txt，一份檔含封面與資訊表），gzip 存到
+   data/raw/inst13f/（已經有的不重抓；submissions 每次 --refresh 都重抓，因為會有新申報）。
+   SEC 回 403／429 就整個停下（Refused），不換 User-Agent。
+3. 解析：2013 年第 2 季以後是 XML 資訊表（nameOfIssuer、cusip、value、sshPrnamt、sshPrnamtType、putCall）；
+   以前是純文字或 HTML 表——用「有效 CUSIP（檢查碼正確）後面的前兩個數字＝市值、股數」逐行抓，然後**和封面上申報的
+   資訊表總市值（Form 13F Information Table Value Total）對帳**，差超過 VALUE_TOL 就整年略過並標明「舊格式解析不可靠」，不硬猜。
+   金額單位：申報日 2023-01-03 以後是美元，以前是千美元（SEC 規則修正；Q4 2022 那份是 2023 年 2 月申報的，所以已是美元）。
+   另做一個合理性檢查：中位數「市值÷股數」不在 PRICE_OK 範圍、換另一個單位才合理 → 換單位並標明 unit_fixed。
+4. 年度整理（每家每年）：申報總市值（含選擇權列，等於申報的 tableValueTotal）、股票部位市值（不含選擇權）、持股檔數、
+   前 10 大與權重（權重＝÷股票部位市值）、產業粗分（發行人名稱關鍵字，SECTOR_RULES；不是正式產業分類）、
+   和前一年比的新增／出清／加碼最多／減碼最多前 5 檔。
+   加碼金額＝(今年股數 − 去年股數×分割倍數) × 今年每股市值；新增＝去年沒有；出清＝今年沒有（金額＝去年市值）。
+   分割偵測（沒有外部股價，只用申報本身）：同一個 CUSIP 跨機構的「每股市值」中位數比 r 和持股股數比 s，
+   ≥3 家同時持有時 s 的中位數落在某個倍數 k 的 ±15% 內、且 r×k 在 0.3～3 之間 → 視為 k 倍分割（反分割同理）；
+   不到 3 家時，該機構自己的 s 要落在 k 的 ±3% 內。CUSIP 換號（併購、反分割常換號）會被看成「出清＋新增」。
+   只比相鄰兩年（前一年沒有資料就不比）；選擇權列（PUT／CALL）的市值是標的名目價值，不列入加減碼。
+5. 跨機構：每年「≥ COMMON_MIN 家同時加碼」（新增或股數增加 ≥ ADD_MIN）且每家加碼金額 ≥ ADD_USD_MIN 的標的；同樣列出共同減碼。
+   這是 13F 上美股多頭部位的變化，不等於整體資金流向。
+6. 輸出 data/inst13f/：site.json（網頁用，build 放成延後載入鍵 inst13f）、inst13f_years.csv、inst13f_top10.csv、
+   inst13f_changes.csv、inst13f_common.csv、inst13f_coverage.csv（build --public 複製到 docs/data/）。
+
+指令：
+  python3 -m gfd.inst13f              只讀快取重算（不連網）
+  python3 -m gfd.inst13f --refresh    連 SEC 抓新申報（13F 每季才變，不要每天跑；不在排程裡）
+  python3 -m gfd.inst13f --selftest   封閉自我測試（假 EDGAR 回應，不連網、不寫正式 data/）
+只用標準庫。
+"""
+import argparse
+import csv
+import datetime as dt
+import gzip
+import html
+import io
+import json
+import pathlib
+import re
+import statistics
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import xml.etree.ElementTree as ET
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+RAW = ROOT / "data" / "raw" / "inst13f"
+OUT = ROOT / "data" / "inst13f"
+UA = "global-flow-dashboard research tool"          # 沒有聯絡信箱時的 User-Agent（www.sec.gov 會回 403，那就停下）
+UA_WITH = "global-flow-dashboard research {}"       # 有聯絡信箱時（SEC 要求 User-Agent 帶聯絡方式）
+CONTACT_ENV = "GFD_SEC_CONTACT"
+CONTACT_FILE = OUT / "contact.txt"                  # data/ 整個不進版控（.gitignore）；信箱絕不寫進程式碼或會進版控的檔案
+GAP = 0.25                                          # 每次請求間隔（秒）＝每秒最多 4 次，SEC 上限是 10
+DOLLAR_UNIT_FROM = "2023-01-03"                     # 這天以後申報的 13F 金額單位是美元，以前是千美元
+VALUE_TOL = 0.02                                    # 舊文字格式：解析出的總市值和封面申報總值差 > 2% 就略過那一年
+PRICE_OK = (0.5, 20000.0)                           # 中位數每股市值（美元）合理範圍：單位檢查用
+SPLITS = (2, 3, 4, 5, 6, 8, 10, 15, 20, 25, 30, 40, 50)
+ADD_MIN = 0.10                                      # 股數增加 ≥ 10% 才算加碼（減少 ≥ 10% 才算減碼）
+ADD_USD_MIN = 5e6                                   # 跨機構共同加碼：每家的加碼金額至少 500 萬美元
+COMMON_MIN = 3                                      # 至少 3 家同時加碼
+TOPN, CHG_N = 10, 5
+VERSION = "i13f-1"
+
+# 機構清單（事前寫死，2026-11-12）。理由：管理資產規模大、常被稱為對沖基金、在美國申報 13F。
+# ciks：同一家機構不同時期的申報主體（舊的在前）；名稱是 submissions JSON 的 name（--check-ciks 會核對）。
+INSTITUTIONS = [
+    dict(key="bridgewater", label="Bridgewater", ciks=[("0001350694", "Bridgewater Associates, LP")],
+         style="宏觀為主（債券、匯率、期貨），13F 只看得到它的美股與 ETF"),
+    dict(key="millennium", label="Millennium", ciks=[("0001273087", "MILLENNIUM MANAGEMENT LLC")],
+         style="多經理人平台，大量用衍生品與槓桿、持有期短"),
+    dict(key="citadel", label="Citadel", ciks=[("0001423053", "CITADEL ADVISORS LLC")],
+         style="多策略平台，大量用選擇權與槓桿、持有期短"),
+    dict(key="renaissance", label="Renaissance", ciks=[("0001037389", "RENAISSANCE TECHNOLOGIES LLC")],
+         style="量化，持股檔數多、周轉快"),
+    dict(key="twosigma", label="Two Sigma", ciks=[("0001179392", "TWO SIGMA INVESTMENTS, LP")],
+         style="量化，持股檔數多、周轉快"),
+    dict(key="deshaw", label="D. E. Shaw", ciks=[("0001009207", "D. E. Shaw & Co., Inc.")],
+         style="量化＋多策略，大量用選擇權"),
+    dict(key="aqr", label="AQR", ciks=[("0001167557", "AQR CAPITAL MANAGEMENT LLC")],
+         style="量化因子，含共同基金等非對沖基金資產"),
+    dict(key="elliott", label="Elliott", ciks=[("0001048445", "ELLIOTT MANAGEMENT CORP"),
+                                                ("0001791786", "Elliott Investment Management L.P.")],
+         style="積極股東主義＋債權，13F 看不到它的債券與私人部位"),
+    dict(key="man", label="Man Group", ciks=[("0001637460", "Man Group plc")],
+         style="英國上市的量化與多策略集團，美股部位才進 13F"),
+    dict(key="point72", label="Point72（前 SAC）", ciks=[("0001018103", "SAC CAPITAL ADVISORS LLC"), ("0001451928", "SAC Capital Advisors LP"),
+                                                       ("0001603466", "Point72 Asset Management, L.P.")],
+         style="多經理人基本面平台；2014 年前是 SAC Capital"),
+]
+
+LIMITS = [
+    "13F 只含美國上市股票（及部分 ETF、可轉債、選擇權）的多頭部位；看不到債券、匯率、期貨、交換、空單、海外股票、槓桿與現金。",
+    "Bridgewater 主要做宏觀（債券、匯率、期貨），Millennium／Citadel 大量用衍生品與槓桿：13F 只是冰山一角，不等於這些機構的整體資金流向。",
+    "每年取第 4 季（12 月底）那一份，是季末那一天的快照，季末後 45 天才公布；一年中間的進出看不到。",
+    "2013 年第 2 季以前是文字格式，對不上封面總值的年份已略過並標明；申報主體換過（SAC→Point72、Elliott）的年份也可能有缺。",
+    "加碼／減碼用股數變化算（已嘗試排除股票分割，但只靠申報本身判斷）；CUSIP 換號會被看成出清再新增；選擇權不列入。",
+    "產業是依公司名稱關鍵字粗分，不是正式產業分類；金額 2023 年以後的申報是美元、以前是千美元，這裡一律換成美元。",
+]
+
+
+def contact(env=None, path=None):
+    """聯絡信箱：環境變數優先，其次 data/inst13f/contact.txt；格式不像信箱就當沒有。"""
+    import os
+    v = ((env if env is not None else os.environ.get(CONTACT_ENV)) or "").strip()
+    if not v:
+        f = path or CONTACT_FILE
+        try:
+            v = f.read_text(encoding="utf-8").strip() if f.exists() else ""
+        except OSError:
+            v = ""
+    return v if re.fullmatch(r"[^\s@<>]+@[^\s@<>]+\.[A-Za-z]{2,}", v) else ""
+
+
+def user_agent(c=None):
+    c = contact() if c is None else c
+    return UA_WITH.format(c) if c else UA
+
+
+def scrub(text, c=None):
+    """把聯絡信箱從要寫出去的文字（狀態、log、例外訊息）拿掉。"""
+    c = contact() if c is None else c
+    return text.replace(c, "<聯絡信箱>") if c and isinstance(text, str) else text
+
+
+class Refused(RuntimeError):
+    """SEC 拒絕（403／429）：整個抓取停下，不換 User-Agent。"""
+
+
+# ── 連網（只有 --refresh 用） ──
+class Fetcher:
+    ALLOWED = ("https://www.sec.gov/", "https://data.sec.gov/")
+
+    def __init__(self, gap=GAP, opener=None, log=print, ua=None):
+        self.gap, self.log, self.n, self.bytes, self._last = gap, log, 0, 0, 0.0
+        self.ua = ua or user_agent()
+        self.opener = opener or urllib.request.urlopen
+
+    def get(self, url):
+        if not url.startswith(self.ALLOWED):
+            raise ValueError(f"只准連 SEC：{url}")
+        wait = self._last + self.gap - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        req = urllib.request.Request(url, headers={"User-Agent": self.ua, "Accept-Encoding": "gzip", "Host": url.split("/")[2]})
+        self._last = time.monotonic()
+        self.n += 1
+        try:
+            with self.opener(req, timeout=120) as r:
+                body = r.read()
+                if (r.headers.get("Content-Encoding") or "").lower() == "gzip":
+                    body = gzip.decompress(body)
+        except urllib.error.HTTPError as e:
+            if e.code in (403, 429):
+                raise Refused(f"SEC 回 {e.code}：{url}（User-Agent {'帶聯絡信箱' if self.ua != UA else '＝' + repr(UA) + '，沒有聯絡信箱'}；依規定停下）") from None
+            if e.code == 404:
+                return None
+            raise
+        finally:
+            self._last = time.monotonic()
+        self.bytes += len(body)
+        return body
+
+
+def _atomic(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(data if isinstance(data, bytes) else data.encode("utf-8"))
+    tmp.replace(path)
+
+
+def _cik10(cik):
+    return str(int(cik)).zfill(10)
+
+
+def _sub_paths(raw, cik):
+    d = raw / "submissions"
+    return sorted(d.glob(f"CIK{_cik10(cik)}*.json")) if d.exists() else []
+
+
+def _filing_path(raw, cik, acc):
+    return raw / "filings" / str(int(cik)) / f"{acc}.txt.gz"
+
+
+def fetch_submissions(f, raw, cik):
+    """submissions JSON 主檔＋較舊的分頁檔（filings.files），每次都重抓。回傳主檔 dict。"""
+    c = _cik10(cik)
+    body = f.get(f"https://data.sec.gov/submissions/CIK{c}.json")
+    if body is None:
+        raise RuntimeError(f"找不到 CIK {c} 的 submissions")
+    _atomic(raw / "submissions" / f"CIK{c}.json", body)
+    main = json.loads(body)
+    for extra in (main.get("filings") or {}).get("files") or []:
+        b = f.get(f"https://data.sec.gov/submissions/{extra['name']}")
+        if b is not None:
+            _atomic(raw / "submissions" / extra["name"], b)
+    return main
+
+
+def load_filings(raw, cik):
+    """快取的 submissions → 申報清單 [dict(form, report, filed, acc, cik)]；另回傳 name。"""
+    name, rows = None, []
+    for p in _sub_paths(raw, cik):
+        d = json.loads(p.read_text(encoding="utf-8"))
+        block = (d.get("filings") or {}).get("recent") if "filings" in d else d
+        if "filings" in d:
+            name = d.get("name")
+        if not block:
+            continue
+        for i, form in enumerate(block.get("form") or []):
+            rows.append(dict(form=form, report=(block.get("reportDate") or [""])[i] or "", filed=block["filingDate"][i],
+                             acc=block["accessionNumber"][i], cik=str(int(cik))))
+    return name, rows
+
+
+def pick_yearly(filings):
+    """每年一份 13F-HR（不取 /A）：申報期間 12-31 那份；沒有就取當年最後一季（標 not_q4）。同一期間多份取最早申報的。"""
+    by_rep = {}
+    for r in filings:
+        if r["form"] != "13F-HR" or not re.match(r"^\d{4}-\d{2}-\d{2}$", r["report"]):
+            continue
+        cur = by_rep.get(r["report"])
+        if cur is None or r["filed"] < cur["filed"]:
+            by_rep[r["report"]] = r
+    out = {}
+    for rep, r in sorted(by_rep.items()):
+        y = int(rep[:4])
+        cur = out.get(y)
+        if cur is None or rep > cur["report"]:
+            out[y] = dict(r, not_q4=not rep.endswith("-12-31"))
+    return out
+
+
+def picks_for(inst, raw):
+    """一家機構所有 CIK 合併的每年一份（同一年兩個 CIK 都有時取申報期間較晚、再來是較晚的 CIK）。"""
+    out, names = {}, {}
+    for cik, _ in inst["ciks"]:
+        name, fl = load_filings(raw, cik)
+        names[cik] = name
+        for y, r in pick_yearly(fl).items():
+            if y not in out or r["report"] >= out[y]["report"]:
+                out[y] = r
+    return out, names
+
+
+def refresh(raw=RAW, log=print, fetcher=None, only=None):
+    """連 SEC 抓新申報。回傳統計 dict。被拒（Refused）直接往上丟。"""
+    f = fetcher or Fetcher(log=log)
+    t0 = time.monotonic()
+    insts = [i for i in INSTITUTIONS if not only or i["key"] in only]
+    for inst in insts:
+        for cik, _ in inst["ciks"]:
+            fetch_submissions(f, raw, cik)
+    todo = []
+    for inst in insts:
+        picks, _ = picks_for(inst, raw)
+        for y, r in sorted(picks.items()):
+            if not _filing_path(raw, r["cik"], r["acc"]).exists():
+                todo.append((inst, y, r))
+    log(f"[inst13f] submissions 已抓（{f.n} 次請求）；還要抓 {len(todo)} 份申報（預估再 {len(todo)} 次請求、約 {len(todo) * GAP / 60:.1f} 分鐘以上）")
+    missing = []
+    for k, (inst, y, r) in enumerate(todo, 1):
+        acc_nd = r["acc"].replace("-", "")
+        body = f.get(f"https://www.sec.gov/Archives/edgar/data/{r['cik']}/{r['acc']}.txt")
+        if body is None:          # 少數舊申報的完整文字檔放在受理號資料夾裡
+            body = f.get(f"https://www.sec.gov/Archives/edgar/data/{r['cik']}/{acc_nd}/{r['acc']}.txt")
+        if body is None:
+            missing.append(f"{inst['key']} {y} {r['acc']}")
+            continue
+        _atomic(_filing_path(raw, r["cik"], r["acc"]), gzip.compress(body, 6))
+        if k % 10 == 0:
+            log(f"[inst13f] {k}/{len(todo)}（{f.n} 次請求、{f.bytes / 1e6:.0f} MB）")
+    st = dict(requests=f.n, mb=round(f.bytes / 1e6, 1), seconds=round(time.monotonic() - t0, 1), missing=missing)
+    log(f"[inst13f] 抓取完成：{st}")
+    return st
+
+
+def _status(raw, **kw):
+    """最近一次 --refresh 的結果（網頁顯示「資料抓到哪天、有沒有被拒」）。信箱一律拿掉。"""
+    _atomic(raw / "fetch_status.json", scrub(json.dumps(dict(at=dt.datetime.now().isoformat(timespec="seconds"), **kw), ensure_ascii=False)))
+
+
+# ── 解析 ──
+def cusip_ok(c):
+    """CUSIP 檢查碼（第 9 碼）。"""
+    if not re.fullmatch(r"[0-9A-Z*@#]{8}[0-9]", c):
+        return False
+    tot = 0
+    for i, ch in enumerate(c[:8]):
+        v = int(ch) if ch.isdigit() else (ord(ch) - 55 if ch.isalpha() else {"*": 36, "@": 37, "#": 38}[ch])
+        if i % 2 == 1:
+            v *= 2
+        tot += v // 10 + v % 10
+    return (10 - tot % 10) % 10 == int(c[8])
+
+
+def _documents(text):
+    """完整申報文字檔 → [(TYPE, TEXT)]；另回傳表頭（FILED AS OF DATE 等）。"""
+    head = text.split("<DOCUMENT>", 1)[0]
+    docs = []
+    for blk in text.split("<DOCUMENT>")[1:]:
+        m = re.search(r"<TYPE>([^\n<]+)", blk)
+        t = re.search(r"<TEXT>(.*?)(?:</TEXT>|\Z)", blk, re.S)
+        docs.append(((m.group(1).strip() if m else ""), (t.group(1) if t else blk)))
+    return head, docs
+
+
+def _strip_ns(root):
+    for el in root.iter():
+        if isinstance(el.tag, str) and "}" in el.tag:
+            el.tag = el.tag.split("}", 1)[1]
+    return root
+
+
+def _xml_block(doc):
+    m = re.search(r"<XML>(.*?)</XML>", doc, re.S | re.I)
+    return (m.group(1) if m else doc).strip()
+
+
+def _num(s):
+    s = (s or "").replace(",", "").replace("$", "").strip()
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def _parse_xml(info_doc, primary_doc):
+    root = _strip_ns(ET.fromstring(_xml_block(info_doc)))
+    rows = []
+    for it in root.iter("infoTable"):
+        g = lambda tag: (it.findtext(tag) or "").strip()   # noqa: E731
+        sh = it.find("shrsOrPrnAmt")
+        rows.append(dict(name=g("nameOfIssuer"), cls=g("titleOfClass"), cusip=g("cusip").upper(),
+                         value=_num(g("value")) or 0.0,
+                         shares=_num(sh.findtext("sshPrnamt") if sh is not None else "") or 0.0,
+                         kind=(g("putCall").upper() or ((sh.findtext("sshPrnamtType") or "SH").strip().upper() if sh is not None else "SH"))))
+    total = entries = None
+    if primary_doc:
+        try:
+            p = _strip_ns(ET.fromstring(_xml_block(primary_doc)))
+            total, entries = _num(p.findtext(".//tableValueTotal")), _num(p.findtext(".//tableEntryTotal"))
+        except ET.ParseError:
+            pass
+    return rows, total, entries
+
+
+_CUSIP_RE = re.compile(r"(?<![0-9A-Z])([0-9A-Z]{6})[ \-]?([0-9A-Z]{2})[ \-]?([0-9])(?![0-9A-Z])")
+_NUM_RE = re.compile(r"(?<![\w.])\$?\d{1,3}(?:,\d{3})+(?![\w,])|(?<![\w.,$])\$?\d+(?![\w,.])")
+
+
+def _plain(text):
+    if re.search(r"<t[dr][\s>]", text, re.I):
+        text = re.sub(r"(?i)</t[dh]\s*>", "  ", text)
+        text = re.sub(r"(?i)<br\s*/?>|</tr\s*>|</p\s*>|</div\s*>", "\n", text)
+        text = re.sub(r"<[^>]+>", " ", text)
+    return html.unescape(text).replace("\xa0", " ")
+
+
+def _parse_text(docs):
+    """2013 年以前的文字／HTML 資訊表：有效 CUSIP 後面的前兩個數字＝市值（千美元）、股數。"""
+    body = _plain("\n".join(t for _, t in docs))
+    m = re.search(r"(?is)information\s+table\s+value\s+total\s*[:\-]?\s*\$?\s*([\d,]+(?:\.\d+)?)", body)
+    total = _num(m.group(1)) if m else None
+    m = re.search(r"(?is)information\s+table\s+entry\s+total\s*[:\-]?\s*([\d,]+)", body)
+    entries = _num(m.group(1)) if m else None
+    rows = []
+    for line in body.splitlines():
+        up = line.upper()
+        for cm in _CUSIP_RE.finditer(up):
+            c = "".join(cm.groups())
+            if not cusip_ok(c) or c.isdigit() and len(set(c)) == 1:
+                continue
+            nums = [_num(x) for x in _NUM_RE.findall(up[cm.end():])]
+            nums = [x for x in nums if x is not None]
+            if len(nums) < 2:
+                continue
+            rest = up[cm.end():]
+            kind = "PUT" if re.search(r"\bPUT\b", rest) else "CALL" if re.search(r"\bCALL\b", rest) else ("PRN" if re.search(r"\bPRN\b", rest) else "SH")
+            pre = re.sub(r"\s{2,}", " ", line[:cm.start()]).strip(" |")
+            rows.append(dict(name=pre[:80], cls="", cusip=c, value=nums[0], shares=nums[1], kind=kind))
+            break
+    return rows, total, entries
+
+
+def parse_filing(text, filed):
+    """完整申報文字檔 → dict(fmt, rows（金額已換成美元）, declared_total（美元）, entries, unit, unit_fixed, ok, why)。"""
+    head, docs = _documents(text)
+    info = next((t for typ, t in docs if re.search(r"<(?:\w+:)?informationTable\b", t, re.I)), None)
+    if info is not None:
+        prim = next((t for typ, t in docs if re.search(r"<(?:\w+:)?edgarSubmission\b", t, re.I)), None)
+        rows, total, entries = _parse_xml(info, prim)
+        fmt = "xml"
+    else:
+        rows, total, entries = _parse_text(docs)
+        fmt = "text"
+    mult = 1.0 if filed >= DOLLAR_UNIT_FROM else 1000.0
+    res = dict(fmt=fmt, n_rows=len(rows), entries=entries, unit="美元" if mult == 1 else "千美元", unit_fixed=False, ok=True, why="")
+    raw_sum = sum(r["value"] for r in rows)
+    if fmt == "text":
+        if not rows or not total:
+            res.update(ok=False, why="舊文字格式：找不到持股列或封面總值，略過")
+        elif abs(raw_sum / total - 1) > VALUE_TOL:
+            res.update(ok=False, why=f"舊文字格式：解析總值 {raw_sum:,.0f} 和封面 {total:,.0f} 差 {100 * (raw_sum / total - 1):+.1f}%，略過不硬猜")
+    sh = [r for r in rows if r["kind"] == "SH" and r["shares"] > 0 and r["value"] > 0]
+    if sh:
+        med = statistics.median(r["value"] * mult / r["shares"] for r in sh)
+        alt = 1000.0 if mult == 1 else 1.0
+        if not PRICE_OK[0] <= med <= PRICE_OK[1] and PRICE_OK[0] <= med * alt / mult <= PRICE_OK[1]:
+            mult, res["unit_fixed"] = alt, True
+            res["unit"] = ("美元" if mult == 1 else "千美元") + "（依每股市值修正）"
+    for r in rows:
+        r["value"] *= mult
+    res["rows"] = rows
+    res["declared_total"] = total * mult if total is not None else None
+    res["sum_total"] = raw_sum * mult
+    return res
+
+
+# ── 年度整理 ──
+SECTOR_RULES = [   # (產業, 名稱關鍵字)：依序比對，第一個中的算；只是粗分
+    ("ETF／基金", r"\bETF\b|SPDR|ISHARES|INVESCO QQQ|VANGUARD|SELECT SECTOR|PROSHARES|\bINDEX FD\b|\bTR UNIT\b|DIREXION|WISDOMTREE|\bFUND\b|\bFD\b"),
+    ("科技", r"MICROSOFT|APPLE|NVIDIA|INTEL\b|ORACLE|CISCO|BROADCOM|ADVANCED MICRO|QUALCOMM|TEXAS INSTR|SALESFORCE|ADOBE|IBM|INTL BUSINESS|INTERNATIONAL BUSINESS|"
+             r"MICRON|APPLIED MATL|LAM RESEARCH|KLA|SERVICENOW|INTUIT|PALANTIR|SNOWFLAKE|DELL|HEWLETT|\bHP\b|SEMICONDUCTOR|SOFTWARE|TECHNOLOG|SYSTEMS|COMPUTER|"
+             r"MICRO|ELECTRONIC|DIGITAL|DATA|NETWORK|CLOUD|SEMI|ANALOG|MARVELL|AUTODESK|WORKDAY|CROWDSTRIKE|FORTINET|PALO ALTO|ACCENTURE|TAIWAN SEMICONDUCTOR"),
+    ("通訊／媒體", r"ALPHABET|GOOGLE|META PLATFORMS|FACEBOOK|NETFLIX|COMCAST|VERIZON|AT&T|\bAT & T\b|T-MOBILE|DISNEY|WARNER|CHARTER COMM|COMMUNICATION|"
+                 r"TELECOM|WIRELESS|MEDIA|BROADCAST|ENTERTAINMENT|YAHOO|TWITTER|PINTEREST|SNAP INC|SPOTIFY|BAIDU|TENCENT|NEWS CORP|VIACOM|CBS|TIME WARNER"),
+    ("金融", r"BANK|BANCORP|FINANCIAL|FINL|JPMORGAN|J P MORGAN|GOLDMAN|MORGAN STANLEY|CITIGROUP|WELLS FARGO|BERKSHIRE|BLACKROCK|AMERICAN EXPRESS|"
+            r"VISA\b|MASTERCARD|PAYPAL|INSURANCE|ASSURANCE|\bINS\b|CAPITAL ONE|SCHWAB|CHUBB|AMERICAN INTL|METLIFE|PRUDENTIAL|TRAVELERS|HOLDINGS CORP FINL|"
+            r"CREDIT|LENDING|INVESTMENT|ASSET MANAGEMENT|EXCHANGE|NASDAQ INC|CME GROUP|S&P GLOBAL|MOODYS|BLACKSTONE|KKR|APOLLO"),
+    ("醫療", r"PHARMA|THERAPEUT|BIO|HEALTH|MEDICAL|MEDTRONIC|JOHNSON & JOHNSON|JOHNSON&JOHNSON|PFIZER|MERCK|ABBVIE|ABBOTT|LILLY|AMGEN|GILEAD|BRISTOL|"
+            r"UNITEDHEALTH|CVS|THERMO FISHER|DANAHER|SURGICAL|GENOMIC|ONCOLOGY|DIAGNOSTIC|LABORATOR|HOSPITAL|CARE\b|VERTEX|REGENERON|MODERNA|ELI LILLY|HUMANA|CIGNA|ANTHEM|ELEVANCE"),
+    ("能源", r"EXXON|CHEVRON|CONOCO|PETROL|\bOIL\b|\bGAS\b|ENERGY|SCHLUMBERGER|HALLIBURTON|BAKER HUGHES|OCCIDENTAL|PIONEER NAT|DEVON|MARATHON|VALERO|"
+            r"PHILLIPS 66|KINDER MORGAN|WILLIAMS COS|EOG|HESS|APACHE|ANADARKO|MIDSTREAM|PIPELINE|DRILLING|EXPLORATION|RESOURCES"),
+    ("公用事業", r"UTILIT|ELECTRIC|\bPOWER\b|EDISON|DUKE ENERGY|SOUTHERN CO|NEXTERA|DOMINION|EXELON|WATER WORKS|AMERICAN WTR"),
+    ("不動產", r"REIT|REALTY|PROPERTIES|PROPERTY|REAL ESTATE|AMERICAN TOWER|PROLOGIS|EQUINIX|SIMON PPTY|PUBLIC STORAGE|\bTOWER\b"),
+    ("原物料", r"CHEMICAL|STEEL|MINING|GOLD|COPPER|ALUMIN|METAL|MATERIAL|PAPER|DOW INC|DUPONT|LINDE|FREEPORT|NEWMONT|NUCOR|MOSAIC|NUTRIEN|FERTILIZ|LITHIUM|SHERWIN"),
+    ("工業", r"BOEING|LOCKHEED|RAYTHEON|GENERAL ELECTRIC|HONEYWELL|CATERPILLAR|DEERE|3M|UNION PAC|UNITED PARCEL|FEDEX|NORTHROP|GENERAL DYNAMICS|"
+            r"AIRLINES|AIR LINES|RAILWAY|RAILROAD|AEROSPACE|DEFENSE|INDUSTR|MACHINE|EQUIPMENT|CONSTRUCTION|ENGINEERING|LOGISTICS|TRANSPORT|WASTE|EATON|EMERSON|ILLINOIS TOOL|UBER|"),
+    ("消費", r"AMAZON|TESLA|WALMART|WAL-MART|WAL MART|HOME DEPOT|COSTCO|PROCTER|COCA|PEPSI|MCDONALD|NIKE|STARBUCKS|LOWES|TARGET|ALIBABA|BOOKING|"
+            r"PHILIP MORRIS|ALTRIA|MONDELEZ|KRAFT|GENERAL MOTORS|FORD MTR|FORD MOTOR|RETAIL|STORES|FOODS|FOOD|BEVERAGE|RESTAURANT|HOTEL|RESORTS|CASINO|"
+            r"APPAREL|AUTO|MOTORS|BRANDS|COLGATE|KIMBERLY|ESTEE|TJX|DOLLAR|EBAY|CHIPOTLE|MARRIOTT|HILTON|CRUISE|LULULEMON|ROSS STORES|BEST BUY|KROGER|SYSCO"),
+]
+_SECTOR_RE = [(s, re.compile(p)) for s, p in SECTOR_RULES]
+SECTORS = [s for s, _ in SECTOR_RULES] + ["未分類"]
+
+
+def sector_of(name, cls=""):
+    u = f"{name or ''} {cls or ''}".upper()
+    for s, rx in _SECTOR_RE:
+        if rx.search(u):
+            return s
+    return "未分類"
+
+
+def positions(rows):
+    """持股列（同一 CUSIP 可能分好幾列：不同經理人／投資裁量）→ {(cusip, kind): dict(name, cls, value, shares)}。"""
+    out = {}
+    for r in rows:
+        k = (r["cusip"], r["kind"] if r["kind"] in ("PUT", "CALL") else ("PRN" if r["kind"] == "PRN" else "SH"))
+        p = out.setdefault(k, dict(name=r["name"], cls=r["cls"], value=0.0, shares=0.0))
+        p["value"] += r["value"]
+        p["shares"] += r["shares"]
+    return out
+
+
+def _stock(pos):
+    """股票與債券部位（不含選擇權），只留市值 > 0 的。"""
+    return {k[0] + ("" if k[1] == "SH" else ":" + k[1]): v for k, v in pos.items() if k[1] not in ("PUT", "CALL") and v["value"] > 0}
+
+
+def year_summary(parsed, meta):
+    pos = positions(parsed["rows"])
+    st = _stock(pos)
+    eq = sum(v["value"] for v in st.values())
+    opt = sum(v["value"] for k, v in pos.items() if k[1] in ("PUT", "CALL"))
+    top = sorted(st.items(), key=lambda kv: -kv[1]["value"])[:TOPN]
+    sec = {}
+    for k, v in st.items():
+        s = sector_of(v["name"], v["cls"])
+        sec[s] = sec.get(s, 0.0) + v["value"]
+    total = parsed["sum_total"]
+    return dict(year=meta["year"], report=meta["report"], filed=meta["filed"], acc=meta["acc"], cik=meta["cik"], not_q4=meta.get("not_q4", False),
+                fmt=parsed["fmt"], unit=parsed["unit"], unit_fixed=parsed["unit_fixed"], total=total, declared_total=parsed["declared_total"],
+                check=(round(total / parsed["declared_total"] - 1, 6) if parsed["declared_total"] else None),
+                n_rows=parsed["n_rows"], entries=parsed["entries"], n_pos=len(st), equity=eq, options=opt,
+                top10=[dict(cusip=k, name=v["name"], value=v["value"], weight=v["value"] / eq if eq else None) for k, v in top],
+                top10_weight=sum(v["value"] for _, v in top) / eq if eq else None,
+                sectors=[dict(sector=s, value=sec[s], weight=sec[s] / eq if eq else None) for s in SECTORS if s in sec])
+
+
+def _price(v):
+    return v["value"] / v["shares"] if v["shares"] > 0 else None
+
+
+def split_factors(prev_by_inst, cur_by_inst):
+    """同一個 CUSIP 跨機構的每股市值比與股數比 → {cusip: k}（只放 ≥3 家可判斷的；其餘交給 _holder_split）。
+    也回傳每股市值比中位數 {cusip: r}。"""
+    ratios, prices = {}, {}
+    for key, cur in cur_by_inst.items():
+        prev = prev_by_inst.get(key)
+        if prev is None:
+            continue
+        for c, v in cur.items():
+            p = prev.get(c)
+            if p is None or ":" in c or not (v["shares"] > 0 and p["shares"] > 0):
+                continue
+            ratios.setdefault(c, []).append(v["shares"] / p["shares"])
+            pr0, pr1 = _price(p), _price(v)
+            if pr0 and pr1:
+                prices.setdefault(c, []).append(pr1 / pr0)
+    r_med = {c: statistics.median(x) for c, x in prices.items()}
+    ks = {}
+    for c, s in ratios.items():
+        if len(s) < 3 or c not in r_med:
+            continue
+        sm = statistics.median(s)
+        for k in SPLITS + tuple(1 / x for x in SPLITS):
+            if abs(sm / k - 1) <= 0.15 and 0.3 <= r_med[c] * k <= 3.0:
+                ks[c] = k
+                break
+    return ks, r_med
+
+
+def _holder_split(s, r):
+    for k in SPLITS + tuple(1 / x for x in SPLITS):
+        if abs(s / k - 1) <= 0.03 and r is not None and 0.3 <= r * k <= 3.0:
+            return k
+    return 1.0
+
+
+def diff_year(prev, cur, ks, r_med):
+    """一家機構相鄰兩年 → 每檔變化 [dict(cusip, name, kind=new/exit/add/cut/hold, delta（美元）, ratio, split)]。"""
+    out = []
+    for c in set(prev) | set(cur):
+        p, v = prev.get(c), cur.get(c)
+        if p is None:
+            out.append(dict(cusip=c, name=v["name"], kind="new", delta=v["value"], value=v["value"], prev_value=0.0, ratio=None, split=1.0))
+            continue
+        if v is None:
+            out.append(dict(cusip=c, name=p["name"], kind="exit", delta=-p["value"], value=0.0, prev_value=p["value"], ratio=None, split=1.0))
+            continue
+        if not (p["shares"] > 0 and v["shares"] > 0):
+            continue
+        s = v["shares"] / p["shares"]
+        k = ks.get(c) or (_holder_split(s, r_med.get(c)) if ":" not in c else 1.0)
+        adj = s / k
+        delta = (v["shares"] - p["shares"] * k) * (v["value"] / v["shares"])
+        kind = "add" if adj >= 1 + ADD_MIN else "cut" if adj <= 1 - ADD_MIN else "hold"
+        out.append(dict(cusip=c, name=v["name"], kind=kind, delta=delta, value=v["value"], prev_value=p["value"], ratio=adj, split=k))
+    return out
+
+
+def _brief(d):
+    return dict(cusip=d["cusip"], name=d["name"], delta=d["delta"], value=d["value"], prev_value=d["prev_value"],
+                ratio=d["ratio"], split=d["split"] if d["split"] != 1.0 else None)
+
+
+def changes_top(diffs):
+    by = lambda kind, key, rev: [_brief(d) for d in sorted((d for d in diffs if d["kind"] == kind), key=key, reverse=rev)[:CHG_N]]   # noqa: E731
+    return dict(new=by("new", lambda d: d["value"], True), exit=by("exit", lambda d: d["prev_value"], True),
+                add=by("add", lambda d: d["delta"], True), cut=by("cut", lambda d: d["delta"], False),
+                n_new=sum(d["kind"] == "new" for d in diffs), n_exit=sum(d["kind"] == "exit" for d in diffs),
+                n_add=sum(d["kind"] == "add" for d in diffs), n_cut=sum(d["kind"] == "cut" for d in diffs),
+                splits=sum(1 for d in diffs if d["split"] != 1.0))
+
+
+def common_moves(diffs_by_inst, labels):
+    """同一年各機構的變化 → 共同加碼／共同減碼（≥ COMMON_MIN 家、每家金額 ≥ ADD_USD_MIN）。"""
+    adds, cuts, names = {}, {}, {}
+    for key, diffs in diffs_by_inst.items():
+        for d in diffs:
+            c = d["cusip"]
+            if ":" in c:
+                continue
+            names.setdefault(c, d["name"])
+            if d["kind"] in ("new", "add") and d["delta"] >= ADD_USD_MIN:
+                adds.setdefault(c, []).append((labels[key], d["delta"], d["kind"]))
+            elif d["kind"] in ("exit", "cut") and -d["delta"] >= ADD_USD_MIN:
+                cuts.setdefault(c, []).append((labels[key], d["delta"], d["kind"]))
+
+    def pack(m):
+        rows = [dict(cusip=c, name=names[c], n=len(v), usd=sum(x[1] for x in v), sector=sector_of(names[c]),
+                     who=[dict(inst=x[0], usd=x[1], kind=x[2]) for x in sorted(v, key=lambda x: -abs(x[1]))])
+                for c, v in m.items() if len(v) >= COMMON_MIN]
+        return sorted(rows, key=lambda r: (-r["n"], -abs(r["usd"])))
+    return pack(adds), pack(cuts)
+
+
+def analyze(raw=RAW, out=OUT, log=print, write=True):
+    """只讀快取 → 年度整理、跨機構共同加碼 → site.json＋CSV。"""
+    labels = {i["key"]: i["label"] for i in INSTITUTIONS}
+    per_inst, coverage, stock = {}, [], {}
+    for inst in INSTITUTIONS:
+        picks, names = picks_for(inst, raw)
+        years, cov = [], []
+        for y, r in sorted(picks.items()):
+            p = _filing_path(raw, r["cik"], r["acc"])
+            meta = dict(r, year=y)
+            if not p.exists():
+                cov.append(dict(year=y, status="未抓", why="快取沒有這份申報（跑 --refresh）", acc=r["acc"]))
+                continue
+            text = gzip.decompress(p.read_bytes()).decode("utf-8", "replace")
+            try:
+                parsed = parse_filing(text, r["filed"])
+            except ET.ParseError as e:
+                cov.append(dict(year=y, status="略過", why=f"XML 解析失敗：{e}", acc=r["acc"]))
+                continue
+            if not parsed["ok"]:
+                cov.append(dict(year=y, status="略過", why=parsed["why"], acc=r["acc"], fmt=parsed["fmt"]))
+                continue
+            s = year_summary(parsed, meta)
+            years.append(s)
+            stock[(inst["key"], y)] = _stock(positions(parsed["rows"]))
+            note = "；".join(x for x in ("不是第 4 季（取當年最後一份）" if r.get("not_q4") else "", "單位依每股市值修正" if parsed["unit_fixed"] else "",
+                                         f"和封面總值差 {100 * s['check']:+.2f}%" if s["check"] is not None and abs(s["check"]) > 0.005 else "") if x)
+            cov.append(dict(year=y, status="有", why=note, acc=r["acc"], fmt=parsed["fmt"]))
+        per_inst[inst["key"]] = dict(years=years, coverage=cov, names=names)
+        coverage.append(dict(key=inst["key"], label=inst["label"], rows=cov))
+        log(f"[inst13f] {inst['label']}：{sum(c['status'] == '有' for c in cov)} 年可用、{sum(c['status'] != '有' for c in cov)} 年略過或未抓")
+    all_years = sorted({y for (_, y) in stock})
+    common = []
+    for y in all_years:
+        prev_by = {k: stock[(k, y - 1)] for k in labels if (k, y - 1) in stock and (k, y) in stock}
+        cur_by = {k: stock[(k, y)] for k in prev_by}
+        if not cur_by:
+            continue
+        ks, r_med = split_factors(prev_by, cur_by)
+        diffs = {k: diff_year(prev_by[k], cur_by[k], ks, r_med) for k in cur_by}
+        for k, d in diffs.items():
+            ys = next(s for s in per_inst[k]["years"] if s["year"] == y)
+            ys["changes"] = dict(changes_top(d), vs=y - 1)
+        adds, cuts = common_moves(diffs, labels)
+        common.append(dict(year=y, n_inst=len(cur_by), insts=[labels[k] for k in cur_by], adds=adds[:15], cuts=cuts[:10],
+                           n_adds=len(adds), n_cuts=len(cuts)))
+    fs = raw / "fetch_status.json"
+    site = dict(version=VERSION, built=dt.date.today().isoformat(), limits=LIMITS,
+                fetch=json.loads(fs.read_text(encoding="utf-8")) if fs.exists() else None,
+                rules=dict(add_min=ADD_MIN, add_usd_min=ADD_USD_MIN, common_min=COMMON_MIN, value_tol=VALUE_TOL, dollar_from=DOLLAR_UNIT_FROM),
+                institutions=[dict(key=i["key"], label=i["label"], style=i["style"], ciks=[dict(cik=c, name=n, found=per_inst[i["key"]]["names"].get(c)) for c, n in i["ciks"]],
+                                   years=per_inst[i["key"]]["years"], coverage=per_inst[i["key"]]["coverage"]) for i in INSTITUTIONS],
+                common=common)
+    if write:
+        write_outputs(site, out)
+    return site
+
+
+def _csv_text(header, rows):
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    w.writerow(header)
+    w.writerows(rows)
+    return buf.getvalue()
+
+
+CSV_FILES = ("inst13f_years.csv", "inst13f_top10.csv", "inst13f_changes.csv", "inst13f_common.csv", "inst13f_coverage.csv")
+
+
+def _r(v, d=0):
+    return "" if v is None else (round(v, d) if d else int(round(v)))
+
+
+def write_outputs(site, out):
+    out.mkdir(parents=True, exist_ok=True)
+    yrs, top, chg, cov = [], [], [], []
+    for i in site["institutions"]:
+        for s in i["years"]:
+            yrs.append([i["label"], s["year"], s["report"], s["filed"], s["acc"], s["fmt"], s["unit"], _r(s["total"]), _r(s["declared_total"]),
+                        "" if s["check"] is None else f"{s['check']:.6f}", _r(s["equity"]), _r(s["options"]), s["n_pos"], s["n_rows"],
+                        "" if s["top10_weight"] is None else f"{s['top10_weight']:.4f}", "Y" if s["not_q4"] else ""])
+            for rank, t in enumerate(s["top10"], 1):
+                top.append([i["label"], s["year"], rank, t["cusip"], t["name"], _r(t["value"]), "" if t["weight"] is None else f"{t['weight']:.4f}",
+                            sector_of(t["name"])])
+            c = s.get("changes")
+            if c:
+                for kind, zh in (("new", "新增"), ("exit", "出清"), ("add", "加碼"), ("cut", "減碼")):
+                    for rank, t in enumerate(c[kind], 1):
+                        chg.append([i["label"], s["year"], c["vs"], zh, rank, t["cusip"], t["name"], _r(t["delta"]), _r(t["prev_value"]), _r(t["value"]),
+                                    "" if t["ratio"] is None else f"{t['ratio']:.4f}", "" if t["split"] is None else f"{t['split']:g}"])
+        for c in i["coverage"]:
+            cov.append([i["label"], c["year"], c["status"], c.get("fmt", ""), c["acc"], c["why"]])
+    com = []
+    for y in site["common"]:
+        for side, zh in (("adds", "共同加碼"), ("cuts", "共同減碼")):
+            for t in y[side]:
+                com.append([y["year"], zh, t["cusip"], t["name"], t["n"], _r(t["usd"]), t["sector"], "；".join(f"{w['inst']} {w['usd'] / 1e6:+.0f}M" for w in t["who"])])
+    files = {
+        "inst13f_years.csv": _csv_text(["機構", "年", "申報期間", "申報日", "受理號", "格式", "原始單位", "總市值_美元", "封面總值_美元", "對帳差", "股票部位_美元",
+                                        "選擇權名目_美元", "持股檔數", "資訊表列數", "前10大權重", "非第4季"], yrs),
+        "inst13f_top10.csv": _csv_text(["機構", "年", "名次", "CUSIP", "發行人", "市值_美元", "權重", "產業粗分"], top),
+        "inst13f_changes.csv": _csv_text(["機構", "年", "比較年", "類別", "名次", "CUSIP", "發行人", "變化金額_美元", "去年市值_美元", "今年市值_美元",
+                                          "分割調整後股數比", "分割倍數"], chg),
+        "inst13f_common.csv": _csv_text(["年", "類別", "CUSIP", "發行人", "家數", "合計金額_美元", "產業粗分", "各家"], com),
+        "inst13f_coverage.csv": _csv_text(["機構", "年", "狀態", "格式", "受理號", "說明"], cov),
+    }
+    for name, text in files.items():
+        _atomic(out / name, "﻿" + text)
+    _atomic(out / "site.json", json.dumps(site, ensure_ascii=False, separators=(",", ":")))
+
+
+def leak_check(c=None, roots=None):
+    """聯絡信箱不得出現在輸出、狀態檔、網頁與 docs/：回傳出現的檔案清單（空＝乾淨）。"""
+    c = contact() if c is None else c
+    if not c:
+        return []
+    needle = c.encode("utf-8")
+    hits = []
+    for root in roots or (OUT, RAW / "fetch_status.json", ROOT / "docs", ROOT / "dashboard.html", ROOT / "dashboard.artifact.html", ROOT / "logs", ROOT / "web", ROOT / "gfd", ROOT / "tests", ROOT / "README.md"):
+        files = [root] if root.is_file() else (sorted(x for x in root.rglob("*") if x.is_file()) if root.exists() else [])
+        for f in files:
+            if f == CONTACT_FILE:
+                continue
+            try:
+                if needle in f.read_bytes():
+                    hits.append(str(f))
+            except OSError:
+                pass
+    return hits
+
+
+def check_ciks(raw=RAW, log=print):
+    """快取的 submissions 名稱和常數比對。"""
+    bad = []
+    for inst in INSTITUTIONS:
+        for cik, want in inst["ciks"]:
+            name, fl = load_filings(raw, cik)
+            n13 = sum(r["form"] == "13F-HR" for r in fl)
+            log(f"{inst['label']:<18} CIK {cik}  EDGAR：{name!r}  13F-HR {n13} 份")
+            if name is None or name.lower().replace(",", "").replace(".", "") != want.lower().replace(",", "").replace(".", ""):
+                bad.append((cik, want, name))
+    return bad
+
+
+# ── 封閉自我測試 ──
+def _fake_sub(cik, name, rows):
+    return json.dumps(dict(cik=cik, name=name, filings=dict(recent=dict(
+        form=[r[0] for r in rows], reportDate=[r[1] for r in rows], filingDate=[r[2] for r in rows], accessionNumber=[r[3] for r in rows]), files=[])))
+
+
+def _fake_xml(rows, total, entries):
+    info = "".join(f"<infoTable><nameOfIssuer>{html.escape(n, quote=False)}</nameOfIssuer><titleOfClass>COM</titleOfClass><cusip>{c}</cusip><value>{v}</value>"
+                   f"<shrsOrPrnAmt><sshPrnamt>{s}</sshPrnamt><sshPrnamtType>SH</sshPrnamtType></shrsOrPrnAmt>{f'<putCall>{pc}</putCall>' if pc else ''}"
+                   f"<investmentDiscretion>SOLE</investmentDiscretion></infoTable>" for n, c, v, s, pc in rows)
+    return ("<SEC-HEADER>\nFILED AS OF DATE:\t20250214\n</SEC-HEADER>\n<DOCUMENT>\n<TYPE>13F-HR\n<TEXT>\n<XML>\n<?xml version=\"1.0\"?>\n"
+            "<edgarSubmission xmlns=\"http://www.sec.gov/edgar/thirteenffiler\"><formData><summaryPage>"
+            f"<tableEntryTotal>{entries}</tableEntryTotal><tableValueTotal>{total}</tableValueTotal></summaryPage></formData></edgarSubmission>\n</XML>\n</TEXT>\n</DOCUMENT>\n"
+            "<DOCUMENT>\n<TYPE>INFORMATION TABLE\n<TEXT>\n<XML>\n<?xml version=\"1.0\"?>\n"
+            f"<ns1:informationTable xmlns:ns1=\"http://www.sec.gov/edgar/document/thirteenf/informationtable\">{info.replace('<', '<ns1:').replace('<ns1:/', '</ns1:')}</ns1:informationTable>\n"
+            "</XML>\n</TEXT>\n</DOCUMENT>\n")
+
+
+def _fake_text(rows, total):
+    lines = "\n".join(f"{n:<28}COM       {c[:6]} {c[6:8]} {c[8]}  {v:>10,} {s:>12,} SH        SOLE        {s:,}" for n, c, v, s in rows)
+    return ("<DOCUMENT>\n<TYPE>13F-HR\n<TEXT>\nFORM 13F SUMMARY PAGE\nForm 13F Information Table Entry Total:   %d\n"
+            "Form 13F Information Table Value Total:   $%s\n(thousands)\n\nNAME OF ISSUER             TITLE     CUSIP        VALUE(x$1000) SHARES\n%s\n</TEXT>\n</DOCUMENT>\n"
+            % (len(rows), f"{total:,}", lines))
+
+
+def _selftest():
+    global INSTITUTIONS
+    ok = True
+
+    def check(cond, msg):
+        nonlocal ok
+        print(("PASS " if cond else "FAIL ") + msg)
+        ok &= bool(cond)
+
+    check(cusip_ok("037833100") and cusip_ok("594918104") and cusip_ok("67066G104") and not cusip_ok("037833101"), "CUSIP 檢查碼")
+    # 文字格式（千美元）
+    t = _fake_text([("APPLE INC", "037833100", 1000, 50000), ("MICROSOFT CORP", "594918104", 3000, 100000)], 4000)
+    p = parse_filing(t, "2012-02-14")
+    check(p["fmt"] == "text" and p["ok"] and p["n_rows"] == 2 and p["sum_total"] == 4_000_000 and p["declared_total"] == 4_000_000, f"舊文字格式解析與千美元換算 {p['sum_total']}")
+    p = parse_filing(_fake_text([("APPLE INC", "037833100", 1000, 50000)], 9999), "2012-02-14")
+    check(not p["ok"] and "略過" in p["why"], "舊文字格式對不上封面總值就略過")
+    # XML（2023 以後美元；含選擇權列）
+    x = _fake_xml([("APPLE INC", "037833100", 20_000_000, 100_000, ""), ("APPLE INC", "037833100", 5_000_000, 25_000, ""),
+                   ("NVIDIA CORPORATION", "67066G104", 10_000_000, 80_000, ""), ("NVIDIA CORPORATION", "67066G104", 1_000_000, 8000, "Call")],
+                  36_000_000, 4)
+    p = parse_filing(x, "2025-02-14")
+    check(p["fmt"] == "xml" and p["n_rows"] == 4 and p["sum_total"] == p["declared_total"] == 36_000_000 and p["unit"] == "美元", "XML 解析、美元單位、對上封面總值")
+    pos = positions(p["rows"])
+    check(pos[("037833100", "SH")]["shares"] == 125_000 and ("67066G104", "CALL") in pos, "同 CUSIP 多列合併、選擇權分開")
+    p2 = parse_filing(x, "2022-02-14")
+    check(p2["unit_fixed"] and p2["sum_total"] == 36_000_000, "2023 前申報但每股市值顯示已是美元 → 修正單位")
+    # 年度差異與分割
+    A0 = {"AAA": dict(name="A", cls="", value=100e6, shares=1e6), "BBB": dict(name="B", cls="", value=50e6, shares=1e6), "CCC": dict(name="C", cls="", value=30e6, shares=1e6)}
+    A1 = {"AAA": dict(name="A", cls="", value=200e6, shares=10e6), "BBB": dict(name="B", cls="", value=90e6, shares=1.5e6), "DDD": dict(name="D", cls="", value=20e6, shares=1e6)}
+    ks, r = split_factors({"x": A0, "y": A0, "z": A0}, {"x": A1, "y": A1, "z": A1})
+    check(ks.get("AAA") == 10 and "BBB" not in ks, f"跨機構偵測 10 倍分割 {ks}")
+    d = {x["cusip"]: x for x in diff_year(A0, A1, ks, r)}
+    check(d["AAA"]["kind"] == "hold" and abs(d["AAA"]["ratio"] - 1) < 1e-9, "分割不算加碼")
+    check(d["BBB"]["kind"] == "add" and abs(d["BBB"]["delta"] - 0.5e6 * 60) < 1, "加碼金額＝增加股數×今年每股市值")
+    check(d["CCC"]["kind"] == "exit" and d["CCC"]["delta"] == -30e6 and d["DDD"]["kind"] == "new", "出清與新增")
+    ks1, r1 = split_factors({"x": A0}, {"x": A1})
+    check(diff_year(A0, A1, ks1, r1)[0] and {x["cusip"]: x for x in diff_year(A0, A1, ks1, r1)}["AAA"]["kind"] == "hold", "單一機構的精確 10 倍也當分割")
+    # 跨機構共同加碼
+    adds, cuts = common_moves({"x": diff_year(A0, A1, ks, r), "y": diff_year(A0, A1, ks, r), "z": diff_year(A0, A1, ks, r)}, dict(x="X", y="Y", z="Z"))
+    check([a["cusip"] for a in adds] == ["BBB", "DDD"] and adds[0]["n"] == 3 and [c["cusip"] for c in cuts] == ["CCC"], f"共同加碼／減碼 {[a['cusip'] for a in adds]}")
+    adds2, _ = common_moves({"x": diff_year(A0, A1, ks, r), "y": diff_year(A0, A1, ks, r)}, dict(x="X", y="Y"))
+    check(adds2 == [], "不到 3 家不算共同加碼")
+    # 端到端：假的快取目錄（不連網、不寫正式 data/）
+    saved = INSTITUTIONS
+    with tempfile.TemporaryDirectory() as td:
+        raw, out = pathlib.Path(td) / "raw", pathlib.Path(td) / "out"
+        rows_x = [("APPLE INC", "037833100", 25_000, 125_000, ""), ("MICROSOFT CORP", "594918104", 9_000, 150_000, "")]
+        rows_t = [("APPLE INC", "037833100", 1000, 50000), ("MICROSOFT CORP", "594918104", 3000, 100000)]
+        for cik, nm in (("1", "FUND ONE"), ("2", "FUND TWO"), ("3", "FUND THREE")):
+            subs = [("13F-HR", "2012-12-31", "2013-02-14", f"000000000{cik}-13-000001"), ("13F-HR", "2013-12-31", "2014-02-14", f"000000000{cik}-14-000001"),
+                    ("13F-HR/A", "2013-12-31", "2014-03-01", f"000000000{cik}-14-000009"), ("13F-HR", "2013-09-30", "2013-11-14", f"000000000{cik}-13-000005")]
+            _atomic(raw / "submissions" / f"CIK{_cik10(cik)}.json", _fake_sub(cik, nm, subs))
+            _atomic(_filing_path(raw, cik, f"000000000{cik}-13-000001"), gzip.compress(_fake_text(rows_t, 4000).encode()))
+            _atomic(_filing_path(raw, cik, f"000000000{cik}-14-000001"), gzip.compress(_fake_xml(rows_x, 34_000, 2).encode()))
+        INSTITUTIONS = [dict(key=k, label=k.upper(), ciks=[(c, n)], style="") for k, c, n in (("one", "1", "FUND ONE"), ("two", "2", "FUND TWO"), ("three", "3", "FUND THREE"))]
+        try:
+            picks, _ = picks_for(INSTITUTIONS[0], raw)
+            check(sorted(picks) == [2012, 2013] and picks[2013]["acc"].endswith("14-000001"), "每年取第 4 季原始申報、不取修正")
+            site = analyze(raw, out, log=lambda *a: None)
+            ys = site["institutions"][0]["years"]
+            check([s["year"] for s in ys] == [2012, 2013] and ys[0]["total"] == 4_000_000 and ys[1]["total"] == 34_000_000, "端到端年度總市值（千美元→美元）")
+            ch = ys[1]["changes"]
+            check(ch["n_add"] == 2 and ch["add"][0]["cusip"] == "037833100", f"端到端加碼 {ch['n_add']}")
+            check(site["common"] and site["common"][0]["n_adds"] == 1 and site["common"][0]["adds"][0]["n"] == 3, "端到端共同加碼 ≥3 家、金額不到 500 萬不算")
+            check(all((out / n).exists() for n in CSV_FILES + ("site.json",)), "輸出 CSV 與 site.json")
+        finally:
+            INSTITUTIONS = saved
+    # 連網只准 SEC、被拒就停
+    f = Fetcher(gap=0, opener=lambda req, timeout: (_ for _ in ()).throw(urllib.error.HTTPError(req.full_url, 403, "Forbidden", {}, None)))
+    try:
+        f.get("https://data.sec.gov/submissions/CIK0000000001.json")
+        check(False, "403 要停下")
+    except Refused:
+        check(True, "403 → Refused（停下）")
+    try:
+        f.get("https://example.com/")
+        check(False, "非 SEC 網址要拒絕")
+    except ValueError:
+        check(True, "非 SEC 網址拒絕連線")
+    check("@" not in UA, "沒有聯絡信箱時 User-Agent 不含 email")
+    fake = "someone@example.org"
+    check(user_agent(fake) == "global-flow-dashboard research someone@example.org" and contact(env=fake) == fake and contact(env="not-an-email", path=pathlib.Path("/nonexistent")) == "",
+          "聯絡信箱從環境變數讀、格式不對就不用")
+    f2 = Fetcher(gap=0, ua=user_agent(fake), opener=lambda req, timeout: (_ for _ in ()).throw(urllib.error.HTTPError(req.full_url, 403, "Forbidden", {}, None)))
+    try:
+        f2.get("https://www.sec.gov/Archives/x.txt")
+    except Refused as e:
+        check(fake not in str(e) and "帶聯絡信箱" in str(e), "被拒訊息不含信箱")
+    check(scrub(f"UA {fake}", fake) == "UA <聯絡信箱>", "scrub 拿掉信箱")
+    with tempfile.TemporaryDirectory() as td:
+        (pathlib.Path(td) / "a.json").write_text(f'{{"x":"{fake}"}}')
+        (pathlib.Path(td) / "b.json").write_text("{}")
+        check(leak_check(fake, [pathlib.Path(td)]) == [str(pathlib.Path(td) / "a.json")], "leak_check 找得到含信箱的檔案")
+    gi = (ROOT / ".gitignore").read_text(encoding="utf-8") if (ROOT / ".gitignore").exists() else ""
+    check(re.search(r"(?m)^data/$", gi) is not None and CONTACT_FILE.is_relative_to(ROOT / "data"), "contact.txt 在不進版控的 data/ 裡")
+    print("selftest:", "OK" if ok else "FAILED")
+    return 0 if ok else 1
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="大型對沖基金 13F 年度整理")
+    ap.add_argument("--refresh", action="store_true", help="連 SEC 抓新申報（每季一次就夠，不在排程裡）")
+    ap.add_argument("--only", help="只抓這些機構（逗號分隔 key）")
+    ap.add_argument("--check-ciks", action="store_true", help="核對快取的 submissions 名稱和常數")
+    ap.add_argument("--selftest", action="store_true")
+    a = ap.parse_args(argv)
+    if a.selftest:
+        return _selftest()
+    if a.refresh:
+        f = Fetcher()
+        try:
+            st = refresh(only=set(a.only.split(",")) if a.only else None, fetcher=f)
+            _status(RAW, ok=True, requests=st["requests"], missing=len(st["missing"]))
+        except Refused as e:
+            print(f"[inst13f] 停下：{e}")
+            _status(RAW, ok=False, refused=str(e), requests=f.n)
+            analyze()
+            return 4
+    if a.check_ciks:
+        bad = check_ciks()
+        if bad:
+            print("名稱不符：", bad)
+            return 1
+        return 0
+    analyze()
+    leaks = leak_check()
+    if leaks:
+        print(f"[inst13f] 錯誤：聯絡信箱出現在這些檔案：{leaks}")
+        return 5
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

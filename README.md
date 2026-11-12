@@ -606,6 +606,23 @@ python3 -m gfd.settings --add-proposals 提案.json
 
 **自我測試**：`python3 -m gfd.ai_face --selftest`（假執行檔：成功與七種失敗、指令旗標、環境變數、逾時、正規化、schema、呼叫紀錄只增不改）；帳本端在 `python3 -m gfd.scenario_ledger --selftest` 的 (o)（關閉時不變、投票開關、prompt 不含其他四面、RAG 排序、新聞截止、同批不重複呼叫、故障照常、到期 Brier 與統計、診斷）。`python3 -m gfd.settings --selftest`（程式預設＝原本常數一字不差、repo 設定檔＝程式預設、各種弄壞的方式都退回且警告寫出位置、版本與 history、人工新增、`--add-proposals`、`--check`）；帳本的版本相關測試在 `python3 -m gfd.scenario_ledger --selftest` 的 (n)。
 
+## 大型對沖基金公開持股（2026-11-12，`gfd/inst13f.py`）
+
+**這是什麼、不是什麼**：SEC EDGAR 的 13F-HR 季報，只含美國上市股票（及部分 ETF、可轉債、選擇權）的**多頭**部位，季末後 45 天才公布；看不到債券、匯率、期貨、交換、空單、海外股票、槓桿與現金。Bridgewater 主要做宏觀，Millennium／Citadel 大量用衍生品與槓桿——13F 只是冰山一角，**不等於這些機構的整體資金流向**。網頁上的限制說明是常駐的（`inst13f.LIMITS`），不收合。
+
+**機構清單（事前寫死，`INSTITUTIONS`；名稱以 data.sec.gov submissions 的 name 核對，`--check-ciks`）**：Bridgewater（CIK 1350694，2005 起）、Millennium（1273087）、Citadel Advisors（1423053，2009 起；更早的 Citadel 申報主體沒找到）、Renaissance（1037389）、Two Sigma Investments（1179392）、D. E. Shaw（1009207）、AQR（1167557）、Elliott（1048445 Elliott Management Corp → 1791786 Elliott Investment Management）、Man Group plc（1637460，2018 起）、Point72（1018103 SAC Capital Advisors LLC → 1451928 SAC Capital Advisors LP → 1603466 Point72）。
+
+**做法**：每年取申報期間 12-31 的 13F-HR 原始申報（不取 /A；當年沒有就取最後一季並標「不是第 4 季」），抓完整申報文字檔（一份含封面與資訊表）。2013 Q2 以後是 XML；以前的文字／HTML 表用「有效 CUSIP 後的前兩個數字＝市值、股數」逐行抓，**和封面的 Information Table Value Total 對帳，差 > 2% 整年略過**，不硬猜。金額單位：2023-01-03 以後申報的是美元、以前是千美元，一律換成美元；中位數每股市值不合理而換單位才合理時改單位並標明。每家每年：總市值（含選擇權列，對封面總值）、股票部位、檔數、前 10 大與權重、產業粗分（**公司名稱關鍵字，不是正式分類**）、和前一年比的新增／出清／加碼最多／減碼最多前 5。加碼金額＝(今年股數 − 去年股數×分割倍數)×今年每股市值；分割只靠申報本身判斷（≥3 家同時持有時看股數比中位數是否接近整數倍、每股市值比是否相反）。跨機構：每年 ≥3 家同時加碼（新買或股數 +10% 以上、每家 ≥ 500 萬美元）的標的，另列共同減碼。
+
+**指令**（13F 每季才變，**不在排程裡，不要每天抓**）：
+- `python3 -m gfd.inst13f --refresh`：連 SEC（只連 www.sec.gov 與 data.sec.gov，每秒 ≤4 次，User-Agent `global-flow-dashboard research tool`，**不含任何人的 email**）抓新申報，原始回應 gzip 快取在 `data/raw/inst13f/`（已有的不重抓），然後重算。SEC 回 403／429 就停下（結束碼 4），結果記在 `data/raw/inst13f/fetch_status.json`，網頁會顯示「資料沒有抓完」。
+- `python3 -m gfd.inst13f`：只讀快取重算 → `data/inst13f/site.json`＋五份 CSV（`inst13f_years／top10／changes／common／coverage.csv`）。`gfd.py build` 把 site.json 放成延後載入鍵 `inst13f`，`--public` 另把 CSV 複製到 docs/data/。
+- `python3 -m gfd.inst13f --selftest`：封閉測試（假 EDGAR 回應：XML 與舊文字格式各一、年度差異、分割、共同加碼、403 停下）。網頁測試 `tests/test_inst13f_section.py`。
+
+**2026-11-12 現況**：data.sec.gov 的 submissions 可以用（申報清單與覆蓋年份已有），但 **www.sec.gov 對這個不含聯絡方式的 User-Agent 回 403（Undeclared Automated Tool）**，申報檔一份都沒抓到，所以網頁上只有限制說明與覆蓋表。要抓需要擁有者決定 User-Agent 的聯絡方式（不能用個人 email 的話，可用專案／組織用的聯絡信箱），改 `inst13f.UA` 後跑 `--refresh`。
+
+**網頁怎麼接上**：`web/js/71-inst13f.js` 提供 `inst13fSection()`（回傳一張卡，畫的時候才載入 `inst13f`），並 push 到 `window.CS_EXTRA_SECTIONS`（`{id: "inst13f", title, render(host)}`）。事件研究分頁（另一個分支）合併後：若它讀 `window.CS_EXTRA_SECTIONS` 就自動出現；若掛點名稱不同，在它畫完自己的卡之後加一行 `host.append(inst13fSection())` 即可（`host` 是它的 `.grid`）。
+
 ## 時事分析（2026-11-09，`gfd/news_events.py`）
 
 **做什麼**：每天早上那次排程（`gfd.py all`，台北時間中午以前）讀**前一天**的鉅亨新聞（`data/daily/<前一天>.json`，發布時間晚於前一天 23:59 的不用），呼叫一次這台機器已登入的 Claude Code，歸納成最多 `max_events` 件「影響跨市場資金流向的時事」。每件：
@@ -681,8 +698,9 @@ gfd/scenario.py     沙盤推演（亮燈訊號 → 傳導鏈下一層 → 期�
 gfd/settings.py     沙盤推演的可調設定：讀 settings/、驗證、退回上一版、版本與 history（--check／--add-proposals／--selftest）
 gfd/xsection.py     橫斷面排名帳本：31 資產依綜合機率排名、到期算 IC，對照動能、平常報酬與隨機；--history 用重播算歷史 IC／IR → data/xsection/（--selftest）
 gfd/shrink.py       綜合機率往氣候基準收縮（方法升級第四期）：w 的估計、收縮後機率；歷史＝重播 base 的列＋帳本已結算列（--selftest）
+gfd/inst13f.py      大型對沖基金 13F 年度整理：EDGAR 申報 → 每年 Q4 持股、年度變化、跨機構共同加碼 → data/inst13f/（--refresh 才連網；--selftest）
 gfd/news_events.py  時事分析：前一天新聞 → 時事 → 可重算的先例 → 21 個交易日判斷 → 只增不改的帳本、到期對答案 → data/news_events/（--selftest）
-tests/              網頁測試（test_news_tab.py：時事分頁；test_casestudy_tab.py：事件研究檢視；test_news_unavailable.py：時事「不可用」長原因不橫捲；test_methods_card.py、test_xsection_line.py：方法成績卡與排名能力兩行；無頭 Chromium）
+tests/              網頁測試（test_news_tab.py：時事分頁；test_casestudy_tab.py：事件研究檢視；test_inst13f_section.py：13F 段落；test_news_unavailable.py：時事「不可用」長原因不橫捲；test_methods_card.py、test_xsection_line.py：方法成績卡與排名能力兩行；無頭 Chromium）
 gfd/ai_face.py      沙盤推演帳本的第五面「AI 判讀面」：組 prompt（新聞、歷史事件檢索、訊號與傳導鏈）、呼叫這台機器的 claude -p、正規化、呼叫紀錄 data/ai_face/（--selftest）
 settings/           沙盤推演的規則、知識庫（觸發訊號、傳導鏈、歷史事件）、人工新增、AI 判讀面的 prompt（給人編輯，進版控）
 gfd/targets.py      確切標的、低基期、三個角度的推演、情境的幅度與等待分布，放在 analysis.json 的 scenario.targets
