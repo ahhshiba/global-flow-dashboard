@@ -15,6 +15,8 @@ function cesU(v, unit, d) {
 }
 const cesPct = (v) => (fin(v) ? `${fmtNum(v, 0)}%` : "—");
 const cesBn = (v) => (fin(v) ? fmtNum(v, v >= 100 ? 0 : 1) : "—");
+const cesKind = (S, k) => ((S && S.kind_label) || {})[k] || "其他";
+const cesFname = (x) => [x.name, x.stock ? h("span", { class: "tag" }, "個股") : null];
 
 /* 掛點：別的模組加的段落，各自一張卡片；失敗只影響那一段 */
 function cesExtras(scope, ctx) {
@@ -65,19 +67,20 @@ function cesList(S, sel, onPick) {
         h("td", { class: "n" }, fin(r.vix_max) ? fmtNum(r.vix_max, 1) : "—", fin(r.vix0) ? h("span", { class: "sub" }, `事件前 ${fmtNum(r.vix0, 1)}`) : null),
         h("td", { class: "n" }, cesU(r.tnx, "bp")),
         h("td", { class: "n" }, fin(r.ext_max) ? `${cesBn(r.ext_max)}` : h("span", { class: "muted" }, "—"),
-          fin(r.ext_max) ? h("span", { class: "sub" }, "十億美元") : null))))));
+          fin(r.ext_max) ? h("span", { class: "sub" }, `十億美元｜${cesKind(S, r.ext_kind)}`) : null))))));
     more.textContent = showAll ? "只看前 15 個" : `顯示全部 ${rows.length} 個`;
     more.hidden = rows.length <= LIMIT;
   };
   more.addEventListener("click", () => { showAll = window.cesAll = !showAll; draw(); });
   draw();
-  c.body.append(chips, wrap, more,
-    h("p", { class: "note" }, (S.impacts_present ? "外部估計＝研究整理的影響金額裡最大的一筆（性質不同：損失、紓困、市值蒸發，不能互相比較，只供排序）；點開事件看每個數字是什麼與來源。"
+  c.body.append(h("p", { class: "ces-extnote" }, S.ext_note || "外部金額的統計期間與口徑不一（單日、數天、整場危機都有），只能當參考；排序以系統自己算的跌幅為準。"),
+    chips, wrap, more,
+    h("p", { class: "note" }, (S.impacts_present ? "外部估計＝研究整理挑出的「代表損失規模」那一筆（沒有代表數字的排最後）；點開事件看每個數字是什麼、哪一種、來源。"
       : "外部影響金額尚未整理。") + "資料庫沒有 MSCI 全球指數，所以沒有 MSCI 全球的跌幅。最大跌幅＝從事件前最後一個收盤算起，60 個交易日內最低的收盤跌了多少。"));
   return c.el;
 }
 
-function cesBackground(T) {
+function cesBackground(T, S) {
   const c = card({ title: `背景：${T.name}`, sub: `${T.date}${T.approx ? "（概略日）" : ""}｜${T.cat_name}${T.note ? "｜" + T.note : ""}` });
   const I = T.impact || {};
   c.body.append(h("div", { class: "ces-kpis" },
@@ -87,16 +90,24 @@ function cesBackground(T) {
       h("div", { class: "ces-kpi" }, h("div", { class: "ces-k" }, k), h("div", { class: "ces-v" }, v), h("div", { class: "ces-s" }, s)))));
   const X = T.background && T.background.external;
   if (X && X.impacts && X.impacts.length) {
+    const link = (u) => (u && /^https?:\/\//.test(u) ? h("a", { href: u, target: "_blank", rel: "noopener noreferrer" }, "來源") : null);
+    const HD = X.headline;
     c.body.append(h("h4", { class: "ces-h" }, "外部影響金額（研究整理，附來源）"),
+      h("p", { class: "ces-extnote" }, S.ext_note || ""),
+      HD && fin(HD.usd_bn)
+        ? h("div", { class: "ces-head" }, h("div", { class: "ces-k" }, "代表數字（清單排序用）"),
+          h("div", { class: "ces-v" }, `${cesBn(HD.usd_bn)} 十億美元`, h("span", { class: "pill pill-neutral" }, cesKind(S, HD.kind))),
+          h("p", {}, HD.what || ""), h("span", { class: "sub" }, HD.source || "", " ", link(HD.url)))
+        : h("p", { class: "ces-none" }, "沒有代表損失規模的數字（下面的數字性質不同，不拿來排序）。"),
       h("ul", { class: "ces-ext" }, X.impacts.map((i) => h("li", {},
+        h("span", { class: "pill pill-neutral" }, cesKind(S, i.kind)), " ",
         h("b", {}, fin(i.usd_bn) ? `${cesBn(i.usd_bn)} 十億美元` : "沒有可靠數字"),
         i.range_bn && i.range_bn.length === 2 ? ` （範圍 ${cesBn(i.range_bn[0])}～${cesBn(i.range_bn[1])}）` : "",
-        `　${i.what || ""}`,
-        h("span", { class: "sub" }, [i.source, i.as_of].filter(Boolean).join("，"),
-          i.url && /^https?:\/\//.test(i.url) ? [" ", h("a", { href: i.url, target: "_blank", rel: "noopener noreferrer" }, "來源")] : null,
-          i.source_quality === "secondary" ? "（次級來源）" : "")))),
+        h("span", { class: "ces-what" }, i.what || ""),
+        h("span", { class: "sub" }, [i.source, i.as_of].filter(Boolean).join("，"), " ", link(i.url),
+          i.source_quality === "secondary" ? h("span", { class: "tag" }, "二手") : null)))),
       X.notes ? h("p", { class: "note" }, X.notes) : null,
-      h("p", { class: "note" }, "不同性質的數字（損失、紓困、市值蒸發）不能相加。"));
+      h("p", { class: "note" }, "不同性質的數字（市值蒸發、損失、紓困、暴露規模）不能相加，也不能互相比較。"));
   } else {
     c.body.append(h("p", { class: "ces-none" }, "影響金額尚未整理。"));
   }
@@ -105,7 +116,8 @@ function cesBackground(T) {
 
 function cesPre(T, S) {
   const P = T.pre;
-  const c = card({ title: "事前：事件前 12 個月", sub: P ? `只用事件日以前的資料：月資料到 ${P.cutoff}；基準率只用結果在事件前已經揭曉的月份（${P.any_month.first}～${P.outcome_until}）。` : "" });
+  const c = card({ title: "事前：事件前 12 個月", sub: P ? `只用事件日以前的資料：月資料到 ${P.cutoff}；基準率只用結果在事件前已經揭曉的月份（${P.any_month.first}～${P.outcome_until}）。`
+    + (P.lag ? `${P.lag.rule}。` : "") : "" });
   if (!P) { c.body.append(h("p", { class: "empty" }, "資料不足。")); return c.el; }
   // 逐月亮燈數：12 格小長條（點開看是哪些）
   const maxN = Math.max(1, ...P.months.map((m) => m.n));
@@ -187,10 +199,14 @@ function cesPost(T) {
       ...P.windows.map((w) => h("td", { class: "n" }, h("span", { class: dirClass(a[`w${w}`]) }, cesU(a[`w${w}`], a.unit)),
         fin(a[`x${w}`]) ? h("span", { class: "sub" }, `超額 ${cesU(a[`x${w}`], a.unit)}`) : null))))))));
   if (P.flow && P.flow.length) {
-    c.body.append(h("h4", { class: "ces-h" }, "錢往哪裡跑：漲最多與跌最多（全部價格類標的）"),
-      h("div", { class: "ces-flow" }, P.flow.map((f) => h("div", { class: "ces-fbox" }, h("div", { class: "ces-k" }, `${f.label}（${f.n} 個標的）`),
-        h("div", {}, h("span", { class: "muted" }, "漲最多 "), f.up.map((x) => `${x.name} ${cesU(x.v, "%")}`).join("、")),
-        h("div", {}, h("span", { class: "muted" }, "跌最多 "), f.down.map((x) => `${x.name} ${cesU(x.v, "%")}`).join("、"))))));
+    const items = (xs) => xs.map((x, i) => [i ? "、" : "", ...cesFname(x), ` ${cesU(x.v, "%")}`]);
+    c.body.append(h("h4", { class: "ces-h" }, "錢往哪裡跑：漲最多與跌最多（依漲跌排名，不是資金流向）"),
+      h("div", { class: "ces-flow" }, P.flow.map((f) => h("div", { class: "ces-fbox" }, h("div", { class: "ces-k" }, `${f.label}（${f.n} 個價格類標的）`),
+        h("div", {}, h("span", { class: "muted" }, "漲最多 "), items(f.up)),
+        h("div", {}, h("span", { class: "muted" }, "跌最多 "), items(f.down))))));
+  }
+  if (P.fixes && P.fixes.length) {
+    c.body.append(h("p", { class: "note" }, "日資料壞值已修正（改用前一個有效收盤）：" + P.fixes.map((x) => `${x.name} ${x.date} ${x.was} → ${x.now}（${x.why}）`).join("；") + "。"));
   }
   const X = P.tic;
   if (X) {

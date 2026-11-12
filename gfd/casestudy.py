@@ -60,6 +60,20 @@ MIN_EPISODES = 5          # 少於 5 段：網頁與假說標「樣本太少」
 CORE = ["^GSPC", "^NDX", "XLF", "^TWII", "^N225", "^HSI", "^GDAXI", "^FTSE", "^TNX", "^IRX", "DX-Y.NYB", "JPY=X",
         "GC=F", "CL=F", "HG=F", "TLT", "HYG", "^VIX"]
 DISCLAIMER = "只看出事的案例一定找得到徵兆，所以每個訊號都附上它在沒出事時亮過幾次。"
+EXT_NOTE = "外部金額的統計期間與口徑不一（單日、數天、整場危機都有），只能當參考；排序以系統自己算的跌幅為準。"
+# 外部影響金額的種類（impacts.json 每筆的 kind）→ 白話標籤
+KIND_LABEL = {"market_loss": "市值蒸發", "realized_loss": "已實現損失", "forecast_loss": "預測損失",
+              "rescue_outlay": "紓困或支出（不是損失）", "exposure": "暴露規模（不是損失）", "gain": "增加", "other": "其他"}
+# 月資料公布延遲：月均價／央行月資料（config.AVERAGED_SERIES）與政策利率，事件日在當月前 LAG_DAYS 天內時，前一個月的值當時多半還沒公布 → 再往前一個月
+LAG_DAYS = 5
+# 日資料壞值（單日尖刺）：價格類標的某天相對前一天、後一天都反向跳 ≥ SPIKE（簡單報酬），而且前一天與後一天彼此差 < SPIKE_NEAR
+# → 視為壞值，改用前一個有效收盤。只用在事件中／事件後／清單（用到事件日之後的資料本來就允許）；事前段落用原始資料（判斷要看後一天，會碰到事件日之後）。
+SPIKE, SPIKE_NEAR = 0.15, 0.05
+# 規則抓到、但查證是真的行情（不換）
+SPIKE_REAL = {("NG=F", "2018-11-14"): "2018-11-14 天然氣期貨軋空單日 +18%、隔天 −16.5%，是真的行情"}
+# 規則抓不到、但查證是壞值（換）：同日台股加權 ±0.0%、同集團台塑 +1.4%，只有它 −8.2% 隔天 +9.9% 回原價
+SPIKE_BAD = {("6505.TW", "2018-03-21"): "台塑化單日 −8.2%、隔天 +9.9% 回原價；同日加權指數 +0.0%、台塑 +1.4%，判定為壞值"}
+STOCK_SUFFIX = (".TW", ".TWO", ".HK", ".T")
 
 
 def r(v, nd=2):
@@ -124,11 +138,38 @@ def month_add(m, k):
     return f"{y:04d}-{mo:02d}"
 
 
-def _rec(daily, sym):
+def despike(sym, dates, c):
+    """價格類日收盤的單日尖刺 → 用前一個有效收盤取代（規則見 SPIKE）。回傳 (新陣列, [修正紀錄])。"""
+    c = c.copy()
+    fixes = []
+    n = len(c)
+    for i in range(1, n):
+        a, b = c[i - 1], c[i]
+        x = c[i + 1] if i + 1 < n else np.nan
+        key = (sym, dates[i])
+        bad = key in SPIKE_BAD
+        if not bad and key not in SPIKE_REAL and all(math.isfinite(v) and v > 0 for v in (a, b, x)):
+            u, v = b / a - 1, x / b - 1
+            bad = abs(u) >= SPIKE and abs(v) >= SPIKE and u * v < 0 and abs(x / a - 1) < SPIKE_NEAR
+        if bad and math.isfinite(a):
+            fixes.append(dict(id=sym, date=dates[i], was=r(float(b), 4), now=r(float(a), 4),
+                              jump=r(100 * (b / a - 1), 1), back=r(100 * (x / b - 1), 1) if math.isfinite(x) else None,
+                              why=SPIKE_BAD.get(key) or f"前後一天都反向跳 ≥ {SPIKE * 100:.0f}%"))
+            c[i] = a
+    return c, fixes
+
+
+def _rec(daily, sym, clean=False):
     rec = daily.get(sym)
     if not rec:
         return None
-    return dict(name=rec.get("name", sym), dates=rec["dates"], c=np.asarray(rec["closes"], dtype=float), proxy=rec.get("proxy"))
+    c = np.asarray(rec["closes"], dtype=float)
+    fixes = []
+    if clean and unit_of(sym) == "%":
+        c, fixes = despike(sym, rec["dates"], c)
+    for f in fixes:
+        f["name"] = rec.get("name", sym)
+    return dict(name=rec.get("name", sym), dates=rec["dates"], c=c, proxy=rec.get("proxy"), fixes=fixes)
 
 
 def derived_daily(daily):
@@ -231,6 +272,14 @@ def episodes(mask_idx):
     return starts
 
 
+def _unify(b, b_all):
+    """「平常任一個月」統一用同一個分母（全部結果已揭曉的月份），表頭、每列、事實句都是同一個數字。"""
+    for k in ("months_all", "drop_all", "drop_all_k", "ev_all"):
+        b[k] = b_all[k]
+    b["first_all"], b["last_all"] = b_all["first"], b_all["last"]
+    return b
+
+
 def base_rate(on_k, ok_k, drops, hits, last_t, months):
     """一個訊號的基準率：只用 t ≤ last_t、結果已揭曉的月份。
     回傳亮燈月數、段數、亮後大跌比例（以月、以段）、亮後同類事件比例、平常任一個月的同兩個比例、沒出事的段數。"""
@@ -283,9 +332,10 @@ def _daily_point(rec, day, years=PCT_YEARS):
     return dict(at=dates[i], v=r(v, 2), pct=_pct_rank(c[lo:i + 1], float(v)))
 
 
-def _monthly_point(vals, day, years=PCT_YEARS):
-    """月資料 {YYYY-MM: 值}：只用 day 所在月份之前的完整月。"""
-    ms = sorted(m for m, x in vals.items() if m < day[:7] and x is not None)
+def _monthly_point(vals, day, years=PCT_YEARS, lag=False):
+    """月資料 {YYYY-MM: 值}：只用 day 所在月份之前的完整月；lag（day 在月初 LAG_DAYS 天內）→ 再往前一個月（公布延遲）。"""
+    cut = month_add(day[:7], -1) if lag else day[:7]
+    ms = sorted(m for m, x in vals.items() if m < cut and x is not None)
     if not ms:
         return None
     m = ms[-1]
@@ -329,10 +379,14 @@ def pre_section(ev, ctx):
         return None
     cm = ctx["pos"][M]                        # 事件月；可用的最後一個月＝cm − 1
     end = cm - 1
+    lag = int(day[8:10]) <= LAG_DAYS          # 事件在月初：月均價／央行月資料的前一個月當時多半還沒公布
+    held = sorted(s for s in ctx["g"].arr if s in ctx["averaged"]) if lag and cm >= 1 else []
     arr = {}
     for sid, a in ctx["g"].arr.items():
         b = a.copy()
         b[cm:] = np.nan                       # 事件月以後的月值一律不用
+        if sid in held:
+            b[cm - 1] = np.nan                # 公布延遲：再往前一個月
         arr[sid] = b
     gt = _G(months, arr)
     trig = ctx["triggers"]
@@ -372,13 +426,17 @@ def pre_section(ev, ctx):
             elif kind == "derived":
                 p = _daily_point(ctx["derived"].get(sid), dd)
             elif kind == "monthly":
-                p = _monthly_point(ctx["policy"], dd) if ctx.get("policy") else None
+                p = _monthly_point(ctx["policy"], dd, lag=int(dd[8:10]) <= LAG_DAYS) if ctx.get("policy") else None
             else:
                 p = _annual_point(ctx["cpi"], dd) if ctx.get("cpi") else None
             pts.append(dict(k=k, **p) if p else dict(k=k, at=None, v=None, pct=None))
         keys.append(dict(id=sid, name=name, unit=unit, note=note, points=pts))
     b_all = base_rate(np.ones(len(months), bool), np.ones(len(months), bool), drops, hits, last_t, months)
-    return dict(months=month_rows, signals=sigs, keys=keys, cutoff=months[end] if end >= 0 else None,
+    for s in sigs:
+        _unify(s["base"], b_all)
+    return dict(lag=dict(applied=bool(held), series=held, rule=f"事件日在當月前 {LAG_DAYS} 天內：月均價與央行月資料、政策利率改用再前一個月（公布延遲）")
+                if held else None,
+                months=month_rows, signals=sigs, keys=keys, cutoff=months[end] if end >= 0 else None,
                 outcome_until=months[last_t] if last_t >= 0 else None,
                 any_month=dict(months_all=b_all["months_all"], drop_all=b_all["drop_all"], ev_all=b_all["ev_all"],
                                first=b_all["first"], last=b_all["last"]))
@@ -440,7 +498,7 @@ def during_section(ev, ctx):
 
 def post_section(ev, ctx):
     """事件後：10／21／42 交易日與 3／6／12 個月的報酬與超額、錢往哪裡跑、TIC 跨境資金。"""
-    rows = {}
+    rows, fixes = {}, []
     for sym, rec in ctx["recs"].items():
         dates, c = rec["dates"], rec["c"]
         i0 = idx_before(dates, ev["date"])
@@ -448,6 +506,8 @@ def post_section(ev, ctx):
             continue
         unit = unit_of(sym)
         row = dict(id=sym, name=rec["name"], unit=unit, proxy=_proxy(rec, dates[i0 - 60]))
+        hi = dates[min(i0 + max(POST_WINDOWS), len(dates) - 1)]
+        fixes.extend(f for f in rec.get("fixes", []) if dates[i0 - 60] <= f["date"] <= hi)
         for w in POST_WINDOWS:
             lv = change(c, i0, i0 + w, unit) if i0 + w < len(c) else None
             v, b = simple(lv, unit), simple(ctx["base"][sym].get(w), unit)
@@ -462,7 +522,7 @@ def post_section(ev, ctx):
         if len(px) < 6:
             continue
         px.sort(key=lambda x: -x[f"w{w}"])
-        pick = lambda xs: [dict(id=x["id"], name=x["name"], v=x[f"w{w}"], x=x[f"x{w}"]) for x in xs]  # noqa: E731
+        pick = lambda xs: [dict(id=x["id"], name=x["name"], v=x[f"w{w}"], x=x[f"x{w}"], stock=x["id"].endswith(STOCK_SUFFIX)) for x in xs]  # noqa: E731
         flow.append(dict(w=w, label=POST_LABEL[w], n=len(px), up=pick(px[:3]), down=pick(px[-3:][::-1])))
     tic = None
     T = ctx.get("tic") or {}
@@ -481,7 +541,8 @@ def post_section(ev, ctx):
             others = sorted((x for x in hold if x["key"] != "grand total"), key=lambda x: -abs(x["c6"] or 0))
             tic = dict(base_month=m0, total=tot, holders=others[:6],
                        note="外國持有美國公債的月底持有量（十億美元，美國財政部 TIC）；持有量變化含價格變動，不等於淨買賣。")
-    return dict(windows=list(POST_WINDOWS), labels=POST_LABEL, assets=core, all=list(rows.values()), flow=flow, tic=tic)
+    return dict(windows=list(POST_WINDOWS), labels=POST_LABEL, assets=core, all=list(rows.values()), flow=flow, tic=tic,
+                fixes=sorted(fixes, key=lambda f: (f["date"], f["id"])))
 
 
 def list_impact(ev, ctx):
@@ -522,6 +583,10 @@ def _u(v, unit, d=1):
     return _fmt(v, 0 if unit == "bp" else d, True, {"%": "%", "bp": "bp", "pt": " 點"}.get(unit, ""))
 
 
+def _fname(x):
+    return x["name"] + ("（個股）" if x.get("stock") else "")
+
+
 def facts(tab):
     """「資料顯示」：只有量到的事實，不寫推論。"""
     out = []
@@ -530,15 +595,22 @@ def facts(tab):
         last = pre["months"][-1]
         names = [s["plain"] for s in pre["signals"] if s["last"]]
         out.append(f"事件前一個月（{last['m']}）亮著 {last['n']} 個訊號" + (f"：{'、'.join(names[:8])}{'等' if len(names) > 8 else ''}。" if names else "。"))
-        hi = [s for s in pre["signals"] if s["last"] and s["base"]["drop_m"] is not None and s["base"]["drop_all"] is not None
+        lit = [s for s in pre["signals"] if s["last"]]
+        hi = [s for s in lit if s["base"]["drop_m"] is not None and s["base"]["drop_all"] is not None
               and s["base"]["drop_m"] > s["base"]["drop_all"]]
-        if pre["signals"]:
-            out.append(f"這些訊號裡，在事件以前的歷史中「亮後 12 個月 S&P 500 跌 ≥ 15%」比例高於平常任一個月（{_fmt(pre['any_month']['drop_all'], 0)}%）的有 {len(hi)} 個"
-                       + (f"：{'、'.join(s['plain'] + '（' + _fmt(s['base']['drop_m'], 0) + '%）' for s in hi[:5])}。" if hi else "。"))
-        quiet = sum(s["base"]["quiet"] for s in pre["signals"])
-        eps = sum(s["base"]["episodes"] for s in pre["signals"])
+
+        def cite(s):
+            b = s["base"]
+            small = f"樣本少，{b['episodes']} 段；" if b["episodes"] < MIN_EPISODES else ""
+            return f"{s['plain']}（{_fmt(b['drop_m'], 0)}%；{small}以段計 {b['drop_e_k']}/{b['episodes']}）"
+        if lit:
+            out.append(f"這些訊號裡，在事件以前的歷史中「亮後 12 個月 S&P 500 跌 ≥ 15%」比例（以月計）高於平常任一個月（{_fmt(pre['any_month']['drop_all'], 0)}%）的有 {len(hi)} 個"
+                       + (f"：{'、'.join(cite(s) for s in hi[:5])}{'等' if len(hi) > 5 else ''}。" if hi else "。"))
+        quiet = sum(s["base"]["quiet"] for s in lit)
+        eps = sum(s["base"]["episodes"] for s in lit)
         if eps:
-            out.append(f"同一批訊號在事件以前一共亮過 {eps} 段，其中 {quiet} 段之後 12 個月內既沒有大跌、也沒有同類事件。")
+            out.append(f"事件前一個月亮著的這 {len(lit)} 個訊號，在事件以前合計亮過 {eps} 段（不同訊號的段落彼此重疊，同一場行情會被重複計到），"
+                       f"其中 {quiet} 段之後 12 個月內既沒有大跌、也沒有同類事件。")
         for k in pre["keys"]:
             if k["id"] in ("^VIX", "curve", "credit"):
                 p = next((x for x in k["points"] if x["k"] == 1), None)
@@ -556,8 +628,8 @@ def facts(tab):
     if post:
         for f in post["flow"]:
             if f["w"] == 63:
-                out.append(f"事件後 3 個月漲最多：{'、'.join(x['name'] + ' ' + _u(x['v'], '%') for x in f['up'])}；"
-                           f"跌最多：{'、'.join(x['name'] + ' ' + _u(x['v'], '%') for x in f['down'])}。")
+                out.append(f"事件後 3 個月漲最多：{'、'.join(_fname(x) + ' ' + _u(x['v'], '%') for x in f['up'])}；"
+                           f"跌最多：{'、'.join(_fname(x) + ' ' + _u(x['v'], '%') for x in f['down'])}（依漲跌排名，不是資金流向）。")
         t = post.get("tic")
         if t and t.get("total") and t["total"].get("c6") is not None:
             out.append(f"事件後 6 個月外國持有美國公債合計 {_fmt(t['total']['c6'], 1, True)} 十億美元（從 {t['base_month']} 起算，含價格變動）。")
@@ -576,7 +648,7 @@ def hypotheses(tab, full_base, cat_post, cat_name):
         out.append(dict(kind="signal", id=s["id"], small=b["episodes"] < MIN_EPISODES,
                         text=(f"「{s['plain']}」（{s['label']}）亮起後 12 個月內 S&P 500 跌 ≥ 15% 的比例是 {_fmt(b['drop_m'], 0)}%"
                               f"（{b['months_on']} 個月、{b['episodes']} 段；以段計 {b['drop_e_k']}/{b['episodes']}），"
-                              f"平常任一個月是 {_fmt(b['drop_all'], 0)}%（{b['first']}～{b['last']}，含事件之後的年份）。"),
+                              f"平常任一個月是 {_fmt(b['drop_all'], 0)}%（{b['first_all']}～{b['last_all']}，{b['months_all']} 個月，含事件之後的年份）。"),
                         check=(f"把這 {b['episodes']} 段逐段列出來（起點：{'、'.join(b['starts'][:12])}{'…' if len(b['starts']) > 12 else ''}），"
                                "看差距是不是只來自同一場危機連續亮燈；樣本太少就先不下結論。" if b["episodes"] else "")))
     post = tab.get("post") or {}
@@ -604,14 +676,17 @@ def triggers_of(series, st):
             for t in PB._triggers(series)]
 
 
-def prepare(g, series, daily, annual, events, cats, triggers, impacts=None):
+def prepare(g, series, daily, annual, events, cats, triggers, impacts=None, clean=True, averaged=None):
     """把原料整理成各段共用的 ctx。g／series：analysis.Grid 與 build_series（月狀態矩陣用）；daily：daily_cascade.json 的 series。"""
-    recs = {s: _rec(daily, s) for s in daily}
+    recs = {s: _rec(daily, s, clean=clean) for s in daily}
     recs = {k: v for k, v in recs.items() if v}
     base = {s: {w: _baseline(rec["c"], unit_of(s), w) for w in (IN_DAYS,) + POST_WINDOWS} for s, rec in recs.items()}
     pol = ((annual or {}).get("policy") or {}).get("US") or {}
     cpi = ((annual or {}).get("cpi") or {}).get("USA") or {}
-    return dict(g=g, months=list(g.months), pos={m: i for i, m in enumerate(g.months)}, series=series, daily=daily,
+    if averaged is None:
+        from . import config as C
+        averaged = set(C.AVERAGED_SERIES)
+    return dict(averaged=set(averaged), g=g, months=list(g.months), pos={m: i for i, m in enumerate(g.months)}, series=series, daily=daily,
                 derived=derived_daily(daily), recs=recs, base=base, policy=pol, cpi=cpi, tic=(annual or {}).get("tic") or {},
                 events=list(events), cats=dict(cats), triggers=list(triggers), impacts=impacts or {}, end=getattr(g, "end", len(g.months) - 1))
 
@@ -626,7 +701,9 @@ def full_base_rates(ctx, cat):
     drops = drops_12m(spx["c"], me, months)
     drops[max(0, end - OUTCOME_M + 1):] = np.nan        # 結果要在最後一個完整月以前揭曉
     hits = event_hits(months, ctx["events"], cat)
-    return {t["id"]: base_rate(on[k], ok[k], drops, hits, end - OUTCOME_M, months) for k, t in enumerate(ctx["triggers"])}
+    n = len(months)
+    b_all = base_rate(np.ones(n, bool), np.ones(n, bool), drops, hits, end - OUTCOME_M, months)
+    return {t["id"]: _unify(base_rate(on[k], ok[k], drops, hits, end - OUTCOME_M, months), b_all) for k, t in enumerate(ctx["triggers"])}
 
 
 def table(ev, ctx):
@@ -642,8 +719,9 @@ def table(ev, ctx):
 
 
 def _ext_max(x):
-    vals = [i.get("usd_bn") for i in (x or {}).get("impacts") or [] if isinstance(i.get("usd_bn"), (int, float))]
-    return max(vals) if vals else None
+    """「外部估計金額」排序只用 headline（代表損失規模的那一筆）；沒有 → None（排最後）。"""
+    v = ((x or {}).get("headline") or {}).get("usd_bn")
+    return v if isinstance(v, (int, float)) else None
 
 
 def build_all(ctx, since=SINCE, only=None, log=print):
@@ -668,15 +746,18 @@ def build_all(ctx, since=SINCE, only=None, log=print):
     for t in tabs.values():
         ext = t["background"]["external"]
         rows.append(dict(id=t["id"], date=t["date"], name=t["name"], cat=t["cat"], cat_name=t["cat_name"], **t["impact"],
-                         ext_max=_ext_max(ext), ext_n=len((ext or {}).get("impacts") or [])))
+                         ext_max=_ext_max(ext), ext_kind=((ext or {}).get("headline") or {}).get("kind"),
+                         ext_n=len((ext or {}).get("impacts") or [])))
     rows.sort(key=lambda x: -(x["spx_dd"] if x["spx_dd"] is not None else -1))
     return rows, tabs
 
 
 def site(rows, tabs, ctx, impacts_present):
     last = max((rec["dates"][-1] for rec in ctx["recs"].values()), default=None)
+    fixes = sorted((f for rec in ctx["recs"].values() for f in rec.get("fixes", []) if f["date"] >= "2004"),
+                   key=lambda f: (f["date"], f["id"]))
     return dict(default=DEFAULT_EVENT if DEFAULT_EVENT in tabs else (rows[0]["id"] if rows else None),
-                disclaimer=DISCLAIMER, since=SINCE[:4], data_until=last, impacts_present=impacts_present,
+                disclaimer=DISCLAIMER, ext_note=EXT_NOTE, kind_label=KIND_LABEL, fixes=fixes, since=SINCE[:4], data_until=last, impacts_present=impacts_present,
                 drop_thr=DROP_THR, list_days=LIST_DAYS, events=rows, tables=tabs,
                 notes=[DISCLAIMER,
                        "事前段落只用事件日以前的資料：月資料只到事件前一個月，基準率只用結果在事件前已經揭曉的月份（亮燈後 12 個月的結果要等 12 個月）。",
@@ -685,7 +766,13 @@ def site(rows, tabs, ctx, impacts_present):
                        "事件中、事件後的報酬和「事件衝擊」同一口徑：基準＝事件日前最後一個收盤，殖利率 bp、VIX 點；平常＝同一標的任意一天起算同樣天數的中位數。"
                        "價格用簡單報酬 %（事件衝擊用對數報酬，大跌時數字會比這裡大，例 對數 −97% ＝ 簡單 −62%）。",
                        "事件庫本身是事後挑的（出名的事件才會被收錄），同類事件比例只能當參考。全部是歷史描述，不是預測、不是投資建議。",
-                       "資料庫沒有 MSCI 全球指數，事件清單的「MSCI 全球」欄留空。"])
+                       "資料庫沒有 MSCI 全球指數，事件清單的「MSCI 全球」欄留空。",
+                       f"月資料公布延遲：事件日在當月前 {LAG_DAYS} 天內時，月均價（世界銀行、央行月均匯率）與政策利率的前一個月當時多半還沒公布，事前段落改用再前一個月。"
+                       "其他月資料（月底收盤）當月底就知道，不延後。",
+                       f"日資料壞值：價格類標的某天相對前後一天都反向跳 {SPIKE * 100:.0f}% 以上、前後一天又彼此接近時，視為壞值，事件中、事件後、清單改用前一個有效收盤；"
+                       "另有查證過的個別修正與例外（研究表裡列出）。事前段落用原始資料。",
+                       "「錢往哪裡跑」是依漲跌排名，不是實際的資金流向；標「個股」的是單一公司股價。",
+                       EXT_NOTE])
 
 
 # ───────────────────────── 讀寫 ─────────────────────────
@@ -716,8 +803,10 @@ def load_impacts(out_dir=OUT_DIR, log=print):
         for x in items:
             if isinstance(x, dict) and x.get("id"):
                 imps = [i for i in (x.get("impacts") or []) if isinstance(i, dict)]
+                hd = x.get("headline") if isinstance(x.get("headline"), dict) else None
                 out[x["id"]] = dict(background=x.get("background"), notes=x.get("notes"),
-                                    impacts=[{k: i.get(k) for k in ("what", "usd_bn", "range_bn", "as_of", "source", "url", "source_quality")}
+                                    headline={k: hd.get(k) for k in ("usd_bn", "kind", "what", "source", "url")} if hd else None,
+                                    impacts=[{k: i.get(k) for k in ("what", "usd_bn", "range_bn", "as_of", "source", "url", "source_quality", "kind")}
                                              for i in imps])
         return out, True
     except (OSError, ValueError, AttributeError) as e:
@@ -791,13 +880,18 @@ def markdown(tab, trig_plain=None):
           f"- 事件庫說明：{tab['note'] or '—'}"]
     ext = tab["background"].get("external")
     if ext and ext.get("impacts"):
-        L.append("- 外部影響金額（研究整理，附來源；不同性質的數字不能相加）：")
+        hd = ext.get("headline")
+        L.append(f"- 外部影響金額（研究整理，附來源；不同性質的數字不能相加）。{EXT_NOTE}")
+        if hd and hd.get("usd_bn") is not None:
+            L.append(f"  - **代表數字**：{_fmt(hd['usd_bn'], 0)} 十億美元〔{KIND_LABEL.get(hd.get('kind'), '其他')}〕{hd.get('what') or ''}")
+        else:
+            L.append("  - 代表數字：沒有（研究整理沒有挑出代表損失規模的一筆）")
         for i in ext["impacts"]:
             rng = i.get("range_bn")
-            L.append(f"  - {i.get('what')}：{_fmt(i.get('usd_bn'), 0)} 十億美元"
-                     + (f"（範圍 {rng[0]}～{rng[1]}）" if rng else "") + f"｜{i.get('source') or ''}"
+            L.append(f"  - 〔{KIND_LABEL.get(i.get('kind'), '其他')}〕{_fmt(i.get('usd_bn'), 0)} 十億美元"
+                     + (f"（範圍 {rng[0]}～{rng[1]}）" if rng else "") + f"：{i.get('what')}｜{i.get('source') or ''}"
                      + (f"（{i.get('as_of')}）" if i.get("as_of") else "") + (f" {i.get('url')}" if i.get("url") else "")
-                     + ("｜次級來源" if i.get("source_quality") == "secondary" else ""))
+                     + ("｜二手" if i.get("source_quality") == "secondary" else ""))
         if ext.get("notes"):
             L.append(f"  - 備註：{ext['notes']}")
     else:
@@ -808,7 +902,8 @@ def markdown(tab, trig_plain=None):
     pre = tab["pre"]
     L += ["## 二、事前（事件前 12 個月，只用事件日以前的資料）", ""]
     if pre:
-        L += [f"資料截止：月資料到 {pre['cutoff']}；基準率只用結果在事件前已揭曉的月份（到 {pre['outcome_until']}）。", "",
+        L += [f"資料截止：月資料到 {pre['cutoff']}；基準率只用結果在事件前已揭曉的月份（到 {pre['outcome_until']}）。"
+              + (f"{pre['lag']['rule']}（{len(pre['lag']['series'])} 條序列）。" if pre.get("lag") else ""), "",
               "### 逐月亮著的訊號", ""]
         L += _md_table(["月份", "亮燈數", "亮著的訊號（★＝這個月新亮）"],
                        [[m["m"], m["n"], "、".join(("★" if i in m["new"] else "") + trig_plain.get(i, i) for i in m["on"]) or "—"]
@@ -844,10 +939,13 @@ def markdown(tab, trig_plain=None):
     L += _md_table(["資產"] + [POST_LABEL.get(int(w), f"{w} 日") for w in post["windows"]],
                    [[a["name"]] + [f"{_u(a['w%d' % w], a['unit'])}（{_u(a['x%d' % w], a['unit'])}）" if a[f"w{w}"] is not None else "—"
                                    for w in post["windows"]] for a in post["assets"]])
-    L += ["", "### 錢往哪裡跑（全部價格類標的，依原始報酬）", ""]
+    L += ["", "### 錢往哪裡跑：漲最多與跌最多（依漲跌排名，不是資金流向；全部價格類標的）", ""]
     for f in post["flow"]:
-        L.append(f"- {f['label']}：漲最多 {'、'.join(x['name'] + ' ' + _u(x['v'], '%') for x in f['up'])}｜"
-                 f"跌最多 {'、'.join(x['name'] + ' ' + _u(x['v'], '%') for x in f['down'])}")
+        L.append(f"- {f['label']}：漲最多 {'、'.join(_fname(x) + ' ' + _u(x['v'], '%') for x in f['up'])}｜"
+                 f"跌最多 {'、'.join(_fname(x) + ' ' + _u(x['v'], '%') for x in f['down'])}")
+    if post.get("fixes"):
+        L += ["", "- 日資料壞值已修正（改用前一個有效收盤）：" + "；".join(
+            f"{x['name']} {x['date']} {x['was']} → {x['now']}（{x['why']}）" for x in post["fixes"])]
     t = post.get("tic")
     if t:
         L += ["", f"### 跨境資金：外國持有美國公債（十億美元，從 {t['base_month']} 起算）", ""]
@@ -926,10 +1024,8 @@ def checkbase(trig_id, ev_id, raw_dir=RAW):
     dates, c = spx["dates"], spx["closes"]
     lit = big_n = all_n = all_big = 0
     lines = []
-    for i in range(cm - 12):                     # t ≤ 事件月 − 13
+    for i in range(cm - 12):                     # t ≤ 事件月 − 13；「平常」＝全部結果已揭曉的月份（不管這個訊號那時有沒有值）
         v = vals[i]
-        if not math.isfinite(v):
-            continue
         m = g.months[i]
         a = max(k for k, d in enumerate(dates) if d <= m + "-31")
         mend = month_add(m, 12)
@@ -938,7 +1034,7 @@ def checkbase(trig_id, ev_id, raw_dir=RAW):
             continue
         lo = min(c[a + 1:b + 1])
         big = (1 - lo / c[a]) * 100 >= DROP_THR
-        on = (v >= t["thr"]) if t["cmp"] == ">=" else (v <= t["thr"])
+        on = math.isfinite(v) and ((v >= t["thr"]) if t["cmp"] == ">=" else (v <= t["thr"]))
         all_n += 1
         all_big += big
         if on:
@@ -1062,6 +1158,31 @@ def _selftest():
     imp = list_impact(ev, ctx)
     seg = c[i0 + 1:i0 + 61]
     ok(imp["spx_dd"] == r(100 * (1 - seg.min() / c[i0]), 1) and imp["msci_dd"] is None, "清單：60 個交易日最大跌幅；MSCI 沒有資料 → 空")
+    # (d2) 單日尖刺：換成前一個收盤；查證過的真行情不換；只用在事件中／事件後（事前段落用原始資料）
+    cc = np.array([100.0, 101.0, 130.0, 100.5, 102.0, 80.0, 82.0])
+    fixed, fx = despike("ZZ", [f"2000-01-0{i + 1}" for i in range(7)], cc)
+    ok(fixed[2] == 101.0 and len(fx) == 1 and fx[0]["date"] == "2000-01-03" and fixed[5] == 80.0, "尖刺：前後都反向跳 ≥ 15% 才換（真的下跌、沒彈回的不換）")
+    SPIKE_REAL[("ZZ", "2000-01-03")] = "測試"
+    ok(despike("ZZ", [f"2000-01-0{i + 1}" for i in range(7)], cc)[1] == [], "查證過的真行情不換")
+    del SPIKE_REAL[("ZZ", "2000-01-03")]
+    d_sp = copy.deepcopy(daily)
+    j = idx_before(d_sp["CL=F"]["dates"], "2008-09-12")
+    d_sp["CL=F"]["closes"][j] *= 1.5
+    ctx_sp = prepare(g, series, d_sp, annual, events, cats, trig)
+    ok(next(a for a in post_section(ev, ctx_sp)["all"] if a["id"] == "CL=F")["w21"] == next(a for a in post_section(ev, ctx)["all"] if a["id"] == "CL=F")["w21"]
+       and post_section(ev, ctx_sp)["fixes"], "基準日的尖刺被換掉，事件後報酬不受影響並列出修正")
+    ok(all(x.get("stock") is False for f in post["flow"] for x in f["up"] + f["down"]) and "^GSPC".endswith(STOCK_SUFFIX) is False
+       and "2330.TW".endswith(STOCK_SUFFIX), "個股標記")
+    # (d3) 公布延遲：事件在月初 → 月均價序列的前一個月不用
+    ev_early = dict(id="e4", date="2008-09-03", cat="crisis", name="月初事件")
+    p_on = pre_section(ev_early, prepare(g, series, daily, annual, events, cats, trig, averaged={"x2"}))
+    p_off = pre_section(ev_early, prepare(g, series, daily, annual, events, cats, trig, averaged=set()))
+    lit08 = lambda P: "t_on" in next(m for m in P["months"] if m["m"] == "2008-08")["on"]  # noqa: E731
+    ok(lit08(p_off) and not lit08(p_on) and p_on["lag"]["series"] == ["x2"] and p_off["lag"] is None, "月初事件：月均價序列再往前一個月")
+    ok(pre_section(dict(ev_early, date="2008-09-08"), prepare(g, series, daily, annual, events, cats, trig, averaged={"x2"}))["lag"] is None, "第 6 天以後不延後")
+    # (d4) 「平常」統一：每列＝表頭
+    ok(all(x["base"]["drop_all"] == pre["any_month"]["drop_all"] and x["base"]["months_all"] == pre["any_month"]["months_all"] for x in pre["signals"]),
+       "每個訊號的「平常」＝表頭的同一個數字（同一個分母）")
     # (e) 全部組裝、事實句、假說、Markdown、寫檔（暫存目錄，不寫正式 data/）
     rows, tabs = build_all(ctx, since="2000-01-01")
     ok([x["id"] for x in rows] == sorted([x["id"] for x in rows], key=lambda k: -(next(y for y in rows if y["id"] == k)["spx_dd"] or -1)), "清單依 S&P 500 最大跌幅排序")
@@ -1072,14 +1193,21 @@ def _selftest():
     ok(md.startswith("# 事件研究：事件二") and "## 二、事前" in md and DISCLAIMER in md and "尚未整理" in md, "Markdown 四段＋常駐提醒＋影響金額尚未整理")
     with tempfile.TemporaryDirectory() as td:
         d = pathlib.Path(td)
-        (d / IMPACTS).write_text(json.dumps([dict(id="e2", name="x", impacts=[dict(what="損失", usd_bn=123.4, source="測試", url="http://example.invalid")])]), encoding="utf-8")
+        (d / IMPACTS).write_text(json.dumps([
+            dict(id="e2", name="x", impacts=[dict(what="損失", usd_bn=123.4, source="測試", url="http://example.invalid", kind="market_loss"),
+                                             dict(what="紓困", usd_bn=999.0, source="測試", kind="rescue_outlay", source_quality="secondary")],
+                 headline=dict(usd_bn=123.4, kind="market_loss", what="損失")),
+            dict(id="e1", name="y", impacts=[dict(what="紓困", usd_bn=5000.0, kind="rescue_outlay")], headline=None)]), encoding="utf-8")
         imp_map, present = load_impacts(d, log=lambda *_: None)
         ok(present and imp_map["e2"]["impacts"][0]["usd_bn"] == 123.4, "讀 impacts.json")
         (d / IMPACTS).write_text("{壞掉", encoding="utf-8")
         ok(load_impacts(d, log=lambda *_: None) == ({}, False), "impacts.json 壞掉 → 當作沒有")
         ctx3 = prepare(g, series, daily, annual, events, cats, trig, imp_map)
         r3, t3 = build_all(ctx3, since="2000-01-01")
-        ok(next(x for x in r3 if x["id"] == "e2")["ext_max"] == 123.4 and "123" in markdown(t3["e2"]), "外部金額進清單與 Markdown")
+        ok(next(x for x in r3 if x["id"] == "e2")["ext_max"] == 123.4 and next(x for x in r3 if x["id"] == "e1")["ext_max"] is None,
+           "外部估計只用 headline（紓困 5000 不算、沒有 headline → 空）")
+        md3 = markdown(t3["e2"])
+        ok("代表數字" in md3 and "〔紓困或支出（不是損失）〕" in md3 and "二手" in md3 and EXT_NOTE in md3, "Markdown：代表數字、種類白話標籤、二手、口徑提醒")
         s = site(r3, t3, ctx3, True)
         ok(s["default"] in t3 and s["disclaimer"] == DISCLAIMER, "網站資料：預設事件與常駐提醒")
     print("CASESTUDY SELFTEST " + ("PASSED" if not fails else f"FAILED（{len(fails)}）"))

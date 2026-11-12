@@ -1264,3 +1264,10 @@ details.ne-day[open] > summary::before { transform: rotate(90deg); }
   .ces-flow { grid-template-columns: minmax(0, 1fr); }
   .ces-bm { font-size: 9.5px; }
 }
+.ces-extnote { margin: 0 0 10px; padding: 7px 11px; border-radius: 6px; font-size: 13px; line-height: 1.6; background: var(--surface-2); color: var(--ink-2); max-width: 60em; }
+.ces-head { margin: 4px 0 12px; padding: 11px 13px; border-radius: var(--radius); background: var(--surface-2); max-width: 60em; }
+.ces-head .ces-v .pill { margin-left: 8px; vertical-align: middle; font-family: var(--f-body); }
+.ces-head p { margin: 4px 0 2px; font-size: 13.5px; line-height: 1.65; color: var(--ink); }
+.ces-head .sub { font-size: 12px; color: var(--muted); }
+.ces-what { display: block; margin-top: 2px; }
+.ces-fbox .tag { margin-left: 3px; }
