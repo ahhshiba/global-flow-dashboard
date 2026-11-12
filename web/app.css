@@ -95,6 +95,10 @@ button { font: inherit; color: inherit; }
 .brand-mark path:nth-child(2) { opacity: 0.6; } .brand-mark path:nth-child(3) { opacity: 0.32; }
 .brand h1 { margin: 0; font: 700 32px/1.05 var(--f-disp); letter-spacing: 0.04em; text-wrap: balance; }
 .brand-sub { margin: 8px 0 0 46px; color: var(--ink-2); font-size: 13px; letter-spacing: 0.06em; }
+/* 頁首捷徑：系統說明、紀錄表（claude.ai 上的頁面，另開分頁） */
+.mast-links { margin: 6px 0 0 46px; display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; }
+.mast-links a { color: var(--accent); text-decoration: none; border-bottom: 1px solid currentColor; }
+.mast-links a:hover, .mast-links a:focus-visible { opacity: 0.8; }
 /* 資料過期／部分步驟失敗的提醒（90-boot.js gfdRunAlert）：警示色底、深色字，亮暗兩色都用 --warn-* 代幣 */
 .run-alert { margin: 0 0 14px; padding: 10px 14px; border: 1px solid var(--warn); border-left-width: 4px; border-radius: var(--radius-sm);
   background: var(--warn-soft); color: var(--warn-ink); font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
@@ -576,6 +580,7 @@ table.data td { transition: background-color var(--dur-fast) ease; }
 
 @media (max-width: 720px) {
   .mast { padding-block: 18px 12px; gap: 12px; }
+  .mast-links { margin-left: 0; }
   .brand-mark { width: 28px; height: 28px; }
   .brand-sub { margin-left: 0; font-size: 12px; }
   .mast-side { width: 100%; justify-content: space-between; }
