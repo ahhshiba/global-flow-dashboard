@@ -1,0 +1,268 @@
+/* 沙盤推演的「事件研究」檢視（2026-11-12，gfd/casestudy.py）：2005 年以後的重大事件清單＋每個事件一張四段研究表
+   （背景／事前／事件中／事件後）＋「資料顯示」與「可以拿去驗證的假說」。給研究團隊每週做一個 Case Study；預設打開雷曼。
+   資料：延後載入鍵 casestudy（data/casestudy/site.json；公開版 docs/data/casestudy.json）。
+
+   掛點：window.CS_EXTRA_SECTIONS（陣列）。別的模組（例：13F 機構持股）往裡面放
+     { id: "inst13f", title: "大型對沖基金公開持股（13F）", scope: "page" | "event", render(host, ctx) }
+   scope "page"＝畫在事件清單下面、一次；scope "event"＝畫在每個事件研究表的最後（ctx.event＝目前事件的研究表，ctx.site＝整包資料）。
+   render 回傳的節點（或直接畫進 host）放進一張卡片；丟例外只讓那一段顯示「這一段繪製失敗」。 */
+window.CS_EXTRA_SECTIONS = window.CS_EXTRA_SECTIONS || [];
+
+const CES_W = { 10: "10 天", 21: "21 天", 42: "42 天", 63: "3 個月", 126: "6 個月", 252: "12 個月" };
+function cesU(v, unit, d) {
+  if (!fin(v)) return "—";
+  return fmtSigned(v, d ?? (unit === "bp" ? 0 : 1), unit === "%" ? "%" : unit === "bp" ? "bp" : " 點");
+}
+const cesPct = (v) => (fin(v) ? `${fmtNum(v, 0)}%` : "—");
+const cesBn = (v) => (fin(v) ? fmtNum(v, v >= 100 ? 0 : 1) : "—");
+
+/* 掛點：別的模組加的段落，各自一張卡片；失敗只影響那一段 */
+function cesExtras(scope, ctx) {
+  const out = [];
+  for (const s of window.CS_EXTRA_SECTIONS || []) {
+    if (!s || (s.scope || "event") !== scope || typeof s.render !== "function") continue;
+    const c = card({ title: s.title || s.id || "其他", span: 12 });
+    c.el.classList.add("ces-extra");
+    try {
+      const node = s.render(c.body, ctx);
+      if (node && node.nodeType) c.body.append(node);
+    } catch (err) {
+      c.body.replaceChildren(h("p", { class: "empty" }, `這一段繪製失敗：${err.message}`));
+      console.warn(err);
+    }
+    out.push(c.el);
+  }
+  return out;
+}
+
+/* 事件清單：預設依 S&P 500 最大跌幅排序，可切換外部估計金額 */
+function cesList(S, sel, onPick) {
+  const c = card({ title: `事件清單（${S.since} 年以後，${S.events.length} 個）`,
+    sub: `點一列打開那個事件的研究表。客觀影響是系統用日收盤算的：事件後 ${S.list_days} 個交易日內 S&P 500 最大跌幅、VIX 最高、美國 10 年殖利率變動。` });
+  c.el.classList.add("ces-list");
+  let sortBy = window.cesSort || "spx", showAll = !!window.cesAll;
+  const chips = h("div", { class: "chips", role: "group", "aria-label": "排序" });
+  const wrap = h("div", { class: "tbl-wrap" });
+  const more = h("button", { class: "tool", type: "button" });
+  const draw = () => {
+    chips.replaceChildren(h("span", { class: "lab" }, "排序"), ...[["spx", "S&P 500 最大跌幅"], ["ext", "外部估計金額"], ["date", "日期"]].map(([k, t]) =>
+      h("button", { class: "chip", type: "button", "aria-pressed": String(k === sortBy), onclick: () => { sortBy = window.cesSort = k; draw(); } }, t)));
+    const rows = S.events.slice();
+    if (sortBy === "ext") rows.sort((a, b) => (fin(b.ext_max) ? b.ext_max : -1) - (fin(a.ext_max) ? a.ext_max : -1) || (b.spx_dd || 0) - (a.spx_dd || 0));
+    else if (sortBy === "date") rows.sort((a, b) => (a.date < b.date ? 1 : -1));
+    else rows.sort((a, b) => (fin(b.spx_dd) ? b.spx_dd : -1) - (fin(a.spx_dd) ? a.spx_dd : -1));
+    const LIMIT = 15;
+    let shown = showAll ? rows : rows.slice(0, LIMIT);
+    if (!showAll && !shown.some((r) => r.id === sel)) shown = shown.concat(rows.filter((r) => r.id === sel));
+    wrap.replaceChildren(h("table", { class: "data ces-tbl" },
+      h("thead", {}, h("tr", {}, h("th", {}, "事件"), h("th", { class: "n" }, "S&P 500 最大跌幅"), h("th", { class: "n" }, "VIX 最高"),
+        h("th", { class: "n" }, "美 10 年"), h("th", { class: "n" }, "外部估計"))),
+      h("tbody", {}, shown.map((r) => h("tr", { class: r.id === sel ? "sel" : null },
+        h("td", {}, h("button", { class: "ces-pick", type: "button", "aria-pressed": String(r.id === sel), onclick: () => onPick(r.id) }, r.name),
+          h("span", { class: "sub" }, `${r.date}｜${r.cat_name}`)),
+        h("td", { class: "n" }, fin(r.spx_dd) ? h("span", { class: r.spx_dd >= 10 ? "down" : null }, `${fmtNum(r.spx_dd, 1)}%`) : "—",
+          fin(r.spx_dd_day) ? h("span", { class: "sub" }, `第 ${r.spx_dd_day} 天`) : null),
+        h("td", { class: "n" }, fin(r.vix_max) ? fmtNum(r.vix_max, 1) : "—", fin(r.vix0) ? h("span", { class: "sub" }, `事件前 ${fmtNum(r.vix0, 1)}`) : null),
+        h("td", { class: "n" }, cesU(r.tnx, "bp")),
+        h("td", { class: "n" }, fin(r.ext_max) ? `${cesBn(r.ext_max)}` : h("span", { class: "muted" }, "—"),
+          fin(r.ext_max) ? h("span", { class: "sub" }, "十億美元") : null))))));
+    more.textContent = showAll ? "只看前 15 個" : `顯示全部 ${rows.length} 個`;
+    more.hidden = rows.length <= LIMIT;
+  };
+  more.addEventListener("click", () => { showAll = window.cesAll = !showAll; draw(); });
+  draw();
+  c.body.append(chips, wrap, more,
+    h("p", { class: "note" }, (S.impacts_present ? "外部估計＝研究整理的影響金額裡最大的一筆（性質不同：損失、紓困、市值蒸發，不能互相比較，只供排序）；點開事件看每個數字是什麼與來源。"
+      : "外部影響金額尚未整理。") + "資料庫沒有 MSCI 全球指數，所以沒有 MSCI 全球的跌幅。最大跌幅＝從事件前最後一個收盤算起，60 個交易日內最低的收盤跌了多少。"));
+  return c.el;
+}
+
+function cesBackground(T) {
+  const c = card({ title: `背景：${T.name}`, sub: `${T.date}${T.approx ? "（概略日）" : ""}｜${T.cat_name}${T.note ? "｜" + T.note : ""}` });
+  const I = T.impact || {};
+  c.body.append(h("div", { class: "ces-kpis" },
+    [["S&P 500 最大跌幅", fin(I.spx_dd) ? `${fmtNum(I.spx_dd, 1)}%` : "—", fin(I.spx_dd_day) ? `事件後第 ${I.spx_dd_day} 個交易日` : ""],
+      ["VIX 最高", fin(I.vix_max) ? fmtNum(I.vix_max, 1) : "—", fin(I.vix0) ? `事件前 ${fmtNum(I.vix0, 1)}` : ""],
+      ["美國 10 年殖利率", cesU(I.tnx, "bp"), "60 個交易日變動"]].map(([k, v, s]) =>
+      h("div", { class: "ces-kpi" }, h("div", { class: "ces-k" }, k), h("div", { class: "ces-v" }, v), h("div", { class: "ces-s" }, s)))));
+  const X = T.background && T.background.external;
+  if (X && X.impacts && X.impacts.length) {
+    c.body.append(h("h4", { class: "ces-h" }, "外部影響金額（研究整理，附來源）"),
+      h("ul", { class: "ces-ext" }, X.impacts.map((i) => h("li", {},
+        h("b", {}, fin(i.usd_bn) ? `${cesBn(i.usd_bn)} 十億美元` : "沒有可靠數字"),
+        i.range_bn && i.range_bn.length === 2 ? ` （範圍 ${cesBn(i.range_bn[0])}～${cesBn(i.range_bn[1])}）` : "",
+        `　${i.what || ""}`,
+        h("span", { class: "sub" }, [i.source, i.as_of].filter(Boolean).join("，"),
+          i.url && /^https?:\/\//.test(i.url) ? [" ", h("a", { href: i.url, target: "_blank", rel: "noopener noreferrer" }, "來源")] : null,
+          i.source_quality === "secondary" ? "（次級來源）" : "")))),
+      X.notes ? h("p", { class: "note" }, X.notes) : null,
+      h("p", { class: "note" }, "不同性質的數字（損失、紓困、市值蒸發）不能相加。"));
+  } else {
+    c.body.append(h("p", { class: "ces-none" }, "影響金額尚未整理。"));
+  }
+  return c.el;
+}
+
+function cesPre(T, S) {
+  const P = T.pre;
+  const c = card({ title: "事前：事件前 12 個月", sub: P ? `只用事件日以前的資料：月資料到 ${P.cutoff}；基準率只用結果在事件前已經揭曉的月份（${P.any_month.first}～${P.outcome_until}）。` : "" });
+  if (!P) { c.body.append(h("p", { class: "empty" }, "資料不足。")); return c.el; }
+  // 逐月亮燈數：12 格小長條（點開看是哪些）
+  const maxN = Math.max(1, ...P.months.map((m) => m.n));
+  c.body.append(h("h4", { class: "ces-h" }, "每個月亮著幾個訊號"),
+    h("div", { class: "ces-bars", role: "img", "aria-label": "事件前 12 個月每月亮燈數" }, P.months.map((m) =>
+      h("div", { class: "ces-bar", title: `${m.m}：${m.n} 個` }, h("span", { class: "ces-bn" }, String(m.n)),
+        h("i", { style: `height:${Math.round(4 + 56 * m.n / maxN)}px` }), h("span", { class: "ces-bm" }, m.m.slice(2).replace("-", "/"))))),
+    h("details", { class: "hg-why" }, h("summary", {}, "逐月是哪些訊號"),
+      h("ul", { class: "hg-list" }, P.months.map((m) => h("li", {}, h("b", {}, `${m.m}（${m.n}）`), " ",
+        m.on.map((id) => (P.signals.find((s) => s.id === id) || { plain: id }).plain + (m.new.includes(id) ? "★" : "")).join("、") || "—"))),
+      h("p", { class: "note" }, "★＝那個月新亮起。")));
+  // 訊號與基準率
+  const A0 = P.any_month;
+  const row = (s) => h("tr", {},
+    h("td", {}, s.plain, h("span", { class: "sub" }, s.label + (s.small ? "｜樣本少" : ""))),
+    h("td", { class: "n" }, s.last ? h("span", { class: "pill pill-warn" }, "亮") : h("span", { class: "muted" }, `${s.n_pre} 個月`)),
+    h("td", { class: "n" }, `${s.base.episodes} 次`, h("span", { class: "sub" }, `${s.base.months_on} 個月`)),
+    h("td", { class: "n" }, h("b", {}, cesPct(s.base.drop_m)), h("span", { class: "sub" }, `以次計 ${s.base.drop_e_k}/${s.base.episodes}`)),
+    h("td", { class: "n" }, cesPct(s.base.drop_all)),
+    h("td", { class: "n" }, `${s.base.quiet} 次`));
+  const head = h("thead", {}, h("tr", {}, h("th", {}, "訊號"), h("th", { class: "n" }, "事件前一個月"), h("th", { class: "n" }, "以前亮過"),
+    h("th", { class: "n" }, "亮後 12 個月大跌"), h("th", { class: "n" }, "平常任一個月"), h("th", { class: "n" }, "沒出事")));
+  const lit = P.signals.filter((s) => s.last), rest = P.signals.filter((s) => !s.last);
+  c.body.append(h("h4", { class: "ces-h" }, `事件前一個月亮著的訊號（${lit.length} 個）＋它們以前亮過幾次、之後有沒有出事`),
+    h("p", { class: "ces-base" }, `平常任一個月起算，12 個月內 S&P 500 跌 ≥ ${S.drop_thr}% 的比例是 `, h("b", {}, cesPct(A0.drop_all)),
+      `（${A0.first}～${A0.last}，${A0.months_all} 個月）。訊號亮後的比例要明顯高於這個才有參考價值；「沒出事」＝亮起後 12 個月內既沒大跌、也沒有同類事件的次數。`),
+    lit.length ? h("div", { class: "tbl-wrap" }, h("table", { class: "data ces-tbl" }, head, h("tbody", {}, lit.map(row))))
+      : h("p", { class: "empty" }, "事件前一個月沒有訊號亮著。"),
+    rest.length ? h("details", { class: "hg-why" }, h("summary", {}, `事件前 12 個月亮過、但事件前一個月沒亮的 ${rest.length} 個`),
+      h("div", { class: "tbl-wrap" }, h("table", { class: "data ces-tbl" }, head.cloneNode(true), h("tbody", {}, rest.map(row))))) : null);
+  // 關鍵序列
+  const cols = P.keys[0] ? P.keys[0].points.map((p) => (p.k ? `${p.k} 個月前` : "前一天")) : [];
+  c.body.append(h("h4", { class: "ces-h" }, "關鍵數字：值（過去 10 年百分位）"),
+    h("div", { class: "tbl-wrap" }, h("table", { class: "data ces-tbl" },
+      h("thead", {}, h("tr", {}, h("th", {}, "數字"), ...cols.map((t) => h("th", { class: "n" }, t)))),
+      h("tbody", {}, P.keys.map((k) => h("tr", {},
+        h("td", {}, k.name, k.unit ? h("span", { class: "sub" }, k.unit) : null),
+        ...k.points.map((p) => h("td", { class: "n" }, fin(p.v) ? fmtNum(p.v, 2) : "—", fin(p.pct) ? h("span", { class: "sub" }, `第 ${fmtNum(p.pct, 0)} 百分位`) : null))))))),
+    h("p", { class: "note" }, "百分位＝過去 10 年裡有百分之幾的日子（月、年）比這個值低或一樣。"
+      + P.keys.filter((k) => k.note).map((k) => `${k.name}：${k.note}。`).join("")));
+  return c.el;
+}
+
+function cesDuring(T) {
+  const D = T.during;
+  const c = card({ title: `事件中：前後 ${D.days} 個交易日`, sub: "以事件日前最後一個收盤為 0。和平常的差＝事件後 10 天減掉這個資產平常 10 天的中位數；幾倍平常波動＝用事件前 60 天的日波動換算。" });
+  const pick = ["^GSPC", "XLF", "GC=F", "HYG"].map((id) => D.assets.find((a) => a.id === id)).filter(Boolean);
+  if (pick.length) {
+    const host = h("div", { class: "chart ces-chart" });
+    c.body.append(host);
+    mount(host, () => lineChart(host, {
+      xs: Array.from({ length: 2 * D.days + 1 }, (_, i) => i - D.days),
+      labels: Array.from({ length: 2 * D.days + 1 }, (_, i) => (i === D.days ? "基準日（事件前最後一個收盤）" : `${i - D.days > 0 ? "後" : "前"} ${Math.abs(i - D.days)} 個交易日`)),
+      series: pick.map((a, i) => ({ key: a.id, name: a.name, color: `var(--s${i + 1})`, values: a.path, fmt: (v) => cesU(v, a.unit) })),
+      start: 0, height: 220, refs: [{ y: 0 }], label: "相對基準日的漲跌（%）", direct: true,
+    }));
+  }
+  c.body.append(h("div", { class: "tbl-wrap" }, h("table", { class: "data ces-tbl" },
+    h("thead", {}, h("tr", {}, h("th", {}, "資產"), h("th", { class: "n" }, "事件前 10 天"), h("th", { class: "n" }, "事件後 10 天"),
+      h("th", { class: "n" }, "和平常的差"), h("th", { class: "n" }, "幾倍平常波動"), h("th", { class: "n" }, "前後 21 天最大跌幅"))),
+    h("tbody", {}, D.assets.map((a) => h("tr", {},
+      h("td", {}, a.name, a.proxy ? h("span", { class: "sub" }, `代理：${a.proxy}`) : null),
+      h("td", { class: "n" }, h("span", { class: dirClass(a.pre10) }, cesU(a.pre10, a.unit))),
+      h("td", { class: "n" }, h("span", { class: dirClass(a.post10) }, cesU(a.post10, a.unit))),
+      h("td", { class: "n" }, cesU(a.excess10, a.unit), h("span", { class: "sub" }, `平常 ${cesU(a.base10, a.unit)}`)),
+      h("td", { class: "n" }, fin(a.z10) ? fmtSigned(a.z10, 1) : "—"),
+      h("td", { class: "n" }, a.unit === "%" ? (fin(a.dd) ? `${fmtNum(a.dd, 1)}%` : "—")
+        : h("span", {}, fin(a.range) ? `${fmtNum(a.range, a.unit === "bp" ? 0 : 1)}${a.unit === "bp" ? "bp" : " 點"}` : "—", h("span", { class: "sub" }, "最高 − 最低")))))))),
+    h("p", { class: "note" }, "價格是簡單報酬 %（「事件衝擊」用對數報酬，大跌時那邊的數字比這裡大）；殖利率 bp、VIX 點。"));
+  return c.el;
+}
+
+function cesPost(T) {
+  const P = T.post;
+  const c = card({ title: "事件後：之後幾個月", sub: "每格上面是漲跌，下面是減掉這個資產平常同樣長度的中位數（超額）。從事件日前最後一個收盤起算。" });
+  c.body.append(h("div", { class: "tbl-wrap" }, h("table", { class: "data ces-tbl" },
+    h("thead", {}, h("tr", {}, h("th", {}, "資產"), ...P.windows.map((w) => h("th", { class: "n" }, CES_W[w] || `${w} 天`)))),
+    h("tbody", {}, P.assets.map((a) => h("tr", {}, h("td", {}, a.name, a.proxy ? h("span", { class: "sub" }, `代理：${a.proxy}`) : null),
+      ...P.windows.map((w) => h("td", { class: "n" }, h("span", { class: dirClass(a[`w${w}`]) }, cesU(a[`w${w}`], a.unit)),
+        fin(a[`x${w}`]) ? h("span", { class: "sub" }, `超額 ${cesU(a[`x${w}`], a.unit)}`) : null))))))));
+  if (P.flow && P.flow.length) {
+    c.body.append(h("h4", { class: "ces-h" }, "錢往哪裡跑：漲最多與跌最多（全部價格類標的）"),
+      h("div", { class: "ces-flow" }, P.flow.map((f) => h("div", { class: "ces-fbox" }, h("div", { class: "ces-k" }, `${f.label}（${f.n} 個標的）`),
+        h("div", {}, h("span", { class: "muted" }, "漲最多 "), f.up.map((x) => `${x.name} ${cesU(x.v, "%")}`).join("、")),
+        h("div", {}, h("span", { class: "muted" }, "跌最多 "), f.down.map((x) => `${x.name} ${cesU(x.v, "%")}`).join("、"))))));
+  }
+  const X = P.tic;
+  if (X) {
+    const rows = (X.total ? [X.total] : []).concat(X.holders || []);
+    c.body.append(h("h4", { class: "ces-h" }, `跨境資金：外國持有美國公債（十億美元，從 ${X.base_month} 起算）`),
+      h("div", { class: "tbl-wrap" }, h("table", { class: "data ces-tbl" },
+        h("thead", {}, h("tr", {}, h("th", {}, "持有者"), h("th", { class: "n" }, `${X.base_month} 持有`), ...[3, 6, 12].map((k) => h("th", { class: "n" }, `${k} 個月後變化`)))),
+        h("tbody", {}, rows.map((x) => h("tr", {}, h("td", {}, x.name), h("td", { class: "n" }, fmtNum(x.base, 1)),
+          ...[3, 6, 12].map((k) => h("td", { class: "n" }, h("span", { class: dirClass(x[`c${k}`]) }, fin(x[`c${k}`]) ? fmtSigned(x[`c${k}`], 1) : "—")))))))),
+      h("p", { class: "note" }, X.note));
+  }
+  return c.el;
+}
+
+function cesFindings(T) {
+  const c = card({ title: "資料顯示／可以拿去驗證的假說", sub: "左邊只有量到的事實，不寫推論；右邊是程式依規則產生的假說，給團隊下週驗。" });
+  c.body.append(h("div", { class: "ces-two" },
+    h("div", {}, h("h4", { class: "ces-h" }, "資料顯示"), h("ul", { class: "ces-facts" }, (T.facts || []).map((x) => h("li", {}, x)))),
+    h("div", {}, h("h4", { class: "ces-h" }, "可以拿去驗證的假說"),
+      (T.hypotheses || []).length ? h("ol", { class: "ces-hyp" }, T.hypotheses.map((x) => h("li", {}, x.text,
+        x.small ? h("span", { class: "pill pill-meh" }, "樣本少") : null,
+        x.check ? h("span", { class: "sub" }, `怎麼驗：${x.check}`) : null))) : h("p", { class: "empty" }, "沒有足夠的資料產生假說。"),
+      T.full_base_note ? h("p", { class: "note" }, T.full_base_note) : null)));
+  return c.el;
+}
+
+TABS.casestudy = lazyTab("casestudy", (root) => {
+  const S = GFD.casestudy;
+  root.replaceChildren(tabHead("事件研究：一次看一個重大事件",
+    "事件清單用日收盤算客觀影響；研究表分四段：背景、事前（只用事件日以前的資料）、事件中（前後 10 個交易日）、事件後（10 天到 12 個月、錢往哪裡跑、跨境資金）。"
+    + "事前訊號＝沙盤推演同一套 39 個觸發訊號的逐月狀態；基準率只用事件前已經揭曉的結果。全部是歷史描述，不是預測、不是投資建議。",
+    false, null, "2005 年以後的重大事件，每個一張研究表：事前看到什麼、事件中怎麼走、之後錢往哪裡跑。"));
+  root.append(h("p", { class: "ces-warn", role: "note" }, (S && S.disclaimer) || "只看出事的案例一定找得到徵兆，所以每個訊號都附上它在沒出事時亮過幾次。"));
+  if (!S || !S.events || !S.events.length) {
+    root.append(h("p", { class: "empty" }, "事件研究還沒有資料（執行 python3 gfd.py analyze 會產生）。"));
+    return;
+  }
+  let sel = window.cesSel && (S.tables[window.cesSel] || (S.table_src || {})[window.cesSel]) ? window.cesSel : S.default;
+  const grid = h("div", { class: "grid" });
+  const body = h("div", { class: "grid ces-body" });
+  const drawTable = (scroll) => {
+    const T = S.tables[sel];
+    const src = (S.table_src || {})[sel];
+    if (!T && src) {
+      // 公開版：其他事件的研究表各自一個檔，點到才下載（build.py）
+      const want = sel;
+      body.replaceChildren(loadingNote("載入研究表中…"));
+      fetch(src).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); }).then((v) => {
+        S.tables[want] = v;
+        if (sel === want) drawTable(scroll);
+      }, (err) => { if (sel === want) body.replaceChildren(loadFailed(err, () => drawTable(scroll))); });
+      return;
+    }
+    if (!T) { body.replaceChildren(h("p", { class: "empty" }, "這個事件沒有研究表。")); return; }
+    const parts = [];
+    for (const fn of [cesBackground, cesPre, cesDuring, cesPost, cesFindings]) {
+      try { parts.push(fn(T, S)); } catch (err) {
+        parts.push(h("p", { class: "empty span-12" }, `這一段繪製失敗：${err.message}`));
+        console.error(err);
+      }
+    }
+    body.replaceChildren(...parts, ...cesExtras("event", { event: T, site: S }));
+    if (scroll) jumpTo(body.firstChild, false);
+  };
+  const pick = (id) => {
+    sel = window.cesSel = id;
+    grid.replaceChildren(cesList(S, sel, pick), ...cesExtras("page", { site: S }));
+    drawTable(true);
+    addToc(root);
+  };
+  grid.replaceChildren(cesList(S, sel, pick), ...cesExtras("page", { site: S }));
+  drawTable(false);
+  root.append(grid, body,
+    h("details", { class: "hg-why ces-notes" }, h("summary", {}, "怎麼算的、限制"), h("ul", { class: "hg-list" }, (S.notes || []).map((x) => h("li", {}, x)))));
+});

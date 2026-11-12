@@ -47,7 +47,9 @@ FORECAST_WEEKLY = ROOT / "data" / "forecast" / "weekly"
 XSECTION_CSVS = ("xsection.csv", "xsection_ranks.csv", "xsection_stats.csv")
 # 避險掃描與前向帳本（gfd/hedge_deep.py，2026-11-10）的三份 CSV：公開版原樣複製到 docs/data/
 HEDGE_CSVS = ("hedge_scan.csv", "hedge_weekly.csv", "hedge_events.csv")
-LAZY_KEYS = ("cascade", "playbook", "scenario", "detail", "daily_latest", "daily", "news_events", "news_history")
+LAZY_KEYS = ("cascade", "playbook", "scenario", "detail", "daily_latest", "daily", "news_events", "news_history", "casestudy")
+# 事件研究（gfd/casestudy.py，2026-11-12）：data/casestudy/site.json＝事件清單＋全部研究表（延後載入鍵 casestudy；沒有就是 null）
+CASESTUDY_SITE = ROOT / "data" / "casestudy" / "site.json"
 # 時事分析（gfd/news_events.py，2026-11-09）：網站資料 site.json（延後載入鍵 news_events；沒有就是 null）與三份 CSV（公開版複製到 docs/data/）；
 # 2026-11-11 起「過去的時事」每一天的時事卡在 history.json（延後載入鍵 news_history；點開某一天才載入）
 NEWS_DIR = ROOT / "data" / "news_events"
@@ -113,8 +115,23 @@ def run(log=print, public=False, run_status=None):
             news_hist = json.loads((NEWS_DIR / "history.json").read_text(encoding="utf-8"))
     except (ValueError, OSError, UnicodeDecodeError) as e:      # 過去的時事讀不到：只有點開某一天時顯示沒有資料
         log(f"[build] 警告：data/news_events/history.json 讀不到，過去的時事這次點不開：{e}")
+    case_site = None
+    try:
+        if CASESTUDY_SITE.exists():
+            case_site = json.loads(CASESTUDY_SITE.read_text(encoding="utf-8"))
+    except (ValueError, OSError, UnicodeDecodeError) as e:      # 事件研究的資料壞了只讓那個檢視顯示「還沒有資料」
+        log(f"[build] 警告：data/casestudy/site.json 讀不到，事件研究這次沒有資料：{e}")
+    case_tables = {}
+    if public and case_site and case_site.get("tables"):
+        # 公開版：事件研究的研究表每個事件一個檔（docs/data/casestudy_<事件>.json，點到才下載；放在 docs/data/ 第一層，deploy_pages.sh 才會一起推）；
+        # 延後載入的那包（casestudy.json）只放清單＋預設事件
+        dflt = case_site.get("default")
+        case_tables = {k: _json(v) for k, v in case_site["tables"].items()}
+        case_site = dict(case_site, tables={k: v for k, v in case_site["tables"].items() if k == dflt},
+                         table_src={k: f"data/casestudy_{k}.json?v={hashlib.sha256(t.encode('utf-8')).hexdigest()[:10]}"
+                                    for k, t in case_tables.items()})
     lazy = dict(cascade=analysis.get("cascade"), playbook=analysis.get("playbook"), scenario=analysis.get("scenario"), detail=detail_items,
-                daily_latest=daily[0] if daily else None, daily=daily, news_events=news_site, news_history=news_hist)
+                daily_latest=daily[0] if daily else None, daily=daily, news_events=news_site, news_history=news_hist, casestudy=case_site)
     lazy_text = {k: _json(v) for k, v in lazy.items()}
     if public:
         # 公開版：大塊資料各自一個檔，網址帶內容雜湊，內容沒變就沿用瀏覽器快取
@@ -126,6 +143,8 @@ def run(log=print, public=False, run_status=None):
         for stale in OUT_PUBLIC_DATA.glob("*.json"):  # docs/data 是產物目錄：不再產出的舊檔不留著被部署出去
             if stale.stem not in LAZY_KEYS:
                 stale.unlink()
+        for k, text in case_tables.items():                   # 上面已經清掉不在 LAZY_KEYS 的舊檔（含已經沒有的事件），這裡重寫現有事件的
+            _write(OUT_PUBLIC_DATA / f"casestudy_{k}.json", text)
         # 預測帳本的四份 CSV、沙盤推演帳本的五份 CSV 與簡表 xlsx、每週 xlsx 原樣複製（位元組不動：試算表靠列位置對齊）；上面只清 *.json，不會動到這些檔
         weekly = sorted(FORECAST_WEEKLY.glob("forecast_*.xlsx")) if FORECAST_WEEKLY.exists() else []
         scen_dir = ROOT / "data" / "scenario"

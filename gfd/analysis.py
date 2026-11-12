@@ -779,6 +779,16 @@ def run(log=print):
                 chain_findings.insert(0, hf)
         except Exception as exc:      # noqa: BLE001
             log(f"[hedge] 總覽的避險一則失敗，略過：{exc!r}")
+    # 事件研究（2026-11-12，gfd/casestudy.py）：2005 年以後每個事件一張四段研究表，寫 data/casestudy/（不進 analysis.json，既有產出不變）。
+    # 失敗只記警告、不讓分析失敗；記進 SOFT_FAILS，gfd.py all 會把這次記成 partial（網頁沿用上一次的研究表）
+    try:
+        from . import casestudy as CSY      # 在 try 裡載入：連模組本身壞掉也只記警告
+        CSY.build(g, series, log=log, annual=annual)
+    except Exception as exc:  # noqa: BLE001
+        import traceback
+        tb = " ⏎ ".join(x for x in traceback.format_exc().strip().splitlines()[-6:] if x.strip())
+        log(f"[casestudy] 警告：事件研究失敗，這次略過（其他分析不受影響）：{exc!r}｜{tb}")
+        SOFT_FAILS.append(("casestudy", exc))
     out = dict(
         generated_at=dt.datetime.now(TPE).isoformat(timespec="seconds"),
         fetched_at=sraw.get("fetched_at"),

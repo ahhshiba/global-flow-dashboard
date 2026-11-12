@@ -1223,3 +1223,44 @@ details.ne-day[open] > summary::before { transform: rotate(90deg); }
 .ne-day-grid { margin-top: 4px; }
 .ne-low { color: var(--warn-ink); }
 @media (prefers-reduced-motion: reduce) { details.ne-day > summary::before { transition: none; } }
+
+/* 事件研究（71-casestudy.js，2026-11-12） */
+.ces-warn { margin: 0 0 16px; padding: 9px 13px; border-radius: 8px; font-size: 14px; line-height: 1.6; font-weight: 500;
+  background: var(--warn-soft); color: var(--warn-ink); border-left: 3px solid var(--warn-ink); max-width: 60em; }
+.ces-body { margin-top: 20px; }
+.ces-body > .card, .ces-list, .ces-extra { grid-column: span 12; }
+.ces-pick { all: unset; cursor: pointer; color: var(--accent); font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
+.ces-pick:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+.ces-pick[aria-pressed="true"] { color: var(--ink); text-decoration: none; }
+.ces-list .chips { margin-bottom: 10px; }
+.ces-list > div > .tool { margin-top: 10px; }
+.ces-tbl td { overflow-wrap: anywhere; }
+.ces-h { margin: 18px 0 8px; font: 600 14px/1.4 var(--f-body); color: var(--ink); }
+.ces-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.ces-kpi { padding: 11px 13px; border-radius: var(--radius); background: var(--surface-2); min-width: 0; }
+.ces-k { font-size: 12.5px; color: var(--ink-2); }
+.ces-v { font: 700 22px/1.25 var(--f-disp); font-variant-numeric: tabular-nums; margin-top: 2px; color: var(--ink); }
+.ces-s { font-size: 12px; color: var(--muted); }
+.ces-ext { margin: 0; padding-left: 18px; display: grid; gap: 8px; font-size: 13.5px; line-height: 1.6; color: var(--ink); max-width: 60em; }
+.ces-ext .sub { display: block; color: var(--muted); font-size: 12px; }
+.ces-none { margin: 14px 0 0; color: var(--ink-2); font-size: 13.5px; }
+.ces-bars { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 4px; align-items: end; max-width: 640px; }
+.ces-bar { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; }
+.ces-bar i { display: block; width: 70%; max-width: 30px; border-radius: 3px 3px 0 0; background: var(--accent); opacity: .8; }
+.ces-bn { font: 12px var(--f-mono); color: var(--ink); }
+.ces-bm { font: 11px var(--f-mono); color: var(--muted); white-space: nowrap; }
+.ces-base { margin: 0 0 8px; font-size: 13.5px; line-height: 1.65; color: var(--ink-2); max-width: 60em; }
+.ces-base b { color: var(--ink); }
+.ces-chart { margin: 4px 0 14px; min-height: 220px; }
+.ces-flow { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
+.ces-fbox { padding: 10px 12px; border-radius: var(--radius); background: var(--surface-2); font-size: 13px; line-height: 1.6; color: var(--ink); min-width: 0; }
+.ces-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 8px 28px; }
+.ces-facts, .ces-hyp { margin: 0; padding-left: 18px; display: grid; gap: 8px; font-size: 13.5px; line-height: 1.65; color: var(--ink); }
+.ces-hyp .sub { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+.ces-hyp .pill { margin-left: 6px; }
+.ces-notes { margin-top: 18px; }
+@media (max-width: 520px) {
+  .ces-two { grid-template-columns: minmax(0, 1fr); }
+  .ces-flow { grid-template-columns: minmax(0, 1fr); }
+  .ces-bm { font-size: 9.5px; }
+}

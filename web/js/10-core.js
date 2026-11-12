@@ -29,6 +29,7 @@ function applyLazy(key, v) {
   else if (key === "daily_latest") GFD.daily_latest = v;
   else if (key === "news_events") GFD.news_events = v;   // 時事分頁（45-news.js）
   else if (key === "news_history") GFD.news_history = v; // 時事分頁「過去的時事」點開某一天才載入（45-news.js）
+  else if (key === "casestudy") GFD.casestudy = v;       // 沙盤推演的「事件研究」檢視（71-casestudy.js）
   else if (key === "detail") {
     Object.assign(DETAIL, v);                        // DETAIL 和 GFD.detail 是同一個物件：尾巴換成完整日線
     for (const k of Object.keys(INSTR_CACHE)) delete INSTR_CACHE[k];
@@ -37,7 +38,7 @@ function applyLazy(key, v) {
 // 預先下載只對公開版的網址有意義；本機版的資料就在頁面裡，預先解析只會讓滑過按鈕時卡一下
 const prefetch = (keys) => { for (const k of keys) if (LAZY[k] && LAZY[k][0] !== "#") needData(k).catch(() => {}); };
 /* 分頁需要的大塊資料：還沒到就先顯示載入中，到了再畫；滑過分頁鈕就先開始下載 */
-const TAB_NEEDS = { cascade: ["cascade"], playbook: ["playbook"], scenario: ["scenario"], daily: ["daily_latest"], news: ["news_events"] };
+const TAB_NEEDS = { cascade: ["cascade"], playbook: ["playbook"], scenario: ["scenario"], daily: ["daily_latest"], news: ["news_events"], casestudy: ["casestudy"] };
 function loadingNote(text) { return h("p", { class: "empty loading", role: "status" }, h("span", { class: "spin", "aria-hidden": "true" }), text); }
 function loadFailed(err, retry) {
   return h("div", { class: "empty" }, `資料載入失敗（${err.message}）。`,
