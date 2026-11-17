@@ -776,21 +776,24 @@ def build_all(ctx, since=SINCE, only=None, log=print):
 # 6. 外部口徑：段內所有事件的外部數字，市值蒸發／已實現損失／預測損失三種各取最大的一筆（分開標，不相加、不混成一個分數）。
 SEG_LOOKBACK = 252
 TOP_N = 10
-SEG_NAMES = {"lehman": "2008 金融海嘯", "covid": "2020 新冠崩盤", "jackson22": "2022 升息熊市", "pivot19": "2018 年第四季急跌",
+SEG_NAMES = {"lehman": "2008 金融海嘯", "covid": "2020 新冠崩盤", "jackson22": "2022 升息熊市", "lira18": "2018 年第四季急跌",
              "usdowngrade": "2011 美國主權評等調降", "liberation25": "2025 對等關稅衝擊", "flash10": "2010 歐債危機與閃電崩盤",
              "china15": "2015–16 中國股災與人民幣貶值", "volmag18": "2018 波動率崩盤", "israel23": "2023 年秋季回檔"}
 LOSS_KINDS = ("market_loss", "realized_loss", "forecast_loss")
 TOP10_NOTE = "排名依 S&P 500 跌幅（系統用同一口徑算）；外部金額口徑不一，只當參考。"
+SEG_MIN_DD = 10.0          # 規則 4：還沒回到上一段高點時出現、跌不到 10%（一般說的「回檔」門檻）的段＝熊市反彈途中的小波動，併進上一段
 TOP10_RULES = [
-    f"跌幅窗：事件前最後一個收盤 → 事件後 {LIST_DAYS} 個交易日內 S&P 500 最低收盤那天；跌幅窗重疊的事件合併成一段。",
-    "熊市延續：下一段開始前 S&P 500 沒有回到上一段的高點、而且又跌得更低 → 算同一段（例：貝爾斯登→雷曼）。",
-    f"最大跌幅＝段前高點（段開始前 {SEG_LOOKBACK} 個交易日內、不早於上一段結束）到段內最低收盤；恢復天數＝低點之後第一次收盤回到高點的交易日數。",
+    f"跌幅窗：事件前最後一個收盤 → 事件後 {LIST_DAYS} 個交易日內 S&P 500 最低收盤那天；跌幅窗重疊的事件合併成一段（決定哪些事件在同一段）。",
+    "低點搜尋：從段開始一路找到「第一次收盤回到段前高點」與「下一段開始」兩者較早的那天（低點可能落在事件之間的空檔，例：2009-03-09）。",
+    "熊市延續：下一段的低點出現在上一段回到高點之前、而且比上一段的低點更低 → 算同一段（例：貝爾斯登→雷曼）。",
+    f"熊市反彈：下一段整段（到它的低點為止）都在上一段「高點 → 回到高點」之間、而且它自己的跌幅不到 {SEG_MIN_DD:.0f}% → 併進上一段（例：2009 H1N1 併進金融海嘯），標「反彈途中」，不當主要事件、不取它的外部數字。",
+    f"最大跌幅＝段前高點（段開始前 {SEG_LOOKBACK} 個交易日內、不早於上一段的低點）到段內最低收盤；恢復天數＝低點之後第一次收盤回到高點的交易日數。",
     "外部數字：段內各事件研究整理的數字，市值蒸發、已實現損失、預測損失各取最大一筆，分開標示；外部名次只比市值蒸發。統計期間與範圍各不相同（單日、數天、整年都有），只當參考。",
-    "段的範圍由事件庫決定：事件庫沒收的下跌（例 2018 年 10 月）會併進下一個事件的段，或不出現。全部是歷史描述，不是預測。"]
+    "段的範圍由事件庫決定：事件庫沒收的下跌（例 2018 年 10 月）會併進前後事件的段，或不出現。全部是歷史描述，不是預測。"]
 
 
 def _seg_stats(c, start, end, lb):
-    """段前高點 → 段內低點。c：S&P 500 日收盤；start／end：段的第一個基準日與最後一天（位置）；lb：高點最早可以在哪一天（上一段結束之後）。"""
+    """段前高點 → 段內低點。c：S&P 500 日收盤；start／end：段的第一個基準日與低點搜尋的最後一天（位置）；lb：高點最早可以在哪一天（上一段的低點之後）。"""
     a = max(lb, start - SEG_LOOKBACK, 0)
     pk, best = a, (0.0, None, None)
     for t in range(a, end + 1):
@@ -803,6 +806,23 @@ def _seg_stats(c, start, end, lb):
             if dd > best[0]:
                 best = (dd, pk, t)
     return best
+
+
+def _recover(c, pk, tr):
+    """低點之後第一次收盤 ≥ 高點的位置；還沒回到 → None。"""
+    return next((t for t in range(tr, len(c)) if math.isfinite(c[t]) and c[t] >= c[pk]), None) if pk is not None else None
+
+
+def _seg_eval(c, g, lb, lim):
+    """規則 1＋2：先在跌幅窗內找低點，再把低點搜尋延伸到「回到段前高點」與 lim（下一段開始前一天）較早的那天。"""
+    dd, pk, tr = _seg_stats(c, g["start"], g["end"], lb)
+    if pk is not None:
+        rec = _recover(c, pk, tr)
+        stop = min(lim, rec if rec is not None else len(c) - 1)
+        if stop > g["end"]:
+            dd, pk, tr = _seg_stats(c, g["start"], stop, lb)
+    g.update(dd=dd, pk=pk, tr=tr, lb=lb, rec=_recover(c, pk, tr))
+    return g
 
 
 def crisis_segments(rows, ctx):
@@ -819,34 +839,40 @@ def crisis_segments(rows, ctx):
         e1 = i0 + int(x["spx_dd_day"]) if x.get("spx_dd") and x.get("spx_dd_day") else i0
         evs.append(dict(x, i0=i0, e1=min(e1, len(c) - 1)))
     segs = []
-    for e in evs:                                           # 規則 2：跌幅窗重疊
+    for e in evs:                                           # 跌幅窗重疊 → 同一段
         if segs and e["i0"] <= segs[-1]["end"]:
             segs[-1]["ev"].append(e)
             segs[-1]["end"] = max(segs[-1]["end"], e["e1"])
         else:
             segs.append(dict(start=e["i0"], end=e["e1"], ev=[e]))
     out = []
-    for g in segs:                                          # 規則 3：熊市延續
-        lb = out[-1]["end"] + 1 if out else 0
-        g["dd"], g["pk"], g["tr"] = _seg_stats(c, g["start"], g["end"], lb)
-        if out and out[-1]["pk"] is not None and g["tr"] is not None:
+    for k, g in enumerate(segs):
+        lim = segs[k + 1]["start"] - 1 if k + 1 < len(segs) else len(c) - 1
+        _seg_eval(c, g, out[-1]["tr"] + 1 if out and out[-1]["tr"] is not None else 0, lim)
+        if out and out[-1]["pk"] is not None:
             p = out[-1]
-            gap = [v for v in c[p["end"] + 1:g["start"] + 1] if math.isfinite(v)]
-            if (not gap or max(gap) < c[p["pk"]]) and c[g["tr"]] < c[p["tr"]]:
-                p["ev"] += g["ev"]
-                p["end"] = g["end"]
-                p["dd"], p["pk"], p["tr"] = _seg_stats(c, p["start"], p["end"], out[-2]["end"] + 1 if len(out) > 1 else 0)
+            inside = p["rec"] is None or (g["tr"] if g["tr"] is not None else g["end"]) < p["rec"]
+            cont = g["tr"] is not None and c[g["tr"]] < c[p["tr"]]           # 熊市延續
+            rebound = 100 * g["dd"] < SEG_MIN_DD                            # 熊市反彈
+            if inside and (cont or rebound):
+                p["ev"] += [dict(e, rebound=True) for e in g["ev"]] if not cont else g["ev"]
+                p["end"] = max(p["end"], g["end"])
+                _seg_eval(c, p, p["lb"], lim)
                 continue
         out.append(g)
+    for g in out:
+        if g["tr"] is not None:
+            g["end"] = max(g["end"], g["tr"])
     v = ctx["recs"].get("^VIX")
     res = []
     for g in out:
         if g["pk"] is None:
             res.append(dict(g, dd=0.0))
             continue
-        main = max(g["ev"], key=lambda e: e.get("spx_dd") or 0)
-        key = next((e["id"] for e in g["ev"] if e["id"] in SEG_NAMES), None)
-        rec = next((t for t in range(g["tr"], len(c)) if math.isfinite(c[t]) and c[t] >= c[g["pk"]]), None)
+        core = [e for e in g["ev"] if not e.get("rebound")]       # 反彈途中併進來的事件：只列出，不當主要事件、不取外部數字
+        main = max(core, key=lambda e: e.get("spx_dd") or 0)
+        key = next((e["id"] for e in core if e["id"] in SEG_NAMES), None)
+        rec = g["rec"]
         vix = None
         if v:
             a, b = bisect.bisect_left(v["dates"], D[g["pk"]]), bisect.bisect_right(v["dates"], D[g["end"]])
@@ -854,15 +880,15 @@ def crisis_segments(rows, ctx):
             if seg:
                 vix = max(seg)
         ext = {}
-        for e in g["ev"]:
+        for e in core:
             for i in ((ctx["impacts"].get(e["id"]) or {}).get("impacts") or []):
                 k, u = i.get("kind"), i.get("usd_bn")
                 if k in LOSS_KINDS and isinstance(u, (int, float)) and (k not in ext or u > ext[k]["usd_bn"]):
                     ext[k] = dict(usd_bn=u, what=i.get("what"), source=i.get("source"), url=i.get("url"),
                                   source_quality=i.get("source_quality"), event=e["id"], event_name=e["name"])
         res.append(dict(id=main["id"], name=SEG_NAMES.get(key) or f"{main['date'][:4]} {main['name']}", main=main["id"],
-                        events=[dict(id=e["id"], name=e["name"], date=e["date"], spx_dd=e.get("spx_dd")) for e in g["ev"]],
-                        chain="→".join(e["name"] for e in g["ev"]),
+                        events=[dict(id=e["id"], name=e["name"], date=e["date"], spx_dd=e.get("spx_dd"), rebound=bool(e.get("rebound"))) for e in g["ev"]],
+                        chain="→".join(e["name"] for e in core),
                         start=D[g["start"]], end=D[g["end"]], peak_date=D[g["pk"]], peak=r(c[g["pk"]], 2), trough_date=D[g["tr"]], trough=r(c[g["tr"]], 2),
                         dd=r(100 * g["dd"], 1), fall_days=g["tr"] - g["pk"], recovery_days=(rec - g["tr"]) if rec is not None else None,
                         recovered=D[rec] if rec is not None else None, vix_max=r(vix[0], 1) if vix else None, vix_date=vix[1] if vix else None,
@@ -895,7 +921,10 @@ def markdown_top10(T):
     L += ["", "## 段內事件與外部數字來源", ""]
     for x in T["segments"]:
         L.append(f"### {x['rank']}. {x['name']}")
-        L.append("- 段內事件：" + "；".join(f"{e['name']}（{e['date']}，" + (f"{LIST_DAYS} 日內 S&P −{_fmt(e['spx_dd'])}%）" if e.get("spx_dd") else f"之後 {LIST_DAYS} 日沒有低於事件前）") for e in x["events"]))
+        evd = lambda e: f"{e['name']}（{e['date']}，" + (f"{LIST_DAYS} 日內 S&P −{_fmt(e['spx_dd'])}%）" if e.get("spx_dd") else f"之後 {LIST_DAYS} 日沒有低於事件前）")  # noqa: E731
+        L.append("- 段內事件：" + "；".join(evd(e) for e in x["events"] if not e.get("rebound")))
+        if any(e.get("rebound") for e in x["events"]):
+            L.append("- 反彈途中（還沒回到高點、跌不到 10%，併進這段但不取外部數字）：" + "；".join(evd(e) for e in x["events"] if e.get("rebound")))
         L.append(f"- 高點 {x['peak_date']}（{x['peak']}）→ 低點 {x['trough_date']}（{x['trough']}），"
                  + (f"{x['recovered']} 回到高點" if x["recovered"] else "還沒回到高點") + (f"；VIX 最高 {x['vix_max']}（{x['vix_date']}）" if x["vix_max"] else ""))
         for e in x["ext"]:
@@ -1422,6 +1451,28 @@ def _selftest():
     ok(s2["dd"] == 10.0 and s2["rank"] == 2 and s1["rank"] == 1 and s2["recovery_days"] == 30, "第二段 −10%、名次依跌幅")
     ok([(e["kind"], e["usd_bn"], e["event"]) for e in s1["ext"]] == [("market_loss", 200.0, "C")] and s1["ext_rank"] == 1 and "ext_rank" not in s2
        and s2["ext"][0]["kind"] == "forecast_loss", "外部：損失類各取最大、紓困不算；外部名次只比市值蒸發")
+    # (f2) 低點落在事件空檔（2008→2009-03 那種）：X 的跌幅窗只到第 79 天，真正低點在第 120 天、中間沒有事件；
+    #      Y 是反彈途中的小回檔（< 10%、還沒回到 X 的高點）→ 併進 X 段、標反彈、不取外部數字；Z 雖然也還沒回到高點，但自己跌 15% → 另一段（2010 那種）
+    c = np.empty(400)
+    c[:20] = 100.0
+    c[20:121] = np.linspace(100, 50, 101)
+    c[121:161] = np.linspace(50, 70, 40)
+    c[161:171] = np.linspace(70, 66.5, 10)
+    c[171:221] = np.linspace(66.5, 90, 50)
+    c[221:231] = 90.0
+    c[231:261] = np.linspace(90, 76.5, 30)
+    c[261:400] = np.linspace(76.5, 110, 139)
+    days = [(dt.date(2001, 1, 1) + dt.timedelta(days=k)).isoformat() for k in range(400)]
+    gctx = dict(recs={"^GSPC": dict(name="S&P 500", dates=days, c=c)}, impacts={"Y": dict(impacts=[dict(kind="market_loss", usd_bn=9e3)])})
+    gev = [dict(id=k, name=f"事件{k}", date=days[i]) for k, i in (("X", 20), ("Y", 150), ("Z", 230))]
+    gs = crisis_segments([dict(e, **list_impact(e, gctx)) for e in gev], gctx)
+    g1 = next(x for x in gs if x["main"] == "X")
+    g3 = next(x for x in gs if x["main"] == "Z")
+    rec = next(t for t in range(120, 400) if c[t] >= 100)
+    ok(g1["trough_date"] == days[120] and g1["dd"] == 50.0 and g1["fall_days"] == 120 and g1["recovery_days"] == rec - 120,
+       f"低點落在事件空檔：搜尋延伸到回到高點或下一段開始（−50%、跌 120 天、恢復 {rec - 120} 天；只看跌幅窗會停在第 79 天）")
+    ok([(e["id"], e["rebound"]) for e in g1["events"]] == [("X", False), ("Y", True)] and g1["ext"] == [], "反彈途中的小回檔併進上一段、標反彈、不取外部數字")
+    ok([e["id"] for e in g3["events"]] == ["Z"] and g3["dd"] == 15.0 and len(gs) == 2, "還沒回到高點但自己跌 ≥ 10% → 另一段")
     md10 = markdown_top10(dict(note=TOP10_NOTE, rules=TOP10_RULES, n=TOP_N, n_segments=len(sg), segments=sg))
     ok(TOP10_NOTE in md10 and "−33.3%" in md10 and "事件A" in md10, "--top10 --md")
     with tempfile.TemporaryDirectory() as td:

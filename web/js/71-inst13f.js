@@ -169,7 +169,8 @@ function i13Summary(D) {
       h("td", {}, r.first ? [`${r.focus_from} → ${r.focus_to}`, h("span", { class: "sub" }, `${r.first}→${r.last}・未分類 ${pct(r.unc_from)} → ${pct(r.unc_to)}`)] : "—"),
       h("td", {}, yy(r.cut_years)), h("td", {}, yy(r.add_years)))))));
   return h("div", { class: "i13-summary" },
-    h("p", { class: "i13-lead" }, "格子＝年底申報總市值，下面是持股檔數（那年沒有就用前後 2 年最接近的，標實際年份）。集體減碼／加碼年＝這家參與「≥ 3 家同時減碼／加碼」最多檔的 3 年（括號是檔數）。"),
+    h("p", { class: "i13-lead" }, "格子＝年底申報總市值，下面是持股檔數（那年沒有就用前後 2 年最接近的，標實際年份）。集體減碼／加碼年＝這家參與「≥ 3 家同時減碼／加碼」最多檔的 3 年（括號是檔數）。",
+      h("b", {}, "近年持股檔數多，這兩欄偏向近年，不同年份的檔數不能直接比。")),
     tbl, i13Yearly(S),
     moreBox("總表怎麼算", h("ul", { class: "hg-list" }, (S.rules || []).map((t) => h("li", {}, t)))));
 }

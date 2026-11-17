@@ -665,9 +665,10 @@ def _brief(d):
 
 
 def changes_top(diffs):
-    by = lambda kind, key, rev: [_brief(d) for d in sorted((d for d in diffs if d["kind"] == kind), key=key, reverse=rev)[:CHG_N]]   # noqa: E731
-    return dict(new=by("new", lambda d: d["value"], True), exit=by("exit", lambda d: d["prev_value"], True),
-                add=by("add", lambda d: d["delta"], True), cut=by("cut", lambda d: d["delta"], False),
+    # 金額並列時用 CUSIP 鍵排（diffs 來自 set，沒有固定次序；2026-11-17 起排序穩定，每次重算同一份輸入結果位元組相同）
+    by = lambda kind, key: [_brief(d) for d in sorted((d for d in diffs if d["kind"] == kind), key=lambda d: (key(d), d["key"]))[:CHG_N]]   # noqa: E731
+    return dict(new=by("new", lambda d: -d["value"]), exit=by("exit", lambda d: -d["prev_value"]),
+                add=by("add", lambda d: -d["delta"]), cut=by("cut", lambda d: d["delta"]),
                 n_new=sum(d["kind"] == "new" for d in diffs), n_exit=sum(d["kind"] == "exit" for d in diffs),
                 n_add=sum(d["kind"] == "add" for d in diffs), n_cut=sum(d["kind"] == "cut" for d in diffs),
                 splits=sum(1 for d in diffs if d["split"] != 1.0))
@@ -689,9 +690,9 @@ def common_moves(diffs_by_inst, labels):
 
     def pack(m):
         rows = [dict(cusip=names[c][1], name=names[c][0], n=len(v), usd=sum(x[1] for x in v), sector=sector_of(names[c][0]),
-                     who=[dict(inst=x[0], usd=x[1], kind=x[2]) for x in sorted(v, key=lambda x: -abs(x[1]))])
+                     who=[dict(inst=x[0], usd=x[1], kind=x[2]) for x in sorted(v, key=lambda x: (-abs(x[1]), x[0]))])
                 for c, v in m.items() if len(v) >= COMMON_MIN]
-        return sorted(rows, key=lambda r: (-r["n"], -abs(r["usd"])))
+        return sorted(rows, key=lambda r: (-r["n"], -abs(r["usd"]), r["cusip"]))
     return pack(adds), pack(cuts)
 
 
