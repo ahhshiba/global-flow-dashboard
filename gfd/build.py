@@ -47,7 +47,10 @@ FORECAST_WEEKLY = ROOT / "data" / "forecast" / "weekly"
 XSECTION_CSVS = ("xsection.csv", "xsection_ranks.csv", "xsection_stats.csv")
 # 避險掃描與前向帳本（gfd/hedge_deep.py，2026-11-10）的三份 CSV：公開版原樣複製到 docs/data/
 HEDGE_CSVS = ("hedge_scan.csv", "hedge_weekly.csv", "hedge_events.csv")
-LAZY_KEYS = ("cascade", "playbook", "scenario", "detail", "daily_latest", "daily", "news_events", "news_history", "casestudy", "inst13f", "policyflow")
+LAZY_KEYS = ("cascade", "playbook", "scenario", "detail", "daily_latest", "daily", "news_events", "news_history", "casestudy", "inst13f", "policyflow",
+             "twmarket")
+# 台股資金面（gfd/twmarket.py，2026-11-17）：data/twmarket/site.json（延後載入鍵 twmarket；「台股」分頁，沒有就是 null）
+TWMARKET_SITE = ROOT / "data" / "twmarket" / "site.json"
 # 事件研究（gfd/casestudy.py，2026-11-12）：data/casestudy/site.json＝事件清單＋全部研究表（延後載入鍵 casestudy；沒有就是 null）
 CASESTUDY_SITE = ROOT / "data" / "casestudy" / "site.json"
 # 央行政策與資金流（gfd/policyflow.py，2026-11-12）：data/policyflow/site.json（延後載入鍵 policyflow；事件研究檢視的一段，沒有就是 null）
@@ -138,6 +141,12 @@ def run(log=print, public=False, run_status=None):
             policy_site = json.loads(POLICYFLOW_SITE.read_text(encoding="utf-8"))
     except (ValueError, OSError, UnicodeDecodeError) as e:      # 只讓事件研究的「央行政策與資金流」那一段顯示「還沒有資料」
         log(f"[build] 警告：data/policyflow/site.json 讀不到，央行政策那一段這次沒有資料：{e}")
+    tw_site = None
+    try:
+        if TWMARKET_SITE.exists():
+            tw_site = json.loads(TWMARKET_SITE.read_text(encoding="utf-8"))
+    except (ValueError, OSError, UnicodeDecodeError) as e:      # 只讓「台股」分頁顯示「還沒有資料」
+        log(f"[build] 警告：data/twmarket/site.json 讀不到，台股分頁這次沒有資料：{e}")
     case_tables = {}
     if public and case_site and case_site.get("tables"):
         # 公開版：事件研究的研究表每個事件一個檔（docs/data/casestudy_<事件>.json，點到才下載；放在 docs/data/ 第一層，deploy_pages.sh 才會一起推）；
@@ -149,7 +158,7 @@ def run(log=print, public=False, run_status=None):
                                     for k, t in case_tables.items()})
     lazy = dict(cascade=analysis.get("cascade"), playbook=analysis.get("playbook"), scenario=analysis.get("scenario"), detail=detail_items,
                 daily_latest=daily[0] if daily else None, daily=daily, news_events=news_site, news_history=news_hist, casestudy=case_site, inst13f=inst13f,
-                policyflow=policy_site)
+                policyflow=policy_site, twmarket=tw_site)
     lazy_text = {k: _json(v) for k, v in lazy.items()}
     if public:
         # 公開版：大塊資料各自一個檔，網址帶內容雜湊，內容沒變就沿用瀏覽器快取

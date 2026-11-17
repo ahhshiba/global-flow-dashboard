@@ -14,6 +14,7 @@
 | 匯市（含國力面板、外匯存底總表） | 美元指數、美元/台幣・日圓、歐元、英鎊、澳幣、人民幣（觀察用）；國力面板（GDP、成長、CPI、政策利率、實質利率、經常帳、存底）；外匯存底總表（GDP 前十大＋台灣：進口月數、美債占比）；台灣外匯存底月資料 |
 | 債市 | 美 3M/5Y/10Y/30Y、日 10Y、台灣重貼現率；10Y−3M 利差；公債與公司債基金；波克夏 |
 | 股市 | S&P 500、那斯達克、道瓊、費半、恆生、台灣加權（日經、上證參考）；美／台／港龍頭股各 10 檔 |
+| 台股 | 2026-11-17 起（`gfd/twmarket.py`、`web/js/22-twmarket.js`）：2016 年起加權指數、外資買賣超（證交所三大法人）、美元兌新台幣、融資餘額（證交所信用交易）四列同步時間軸（共用 x 軸，1／3／10 年），疊上事件庫、時事帳本（台股相關）與異常日標記，點標記看說明；下面是異常日表與描述性關係小表（常駐「相關不等於因果」與樣本數）。見下方「台股資金面」一節。網址 `#twmarket` |
 | 商品 | 玉米、大豆、小麥、金銀白金、銅鋁鐵礦、原油天然氣；世界銀行商品指數；銅/金、油/金比值 |
 | 現金流 | 外國持有美債（TIC）、各國經常帳、美股與台股龍頭的營業／自由現金流 |
 | VIX | VIX 月底值、四個區間之後 1／3 個月的資產報酬 |
@@ -317,6 +318,19 @@ ETF 與期貨大多 1999–2000 年才有日線，所以 1980–1999 的事件�
 - **央行事件**（scope `event`）：事件研究的 cat=cb 事件，研究表最後列同一家央行事件月之前 3 次／同月／之後 3 次的變動（日銀、英格蘭銀行只做變動清單）；其他事件不顯示。
 - **產出**：`data/policyflow/site.json`（延後載入鍵 `policyflow`；公開版 `docs/data/policyflow.json`）。`analyze` 時重算（約 2 秒）；失敗只記警告、記進 `SOFT_FAILS`（`policyflow`），網頁沿用上一次。不寫 analysis.json，既有產出位元組不變。
 - **指令**：`python3 -m gfd.policyflow --md [--events]`（Markdown 給團隊，每家央行一張表）、`--selftest`（封閉合成資料，含偷看檢查與隨機對照校準）、`--leakcheck`（真實資料：變動月之後換成垃圾，之前的變動清單與公布前／公布當月報酬不變）、`--check fed 2015-12`（抽查一次變動的月底值與 3 個月報酬）。測試：`tests/test_policyflow_section.py`。
+
+## 台股資金面（2026-11-17，`gfd/twmarket.py`）
+
+「台股」分頁（放在「股市」後面）：近 10 年大盤、外資、新台幣、融資餘額的同步時間軸＋時事標註，給研究團隊看資金面和大盤、匯率的關係。只描述，不預測。
+
+- **來源（只連證交所 www.twse.com.tw）**：三大法人買賣金額統計表 `BFI82U`（type=day 逐日；2016～2017 只有一列「外資及陸資」，之後拆成「外資及陸資(不含外資自營商)」＋「外資自營商」，本站外資＝兩列相加）；信用交易統計 `MI_MARGN`（selectType=MS 的「融資金額(仟元)」列）。某天的融資餘額＝**下一個交易日那份表的「前日餘額」**（證交所註明那才是最終數字，「今日餘額」只是輔助）。加權指數與美元兌新台幣用系統既有的 Yahoo 日線（匯率先過 casestudy 的 despike）。沒有做融資餘額／市值比（沒有取得每日市值）。
+- **請求數與速率**：兩次請求的開始時間至少相隔 3.2 秒；回應原樣快取在 `data/raw/twmarket/<表>/<年>/<YYYYMMDD>.json`（不重抓已有的日子，可中斷續抓），每次請求記在 `requests.jsonl`。遇 403／429／非 JSON（封鎖頁）立刻停下，並寫 `blocked.json`：24 小時內回補與日常更新都不再送請求。逐日抓三大法人＋逐日抓融資會超過 3,000 次，所以首次回補的融資改成**月口徑**：只抓每個月第一個交易日那份表（≈131 次）＋異常日當天；之後每天的日常更新逐日補，所以近期起融資是日資料。
+- **首次回補**：`python3 -m gfd.twmarket --backfill`（手動；07:20–07:40、18:20–18:40 自動暫停）。`--plan` 只估算還要幾次請求。
+- **日常更新**：`analyze` 時只補最近 14 天缺的日子（最多 10 次請求；三大法人今天 16:00 以後才問今天，融資只問今天以前），失敗記進 `SOFT_FAILS`（`twmarket`），網頁用快取。`GFD_TWMARKET_OFFLINE=1` 不連網（沙盒測試用）。
+- **整理**：日線（加權、外資億元、近 20 日累計、匯率、融資億元）、月彙總（外資月合計要整個月每天都有才出、用逐元原值加總）、每年一覽、異常日（單日跌幅 ≥ 4% 或外資單日賣超在整段的前 1%，事後標記；附當天鉅亨每日的台股新聞標題，2026-09 以前沒有就只標日期）。
+- **描述性關係**（月資料）：外資月買賣超 vs 當月新台幣升貶、vs 當月加權報酬；融資月增率 vs 之後 1／3 個月加權報酬（3 個月重疊，有效樣本約 1/3）；融資月增率排過去 36 個月前 1/3（只用當時以前）的月份之後平均 vs 其他月份。隨機月份對照＝其中一條整段環狀平移 ≥ 12 個月（全部平移都算、沒有亂數），給 90% 範圍與雙尾 p。
+- **檢查**：`--selftest`（封閉：假證交所回應的成功、格式變化、封鎖頁、缺日、速率、續抓、月合計＝日加總、偷看檢查與它抓得到偷看）、`--leakcheck`（真實資料：月底之後換成垃圾，當月以前的訊號不變）、`--check 2024-08-05`（抽查一天：原始回應 vs 整理後）、`--check-month 2024-01`（月報對照日加總，1 次請求）、`--md`（給團隊的文字摘要）。測試：`tests/test_twmarket_tab.py`。
+- **產出**：`data/twmarket/site.json`（延後載入鍵 `twmarket`；公開版 `docs/data/twmarket.json`）。不寫 analysis.json，既有產出位元組不變。
 
 ## 預測帳本
 
@@ -690,6 +704,7 @@ python3 -m gfd.settings --add-proposals 提案.json
 | 公司現金流 | SEC EDGAR（美股）、FinMind（台股） | 年度 |
 | 每日新聞、指數、匯率、龍頭股 | 鉅亨網 | 日收盤 |
 | 每日期貨、VIX、美債殖利率 | Yahoo Finance；日債：日本財務省 | 日收盤 |
+| 三大法人買賣金額、融資餘額 | 台灣證券交易所（BFI82U、MI_MARGN） | 三大法人逐日；融資 2016 年起月底、之後逐日（前日餘額＝最終數字） |
 
 ## 已知缺口
 
@@ -713,7 +728,7 @@ gfd/xsection.py     橫斷面排名帳本：31 資產依綜合機率排名、到
 gfd/shrink.py       綜合機率往氣候基準收縮（方法升級第四期）：w 的估計、收縮後機率；歷史＝重播 base 的列＋帳本已結算列（--selftest）
 gfd/inst13f.py      大型對沖基金 13F 年度整理：EDGAR 申報 → 每年 Q4 持股、年度變化、跨機構共同加碼 → data/inst13f/（--refresh 才連網；--selftest）
 gfd/news_events.py  時事分析：前一天新聞 → 時事 → 可重算的先例 → 21 個交易日判斷 → 只增不改的帳本、到期對答案 → data/news_events/（--selftest）
-tests/              網頁測試（test_news_tab.py：時事分頁；test_casestudy_tab.py：事件研究檢視；test_inst13f_section.py：13F 段落；test_top10_20y.py：前 10 大危機段與 13F 20 年總表；test_news_unavailable.py：時事「不可用」長原因不橫捲；test_methods_card.py、test_xsection_line.py：方法成績卡與排名能力兩行；無頭 Chromium）
+tests/              網頁測試（test_news_tab.py：時事分頁；test_twmarket_tab.py：台股分頁；test_casestudy_tab.py：事件研究檢視；test_inst13f_section.py：13F 段落；test_top10_20y.py：前 10 大危機段與 13F 20 年總表；test_news_unavailable.py：時事「不可用」長原因不橫捲；test_methods_card.py、test_xsection_line.py：方法成績卡與排名能力兩行；無頭 Chromium）
 gfd/ai_face.py      沙盤推演帳本的第五面「AI 判讀面」：組 prompt（新聞、歷史事件檢索、訊號與傳導鏈）、呼叫這台機器的 claude -p、正規化、呼叫紀錄 data/ai_face/（--selftest）
 settings/           沙盤推演的規則、知識庫（觸發訊號、傳導鏈、歷史事件）、人工新增、AI 判讀面的 prompt（給人編輯，進版控）
 gfd/targets.py      確切標的、低基期、三個角度的推演、情境的幅度與等待分布，放在 analysis.json 的 scenario.targets
@@ -721,6 +736,7 @@ gfd/hedge.py        避險（跌段中各資產的報酬、環境分組、配置
 gfd/casestudy.py    事件研究：2005 年以後事件清單＋四段研究表（事前只用事件日以前的資料、訊號附基準率）→ data/casestudy/；--event X --md 印 Markdown（--selftest／--leakcheck／--checkbase）
 gfd/hedge_deep.py   站得住的避險：56 對掃描（樣本外＋BH 校正）、對沖比例與效果、滾動穩定度、前向帳本 data/hedge_ledger/，放在 scenario.hedge.deep
 gfd/daily.py        鉅亨每日 → data/daily/YYYY-MM-DD.json
+gfd/twmarket.py     台股資金面：證交所三大法人＋融資（限速、快取、封鎖即停）→ 大盤／外資／新台幣／融資同步時間軸、異常日、描述性關係 → data/twmarket/（--backfill／--md／--selftest／--leakcheck／--check）
 gfd/build.py        內嵌資料 → dashboard.html、dashboard.artifact.html；--public → docs/index.html＋docs/data/*.json
 web/                版面、樣式、前端程式（純 SVG 圖表，無外部函式庫）
 ```

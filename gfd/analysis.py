@@ -799,6 +799,18 @@ def run(log=print):
         tb = " ⏎ ".join(x for x in traceback.format_exc().strip().splitlines()[-6:] if x.strip())
         log(f"[policyflow] 警告：央行政策研究失敗，這次略過（其他分析不受影響）：{exc!r}｜{tb}")
         SOFT_FAILS.append(("policyflow", exc))
+    # 台股資金面（2026-11-17，gfd/twmarket.py）：先向證交所補最近缺的日子（≤ 10 次請求），再寫 data/twmarket/site.json（不進 analysis.json）。
+    # 證交所失敗或整理失敗都只記警告、記進 SOFT_FAILS（網頁沿用快取／上一次的結果），不讓排程失敗
+    try:
+        from . import twmarket as TWM
+        upd_err = TWM.build(log=log)
+        if upd_err is not None:
+            SOFT_FAILS.append(("twmarket", upd_err))
+    except Exception as exc:  # noqa: BLE001
+        import traceback
+        tb = " ⏎ ".join(x for x in traceback.format_exc().strip().splitlines()[-6:] if x.strip())
+        log(f"[twmarket] 警告：台股資金面失敗，這次略過（其他分析不受影響）：{exc!r}｜{tb}")
+        SOFT_FAILS.append(("twmarket", exc))
     out = dict(
         generated_at=dt.datetime.now(TPE).isoformat(timespec="seconds"),
         fetched_at=sraw.get("fetched_at"),

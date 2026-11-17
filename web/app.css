@@ -1329,3 +1329,35 @@ details.ne-day[open] > summary::before { transform: rotate(90deg); }
 table.data td .pfw-pill { display: inline-flex; }
 .pfw-list td .tag { margin-left: 4px; }
 .pfw-banks + .note { margin-top: 18px; }
+
+/* 台股（22-twmarket.js，2026-11-17）：四列同步時間軸＋標記、異常日表、描述性關係 */
+.tw-plot { min-width: 0; }
+.tw-chart { display: block; width: 100%; }
+.tw-chart .tw-row-name { font: 500 12px/1 var(--f-body); fill: var(--ink-2); }
+.tw-chart .tw-lane { font-size: 10.5px; fill: var(--muted); }
+.tw-mark { cursor: pointer; outline: none; }
+.tw-mark:focus-visible rect { stroke: var(--accent); stroke-width: 1.5; }
+.tw-info { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2);
+  font-size: 13px; line-height: 1.6; min-height: 3em; }
+.tw-info > p { margin: 0; }
+.tw-info-h { font-weight: 600; margin-bottom: 4px; }
+.tw-info-h .sub { margin-left: 8px; font-weight: 400; color: var(--muted); }
+.tw-info-m { margin: 4px 0; }
+.tw-info-m b { margin-right: 6px; }
+.tw-info-m p { margin: 2px 0 0 16px; color: var(--ink-2); }
+.tw-info-v { margin-top: 6px; display: grid; gap: 2px; max-width: 420px; }
+.tw-dot { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; vertical-align: 1px; }
+.tw-dot.tw-lib { background: var(--accent); }
+.tw-dot.tw-news { background: var(--s3); border-radius: 1px; }
+.tw-dot.tw-anomaly { background: var(--up); border-radius: 0; }
+.tw-anom { max-width: 860px; }
+.tw-anom tr.tw-anom-main td { border-bottom: 0; padding-bottom: 2px; }
+table.data.tw-anom td.tw-news { padding-top: 0; font-size: 12.5px; line-height: 1.55; white-space: normal; word-break: normal; overflow-wrap: anywhere; }
+.tw-anom td.tw-news div + div { margin-top: 2px; }
+.tw-rel { max-width: 860px; }
+.tw-rel + .tbl-wrap, .tbl-wrap + .tbl-wrap { margin-top: 14px; }
+.tw-warn { margin-bottom: 12px; }
+.tw-notes { margin: 0 0 8px; padding-left: 1.2em; font-size: 13px; line-height: 1.65; color: var(--ink-2); }
+.tw-info-v .tip-r { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 7px; align-items: center; }
+.tw-info-v .tip-r i { width: 10px; height: 10px; border-radius: 2px; }
+.tw-info-v .tip-r b { font: 500 12.5px var(--f-mono); font-variant-numeric: tabular-nums; }
