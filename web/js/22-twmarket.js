@@ -308,6 +308,10 @@ TABS.twmarket = lazyTab("twmarket", (root) => {
   const c3 = card({ title: "描述性關係（月資料）", span: 12,
     sub: "隨機月份＝把其中一條整段平移 12 個月以上（每一種平移都算），看相關係數平常落在哪裡。" });
   c3.body.append(h("p", { class: "ces-warn tw-warn" }, "相關不等於因果。", S.disclaimer.replace(/^這些都是/, "這些是")), ...twRelTable(S));
+  const qq = S.quality || {};
+  if ((qq.fx_dev || []).length) c3.body.append(h("p", { class: "ces-warn tw-warn" },
+    "匯率資料注意：新台幣用 Yahoo 美元兌新台幣（取最近 5 個報價日的中位數，只用當天以前的資料）；和台灣央行月均差超過 1% 的月份："
+    + qq.fx_dev.map((x) => `${x.m}（${fmtSigned(x.dev, 1, "%")}）`).join("、") + "，這幾個月的新台幣升貶（含外資 vs 新台幣的相關）只供參考。"));
   c3.body.append(h("p", { class: "note" }, "融資「增幅大」＝當月融資月增率在過去 36 個月（含當月、只用當時以前的資料）排前 1/3。之後 3 個月的報酬彼此重疊，有效樣本約三分之一。"));
   g.append(c3.el);
 
