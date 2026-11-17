@@ -11,7 +11,8 @@ const TW_MARK = {
   anomaly: { label: "異常", color: "var(--up)", name: "異常日" },
 };
 const twDay = (iso) => Date.parse(iso + "T00:00:00Z") / 86400000;
-const twYi = (v, d = 0) => (fin(v) ? `${fmtSigned(v, d)} 億` : "—");
+const twSg = (v, d = 0) => (fin(v) ? `${v > 0 ? "+" : v < 0 ? "−" : "±"}${fmtNum(Math.abs(v), d)}` : "—");   // 帶正負號、千分位
+const twYi = (v, d = 0) => (fin(v) ? `${twSg(v, d)} 億` : "—");
 
 /* 四列同步時間軸 */
 function twPanels(host, S, years, info) {
@@ -27,7 +28,7 @@ function twPanels(host, S, years, info) {
   for (let i = i0; i < n; i++) { if (fin(D.fgn[i])) acc += D.fgn[i]; cum[i] = acc; }
   const rows = [
     { key: "twii", name: "加權指數", values: D.twii, color: "var(--s1)", fmt: (v) => fmtNum(v, 0) },
-    { key: "cum", name: "外資累計買賣超（億元，期間起點＝0）", values: cum, color: "var(--s2)", fmt: (v) => `${fmtSigned(v, 0)} 億`, zero: true },
+    { key: "cum", name: "外資累計買賣超（億元，期間起點＝0）", values: cum, color: "var(--s2)", fmt: (v) => twYi(v, 0), zero: true },
     { key: "fx", name: "美元兌新台幣（數字變大＝新台幣貶值）", values: D.fx, color: "var(--s4)", fmt: (v) => fmtNum(v, 3) },
     { key: "margin", name: "融資餘額（億元）", values: D.margin, color: "var(--s11)", fmt: (v) => `${fmtNum(v, 0)} 億`, sparse: true },
   ];
@@ -220,7 +221,7 @@ function twAnomTable(S) {
     h("tbody", {}, rows.flatMap((a) => [h("tr", { class: "tw-anom-main" },
       h("td", {}, a.date, h("span", { class: "sub" }, a.why)),
       h("td", { class: "n" }, fin(a.ret) ? chg(a.ret, 2) : "—"),
-      h("td", { class: "n" }, h("span", { class: dirClass(a.fgn) }, fin(a.fgn) ? fmtSigned(a.fgn, 0) : "—")),
+      h("td", { class: "n" }, h("span", { class: dirClass(a.fgn) }, twSg(a.fgn, 0))),
       h("td", { class: "n" }, h("span", { class: dirClass(a.margin_chg) }, fin(a.margin_chg) ? fmtSigned(a.margin_chg, 1) : "—"))),
     h("tr", { class: "tw-anom-news" }, h("td", { colspan: 4, class: "tw-news" }, a.news && a.news.length
       ? a.news.map((x) => h("div", {}, x.url ? h("a", { href: x.url, target: "_blank", rel: "noopener" }, x.title) : x.title))
