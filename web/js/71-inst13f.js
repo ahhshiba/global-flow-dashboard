@@ -124,6 +124,56 @@ function i13Coverage(D) {
     h("div", { class: "tbl-wrap" }, h("table", { class: "data i13-tbl" }, h("tbody", {}, rows))));
 }
 
+/* 20 年總表（2026-11-17，gfd/inst13f.py summarize）：每家一列（五個年份的總市值與檔數、前 10 大產業重心、最大集體減碼／加碼年）＋逐年集體加減碼圖 */
+function i13Yearly(S) {
+  const Y = (S.yearly || []).filter((y) => y.year >= 2005);
+  if (Y.length < 2) return null;
+  const W = 640, H = 220, ml = 44, mr = 12, mt = 12, mb = 26, pw = W - ml - mr, ph = H - mt - mb;
+  const top = Math.max(...Y.map((y) => Math.max(y.n_adds, y.n_cuts)));
+  const t = linTicks(0, top, 4);
+  const X = (k) => ml + (k / (Y.length - 1)) * pw, V = (v) => mt + (1 - v / (t.max || 1)) * ph;
+  const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "每年至少 3 家同時加碼與同時減碼的檔數" });
+  for (const v of t.ticks) {
+    svg.append(sv("line", { x1: ml, x2: ml + pw, y1: V(v), y2: V(v), style: "stroke:var(--grid);stroke-width:1" }),
+      sv("text", { x: ml - 6, y: V(v) + 3.5, "text-anchor": "end" }, fmtNum(v, 0)));
+  }
+  Y.forEach((y, k) => {
+    if (y.n_cuts > y.n_adds) svg.append(sv("rect", { x: X(k) - pw / (Y.length - 1) / 2, y: mt, width: pw / (Y.length - 1), height: ph, style: "fill:var(--accent-soft)" }));
+    if (k % (Y.length > 14 ? 5 : 2) === 0 || k === Y.length - 1) svg.append(sv("text", { x: X(k), y: H - 8, "text-anchor": "middle" }, String(y.year) + (y.not_q4 ? "*" : "")));
+  });
+  for (const [key, color, dash] of [["n_adds", "var(--s1)", null], ["n_cuts", "var(--s2)", "5 3"]]) {
+    svg.append(sv("path", { d: Y.map((y, k) => `${k ? "L" : "M"}${X(k).toFixed(1)},${V(y[key]).toFixed(1)}`).join(""),
+      style: `fill:none;stroke:${color};stroke-width:2;stroke-linejoin:round${dash ? ";stroke-dasharray:" + dash : ""}` }));
+    Y.forEach((y, k) => svg.append(sv("circle", { cx: X(k), cy: V(y[key]), r: 2.6, style: `fill:${color}` }, null)));
+  }
+  const turns = Y.filter((y) => y.n_cuts > y.n_adds && !y.not_q4).map((y) => `${y.year}（減 ${y.n_cuts}／加 ${y.n_adds}）`);
+  return h("div", { class: "i13-yearly" },
+    h("div", { class: "i13-legend" }, h("span", { class: "i13-lg i13-lg-add" }, "≥ 3 家同時加碼（檔）"), h("span", { class: "i13-lg i13-lg-cut" }, "≥ 3 家同時減碼（檔）"),
+      h("span", { class: "i13-lg i13-lg-band" }, "減碼多於加碼的年份")),
+    h("div", { class: "chart i13-chart" }, svg),
+    h("p", { class: "i13-lead" }, turns.length ? ["集體減碼多於加碼的年份：", h("b", {}, turns.join("、")), "。"] : "沒有減碼多於加碼的年份。"),
+    h("p", { class: "note" }, "有資料的機構數與持股檔數逐年變多，所以檔數本身會變大；同一年看兩條線誰高。" + (Y.some((y) => y.not_q4) ? "標 * 的年份還沒有年底申報，是最近一季比前一年底。" : "")));
+}
+
+function i13Summary(D) {
+  const S = D.summary;
+  if (!S || !S.rows || !S.rows.length) return null;
+  const yy = (xs) => (xs && xs.length ? xs.map((x) => `${x.year}（${x.n}）`).join("、") : "—");
+  const pct = (v) => (fin(v) ? `${Math.round(100 * v)}%` : "—");
+  const tbl = h("div", { class: "tbl-wrap" }, h("table", { class: "data i13-tbl i13-sum" },
+    h("thead", {}, h("tr", {}, h("th", {}, "機構"), ...S.targets.map((t) => h("th", { class: "n" }, String(t))),
+      h("th", {}, "前 10 大產業重心"), h("th", {}, "最大集體減碼年"), h("th", {}, "最大集體加碼年"))),
+    h("tbody", {}, S.rows.map((r) => h("tr", {}, h("td", {}, r.label),
+      ...r.cells.map((c) => h("td", { class: "n" }, c.year ? i13Usd(c.total) : h("span", { class: "muted" }, "—"),
+        c.year ? h("span", { class: "sub" }, `${c.n_pos} 檔${c.year !== c.target ? `・${c.year}` : ""}`) : null)),
+      h("td", {}, r.first ? [`${r.focus_from} → ${r.focus_to}`, h("span", { class: "sub" }, `${r.first}→${r.last}・未分類 ${pct(r.unc_from)} → ${pct(r.unc_to)}`)] : "—"),
+      h("td", {}, yy(r.cut_years)), h("td", {}, yy(r.add_years)))))));
+  return h("div", { class: "i13-summary" },
+    h("p", { class: "i13-lead" }, "格子＝年底申報總市值，下面是持股檔數（那年沒有就用前後 2 年最接近的，標實際年份）。集體減碼／加碼年＝這家參與「≥ 3 家同時減碼／加碼」最多檔的 3 年（括號是檔數）。"),
+    tbl, i13Yearly(S),
+    moreBox("總表怎麼算", h("ul", { class: "hg-list" }, (S.rules || []).map((t) => h("li", {}, t)))));
+}
+
 function i13Draw(D, body) {
   const nYears = D.institutions.reduce((n, i) => n + i.years.length, 0);
   const F = D.fetch;
@@ -138,7 +188,9 @@ function i13Draw(D, body) {
   const common = h("div", { class: "i13-common" }), inst = h("div", { class: "i13-inst" });
   const dl = GFD.public ? h("p", { class: "note" }, "下載：", ["years", "top10", "changes", "common", "coverage"].map((n, k) =>
     [k ? "、" : "", h("a", { href: `data/inst13f_${n}.csv`, download: "" }, `inst13f_${n}.csv`)]).flat()) : h("p", { class: "note" }, "CSV 在公開版可以下載（本機版在 data/inst13f/）。");
+  const sum = i13Summary(D);
   body.replaceChildren(...head,
+    ...(sum ? [h("h4", { class: "sub-h" }, "20 年總表：10 家一眼看完"), sum] : []),
     h("h4", { class: "sub-h" }, "多家同時加碼的標的（每年第 4 季比前一年）"), common,
     h("h4", { class: "sub-h" }, "單一機構"), inst,
     moreBox("哪幾年有資料", i13Coverage(D)), dl);

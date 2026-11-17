@@ -43,6 +43,33 @@ function cesExtras(scope, ctx) {
   return out;
 }
 
+/* 前 10 大危機段（2026-11-17，gfd/casestudy.py crisis_segments）：跌幅窗重疊的事件合併成一段、依 S&P 500 最大跌幅排；點一列打開段內主要事件的研究表 */
+function cesTop10(S, sel, onPick) {
+  const T = S.top10;
+  if (!T || !T.segments || !T.segments.length) return null;
+  const c = card({ title: `前 ${T.segments.length} 大危機段（${S.since} 年以後）`,
+    sub: `同一場行情裡的事件併成一段（共 ${T.n_segments} 段），從段前高點量到段內最低點。點一列打開段內主要事件的研究表。` });
+  c.el.classList.add("ces-top10");
+  const ext = (x) => (x.ext || []).length
+    ? x.ext.map((e) => h("span", { class: "ces-tx" }, cesBn(e.usd_bn), h("span", { class: "sub" }, cesKind(S, e.kind) + (e.source_quality === "secondary" ? "・二手" : ""))))
+    : h("span", { class: "muted" }, "—");
+  c.body.append(h("p", { class: "ces-extnote ces-top-note", role: "note" }, T.note),
+    h("div", { class: "tbl-wrap" }, h("table", { class: "data ces-tbl ces-top" },
+      h("thead", {}, h("tr", {}, h("th", { class: "n" }, "名次"), h("th", {}, "危機段"), h("th", { class: "n" }, "S&P 500 最大跌幅"),
+        h("th", { class: "n" }, "恢復到前高"), h("th", { class: "n" }, "VIX 高點"), h("th", {}, "外部數字（種類）"))),
+      h("tbody", {}, T.segments.map((x) => h("tr", { class: x.events.some((e) => e.id === sel) ? "sel" : null },
+        h("td", { class: "n" }, String(x.rank)),
+        h("td", {}, h("button", { class: "ces-pick", type: "button", "aria-pressed": String(x.main === sel), onclick: () => onPick(x.main) }, x.name),
+          h("span", { class: "sub" }, `${x.peak_date} → ${x.trough_date}`),
+          h("span", { class: "sub" }, `段內：${x.events.map((e) => e.name).join("、")}`)),
+        h("td", { class: "n" }, h("span", { class: "down" }, `−${fmtNum(x.dd, 1)}%`), h("span", { class: "sub" }, `跌 ${x.fall_days} 個交易日`)),
+        h("td", { class: "n" }, fin(x.recovery_days) ? `${x.recovery_days} 個交易日` : "尚未恢復", x.recovered ? h("span", { class: "sub" }, x.recovered) : null),
+        h("td", { class: "n" }, fin(x.vix_max) ? fmtNum(x.vix_max, 1) : "—"),
+        h("td", {}, ext(x))))))),
+    h("details", { class: "hg-why" }, h("summary", {}, "怎麼合併、怎麼算"), h("ul", { class: "hg-list" }, (T.rules || []).map((t) => h("li", {}, t)))));
+  return c.el;
+}
+
 /* 事件清單：預設依 S&P 500 最大跌幅排序，可切換外部估計金額 */
 function cesList(S, sel, onPick) {
   const c = card({ title: `事件清單（${S.since} 年以後，${S.events.length} 個）`,
@@ -279,11 +306,11 @@ TABS.casestudy = lazyTab("casestudy", (root) => {
   };
   const pick = (id) => {
     sel = window.cesSel = id;
-    grid.replaceChildren(cesList(S, sel, pick), ...cesExtras("page", { site: S }));
+    grid.replaceChildren(...[cesTop10(S, sel, pick), cesList(S, sel, pick)].filter(Boolean), ...cesExtras("page", { site: S }));
     drawTable(true);
     addToc(root);
   };
-  grid.replaceChildren(cesList(S, sel, pick), ...cesExtras("page", { site: S }));
+  grid.replaceChildren(...[cesTop10(S, sel, pick), cesList(S, sel, pick)].filter(Boolean), ...cesExtras("page", { site: S }));
   drawTable(false);
   root.append(grid, body,
     h("details", { class: "hg-why ces-notes" }, h("summary", {}, "怎麼算的、限制"), h("ul", { class: "hg-list" }, (S.notes || []).map((x) => h("li", {}, x)))));

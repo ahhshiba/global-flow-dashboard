@@ -1234,6 +1234,11 @@ details.ne-day[open] > summary::before { transform: rotate(90deg); }
   background: var(--warn-soft); color: var(--warn-ink); border-left: 3px solid var(--warn-ink); max-width: 60em; }
 .ces-body { margin-top: 20px; }
 .ces-body > .card, .ces-list, .ces-extra { grid-column: span 12; }
+.ces-top10 { grid-column: span 12; }
+.ces-top .sub { display: block; color: var(--muted); font-size: 12px; }
+.ces-tx { display: block; white-space: nowrap; }
+.ces-tx + .ces-tx { margin-top: 4px; }
+.ces-tx .sub { display: inline; margin-left: 4px; }
 .ces-pick { all: unset; cursor: pointer; color: var(--accent); font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
 .ces-pick:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
 .ces-pick[aria-pressed="true"] { color: var(--ink); text-decoration: none; }
@@ -1304,6 +1309,14 @@ details.ne-day[open] > summary::before { transform: rotate(90deg); }
 .i13-c-有 { color: var(--accent); }
 .i13-c-略過 { color: var(--warn-ink); }
 .i13-c-未抓, .i13-c-none { color: var(--muted); }
+.i13-sum .sub { display: block; color: var(--muted); font-size: 12px; }
+.i13-sum td:first-child { white-space: nowrap; }
+.i13-yearly { margin: 14px 0 6px; max-width: 760px; }
+.i13-chart svg { height: auto; }
+.i13-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12.5px; color: var(--ink-2); margin-bottom: 6px; }
+.i13-lg::before { content: ""; display: inline-block; width: 18px; height: 0; margin-right: 6px; vertical-align: middle; border-top: 2px solid var(--s1); }
+.i13-lg-cut::before { border-top: 2px dashed var(--s2); }
+.i13-lg-band::before { height: 10px; border: 0; background: var(--accent-soft); }
 /* 央行政策與資金流（71-policyflow.js，2026-11-12）：事件研究分頁的一段 */
 .pfw-lead { margin: 0 0 10px; font-size: 13.5px; line-height: 1.65; color: var(--ink-2); }
 .pfw-banks { display: grid; gap: 6px; }

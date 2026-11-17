@@ -1,0 +1,17 @@
+{
+ "note": "2026-11-17 前 10 大危機段補查（只新增、不改舊；python3 -m gfd.casestudy --add-impacts 這個檔 → 併進 data/casestudy/impacts.json）。查不到：WFE 2007 年底對 2008 年底的全球市值（WFE 頁面打不開）；2022 全年全球債市市值損失（只找到無署名轉貼的 Bloomberg Multiverse 9.6 兆，沒有採用）；2020-02-19～03-23 精確區間的全球市值（只有 2 月＋3 月月底口徑與 2 月下旬～3 月底口徑）。",
+ "events": [
+  {"id": "lehman", "impacts": [
+   {"what": "全球股市市值：2007-10 初高點（超過 51 兆）到 2009-02 底（略高於 22 兆），跌超過 56%、蒸發超過 29 兆美元（終點是 2009-02 底，不是 2009-03 的最低點；Thomson Datastream 資料）", "usd_bn": 29000, "range_bn": null, "as_of": "2009-03-14", "source": "Bartram & Bodnar, 'No Place To Hide: The Global Crisis in Equity Markets in 2008/09', MPRA Paper No. 15955（學術論文）", "url": "https://mpra.ub.uni-muenchen.de/15955/1/MPRA_paper_15955.pdf", "source_quality": "primary", "kind": "market_loss"},
+   {"what": "2008 全年（2007 年底到 2008 年底）S&P Global BMI 涵蓋的 46 個股市合計市值減少約 17 兆美元（新興市場 −54.72%、已開發 −42.72%）", "usd_bn": 17000, "range_bn": null, "as_of": "2009-01-07", "source": "Hedgeweek, 'Global equity markets end 2008 on a positive note'（轉載 Standard & Poor's 月報）", "url": "https://www.hedgeweek.com/global-equity-markets-end-2008-positive-note/", "source_quality": "secondary", "kind": "market_loss"}
+  ]},
+  {"id": "covid", "impacts": [
+   {"what": "2020 年 2 月與 3 月（月底口徑）全球交易所上市公司市值蒸發超過 18 兆美元；2020 年第一季底全球市值 73.14 兆美元（WFE 新聞稿轉載）", "usd_bn": 18000, "range_bn": null, "as_of": "2020-05-07", "source": "World Federation of Exchanges, Q1 2020 & FY 2019 Highlights（Markets Media 轉載新聞稿；WFE 原頁打不開）", "url": "https://www.marketsmedia.com/wfes-first-quarter-2020-full-year-2019-highlights", "source_quality": "secondary", "kind": "market_loss"},
+   {"what": "2020 年 2 月下旬到 3 月底（3-23 見底）全球股市市值縮水 21 兆美元（路透一週年回顧）", "usd_bn": 21000, "range_bn": null, "as_of": "2021-03-15", "source": "Reuters（Investing.com 轉載）, 'A year since \"Black Monday 2\" and a round trip for markets'", "url": "https://www.investing.com/news/economy/a-year-since-black-monday-2-and-a-round-trip-for-markets-2447012", "source_quality": "secondary", "kind": "market_loss"}
+  ]},
+  {"id": "jackson22", "impacts": [
+   {"what": "2022 全年全球股市市值減少約 20%、蒸發超過 25 兆美元（WFE 年度統計；整個升息熊市年度，不是傑克森洞演說單一事件）", "usd_bn": 25000, "range_bn": null, "as_of": "2023-03-17", "source": "World Federation of Exchanges, FY 2022 Market Highlights", "url": "https://focus.world-exchanges.org/articles/fy-2022-market-highlights-rep", "source_quality": "primary", "kind": "market_loss"},
+   {"what": "全球債市：Bloomberg Global Aggregate 指數從 2021-01 高點到 2022-03-23 市值減少約 2.6 兆美元（只到 2022 年 3 月，不是全年；2022 全年債市的美元金額查不到可靠來源）", "usd_bn": 2600, "range_bn": null, "as_of": "2022-03-23", "source": "Bloomberg（InvestmentNews 轉載）, 'This is now the worst drawdown on record for global fixed income'", "url": "https://www.investmentnews.com/this-is-now-the-worst-drawdown-on-record-for-global-fixed-income-218958", "source_quality": "secondary", "kind": "market_loss"}
+  ]}
+ ]
+}

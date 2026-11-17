@@ -739,7 +739,7 @@ def analyze(raw=RAW, out=OUT, log=print, write=True):
         coverage.append(dict(key=inst["key"], label=inst["label"], rows=cov))
         log(f"[inst13f] {inst['label']}：{sum(c['status'] == '有' for c in cov)} 年可用、{sum(c['status'] != '有' for c in cov)} 年略過或未抓")
     all_years = sorted({y for (_, y) in stock})
-    common = []
+    common, part = [], {}
     for y in all_years:
         prev_by = {k: stock[(k, y - 1)] for k in labels if (k, y - 1) in stock and (k, y) in stock}
         cur_by = {k: stock[(k, y)] for k in prev_by}
@@ -751,6 +751,8 @@ def analyze(raw=RAW, out=OUT, log=print, write=True):
             ys = next(s for s in per_inst[k]["years"] if s["year"] == y)
             ys["changes"] = dict(changes_top(d), vs=y - 1)
         adds, cuts = common_moves(diffs, labels)
+        part[y] = {lab: [sum(any(w["inst"] == lab for w in t["who"]) for t in adds), sum(any(w["inst"] == lab for w in t["who"]) for t in cuts)]
+                   for lab in (labels[k] for k in cur_by)}
         nq = sorted({next(s["report"] for s in per_inst[k]["years"] if s["year"] == y) for k in cur_by})
         common.append(dict(year=y, n_inst=len(cur_by), insts=[labels[k] for k in cur_by], adds=adds[:15], cuts=cuts[:10],
                            not_q4=any(not r.endswith("-12-31") for r in nq), report=nq[-1],
@@ -762,9 +764,108 @@ def analyze(raw=RAW, out=OUT, log=print, write=True):
                 institutions=[dict(key=i["key"], label=i["label"], style=i["style"], ciks=[dict(cik=c, name=n, found=per_inst[i["key"]]["names"].get(c)) for c, n in i["ciks"]],
                                    years=per_inst[i["key"]]["years"], coverage=per_inst[i["key"]]["coverage"]) for i in INSTITUTIONS],
                 common=common)
+    site["summary"] = summarize(site, part)        # 2026-11-17：20 年總表（加在最後，前面的鍵位元組不變；CSV 不變）
     if write:
         write_outputs(site, out)
     return site
+
+
+# ───────────────────────── 20 年總表（2026-11-17） ─────────────────────────
+SUM_TARGETS = (2006, 2010, 2015, 2020, 2025)   # 總表的欄：這幾年（沒有就用 ±SUM_NEAR 年內最接近的年底申報，同樣近取較早的）
+SUM_NEAR = 2
+SUM_TOP_YEARS = 3                              # 每家列出參與「集體減碼／加碼」檔數最多的 3 年
+SUM_RULES = [
+    f"總市值與檔數：{'、'.join(map(str, SUM_TARGETS))} 年底的申報；那年沒有就用前後 {SUM_NEAR} 年內最接近的年底申報（格子裡標實際年份），再沒有就空白。不用非第 4 季的申報。",
+    "產業重心：前 10 大持股依公司名稱關鍵字粗分產業（不是正式分類），只看分得出產業的部分，依市值占比由大到小取到過半（最多 2 個）；另標前 10 大裡「未分類」的市值比例。",
+    f"集體減碼年／加碼年：那一年這家參與了幾檔「≥ {COMMON_MIN} 家同時減碼（加碼）」的標的（每家金額 ≥ 500 萬美元、股數變化 ≥ 10%），取檔數最多的 {SUM_TOP_YEARS} 年；只算年底比年底。近年持股檔數多，近年比較容易排在前面。",
+    "逐年圖：每年「≥ 3 家同時加碼」與「≥ 3 家同時減碼」的檔數。有資料的機構數與持股檔數逐年變多，所以檔數本身會變大；看同一年兩條線誰高（減碼多於加碼＝集體轉向減碼）。",
+]
+
+
+def _pick_year(ys, target, used):
+    c = sorted((abs(y - target), y) for y in ys if abs(y - target) <= SUM_NEAR and y not in used)
+    return c[0][1] if c else None
+
+
+def _focus(top10):
+    """前 10 大 → (產業重心字串, 未分類占比)。"""
+    sec = {}
+    for t in top10:
+        k = sector_of(t["name"])
+        sec[k] = sec.get(k, 0.0) + (t["value"] or 0.0)
+    tot = sum(sec.values())
+    unc = sec.pop("未分類", 0.0)
+    cls = sum(sec.values())
+    out, cum = [], 0.0
+    for k, v in sorted(sec.items(), key=lambda kv: (-kv[1], SECTORS.index(kv[0]))):
+        if cum >= 0.5 * cls or len(out) >= 2:
+            break
+        out.append(k)
+        cum += v
+    return ("、".join(out) or "全部未分類"), (unc / tot if tot else None)
+
+
+def summarize(site, part):
+    """site（analyze 的結果）＋ part[年][機構]＝[參與共同加碼檔數, 參與共同減碼檔數] → 20 年總表與逐年集體加減碼。"""
+    rows = []
+    for I in site["institutions"]:
+        ys = {s["year"]: s for s in I["years"] if not s["not_q4"]}
+        cells, used = [], set()
+        for t in SUM_TARGETS:
+            y = _pick_year(ys, t, used)
+            if y is None:
+                cells.append(dict(target=t, year=None))
+                continue
+            used.add(y)
+            s = ys[y]
+            cells.append(dict(target=t, year=y, total=s["total"], n_pos=s["n_pos"]))
+        have = [c for c in cells if c["year"] is not None]
+        f0 = _focus(ys[have[0]["year"]]["top10"]) if have else (None, None)
+        f1 = _focus(ys[have[-1]["year"]]["top10"]) if have else (None, None)
+        py = [(y, v[I["label"]]) for y, v in sorted(part.items()) if I["label"] in v
+              and not next((c["not_q4"] for c in site["common"] if c["year"] == y), False)]
+        top = lambda k: [dict(year=y, n=v[k]) for y, v in sorted(py, key=lambda x: (-x[1][k], x[0]))[:SUM_TOP_YEARS] if v[k] > 0]  # noqa: E731
+        rows.append(dict(key=I["key"], label=I["label"], cells=cells,
+                         first=have[0]["year"] if have else None, last=have[-1]["year"] if have else None,
+                         focus_from=f0[0], focus_to=f1[0], unc_from=f0[1], unc_to=f1[1],
+                         n_pos_from=have[0]["n_pos"] if have else None, n_pos_to=have[-1]["n_pos"] if have else None,
+                         cut_years=top(1), add_years=top(0)))
+    yearly = [dict(year=c["year"], n_inst=c["n_inst"], n_adds=c["n_adds"], n_cuts=c["n_cuts"], not_q4=c["not_q4"], report=c["report"])
+              for c in site["common"] if c["n_inst"] >= COMMON_MIN]
+    return dict(targets=list(SUM_TARGETS), rules=SUM_RULES, rows=rows, yearly=yearly)
+
+
+def _fmt_usd(v):
+    if v is None:
+        return "—"
+    return f"${v / 1e12:.2f} 兆" if v >= 1e12 else f"${v / 1e9:.1f}B" if v >= 1e9 else f"${v / 1e6:.0f}M"
+
+
+def markdown_summary(site):
+    S = site["summary"]
+    L = ["# 10 家大型對沖基金 13F：20 年總表", "", "> " + LIMITS[0], "> " + LIMITS[1], "",
+         "## 每家一列：申報總市值（持股檔數）", ""]
+    head = ["機構"] + [str(t) for t in S["targets"]] + ["前 10 大產業重心（未分類比例）", "最大集體減碼年（檔數）", "最大集體加碼年（檔數）"]
+    body = []
+    for r in S["rows"]:
+        cells = [(f"{_fmt_usd(c['total'])}（{c['n_pos']} 檔）" + (f"〔{c['year']}〕" if c["year"] != c["target"] else "")) if c["year"] else "—" for c in r["cells"]]
+        foc = "—" if not r["first"] else (f"{r['focus_from']}（{100 * (r['unc_from'] or 0):.0f}%）→ {r['focus_to']}（{100 * (r['unc_to'] or 0):.0f}%）"
+                                          f"〔{r['first']}→{r['last']}〕")
+        yy = lambda xs: "、".join(f"{x['year']}（{x['n']}）" for x in xs) or "—"  # noqa: E731
+        body.append([r["label"]] + cells + [foc, yy(r["cut_years"]), yy(r["add_years"])])
+    L += _md_table(head, body)
+    L += ["", "## 逐年：≥ 3 家同時加碼／減碼的檔數", ""]
+    L += _md_table(["年", "有資料的機構", "同時加碼（檔）", "同時減碼（檔）", "減碼占比", "說明"],
+                   [[y["year"], y["n_inst"], y["n_adds"], y["n_cuts"], f"{100 * y['n_cuts'] / (y['n_adds'] + y['n_cuts']):.0f}%" if y["n_adds"] + y["n_cuts"] else "—",
+                     "；".join(x for x in ("減碼多於加碼" if y["n_cuts"] > y["n_adds"] else "", f"{y['report']} 比前一年底（不是年底比年底）" if y["not_q4"] else "") if x)]
+                    for y in S["yearly"]])
+    L += ["", "## 規則與限制", ""] + [f"- {t}" for t in S["rules"] + LIMITS[2:]]
+    return "\n".join(L)
+
+
+def _md_table(head, rows):
+    out = ["| " + " | ".join(head) + " |", "|" + "|".join("---" for _ in head) + "|"]
+    return out + ["| " + " | ".join(str(c).replace("|", "／") for c in row) + " |" for row in rows]
 
 
 def _csv_text(header, rows):
@@ -988,6 +1089,12 @@ def _selftest():
             check(ch["n_add"] == 2 and ch["add"][0]["cusip"] == "037833100", f"端到端加碼 {ch['n_add']}")
             check(site["common"] and site["common"][0]["n_adds"] == 1 and site["common"][0]["adds"][0]["n"] == 3, "端到端共同加碼 ≥3 家、金額不到 500 萬不算")
             check(all((out / n).exists() for n in CSV_FILES + ("site.json",)), "輸出 CSV 與 site.json")
+            S = site["summary"]
+            check(list(site)[-1] == "summary" and [r["label"] for r in S["rows"]] == ["ONE", "TWO", "THREE"]
+                  and S["yearly"] and S["yearly"][0]["n_adds"] == site["common"][0]["n_adds"], "端到端 20 年總表：加在最後、每家一列、逐年＝共同加碼檔數")
+            r1 = S["rows"][0]
+            check(r1["cells"][0]["year"] is None and r1["cut_years"] == [] and r1["add_years"] == [dict(year=2013, n=1)],
+                  "總表：最接近的年份超過 ±2 年就空白；參與共同加碼 1 檔")
         finally:
             INSTITUTIONS = saved
     # 連網只准 SEC、被拒就停
@@ -1018,6 +1125,21 @@ def _selftest():
         check(leak_check(fake, [pathlib.Path(td)]) == [str(pathlib.Path(td) / "a.json")], "leak_check 找得到含信箱的檔案")
     gi = (ROOT / ".gitignore").read_text(encoding="utf-8") if (ROOT / ".gitignore").exists() else ""
     check(re.search(r"(?m)^data/$", gi) is not None and CONTACT_FILE.is_relative_to(ROOT / "data"), "contact.txt 在不進版控的 data/ 裡")
+    # 20 年總表的規則（合成）：最接近年份（同樣近取較早、不重複用）、產業重心取到過半、未分類比例、集體年排序、非第 4 季不算
+    yrs = lambda *ys: [dict(year=y, not_q4=(y == 2026), total=y * 1.0, n_pos=y - 2000,  # noqa: E731
+                            top10=[dict(name="APPLE INC", value=60.0), dict(name="PFIZER INC", value=30.0), dict(name="ZZZ CO", value=10.0)] if y < 2020
+                            else [dict(name="EXXON MOBIL", value=50.0), dict(name="ZZZ CO", value=50.0)]) for y in ys]
+    fs = dict(institutions=[dict(key="a", label="A", years=yrs(2005, 2009, 2011, 2016, 2021, 2026))],
+              common=[dict(year=y, n_inst=3, n_adds=1, n_cuts=2, not_q4=(y == 2026), report=f"{y}-12-31") for y in (2011, 2016, 2021, 2026)])
+    S = summarize(fs, {2011: {"A": [1, 5]}, 2016: {"A": [4, 5]}, 2021: {"A": [2, 0]}, 2026: {"A": [9, 9]}})
+    c = S["rows"][0]
+    check([x["year"] for x in c["cells"]] == [2005, 2009, 2016, 2021, None], "同樣近（2009／2011 對 2010）取較早；2025 只有 2026（非第 4 季）→ 空白")
+    check(c["focus_from"] == "科技" and abs(c["unc_from"] - 0.1) < 1e-9 and c["focus_to"] == "能源" and abs(c["unc_to"] - 0.5) < 1e-9,
+          "產業重心取到過半（科技 60/90 已過半）、未分類比例")
+    check(c["cut_years"] == [dict(year=2011, n=5), dict(year=2016, n=5)] and c["add_years"] == [dict(year=2016, n=4), dict(year=2021, n=2), dict(year=2011, n=1)],
+          "集體年：依檔數排、同數取早、0 不列、2026（非第 4 季）不算")
+    md = markdown_summary(dict(fs, summary=S))
+    check("| A |" in md and "〔2009〕" in md and "減碼多於加碼" in md and LIMITS[0] in md, "--summary --md")
     print("selftest:", "OK" if ok else "FAILED")
     return 0 if ok else 1
 
@@ -1028,9 +1150,15 @@ def main(argv=None):
     ap.add_argument("--only", help="只抓這些機構（逗號分隔 key）")
     ap.add_argument("--check-ciks", action="store_true", help="核對快取的 submissions 名稱和常數")
     ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--summary", action="store_true", help="20 年總表（配 --md 印 Markdown；只讀快取，不寫檔）")
+    ap.add_argument("--md", action="store_true")
     a = ap.parse_args(argv)
     if a.selftest:
         return _selftest()
+    if a.summary:
+        site = analyze(log=lambda *_: None, write=False)
+        print(markdown_summary(site) if a.md else json.dumps(site["summary"], ensure_ascii=False, indent=1))
+        return 0
     if a.refresh:
         f = Fetcher()
         try:
