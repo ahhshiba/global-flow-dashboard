@@ -598,7 +598,7 @@ year = "2009"
 text = "儘管 2008 年大賺，集團預期之後 12 個月淨流出 42 億美元"
 url = "https://ipe.com/man-sees-outflows-despite-ahl-gains/31275.article"
 source_quality = "medium"
-quote = "rose 33.2% in the calendar year to 31 December 2008"
+quote = "expects to see net outflows of $4.2bn over the 12 months"
 
 # ─────────────── Point72 ───────────────
 [[inst]]
@@ -639,7 +639,7 @@ quote = "across asset classes including fixed income, FX, liquid credit, commodi
 
 [[inst.event]]
 year = "2013"
-text = "SAC 認罪（內線交易），同意支付 18 億美元（扣掉與 SEC 和解的抵扣，新付現金約 12 億，報導數字因此不同），不得再管理外部資金"
+text = "SAC 認罪（內線交易），同意支付 18 億美元，不得再管理外部資金"
 url = "https://www.pbs.org/newshour/nation/sac-pleads-guilty"
 source_quality = "medium"
 quote = "pay $1.8 billion"

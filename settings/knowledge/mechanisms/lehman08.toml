@@ -181,7 +181,7 @@ source_quality = "high"
 quote = "their leverage ratios were as high as 40 to 1, meaning for every $40 in assets, there was only $1 in capital to cover losses. Less than a 3% drop in asset values could wipe out a firm."
 
 [[step.fact]]
-text = "Repo 105：雷曼在季底用這種附買回交易暫時把資產移出帳上，2007 Q4 約 386 億、2008 Q1 約 491 億、2008 Q2 約 503.8 億美元；沒有它，2007 Q4 淨槓桿是 18.0 倍而不是公布的 16.3 倍"
+text = "Repo 105：雷曼在季底用這種附買回交易暫時把資產移出帳上，2007 Q4 約 386 億、2008 Q1 約 491 億、2008 Q2 約 503.8 億美元；沒有它，2007 Q4 淨槓桿是 18.0 倍而不是公布的 16.1 倍（內部 email 寫 16.3 倍）"
 value = "386 億／491 億／503.8 億美元"
 as_of = "2007 Q4～2008 Q2"
 source = "雷曼破產檢查人報告（Valukas Report）第 3 冊"
@@ -346,7 +346,7 @@ quote = "The Fund estimates potential writedowns could be nearly $4.1 trillion o
 
 [misconception]
 title = "常見誤解：網路泡沫、911 → 降息 → 次貸危機？"
-plain = "網路泡沫破裂與 911 之後聯準會確實降息，但聯準會聲明寫的理由是「景氣轉弱、通膨受控、甚至擔心通膨太低」，不是為了特定事件本身；而 FCIC 的結論是，過多的資金本身不必然造成危機，主因是房貸與金融市場的失控。所以「網路泡沫／911 是次貸危機的直接、充分原因」這個說法站不住；利率決策要放回景氣與通膨的脈絡看。"
+plain = "網路泡沫破裂與 911 之後聯準會確實降息，但聯準會聲明寫的理由是「景氣轉弱、通膨受控、甚至擔心通膨太低」；2001-09-17 那次聲明也提到 911「可能進一步壓抑支出」，但理由仍是對景氣的影響，不是事件本身；而 FCIC 的結論是，過多的資金本身不必然造成危機，主因是房貸與金融市場的失控。所以「網路泡沫／911 是次貸危機的直接、充分原因」這個說法站不住；利率決策要放回景氣與通膨的脈絡看。"
 fisher = "費雪方程式（白話）：名目利率 ≈ 實質利率 ＋ 預期通膨。通膨預期低、景氣弱時，名目利率本來就會被壓低；看利率高低要先問「扣掉預期通膨後的實質利率是多少」。"
 fisher_source = "聖路易聯準銀行 Monetary Trends（2010 年 10 月）"
 fisher_url = "https://files.stlouisfed.org/files/htdocs/publications/mt/20101001/cover.pdf"

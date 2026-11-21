@@ -1399,6 +1399,7 @@ table.data.cot-crisis-d th { white-space: pre-line; font-size: 12px; }
 @media (max-width: 560px) {
   .cot-bar { width: 34px; }
   table.data.cot-test td, table.data.cot-test th { padding-left: 4px; padding-right: 4px; }
+}
 /* ── 事件研究：機制鏈／機構策略檔案／超額報酬拆解清單（2026-11-21，web/js/72-csknow.js） ── */
 .ck { min-width: 0; }
 .ck-lead { margin: 0 0 8px; font-size: 14.5px; line-height: 1.7; color: var(--ink); }
