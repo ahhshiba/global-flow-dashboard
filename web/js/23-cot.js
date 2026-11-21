@@ -278,11 +278,12 @@ TABS.cot = lazyTab("cot", (root) => {
   const tested = T.cells.filter((c) => c.p != null).map((c) => c.n);
   const nRange = tested.length ? `${Math.min(...tested)}～${Math.max(...tested)}` : "0";
   const c4 = card({ title: "事前登記的檢定：部位極端之後，是延續還是反轉？", span: 12,
-    sub: `判準 ${T.prereg.registered} 先寫進程式並 commit，之後才對真資料跑（不再改）。極端＝3 年百分位 ≥ ${T.prereg.hi} 或 ≤ ${T.prereg.lo} 的第一週；從部位日 7 天後的第一個收盤起算。`
+    sub: `判準 ${T.prereg.registered} 先寫進程式並 commit，之後才對真資料跑（登記後的改動見下方）。極端＝3 年百分位 ≥ ${T.prereg.hi} 或 ≤ ${T.prereg.lo} 的第一週；從部位日 7 天後的第一個收盤起算。`
       + "延續方向平均＝高檔用報酬、低檔用 −報酬，正＝延續、負＝反轉；隨機＝同樣次數的隨機週（區塊平移，4 個事前定好的種子共 2000 次）的 90% 範圍。",
     note: `一共比了 ${T.m} 組（${T.n_inst} 個有價格的標的 × 高／低檔 × 4／13 週＋4 個合併格），用 Benjamini–Hochberg（q = 0.10）校正；`
       + `未校正 p ≤ 0.05 的 ${T.n_raw05} 組，純運氣預期約 ${T.expect05} 組。每格只有 ${nRange} 次，樣本少。沒有價格的標的（瑞郎、加幣、墨西哥披索、2 年美債、羅素 2000）沒有檢定。` });
-  c4.body.append(h("p", { class: "ces-warn cot-warn" }, ...emNums(T.verdict)), cotTest(S),
+  c4.body.append(h("p", { class: "ces-warn cot-warn" }, ...emNums(T.verdict)),
+    T.post_reg ? h("p", { class: "note" }, "登記後的改動：" + T.post_reg) : null, cotTest(S),
     moreBox("判準全文", h("ul", { class: "tw-notes" }, ["signal", "entry_rule", "entry", "exit", "ret", "signed", "stats", "null", "p", "pooled", "multiple", "verdict", "exclude"]
       .map((k) => h("li", {}, T.prereg[k])))));
   g.append(c4.el);

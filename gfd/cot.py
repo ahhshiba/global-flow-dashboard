@@ -796,6 +796,11 @@ def now_table(P):
     return rows
 
 
+POST_REG_CHANGES = ("2026-11-21 第一次跑真資料後改過一處：5 年美債的價格原本登記用 ^FVX 日線，但系統裡沒有這個序列，"
+                    "改用 detail.json 的 b_us5y 週收盤（2011-11 起）；因此多了 3 格可檢定、合併格內容跟著變。門檻、期間、種子、校正方法都沒改；"
+                    "5 年美債最小 p 0.108，算不算進去都是 0 組成立。")
+
+
 def build_site(P, prices, T, segments, fed_events, files, today=None):
     dates = P["dates"]
     events = _lib_events(dates[0] if dates else "2006-06-13")
@@ -820,7 +825,7 @@ def build_site(P, prices, T, segments, fed_events, files, today=None):
         weekly=dict(dates=dates, comp={m: [r(v, 2) for v in P["comp"][m]] for m, _ in MARKETS},
                     pos={m: [r(v, 2) for v in P["pos"][m]] for m, _ in MARKETS}),
         now=now_table(P), crisis=crisis_table(P, segments), fed=fed_cycles(fed_events), events=events,
-        test=test, limits=LIMITS, list_notes=LIST_NOTES,
+        test=dict(test, post_reg=POST_REG_CHANGES), limits=LIMITS, list_notes=LIST_NOTES,
         shutdowns=[dict(a=a, b=b, name=n) for a, b, n in SHUTDOWNS],
         sources=dict(cot="CFTC Commitments of Traders 歷史壓縮檔（Futures-only）：金融期貨 TFF、分類報告 Disaggregated（https://www.cftc.gov/MarketReports/CommitmentsofTraders/HistoricalCompressed/index.htm）",
                      prices="價格是系統既有的 Yahoo 日線／週線（不另外連網）"),
@@ -971,7 +976,7 @@ def markdown(site):
             L.append(f"- {c['name']}：{c['text']}")
     T = site["test"]
     L += ["", "## 事前登記的檢定：部位極端之後是延續還是反轉？", "", f"**{T['verdict']}**", "",
-          f"判準（2026-11-21 先 commit 再跑）：{T['prereg']['signal']}；{T['prereg']['entry_rule']}；{T['prereg']['entry']}；{T['prereg']['null']}；{T['prereg']['multiple']}。", "",
+          f"判準（2026-11-21 先 commit 再跑）：{T['prereg']['signal']}；{T['prereg']['entry_rule']}；{T['prereg']['entry']}；{T['prereg']['null']}；{T['prereg']['multiple']}。", "", f"登記後的改動：{T.get('post_reg', '無')}", "",
           "| 標的 | 極端 | 期間 | 事件數 | 延續方向平均 | 延續比例 | 隨機 90% 範圍 | p | BH q | 判定 |", "|---|---|---|---|---|---|---|---|---|---|"]
     for c in T["cells"] + T["pooled"]:
         u = "bp" if c["unit"] == "bp" else ("σ" if c["unit"] == "σ" else "%")
