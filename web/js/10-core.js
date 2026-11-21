@@ -33,6 +33,7 @@ function applyLazy(key, v) {
   else if (key === "inst13f") GFD.inst13f = v;           // 大型對沖基金 13F（71-inst13f.js，事件研究分頁的一段）
   else if (key === "policyflow") GFD.policyflow = v;     // 事件研究的「央行政策與資金流」那一段（71-policyflow.js）
   else if (key === "twmarket") GFD.twmarket = v;         // 「台股」分頁（22-twmarket.js）
+  else if (key === "cot") GFD.cot = v;                   // 「熱錢部位」分頁（23-cot.js）
   else if (key === "detail") {
     Object.assign(DETAIL, v);                        // DETAIL 和 GFD.detail 是同一個物件：尾巴換成完整日線
     for (const k of Object.keys(INSTR_CACHE)) delete INSTR_CACHE[k];
@@ -41,7 +42,7 @@ function applyLazy(key, v) {
 // 預先下載只對公開版的網址有意義；本機版的資料就在頁面裡，預先解析只會讓滑過按鈕時卡一下
 const prefetch = (keys) => { for (const k of keys) if (LAZY[k] && LAZY[k][0] !== "#") needData(k).catch(() => {}); };
 /* 分頁需要的大塊資料：還沒到就先顯示載入中，到了再畫；滑過分頁鈕就先開始下載 */
-const TAB_NEEDS = { cascade: ["cascade"], playbook: ["playbook"], scenario: ["scenario"], daily: ["daily_latest"], news: ["news_events"], casestudy: ["casestudy"], twmarket: ["twmarket"] };
+const TAB_NEEDS = { cascade: ["cascade"], playbook: ["playbook"], scenario: ["scenario"], daily: ["daily_latest"], news: ["news_events"], casestudy: ["casestudy"], twmarket: ["twmarket"], cot: ["cot"] };
 function loadingNote(text) { return h("p", { class: "empty loading", role: "status" }, h("span", { class: "spin", "aria-hidden": "true" }), text); }
 function loadFailed(err, retry) {
   return h("div", { class: "empty" }, `資料載入失敗（${err.message}）。`,

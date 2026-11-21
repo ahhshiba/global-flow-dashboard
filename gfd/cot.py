@@ -197,7 +197,7 @@ INSTRUMENTS = [
     dict(id="mxn", m="fx", name="墨西哥披索", rep="fin", legs=[("095741", None, None)], orient=1, px=None),
     dict(id="dxy", m="fx", name="美元指數", rep="fin", legs=[("098662", None, None)], orient=-1, px=("d", "DX-Y.NYB", 1, "%", "Yahoo DX-Y.NYB")),
     dict(id="ust2", m="bond", name="2 年美債", rep="fin", legs=[("042601", None, None)], orient=1, px=None),
-    dict(id="ust5", m="bond", name="5 年美債", rep="fin", legs=[("044601", None, None)], orient=1, px=("d", "^FVX", 1, "bp", "Yahoo ^FVX 5 年殖利率（−變動）")),
+    dict(id="ust5", m="bond", name="5 年美債", rep="fin", legs=[("044601", None, None)], orient=1, px=("w", "b_us5y", 1, "bp", "Yahoo ^FVX 5 年殖利率週收盤（−變動；2011-11 起）")),
     dict(id="ust10", m="bond", name="10 年美債", rep="fin", legs=[("043602", None, None)], orient=1, px=("d", "^TNX", 1, "bp", "Yahoo ^TNX 10 年殖利率（−變動）")),
     dict(id="tbond", m="bond", name="美債 Bond（15 年以上）", rep="fin", legs=[("020601", None, None)], orient=1, px=("t", "TLT", 1, "%", "TLT 含息還原收盤")),
     dict(id="ultra", m="bond", name="Ultra Bond（25 年以上）", rep="fin", legs=[("020604", None, None)], orient=1, px=("t", "TLT", 1, "%", "TLT 含息還原收盤")),
@@ -229,7 +229,7 @@ LIST_NOTES = [
     "利率期貨用 30 天聯邦基金（045601，2006 年起連續）；SOFR 3 個月（134741）2018-07 才開始、歐洲美元（132741）2023-06 停止，都不是 20 年連續序列。",
     "小麥用堪薩斯硬紅冬麥（001612）而不是芝加哥軟紅冬麥（001602）：系統既有的小麥日線是 KE=F（堪薩斯），價格和部位要同一個合約。",
     "外匯、債券、股票用 Leveraged Funds（對沖基金／CTA）；商品用 Managed Money（管理資金）。Asset Manager（資產管理）也留著，在標的熱度表看得到。",
-    "沒有價格就不做檢定：瑞郎、加幣、墨西哥披索（系統沒有這三個匯率）、2 年美債（沒有 2 年殖利率）、羅素 2000（沒有 ^RUT）。歐元、英鎊、澳幣只有近 15 年的週收盤，檢定只從 2011-11 起。",
+    "沒有價格就不做檢定：瑞郎、加幣、墨西哥披索（系統沒有這三個匯率）、2 年美債（沒有 2 年殖利率）、羅素 2000（沒有 ^RUT）。歐元、英鎊、澳幣與 5 年殖利率只有近 15 年的週收盤，檢定只從 2011-11 起（週收盤＝那一週最後一個交易日，起算日因此可能比日線晚幾天）。",
 ]
 LIMITS = [
     "只有美國掛牌期貨：不含遠期外匯、現貨債券、OTC 交換，所以不是「全部熱錢」，只是看得到的那一塊。",
@@ -667,3 +667,672 @@ def run_test(P, prices, seeds=None, draws=None):
     return dict(cells=cells, pooled=pooled, m=m, n_sig=sum(1 for c in allc if c.get("sig")), n_raw05=n_raw,
                 expect05=r(0.05 * m, 1), n_small=sum(1 for c in allc if c.get("p") is None),
                 n_inst=len({c["inst"] for c in cells}))
+
+
+# ───────────────────────── 時間序列比對：危機段、聯準會循環、事件庫 ─────────────────────────
+
+def _last_le(dates, day):
+    i = bisect.bisect_right(dates, day) - 1
+    return i if i >= 0 else None
+
+
+def crisis_table(P, segments):
+    """casestudy 前 10 大危機段（2006-06 以後）：段前 4 週 → 段內低點，四大市場熱錢部位怎麼變。"""
+    dates = P["dates"]
+    out = []
+    for g in segments or []:
+        st, tr = g.get("start"), g.get("trough_date")
+        if not st or not tr or not dates:
+            continue
+        pre_day = _iso(_day(st) - dt.timedelta(days=28))
+        if pre_day < dates[0]:
+            continue
+        i0, i1 = _last_le(dates, pre_day), _last_le(dates, tr)
+        if i0 is None or i1 is None or i1 <= i0:
+            continue
+        mk = {}
+        for m, _ in MARKETS:
+            a, b = P["pos"][m][i0], P["pos"][m][i1]
+            za, zb = P["comp"][m][i0], P["comp"][m][i1]
+            mk[m] = dict(pos0=r(a), pos1=r(b), d_pos=r(b - a) if a is not None and b is not None else None,
+                         z0=r(za), z1=r(zb), d_z=r(zb - za) if za is not None and zb is not None else None)
+        ins = {}
+        for x in INSTRUMENTS:
+            a, b = P["S"][x["id"]]["npct"][i0], P["S"][x["id"]]["npct"][i1]
+            if a is not None and b is not None:
+                ins[x["id"]] = dict(a=r(a, 1), b=r(b, 1), d=r(b - a, 1))
+        dd = [(m, mk[m]["d_pos"]) for m, _ in MARKETS if mk[m]["d_pos"] is not None]
+        text = ""
+        if len(dd) >= 2:
+            lo, hi = min(dd, key=lambda t: t[1]), max(dd, key=lambda t: t[1])
+            text = (f"段前 4 週（{dates[i0]}）到段內低點（{dates[i1]}）：{MARKET_NAME[lo[0]]}降最多（{lo[1]:+.1f} 個百分點）"
+                    + (f"，{MARKET_NAME[hi[0]]}升最多（{hi[1]:+.1f}）" if hi[1] > 0 else f"，四個市場都下降（降最少的是{MARKET_NAME[hi[0]]} {hi[1]:+.1f}）") + "。")
+        out.append(dict(id=g.get("id"), name=g.get("name"), rank=g.get("rank"), start=st, trough_date=tr, dd=g.get("dd"),
+                        pre_rep=dates[i0], trough_rep=dates[i1], weeks=i1 - i0, markets=mk, insts=ins, text=text))
+    out.sort(key=lambda x: x["start"])
+    return out
+
+
+def fed_cycles(fed_events, since="2006-06"):
+    """policyflow 的聯準會變動（月資料）→ 升息／降息循環（同方向、相隔 < 12 個月接成一段）。"""
+    cyc = []
+    for e in sorted(fed_events or [], key=lambda e: e["m"]):
+        d = e.get("dir")
+        if d not in ("up", "down"):
+            continue
+        if cyc and cyc[-1]["dir"] == d and _months_between(cyc[-1]["end"], e["m"]) < 12:
+            cyc[-1]["end"] = e["m"]
+            cyc[-1]["n"] += 1
+            cyc[-1]["bp"] += e.get("bp") or 0
+        else:
+            cyc.append(dict(dir=d, start=e["m"], end=e["m"], n=1, bp=e.get("bp") or 0))
+    return [dict(c, bp=r(c["bp"], 0)) for c in cyc if c["end"] >= since]
+
+
+def _months_between(a, b):
+    return (int(b[:4]) - int(a[:4])) * 12 + int(b[5:7]) - int(a[5:7])
+
+
+def _lib_events(since):
+    try:
+        from . import settings as ST
+        st = ST.cur()
+        cats = dict(st.cats)
+        return [dict(date=e["date"], name=e["name"], cat=cats.get(e["cat"], e["cat"])) for e in st.events if e.get("date", "") >= since]
+    except Exception:  # noqa: BLE001 - 事件庫讀不到只少標記
+        return []
+
+
+def _load_json(p):
+    try:
+        return json.loads(pathlib.Path(p).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+# ───────────────────────── 網站資料 ─────────────────────────
+
+def _verdict_line(T):
+    if not T or not T.get("m"):
+        return "檢定還沒有結果。"
+    if T["n_sig"] == 0:
+        return (f"擁擠不代表接下來會反轉或延續，歷史上看不出來：{T['m']} 組比較（{T['n_inst']} 個有價格的標的 × 高／低檔 × 4／13 週，加 4 個合併格），"
+                f"多重比較校正（BH，q = 0.10）後 0 組成立；未校正 p ≤ 0.05 的有 {T['n_raw05']} 組，純運氣預期約 {T['expect05']} 組。")
+    sig = [c for c in T["cells"] + T["pooled"] if c.get("sig")]
+    names = "、".join(f"{INST[c['inst']]['name'] if c['inst'] in INST else '全部標的合併'} {dict(SIDES)[c['side']][:2]} {c['h']} 週（{c['verdict']}）" for c in sig[:6])
+    return (f"{T['m']} 組比較、BH 校正（q = 0.10）後 {T['n_sig']} 組成立：{names}。其他 {T['m'] - T['n_sig']} 組看不出來；"
+            f"未校正 p ≤ 0.05 的有 {T['n_raw05']} 組，純運氣預期約 {T['expect05']} 組。")
+
+
+def _cell_out(c):
+    keep = ("inst", "side", "h", "n", "unit", "elig", "first", "last", "verdict", "sig", "k")
+    o = {k: c[k] for k in keep if k in c}
+    for k in ("mean", "null_med", "null_lo", "null_hi"):
+        if k in c:
+            o[k] = r(c[k], 2)
+    for k in ("hit", "base_hit"):
+        if k in c:
+            o[k] = r(100 * c[k], 0)
+    for k in ("p", "q"):
+        if c.get(k) is not None:
+            o[k] = r(c[k], 4)
+    if c.get("p_seeds"):
+        o["p_seeds"] = [r(p, 3) for p in c["p_seeds"]]
+    return o
+
+
+def now_table(P):
+    dates = P["dates"]
+    rows = []
+    for x in INSTRUMENTS:
+        S = P["S"][x["id"]]
+        i = next((k for k in range(len(dates) - 1, -1, -1) if S["npct"][k] is not None), None)
+        if i is None:
+            continue
+        j = i - CHG_WEEKS
+        rows.append(dict(id=x["id"], m=x["m"], date=dates[i], net=S["net"][i], oi=S["oi"][i], npct=r(S["npct"][i], 1),
+                         pct=r(S["pct"][i], 0), z=r(S["z"][i], 2), am=r(S["am"][i], 1),
+                         chg13=r(S["npct"][i] - S["npct"][j], 1) if j >= 0 and S["npct"][j] is not None else None))
+    return rows
+
+
+def build_site(P, prices, T, segments, fed_events, files, today=None):
+    dates = P["dates"]
+    events = _lib_events(dates[0] if dates else "2006-06-13")
+    insts = []
+    for x in INSTRUMENTS:
+        S = P["S"][x["id"]]
+        have = [k for k, v in enumerate(S["npct"]) if v is not None]
+        a, b = price_range(prices, x)
+        insts.append(dict(id=x["id"], m=x["m"], name=x["name"], rep=x["rep"], who="Leveraged Funds" if x["rep"] == "fin" else "Managed Money",
+                          codes=[dict(code=c, a=a_, b=b_) for c, a_, b_ in x["legs"]], orient=x["orient"],
+                          first=dates[have[0]] if have else None, last=dates[have[-1]] if have else None, weeks=len(have),
+                          px=x["px"][4] if x.get("px") else None, px_unit=x["px"][3] if x.get("px") else None,
+                          px_first=a, px_last=b, tested=bool(x.get("px") and a)))
+    test = dict(prereg={k: v for k, v in PREREG.items()}, cells=[_cell_out(c) for c in T["cells"]], pooled=[_cell_out(c) for c in T["pooled"]],
+                m=T["m"], n_sig=T["n_sig"], n_raw05=T["n_raw05"], expect05=T["expect05"], n_small=T["n_small"], n_inst=T["n_inst"],
+                verdict=_verdict_line(T))
+    zfirst = next((dates[i] for i in range(len(dates)) if any(P["comp"][m][i] is not None for m, _ in MARKETS)), None)
+    site = dict(
+        data_until=dates[-1] if dates else None, first=dates[0] if dates else None, n_weeks=len(dates), z_first=zfirst,
+        markets=[dict(id=m, name=n, dir=MARKET_DIR[m], insts=[x["id"] for x in INSTRUMENTS if x["m"] == m]) for m, n in MARKETS],
+        insts=insts,
+        weekly=dict(dates=dates, comp={m: [r(v, 2) for v in P["comp"][m]] for m, _ in MARKETS},
+                    pos={m: [r(v, 2) for v in P["pos"][m]] for m, _ in MARKETS}),
+        now=now_table(P), crisis=crisis_table(P, segments), fed=fed_cycles(fed_events), events=events,
+        test=test, limits=LIMITS, list_notes=LIST_NOTES,
+        shutdowns=[dict(a=a, b=b, name=n) for a, b, n in SHUTDOWNS],
+        sources=dict(cot="CFTC Commitments of Traders 歷史壓縮檔（Futures-only）：金融期貨 TFF、分類報告 Disaggregated（https://www.cftc.gov/MarketReports/CommitmentsofTraders/HistoricalCompressed/index.htm）",
+                     prices="價格是系統既有的 Yahoo 日線／週線（不另外連網）"),
+        files=[dict(name=n, sha=h, rows=k) for n, h, k in files],
+    )
+    site["meeting"] = meeting_check(site)
+    return site
+
+
+def make_site(raw=RAW, root=ROOT, cache=CACHE, today=None):
+    rows, files = extract(cache=cache)
+    P = prepare(rows)
+    prices = load_prices(raw)
+    T = run_test(P, prices)
+    case = _load_json(root / "data" / "casestudy" / "site.json") or {}
+    pol = _load_json(root / "data" / "policyflow" / "site.json") or {}
+    fed = next((b.get("events") for b in pol.get("banks", []) if b.get("id") == "fed"), [])
+    site = build_site(P, prices, T, (case.get("top10") or {}).get("segments") or [], fed, files, today=today)
+    return site, P, T
+
+
+# ───────────────────────── 日常更新 ─────────────────────────
+
+def latest_expected(now):
+    """現在應該已經公布的最新部位日（週二；週五美東 15:30 公布 ≈ 台北週六 04:30，保守抓週六 06:00）。"""
+    d = now.date()
+    for back in range(0, 15):
+        t = d - dt.timedelta(days=back)
+        if t.weekday() != 1:
+            continue
+        rel = dt.datetime(t.year, t.month, t.day, 6, 0, tzinfo=TPE) + dt.timedelta(days=4)
+        if now >= rel:
+            return t.isoformat()
+    return None
+
+
+def update(log=print, fetcher=None, now=None, cache=CACHE):
+    """analysis 呼叫：當年度兩個檔裡還沒有「應該已公布」的最新一週才重抓，每次最多 UPDATE_MAX 次請求；
+    同一個檔 RETRY_HOURS 小時內問過就不再問（公布延後、停擺時不會一直打）。回傳送出的請求數。"""
+    now = now or dt.datetime.now(TPE)
+    cache = pathlib.Path(cache)
+    fx = fetcher or Fetcher(cache=cache, max_requests=UPDATE_MAX, log=log)
+    want = latest_expected(now)
+    if not want:
+        return 0
+    y = int(want[:4])
+    names = [n for k, n in files_for(y) if n.endswith(f"_{y}.zip")] if y >= FIRST_YEAR_SPLIT else []
+    st_p = cache / "update_state.json"
+    state = _load_json(st_p) or {}
+    for n in names:
+        p = cache / n
+        have = None
+        if p.exists():
+            try:
+                rows = parse_zip(p.read_bytes(), "fin" if "_fin_" in n else "dis", codes={"099741", "088691"})
+                have = max((d for _, d in rows), default=None)
+            except (zipfile.BadZipFile, OSError, ValueError):
+                have = None
+        if have and have >= want:
+            continue
+        last = state.get(n)
+        if last:
+            try:
+                if (now - dt.datetime.fromisoformat(last)).total_seconds() < RETRY_HOURS * 3600:
+                    continue
+            except ValueError:
+                pass
+        state[n] = now.isoformat(timespec="seconds")
+        try:
+            cache.mkdir(parents=True, exist_ok=True)
+            st_p.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+        except OSError:
+            pass
+        try:
+            fx.get(n, force=True)
+        except LimitReached:
+            break
+    return fx.n
+
+
+OFFLINE_ENV = "GFD_COT_OFFLINE"
+SEAL_ENV = "GFD_SELFTEST_SEALED"
+
+
+def build(log=print, out_dir=None, fetcher=None, offline=None, raw=RAW, root=ROOT, cache=CACHE):
+    """analysis.run 呼叫：先日常更新（失敗不擋），再寫 data/cot/site.json。回傳更新的錯誤（None＝沒事），呼叫端記 SOFT_FAILS。"""
+    out_dir = pathlib.Path(out_dir or OUT_DIR)
+    err = None
+    offline = bool(os.environ.get(OFFLINE_ENV) or os.environ.get(SEAL_ENV)) if offline is None else offline
+    if not offline:
+        try:
+            n = update(log=log, fetcher=fetcher, cache=cache)
+            log(f"[cot] 日常更新：送出 {n} 次 CFTC 請求")
+        except Exception as exc:  # noqa: BLE001 - CFTC 失敗不讓分析失敗
+            err = exc
+            log(f"[cot] 警告：CFTC 日常更新失敗，這次用快取：{exc!r}")
+    site, P, T = make_site(raw=raw, root=root, cache=cache)
+    if not site["n_weeks"]:
+        raise RuntimeError(f"沒有 CFTC 快取（先執行 python3 -m gfd.cot --backfill）：{cache}")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(site, ensure_ascii=False, separators=(",", ":"))
+    dest = out_dir / "site.json"
+    if not dest.exists() or dest.read_text(encoding="utf-8") != text:
+        tmp = dest.with_name(dest.name + ".tmp")
+        tmp.write_text(text, encoding="utf-8")
+        tmp.replace(dest)
+    log(f"[cot] 熱錢部位：{site['first']}～{site['data_until']}（{site['n_weeks']} 週、{len(INSTRUMENTS)} 個標的）、"
+        f"檢定 {T['m']} 組（BH 後成立 {T['n_sig']}）→ {dest}（{dest.stat().st_size / 1024:.0f} KB）")
+    return err
+
+
+# ───────────────────────── Markdown（給團隊） ─────────────────────────
+
+def _f(v, nd=1, sign=False, suf=""):
+    if v is None:
+        return "—"
+    return (f"{v:+,.{nd}f}" if sign else f"{v:,.{nd}f}") + suf
+
+
+def _name(iid):
+    return INST[iid]["name"] if iid in INST else "全部標的合併"
+
+
+def markdown(site):
+    L = ["# 四大市場熱錢部位（CFTC 持倉報告）", ""]
+    L.append(f"資料期間 {site['first']}～{site['data_until']}（{site['n_weeks']} 週，每週二的部位）。來源：{site['sources']['cot']}；{site['sources']['prices']}。")
+    L += ["", "## 限制（會改變結論，請一起看）", ""] + [f"- {t}" for t in site["limits"]]
+    L += ["", "## 四大市場分類與標的清單", "",
+          "| 市場 | 標的 | 誰的部位 | CFTC 代碼 | 有資料 | 檢定用價格 |", "|---|---|---|---|---|---|"]
+    for x in site["insts"]:
+        codes = " → ".join(f"{c['code']}" + (f"（{c['a'] or '起'}～{c['b'] or '今'}）" if c["a"] or c["b"] else "") for c in x["codes"])
+        L.append(f"| {MARKET_NAME[x['m']]} | {x['name']} | {x['who']} | {codes} | {x['first']}～{x['last']}（{x['weeks']} 週） | "
+                 f"{x['px'] or '沒有（不做檢定）'} |")
+    L += ["", "合成方向：" + "；".join(f"{m['name']}＝{m['dir']}" for m in site["markets"]) + "。", ""]
+    L += [f"- {t}" for t in site["list_notes"]]
+    L += ["", "## 危機段：段前 4 週 → 段內低點，四大市場熱錢部位怎麼變", "",
+          "數字＝市場內各標的「淨部位占未平倉比」（依合成方向）的平均變化，單位：個百分點；括號裡是合成 z 分數的變化（2008-12 起才有）。這是描述，不是因果。", "",
+          "| 危機段 | 段前 4 週 → 低點 | 外匯 | 債券 | 股票 | 商品 |", "|---|---|---|---|---|---|"]
+    for c in site["crisis"]:
+        cells = []
+        for m, _ in MARKETS:
+            x = c["markets"][m]
+            cells.append(_f(x["d_pos"], 1, True) + (f"（z {_f(x['d_z'], 2, True)}）" if x["d_z"] is not None else ""))
+        L.append(f"| {c['name']}（S&P 500 −{c['dd']}%） | {c['pre_rep']} → {c['trough_rep']}（{c['weeks']} 週） | " + " | ".join(cells) + " |")
+    L.append("")
+    for c in site["crisis"]:
+        if c["text"]:
+            L.append(f"- {c['name']}：{c['text']}")
+    T = site["test"]
+    L += ["", "## 事前登記的檢定：部位極端之後是延續還是反轉？", "", f"**{T['verdict']}**", "",
+          f"判準（2026-11-21 先 commit 再跑）：{T['prereg']['signal']}；{T['prereg']['entry_rule']}；{T['prereg']['entry']}；{T['prereg']['null']}；{T['prereg']['multiple']}。", "",
+          "| 標的 | 極端 | 期間 | 事件數 | 延續方向平均 | 延續比例 | 隨機 90% 範圍 | p | BH q | 判定 |", "|---|---|---|---|---|---|---|---|---|---|"]
+    for c in T["cells"] + T["pooled"]:
+        u = "bp" if c["unit"] == "bp" else ("σ" if c["unit"] == "σ" else "%")
+        L.append(f"| {_name(c['inst'])} | {dict(SIDES)[c['side']]} | {c['h']} 週 | {c['n']} | {_f(c.get('mean'), 2, True, ' ' + u)} | "
+                 f"{_f(c.get('hit'), 0, False, '%')} | {_f(c.get('null_lo'), 2, True)}～{_f(c.get('null_hi'), 2, True)} | {_f(c.get('p'), 3)} | {_f(c.get('q'), 3)} | {c.get('verdict')} |")
+    L += ["", "## 現在熱錢在哪裡（最新一週，3 年百分位由高到低）", "",
+          f"> {T['verdict']}", "", "| 標的 | 市場 | 部位日 | 淨部位占未平倉比 | 3 年百分位 | 近 13 週變化 | Asset Manager 占比 |", "|---|---|---|---|---|---|---|"]
+    for x in sorted(site["now"], key=lambda x: -(x["pct"] if x["pct"] is not None else -1)):
+        L.append(f"| {INST[x['id']]['name']} | {MARKET_NAME[x['m']]} | {x['date']} | {_f(x['npct'], 1, True, '%')} | {_f(x['pct'], 0)} | "
+                 f"{_f(x['chg13'], 1, True)} | {_f(x['am'], 1, True, '%')} |")
+    L += ["", "會議提到的「債券可能有布局價值、黃金不宜追高」：這裡只能拿上面的檢定對照——" + site["meeting"], ""]
+    return "\n".join(L) + "\n"
+
+
+def meeting_check(site):
+    """會議看法（「債券可能有布局價值、黃金不宜追高」）的對照：只引用現在的位置與檢定結果，不下建議。"""
+    now = {x["id"]: x for x in site["now"]}
+    cell = {(c["inst"], c["side"], c["h"]): c for c in site["test"]["cells"]}
+
+    def res(iid, side):
+        c = cell.get((iid, side, 13))
+        if not c or c.get("p") is None:
+            return f"過去{dict(SIDES)[side]}的次數太少，沒有檢定"
+        u = " bp" if c["unit"] == "bp" else "%"
+        return (f"過去{dict(SIDES)[side]}之後 13 週 {c['n']} 次，延續方向平均 {c['mean']:+.2f}{u}"
+                f"（隨機週 90% 範圍 {c['null_lo']:+.2f}～{c['null_hi']:+.2f}），判定「{c['verdict']}」")
+    out = []
+    for iid in ("gold", "ust10", "tbond"):
+        x = now.get(iid)
+        if not x or x["pct"] is None:
+            continue
+        t = f"{INST[iid]['name']}現在 3 年百分位 {x['pct']:.0f}（{x['date']}）"
+        if x["pct"] >= PREREG["hi"]:
+            t += "，在高檔；" + res(iid, "hi")
+        elif x["pct"] <= PREREG["lo"]:
+            t += "，在低檔；" + res(iid, "lo")
+        else:
+            t += "，不在極端，這個檢定不適用" + (f"（參考：{res(iid, 'hi')}）" if iid == "gold" else "")
+        out.append(t)
+    tail = ("債券的 Leveraged Funds 部位大多是基差交易的空單，百分位高只代表「空得比較少」，不等於看多。"
+            + ("極端部位之後的走勢在歷史上和隨機週分不開，所以部位位置不能拿來支持或反駁這兩個看法。" if site["test"]["n_sig"] == 0 else ""))
+    return "；".join(out) + "。" + tail
+
+
+# ───────────────────────── 抽查、偷看檢查 ─────────────────────────
+
+def check(day, code, cache=CACHE):
+    """抽查一週一個合約：原始 zip 那一列的欄位（原樣）vs 整理後的數字。"""
+    rows, _ = extract(cache=cache)
+    P = prepare(rows)
+    for rep in ("fin", "dis"):
+        for name in [n for k, n in files_for(dt.datetime.now(TPE).year) if k == rep]:
+            p = pathlib.Path(cache) / name
+            if not p.exists():
+                continue
+            z = zipfile.ZipFile(p)
+            for nm in z.namelist():
+                with z.open(nm) as f:
+                    for row in csv.DictReader(io.TextIOWrapper(f, encoding="latin-1", newline="")):
+                        d = (row.get(DATE_COL) or "").strip()
+                        if row.get("CFTC_Contract_Market_Code", "").strip() != code or f"20{d[:2]}-{d[2:4]}-{d[4:]}" != day:
+                            continue
+                        cols = FIN_COLS if rep == "fin" else DIS_COLS
+                        print(f"原始檔 {name}：{row['Market_and_Exchange_Names'].strip()}（{row['Report_Date_as_YYYY-MM-DD'].strip()}）")
+                        for k, v in cols.items():
+                            if v:
+                                print(f"  {v} = {row.get(v, '').strip()}")
+                        x = next((i for i in INSTRUMENTS if any(c == code for c, _, _ in i["legs"])), None)
+                        if x and day in P["dates"]:
+                            i = P["dates"].index(day)
+                            S = P["S"][x["id"]]
+                            print(f"整理後（{x['name']}）：淨部位 {S['net'][i]}、占未平倉 {r(S['npct'][i], 3)}%、3 年百分位 {r(S['pct'][i], 1)}、z {r(S['z'][i], 3)}、"
+                                  f"Asset Manager {r(S['am'][i], 3)}%、代碼 {S['code'][i]}")
+                        return True
+    print(f"原始檔裡找不到 {code} {day}")
+    return False
+
+
+def _sig(P, upto):
+    """upto（含）以前每一週的百分位、z、合成（偷看檢查比的東西）。"""
+    k = bisect.bisect_right(P["dates"], upto)
+    return dict(pct={i: P["S"][i]["pct"][:k] for i in INST}, z={i: P["S"][i]["z"][:k] for i in INST},
+                comp={m: P["comp"][m][:k] for m, _ in MARKETS}, pos={m: P["pos"][m][:k] for m, _ in MARKETS})
+
+
+def _garble(rows, cut):
+    """cut 之後的每一週：部位換成垃圾（多空對調再放大、未平倉減半）。"""
+    out = {}
+    for rep, R in rows.items():
+        out[rep] = {}
+        for (c, d), v in R.items():
+            if d > cut and v.get("oi"):
+                v = dict(v, lf_l=(v.get("lf_s") or 0) * 3 + 17, lf_s=(v.get("lf_l") or 0) // 2, oi=max(1, v["oi"] // 2))
+            out[rep][(c, d)] = v
+    return out
+
+
+def leak_ok(rows, cuts=None, log=print):
+    full = prepare(rows)
+    cuts = cuts or full["dates"][200::97]
+    bad = 0
+    for cut in cuts:
+        P2 = prepare(_garble(rows, cut))
+        if _sig(full, cut) != _sig(P2, cut):
+            bad += 1
+            log(f"  偷看：{cut} 之後的資料改掉，{cut} 以前的百分位／z／合成變了")
+    return bad == 0, len(cuts)
+
+
+def leakcheck():
+    rows, _ = extract()
+    ok, n = leak_ok(rows)
+    print(f"偷看檢查（真實資料）：{n} 個截斷週，{'全部一致' if ok else '有不一致'}")
+    return ok
+
+
+# ───────────────────────── 封閉自我測試 ─────────────────────────
+
+def _fake_zip(rep, recs, fmt_old=False):
+    """合成一個 CFTC 年度檔：recs＝[(代碼, ISO 日, oi, 多, 空, am多, am空)]。"""
+    if rep == "fin":
+        head = ["Market_and_Exchange_Names", "As_of_Date_In_Form_YYMMDD", "Report_Date_as_YYYY-MM-DD", "CFTC_Contract_Market_Code",
+                "Open_Interest_All", "Dealer_Positions_Long_All", "Asset_Mgr_Positions_Long_All", "Asset_Mgr_Positions_Short_All",
+                "Lev_Money_Positions_Long_All", "Lev_Money_Positions_Short_All"]
+    else:
+        head = ["Market_and_Exchange_Names", "As_of_Date_In_Form_YYMMDD", "Report_Date_as_YYYY-MM-DD", "CFTC_Contract_Market_Code",
+                "Open_Interest_All", "Prod_Merc_Positions_Long_All", "M_Money_Positions_Long_All", "M_Money_Positions_Short_All"]
+    buf = io.StringIO()
+    w = csv.writer(buf, quoting=csv.QUOTE_NONNUMERIC)
+    w.writerow(head)
+    for c, d, oi, lo, sh, al, as_ in recs:
+        yymmdd = d[2:4] + d[5:7] + d[8:10]
+        rd = f"{int(d[5:7])}/{int(d[8:10])}/{d[:4]} 0:00:00" if fmt_old else d
+        if rep == "fin":
+            w.writerow([f"FAKE {c} - EXCH", yymmdd, rd, c, f"{oi:>10}", 1, al, as_, lo, sh])
+        else:
+            w.writerow([f"FAKE {c} - EXCH", yymmdd, rd, c, oi, 1, lo, sh])
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("f.txt", buf.getvalue())
+    return b.getvalue()
+
+
+def selftest():
+    import shutil
+    import tempfile
+    os.environ[SEAL_ENV] = "1"                     # 封閉：build() 一律不連網
+    fails = []
+
+    def ok(cond, msg):
+        print(("  OK   " if cond else "  FAIL ") + msg)
+        if not cond:
+            fails.append(msg)
+
+    def snap():
+        out = {}
+        for d in (OUT_DIR, CACHE):
+            if d.exists():
+                for p in d.rglob("*"):
+                    if p.is_file():
+                        out[str(p)] = p.stat().st_mtime_ns
+        return out
+    before = snap()
+    tmp = pathlib.Path(tempfile.mkdtemp(prefix="cot_selftest_"))
+    try:
+        # (1) 抓取：速率、快取、封鎖即停、請求上限
+        clock = [0.0]
+        slept = []
+        starts = []
+
+        def sleep(s):
+            slept.append(s)
+            clock[0] += s
+        body = _fake_zip("fin", [("099741", "2017-01-03", 100, 10, 5, 1, 1)])
+
+        def getter(u):
+            starts.append(clock[0])
+            clock[0] += 0.3
+            return 200, body
+        fx = Fetcher(cache=tmp / "c1", getter=getter, sleep=sleep, clock=lambda: clock[0], log=lambda *a: None)
+        for n in ("a.zip", "b.zip", "c.zip"):
+            fx.get(n)
+        ok(fx.n == 3 and all(b - a >= MIN_GAP - 1e-9 for a, b in zip(starts, starts[1:])), f"兩次請求開始時間至少相隔 {MIN_GAP} 秒")
+        fx.get("a.zip")
+        ok(fx.n == 3, "已快取的檔不重抓")
+        fx2 = Fetcher(cache=tmp / "c2", getter=lambda u: (403, b"<html>blocked</html>"), sleep=sleep, clock=lambda: clock[0], log=lambda *a: None)
+        try:
+            fx2.get("x.zip")
+            ok(False, "403 要停下")
+        except Blocked:
+            ok((tmp / "c2" / BLOCK_FILE).exists(), "403 → 停下並寫封鎖檔")
+        try:
+            fx2.get("y.zip")
+            ok(False, "封鎖後 24 小時內不再送請求")
+        except Blocked:
+            ok(fx2.n == 1, "封鎖後 24 小時內不再送請求")
+        fx3 = Fetcher(cache=tmp / "c3", getter=lambda u: (200, b"<html>not a zip</html>"), sleep=sleep, clock=lambda: clock[0], log=lambda *a: None)
+        try:
+            fx3.get("z.zip")
+            ok(False, "不是 zip 要當成封鎖")
+        except Blocked:
+            ok(not (tmp / "c3" / "z.zip").exists(), "回應不是 zip → 當成封鎖頁、不寫快取")
+        ok(len(files_for(2026)) == 22, "首次回補 22 個檔（< 60 次請求）")
+        # (2) 日常更新：只在快取沒有最新一週時重抓、最多 2 次、20 小時內不重問
+        now = dt.datetime(2026, 11, 21, 9, 0, tzinfo=TPE)          # 週六上午：11-17（週二）的應該已公布
+        ok(latest_expected(now) == "2026-11-17", "週六上午：最新應公布的部位日＝本週二")
+        ok(latest_expected(dt.datetime(2026, 11, 20, 20, 0, tzinfo=TPE)) == "2026-11-10", "週五晚上（美東還沒公布）：還是上週二")
+        c4 = tmp / "c4"
+        c4.mkdir()
+        old = _fake_zip("fin", [("099741", "2026-11-10", 100, 10, 5, 1, 1)])
+        (c4 / "fut_fin_txt_2026.zip").write_bytes(old)
+        (c4 / "fut_disagg_txt_2026.zip").write_bytes(_fake_zip("dis", [("088691", "2026-11-17", 100, 10, 5, 0, 0)]))
+        calls = []
+
+        def g4(u):
+            calls.append(u)
+            return 200, _fake_zip("fin", [("099741", "2026-11-17", 100, 10, 5, 1, 1)])
+        fx4 = Fetcher(cache=c4, getter=g4, sleep=sleep, clock=lambda: clock[0], max_requests=UPDATE_MAX, log=lambda *a: None)
+        update(log=lambda *a: None, fetcher=fx4, now=now, cache=c4)
+        ok(len(calls) == 1 and calls[0].endswith("fut_fin_txt_2026.zip"), "日常更新只重抓還沒有最新一週的那個檔")
+        fx5 = Fetcher(cache=c4, getter=g4, sleep=sleep, clock=lambda: clock[0], max_requests=UPDATE_MAX, log=lambda *a: None)
+        update(log=lambda *a: None, fetcher=fx5, now=now + dt.timedelta(hours=1), cache=c4)
+        ok(fx5.n == 0, "抓到最新一週之後不再抓")
+        (c4 / "fut_fin_txt_2026.zip").write_bytes(old)
+        fx6 = Fetcher(cache=c4, getter=g4, sleep=sleep, clock=lambda: clock[0], max_requests=UPDATE_MAX, log=lambda *a: None)
+        update(log=lambda *a: None, fetcher=fx6, now=now + dt.timedelta(hours=2), cache=c4)
+        ok(fx6.n == 0, f"{RETRY_HOURS} 小時內問過就不再問（公布延後、停擺時不會一直打）")
+        # (3) 解析：兩種日期格式、只留清單裡的代碼、換代碼接起來
+        recs = [("239742", "2008-09-09", 500, 60, 40, 0, 0), ("239742", "2008-09-16", 400, 1, 1, 0, 0), ("23977A", "2008-09-16", 700, 90, 20, 5, 1),
+                ("999999", "2008-09-16", 9, 9, 9, 9, 9)]
+        R = parse_zip(_fake_zip("fin", recs, fmt_old=True), "fin")
+        ok(("239742", "2008-09-09") in R and ("999999", "2008-09-16") not in R, "2006–2016 檔（M/D/YYYY）用 YYMMDD 欄解析、只留清單裡的代碼")
+        lr = leg_rows(INST["rty"], {"fin": R, "dis": {}})
+        ok(lr["2008-09-09"]["code"] == "239742" and lr["2008-09-16"]["code"] == "23977A", "羅素 2000 依接點換代碼（2008-09-16 起取 ICE）")
+        ok(R[("23977A", "2008-09-16")]["oi"] == 700, "數字欄前後有空白也讀得到")
+        # (4) 百分位與 z：只用當週以前；合成方向（美元指數、VIX 反過來）
+        start = dt.date(2006, 6, 13)
+        W = 600
+        wd = [_iso(start + dt.timedelta(weeks=i)) for i in range(W)]
+        rng = np.random.default_rng(3)
+        walk = {k: np.cumsum(rng.normal(0, 3, W)) for k in INST}
+        walk["es"] = 60 * np.sin(2 * np.pi * np.arange(W) / 70) + rng.normal(0, 4, W)     # 來回擺盪：常進出極端（埋效果用）
+        rows = {"fin": {}, "dis": {}}
+        for x in INSTRUMENTS:
+            code = x["legs"][-1][0]
+            for i, d in enumerate(wd):
+                lo = int(5000 + 40 * walk[x["id"]][i])
+                rows[x["rep"]][(code, d)] = dict(oi=20000, lf_l=lo, lf_s=5000, am_l=3000, am_s=1000, name="FAKE")
+        P = prepare(rows)
+        S = P["S"]["eur"]
+        k = next(i for i, v in enumerate(S["pct"]) if v is not None)
+        ok(k == WIN_MIN - 1, f"3 年百分位要窗內 ≥ {WIN_MIN} 週才算（第一個在第 {k + 1} 週）")
+        i = 400
+        lo_ = bisect.bisect_right([_day(d).toordinal() for d in wd], _day(wd[i]).toordinal() - WIN_DAYS)
+        w = [v for v in S["npct"][lo_:i + 1]]
+        exp = 100.0 * (sum(1 for v in w if v < S["npct"][i]) + (sum(1 for v in w if v == S["npct"][i]) - 1) / 2) / (len(w) - 1)
+        ok(abs(S["pct"][i] - exp) < 1e-9, "百分位＝3 年窗內（含當週）的名次")
+        zz = [P["S"][k_]["z"][i] for k_ in ("eur", "jpy", "gbp", "chf", "aud", "cad", "mxn")] + [-P["S"]["dxy"]["z"][i]]
+        ok(abs(P["comp"]["fx"][i] - sum(zz) / 8) < 1e-9, "外匯合成＝各標的 z 平均，美元指數反過來（做多外幣＝做空美元為正）")
+        ez = [P["S"][k_]["z"][i] for k_ in ("es", "nq", "rty", "nk") if P["S"][k_]["z"][i] is not None] + [-P["S"]["vix"]["z"][i]]
+        ok(P["S"]["rty"]["z"][i] is None and abs(P["comp"]["equity"][i] - sum(ez) / len(ez)) < 1e-9, "股票合成：VIX 期貨反過來；沒有資料的標的（這裡的羅素）不算進平均")
+        good, n = leak_ok(rows, cuts=[wd[300], wd[450]], log=lambda *a: None)
+        ok(good, f"偷看檢查：改掉某週之後的資料，那週以前的百分位／z／合成一位元都不變（{n} 個截斷週）")
+        # 反過來確認偷看檢查抓得到偷看：故意用全期平均算的 z 會被抓到
+        bad_rows = _garble(rows, wd[300])
+        ok(_sig(prepare(rows), wd[500]) != _sig(prepare(bad_rows), wd[500]), "偷看檢查抓得到（截斷點之前比、之後改，要不一樣）")
+        # (5) 起算日：部位日 +7 天；停擺週排除；沒到期不算
+        pdays = [_iso(start + dt.timedelta(days=j)) for j in range(W * 7 + 30) if (start + dt.timedelta(days=j)).weekday() < 5]
+        flat = np.linspace(100, 200, len(pdays))
+        prices = {("d", "^GSPC"): (pdays, flat)}
+        fr = fwd_returns(INST["es"], prices, ["2008-01-01"], 28)
+        a = flat[bisect.bisect_left(pdays, "2008-01-08")]
+        e_day = _day(pdays[bisect.bisect_left(pdays, "2008-01-08")]) + dt.timedelta(days=28)
+        b = flat[bisect.bisect_right(pdays, _iso(e_day)) - 1]
+        ok(abs(fr[0] - 100 * (b / a - 1)) < 1e-9, "報酬從部位日 7 天後的第一個收盤起算，到 28 天後以前最後一個收盤")
+        ok(fwd_returns(INST["es"], prices, ["2013-10-08", "2019-01-08"], 28) == [None, None], "政府停擺期間的部位日不算")
+        ok(fwd_returns(INST["es"], prices, [pdays[-3]], 28) == [None], "還沒到期的不算")
+        ok(fwd_returns(INST["jpy"], {("d", "JPY=X"): (pdays, flat)}, ["2008-01-01"], 28)[0] < 0, "美元/日圓上漲＝日圓期貨下跌（反向報價取倒數）")
+        bp = fwd_returns(INST["ust10"], {("d", "^TNX"): (pdays, np.linspace(5.0, 2.0, len(pdays)))}, ["2008-01-01"], 28)[0]
+        ok(bp is not None and bp > 0, "殖利率下跌＝債券期貨上漲（−變動，bp）")
+        # (6) 檢定：埋了延續效果要抓得到、純隨機不該一堆成立、同種子結果相同
+        ent = set(entry_weeks(S["pct"], "hi"))
+        valid = [i for i, v in enumerate(S["pct"]) if v is not None]
+        ok(ent and all(not any(S["pct"][j] >= 90 for j in valid[valid.index(i) - 4:valid.index(i)]) for i in ent),
+           f"進入極端：{len(ent)} 次，每次前 4 個有資料的週都不在同一個極端")
+        prices_rw = {}
+        for x in INSTRUMENTS:
+            if x.get("px"):
+                prices_rw[(x["px"][0], x["px"][1])] = (pdays, 100 * np.exp(np.cumsum(rng.normal(0, 0.01, len(pdays)))))
+        T0 = run_test(P, prices_rw, draws=200)
+        ok(T0["n_sig"] <= 2, f"純隨機價格：BH 後成立 {T0['n_sig']} 組（應該幾乎沒有）")
+        T0b = run_test(P, prices_rw, draws=200)
+        ok([c.get("p") for c in T0["cells"]] == [c.get("p") for c in T0b["cells"]], "事前定好的種子：重跑結果一位元相同")
+        # 埋效果：E-mini S&P 每次高檔進入之後 13 週內漲 15%
+        px = np.ones(len(pdays)) * 100.0
+        es_ent = [P["dates"][i] for i in entry_weeks(P["S"]["es"]["pct"], "hi")]
+        lift = np.zeros(len(pdays))
+        for d in es_ent:
+            j0 = bisect.bisect_left(pdays, _iso(_day(d) + dt.timedelta(days=7)))
+            lift[j0:j0 + 70] += np.linspace(0, 0.15, len(lift[j0:j0 + 70]))
+        px = px * np.exp(np.cumsum(rng.normal(0, 0.002, len(pdays)))) * np.exp(lift)
+        prices_p = dict(prices_rw)
+        prices_p[("d", "^GSPC")] = (pdays, px)
+        T1 = run_test(P, prices_p, draws=200)
+        c13 = next(c for c in T1["cells"] if c["inst"] == "es" and c["side"] == "hi" and c["h"] == 13)
+        ok(c13.get("verdict") == "延續", f"埋了延續效果（{c13['n']} 次）：判定「{c13.get('verdict')}」、p＝{c13.get('p')}")
+        sig, q = bh([0.001, 0.01, 0.03, 0.2, None, 0.9], 0.10)
+        ok(sig == [True, True, True, False, False, False] and q[4] is None, "BH：None 不算進比較數，q＝0.10")
+        # (7) 整套：網站資料與 Markdown（假 casestudy／policyflow）
+        segs = [dict(id="s1", name="假危機", rank=1, start=wd[350], trough_date=wd[360], dd=30.0)]
+        fed = [dict(m="2015-12", dir="up", bp=25), dict(m="2016-06", dir="up", bp=25), dict(m="2017-06", dir="up", bp=25), dict(m="2019-08", dir="down", bp=-25)]
+        site = build_site(P, prices_rw, T0, segs, fed, [("x.zip", "abc", 1)])
+        ok(site["crisis"] and site["crisis"][0]["weeks"] == 14 and "降最多" in site["crisis"][0]["text"], "危機段：段前 4 週 → 低點，寫出哪個市場降最多")
+        ok([(c["dir"], c["n"]) for c in site["fed"]] == [("up", 2), ("up", 1), ("down", 1)], "聯準會循環：同方向相隔 < 12 個月接成一段、相隔 12 個月另起一段")
+        ok(len(site["now"]) == len(INSTRUMENTS), "現在熱度表每個標的一列")
+        md = markdown(site)
+        ok("基差交易" in md and "限制" in md and "事前登記" in md and "危機段" in md, "--md 有常駐限制、檢定、危機段")
+        ok(site["test"]["verdict"].startswith("擁擠不代表") == (T0["n_sig"] == 0), "檢定沒有任何一組成立時，直接寫「擁擠不代表接下來會反轉或延續」")
+        # (8) build() 在封閉狀態不連網
+        c9 = tmp / "c9"
+        c9.mkdir()
+        (c9 / "fut_fin_txt_2017.zip").write_bytes(_fake_zip("fin", [(x["legs"][-1][0], d, 20000, 6000, 5000, 1, 1) for x in INSTRUMENTS if x["rep"] == "fin" for d in wd[:10]]))
+        hits = []
+        build(log=lambda *a: None, out_dir=tmp / "out", fetcher=Fetcher(cache=c9, getter=lambda u: hits.append(u) or (200, b"")),
+              raw=tmp, root=tmp, cache=c9)
+        ok(not hits and (tmp / "out" / "site.json").exists(), "封閉自我測試：build() 不送任何請求，照樣寫出網站資料")
+        ok(before == snap(), "自我測試沒有寫正式 data/cot/、data/raw/cot/")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    print("SELFTEST " + ("PASSED" if not fails else f"FAILED（{len(fails)}）"))
+    return not fails
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="四大市場熱錢部位（CFTC 持倉報告）")
+    ap.add_argument("--backfill", action="store_true", help="首次回補（手動，約 22 次請求）")
+    ap.add_argument("--md", action="store_true", help="印出給團隊的文字摘要（Markdown）")
+    ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--leakcheck", action="store_true")
+    ap.add_argument("--check", nargs=2, metavar=("YYYY-MM-DD", "代碼"), help="抽查一週一個合約（只讀快取）")
+    a = ap.parse_args(argv)
+    if a.selftest:
+        return 0 if selftest() else 1
+    if a.leakcheck:
+        return 0 if leakcheck() else 1
+    if a.check:
+        return 0 if check(*a.check) else 1
+    if a.md:
+        site, _, _ = make_site()
+        sys.stdout.write(markdown(site))
+        return 0
+    if a.backfill:
+        try:
+            backfill()
+        except Blocked as e:
+            print(f"[cot] 停下：{e}")
+            return 2
+        return 0
+    ap.print_help()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

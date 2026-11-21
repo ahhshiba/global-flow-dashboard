@@ -1361,3 +1361,42 @@ table.data.tw-anom td.tw-news { padding-top: 0; font-size: 12.5px; line-height: 
 .tw-info-v .tip-r { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 7px; align-items: center; }
 .tw-info-v .tip-r i { width: 10px; height: 10px; border-radius: 2px; }
 .tw-info-v .tip-r b { font: 500 12.5px var(--f-mono); font-variant-numeric: tabular-nums; }
+
+/* 熱錢部位（23-cot.js，2026-11-21）：四大市場合成線、熱度表、危機段撤退表、事前登記檢定 */
+.cot-plot { min-width: 0; margin-top: 8px; }
+.cot-chart { display: block; width: 100%; }
+.cot-chart .cot-lane { font-size: 10.5px; fill: var(--muted); }
+.cot-chart .cot-crisis { fill: var(--ink-2); opacity: .09; }
+.cot-chart .cot-fed-up { fill: var(--s9); opacity: .75; }
+.cot-chart .cot-fed-down { fill: var(--s10); opacity: .75; }
+.cot-mark { cursor: pointer; outline: none; }
+.cot-mark:focus-visible rect { stroke: var(--accent); stroke-width: 1.5; }
+.cot-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 6px 0 2px; font-size: 12.5px; color: var(--ink-2); }
+.cot-legend > span { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; }
+.cot-legend i { display: inline-block; width: 12px; height: 4px; border-radius: 2px; flex: none; align-self: center; }
+.cot-legend .sub { color: var(--muted); }
+.cot-legend .cot-sw-crisis { height: 10px; background: var(--ink-2); opacity: .2; }
+.cot-legend .cot-sw-up { height: 6px; background: var(--s9); opacity: .75; }
+.cot-legend .cot-sw-down { height: 6px; background: var(--s10); opacity: .75; }
+.cot-limits ul { margin: 4px 0 6px; padding-left: 1.2em; font-weight: 400; }
+.cot-limits li { margin: 2px 0; }
+.cot-verdict { margin: 6px 0 0; }
+.cot-warn { margin-bottom: 12px; }
+table.data.cot-heat, table.data.cot-test, table.data.cot-crisis-t, table.data.cot-list { max-width: 920px; }
+table.data tr.cot-grp th { text-align: left; padding-top: 12px; font-weight: 600; background: none; }
+table.data tr.cot-grp th .sub { display: inline; font-weight: 400; }
+.cot-pct { display: inline-flex; align-items: center; gap: 6px; padding: 1px 5px; border-radius: 6px; border: 1px solid transparent; }
+.cot-pct b { font: 500 12.5px var(--f-mono); font-variant-numeric: tabular-nums; min-width: 2.2em; text-align: right; }
+.cot-bar { position: relative; width: 54px; height: 6px; border-radius: 3px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); flex: none; }
+.cot-bar i { position: absolute; top: -2px; width: 3px; height: 10px; margin-left: -1.5px; border-radius: 1px; background: var(--ink-2); }
+.cot-pct.cot-hot { border-color: var(--accent); }
+.cot-pct.cot-cold { border-color: var(--accent); border-style: dashed; }
+table.data.cot-crisis-t tr.cot-cr-main td { border-bottom: 0; padding-bottom: 2px; }
+table.data.cot-crisis-t tr.cot-cr-text td { padding-top: 0; font-size: 12.5px; line-height: 1.55; color: var(--ink-2); white-space: normal; }
+table.data.cot-test tr.cot-t-hi td { border-bottom: 0; }
+table.data.cot-test td .sub, table.data.cot-heat td .sub { display: block; }
+table.data.cot-crisis-d th { white-space: pre-line; font-size: 12px; }
+@media (max-width: 560px) {
+  .cot-bar { width: 34px; }
+  table.data.cot-test td, table.data.cot-test th { padding-left: 4px; padding-right: 4px; }
+}
