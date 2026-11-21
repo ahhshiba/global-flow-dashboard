@@ -789,6 +789,14 @@ def run(log=print):
         tb = " ⏎ ".join(x for x in traceback.format_exc().strip().splitlines()[-6:] if x.strip())
         log(f"[casestudy] 警告：事件研究失敗，這次略過（其他分析不受影響）：{exc!r}｜{tb}")
         SOFT_FAILS.append(("casestudy", exc))
+    # 事件研究的機制鏈、10 家機構策略檔案、超額報酬拆解清單（2026-11-21，gfd/csknow.py）：讀 settings/knowledge/ 的三份 TOML，寫 data/casestudy/knowledge.json。
+    # 格式錯會丟例外（不靜默略過）：只記警告、記進 SOFT_FAILS（網頁沿用上一次的檔），不影響事件研究本身
+    try:
+        from . import csknow as CK
+        CK.build(log=log)
+    except Exception as exc:  # noqa: BLE001
+        log(f"[csknow] 警告：機制鏈／機構檔案／拆解清單失敗，這次略過（網頁沿用上一次）：{exc!r}")
+        SOFT_FAILS.append(("csknow", exc))
     # 央行政策與資金流（2026-11-12，gfd/policyflow.py）：聯準會／歐洲央行／人行每一次升降息之後各資產怎麼走，寫 data/policyflow/site.json（不進 analysis.json）。
     # 失敗只記警告、記進 SOFT_FAILS（網頁沿用上一次的結果）
     try:

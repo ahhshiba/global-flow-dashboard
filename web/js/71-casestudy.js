@@ -5,6 +5,7 @@
    掛點：window.CS_EXTRA_SECTIONS（陣列）。別的模組（例：13F 機構持股）往裡面放
      { id: "inst13f", title: "大型對沖基金公開持股（13F）", scope: "page" | "event", render(host, ctx) }
    scope "page"＝畫在事件清單下面、一次；scope "event"＝畫在每個事件研究表的最後（ctx.event＝目前事件的研究表，ctx.site＝整包資料）。
+   可選 when(ctx)：回傳 false 就不畫這一段（連卡片都不放），例：機制鏈只有有機制檔的事件才畫（72-csknow.js）。
    render 回傳的節點（或直接畫進 host）放進一張卡片；丟例外只讓那一段顯示「這一段繪製失敗」。 */
 window.CS_EXTRA_SECTIONS = window.CS_EXTRA_SECTIONS || [];
 
@@ -29,6 +30,7 @@ function cesExtras(scope, ctx) {
   const out = [];
   for (const s of window.CS_EXTRA_SECTIONS || []) {
     if (!s || (s.scope || "event") !== scope || typeof s.render !== "function") continue;
+    if (typeof s.when === "function" && !s.when(ctx)) continue;    // 只在某些事件才有的段落（例：機制鏈只有雷曼）
     const c = card({ title: s.title || s.id || "其他", span: 12 });
     c.el.classList.add("ces-extra");
     try {

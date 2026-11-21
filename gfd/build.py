@@ -55,6 +55,8 @@ COT_SITE = ROOT / "data" / "cot" / "site.json"
 TWMARKET_SITE = ROOT / "data" / "twmarket" / "site.json"
 # 事件研究（gfd/casestudy.py，2026-11-12）：data/casestudy/site.json＝事件清單＋全部研究表（延後載入鍵 casestudy；沒有就是 null）
 CASESTUDY_SITE = ROOT / "data" / "casestudy" / "site.json"
+# 機制鏈＋10 家機構策略檔案＋超額報酬拆解清單（gfd/csknow.py，2026-11-21）：併進 casestudy 的 knowledge 欄
+CASESTUDY_KNOW = ROOT / "data" / "casestudy" / "knowledge.json"
 # 央行政策與資金流（gfd/policyflow.py，2026-11-12）：data/policyflow/site.json（延後載入鍵 policyflow；事件研究檢視的一段，沒有就是 null）
 POLICYFLOW_SITE = ROOT / "data" / "policyflow" / "site.json"
 # 時事分析（gfd/news_events.py，2026-11-09）：網站資料 site.json（延後載入鍵 news_events；沒有就是 null）與三份 CSV（公開版複製到 docs/data/）；
@@ -137,6 +139,12 @@ def run(log=print, public=False, run_status=None):
             case_site = json.loads(CASESTUDY_SITE.read_text(encoding="utf-8"))
     except (ValueError, OSError, UnicodeDecodeError) as e:      # 事件研究的資料壞了只讓那個檢視顯示「還沒有資料」
         log(f"[build] 警告：data/casestudy/site.json 讀不到，事件研究這次沒有資料：{e}")
+    # 機制鏈／機構策略檔案／超額報酬拆解清單（gfd/csknow.py，2026-11-21）：併進 casestudy 的 knowledge 欄（沒有這個檔就不加這個鍵，既有產出不變）
+    try:
+        if case_site is not None and CASESTUDY_KNOW.exists():
+            case_site = dict(case_site, knowledge=json.loads(CASESTUDY_KNOW.read_text(encoding="utf-8")))
+    except (ValueError, OSError, UnicodeDecodeError) as e:      # 只讓那三段不顯示
+        log(f"[build] 警告：data/casestudy/knowledge.json 讀不到，機制鏈與機構檔案這次沒有資料：{e}")
     policy_site = None
     try:
         if POLICYFLOW_SITE.exists():

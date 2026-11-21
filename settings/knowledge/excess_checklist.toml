@@ -1,0 +1,109 @@
+# 超額報酬拆解清單（2026-11-21，研究會議第 6 點）。網頁：事件研究分頁 → 「超額報酬拆解清單」（常駐卡）。
+# 讀這份的程式：gfd/csknow.py。格式錯會直接報錯，不會靜默略過。
+# 用法：看到一個產品或基金的報酬明顯高於「同幣別、同期限」的無風險水準（例：同天期的本國公債殖利率），照順序一項一項問，
+#       每一項都可能是那段多出來的報酬的來源——多出來的報酬通常是承擔了某種風險的代價，不是免費的。
+#
+# 欄位：
+#   title、lead、baseline（第 0 步：先找對的比較基準）
+#   [[item]]  id、q（要問的問題）、why（為什麼會讓報酬變高）、how（怎麼查，一行）
+#   [[item.example]]  text、url、source_quality（high／medium／low）、quote（原文摘錄）
+
+title = "超額報酬拆解清單"
+lead = "報酬率明顯高於同幣別、同期限的水準時，先假設它是在替你承擔某種風險，照順序拆開來看。"
+baseline = "第 0 步：比較基準要同幣別、同期限。例：一年期美元產品比一年期美國公債殖利率，三年期新台幣產品比三年期台灣公債；拿美元產品比新台幣定存，差的那一段多半就是匯率風險。"
+
+[[item]]
+id = "leverage"
+q = "有沒有槓桿？"
+why = "借錢放大部位，平常報酬乘以倍數，虧損也乘以倍數；名目曝險可以遠大於本金。"
+how = "看總資產／淨值、名目曝險／淨值、有沒有用總報酬交換（TRS）或期貨，借款是不是短期可被抽回。"
+
+[[item.example]]
+text = "LTCM（1998）：1997 年底資產負債表槓桿約 28 比 1、表外衍生品名目超過 1 兆美元；1998 年 1～9 月虧掉將近 90% 資本，14 家金融機構注資 36 億美元"
+url = "https://www.govinfo.gov/content/pkg/GAOREPORTS-GGD-00-3/html/GAOREPORTS-GGD-00-3.htm"
+source_quality = "high"
+quote = "LTCM's year-end 1997 statement showed its large asset positions, leverage of about 28 to 1"
+
+[[item.example]]
+text = "Archegos（2021）：用總報酬交換在多家銀行累積集中部位，瑞士信貸因此虧損 55 億美元"
+url = "https://www.paulweiss.com/insights/client-news/credit-suisse-publishes-independent-review-of-archegos-losses"
+source_quality = "medium"
+quote = "costing the bank $5.5 billion in losses"
+
+[[item]]
+id = "fx"
+q = "有沒有匯率風險？"
+why = "高利貨幣的利差看起來是額外報酬，但匯率一反轉就可能把好幾年的利差吃掉；不少結構型商品其實是在賣匯率選擇權。"
+how = "把報酬拆成「當地報酬＋匯率變動」；看合約是否在匯率不利時倍數加碼（KIKO、TRF 的特徵）、最大虧損有沒有上限。"
+
+[[item.example]]
+text = "韓國 KIKO（2008）：471 家中小企業持有 59 億美元的 KIKO 合約，170 家回報虧損約 1.8 兆韓元（韓元大貶時合約倍數放大）"
+url = "https://www.koreatimes.co.kr/business/companies/20081230/banks-face-lawsuits-over-currency-option-contracts"
+source_quality = "medium"
+quote = "471 small firms were holding KIKO contracts worth $5.9 billion in August"
+
+[[item.example]]
+text = "台灣 TRF（2015～2016，人民幣大貶）：金管會在立法院說明，客戶損失被平倉的部位 72 億元、銀行提列備抵呆帳 77 億元、未結案陳情 116 件"
+url = "https://newtalk.tw/news/view/2016-03-28/71574"
+source_quality = "medium"
+quote = "目前客戶損失被平倉的部位有72億元 ... 目前銀行提列備抵呆帳有77億元"
+
+[[item]]
+id = "options"
+q = "是不是賣了選擇權（承擔尾部風險）？"
+why = "賣選擇權平常每期收權利金，報酬穩定又好看；極端行情一來，一次虧損可以超過過去幾年的收入。"
+how = "看報酬分配是不是「常常小賺、偶爾大虧」（最大回撤遠大於平均報酬）；讀產品說明書的提前終止與最大虧損條款。"
+
+[[item.example]]
+text = "XIV（2018-02-05）：做空波動率的 ETN 一天跌 84%，之後依條款終止（BIS 季報）"
+url = "https://www.bis.org/publ/qtrpdf/r_qt1803t.htm"
+source_quality = "high"
+quote = "The value of one of the inverse volatility ETPs, XIV, fell 84% and the product was subsequently terminated."
+
+[[item]]
+id = "credit"
+q = "有沒有信用風險或流動性風險？"
+why = "發行人或擔保品可能違約；平常賣不掉、需要時折價很深的資產，會用較高的報酬補償。"
+how = "查發行人與保證人是誰、擔保品是什麼、能不能提前贖回、有沒有次級市場；「保本」是誰保。"
+
+[[item.example]]
+text = "雷曼連動債（2008）：台灣約五萬一千人受影響、總金額約四百億元"
+url = "https://www.businesstoday.com.tw/article/category/183017/post/200908270011/"
+source_quality = "medium"
+quote = "受雷曼連動債影響的國人就有五萬一千名，總金額約四百億元"
+
+[[item.example]]
+text = "香港雷曼迷你債券（2009 和解）：16 家銀行以本金 60%（65 歲以上 70%）買回"
+url = "https://www.hkma.gov.hk/eng/news-and-media/press-releases/2009/07/20090722-4/"
+source_quality = "high"
+quote = "at a price equal to 60% of the nominal value of the original investment for customers below the age of 65"
+
+[[item]]
+id = "maturity"
+q = "有沒有期限錯配？"
+why = "用短期、隨時可被抽走的錢去買長期資產，賺長短利差；一旦資金不續借，就要在最差的時候賤賣。"
+how = "比資產的存續期與負債（資金來源）可以被抽走的速度；看短期借款、存款、附買回占資金來源的比例。"
+
+[[item.example]]
+text = "矽谷銀行（2023-03-09）：存戶一天提走超過 400 億美元；之前賣證券實現 18 億美元損失"
+url = "https://www.federalreserve.gov/newsevents/testimony/barr20230328a.htm"
+source_quality = "high"
+quote = "pulling more than $40 billion in deposits from the bank on Thursday, March 9"
+
+[[item.example]]
+text = "2007 年 ABCP 擠兌：資產擔保商業本票市場從約 1.2 兆美元高點，到年底減少將近 4,000 億（見雷曼機制鏈）"
+url = "https://www.govinfo.gov/content/pkg/GPO-FCIC/pdf/GPO-FCIC.pdf"
+source_quality = "high"
+quote = "the asset-backed commercial paper market would decline by almost $400 billion by the end of 2007."
+
+[[item]]
+id = "bias"
+q = "報酬是不是費用前的、或被存活者偏誤墊高？"
+why = "宣傳的報酬可能是費前、回填（基金成功後才加入資料庫）、只算還活著的基金；倒掉的基金不在平均裡。"
+how = "要費後淨報酬、問資料庫是否含已關閉的基金、報酬從哪一天開始算、是不是挑過的期間。"
+
+[[item.example]]
+text = "Malkiel 與 Saha（2005，TASS 資料）：回填報酬平均比同期即時回報高 500bp 以上；1996～2003 年存活基金平均 13.50%、全部基金 9.71%（差 379bp）"
+url = "https://gceps.princeton.edu/wp-content/uploads/2017/01/104malkiel.pdf"
+source_quality = "high"
+quote = "On average, the backfilled returns are over 500 basis points higher than the contemporaneously reported returns."

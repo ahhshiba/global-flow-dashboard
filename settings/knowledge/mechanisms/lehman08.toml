@@ -1,0 +1,463 @@
+# 雷曼／次貸危機的「機制鏈」（2026-11-21，研究會議修正學生簡報用）。網頁：事件研究分頁 → 雷曼事件 → 「機制鏈」一段。
+# 讀這份的程式：gfd/csknow.py（python3 -m gfd.casestudy --mechanism lehman08 --md 印 Markdown）。
+# 格式錯（缺欄位、出處等級不是 high／medium／low、網址不是 https、日期格式錯）→ 整份報錯，網頁沿用上一次的版本，不會靜默略過。
+#
+# 規則（研究團隊改這份時也照這個）：
+#   - 每個外部數字都要有 url 和 source_quality：high＝官方／法院／監理機關／原始文件；medium＝主要媒體或可信的二手整理；low＝維基或部落格。
+#   - quote＝出處原文摘錄（原文語言，40 字以內），讓別人能回去核對。查不到的數字不要寫進 fact，寫進最後的 [[pending]]（待查清單）。
+#   - 「資料顯示」只放事實；判斷或推論放 [[hypothesis]]，網頁會標「研究假說」。
+#
+# 欄位：
+#   [[step]]           因果鏈的一格：id、title（短標題）、plain（白話一兩句）
+#   [[step.fact]]      這一格的有出處數字：text（中文說明）、value（數字本身）、as_of（時點）、source（出處名稱）、url、source_quality、quote
+#   [misconception]    常見誤解小框：title、plain；[[misconception.fact]] 同 fact 格式；fisher＝費雪方程式一行白話（也要出處）
+#   [[hypothesis]]     研究假說（不是事實）：text
+#   [[signal]]         「當時的市場訊號」的時點：date（YYYY-MM-DD）、label、what（發生什麼）、source、url、source_quality
+#   [[pending]]        待查清單：text
+
+event = "lehman"
+title = "雷曼／次貸危機：從房貸到全球傳染的機制鏈"
+lead = "核心不是單一事件，而是一條鏈：放寬的房貸（含次級、二順位）被層層證券化、靠評等與大型機構的品牌包裝，再用短期借來的錢高倍數持有；房價一反轉，損失沿著鏈放大，短期資金一抽走就變成流動性危機。"
+caveat = "數字的統計口徑不一（發行量、未償餘額、名目本金、市值），不能直接相加或互比；同一件事不同出處的數字也可能不同（例：雷曼槓桿，破產檢查人報告依 10-K 算 30.7 倍，FCIC 報告寫 40 比 1），兩個都列出來。"
+
+[[step]]
+id = "rates"
+title = "低利率與房價上漲"
+plain = "2001～2003 年景氣轉弱、通膨偏低，聯準會把政策利率降到 1%，維持一年；同一段時間房價大漲。低利率讓借錢買房便宜，但房價漲多少不只由利率決定（見下面「常見誤解」）。"
+
+[[step.fact]]
+text = "聯邦資金利率 2003 年 6 月到 2004 年 6 月維持 1%，之後分 17 次、每次 1 碼升到 5.25%"
+value = "1% → 5.25%"
+as_of = "2003-06～2006-06"
+source = "FCIC 最終報告（2011）"
+url = "https://www.govinfo.gov/content/pkg/GPO-FCIC/pdf/GPO-FCIC.pdf"
+source_quality = "high"
+quote = "From June 2003 through June 2004, the Federal Reserve kept the federal funds rate low at 1% ... the Fed gradually raised rates to 5.25% in 17 quarterpoint increases."
+
+[[step.fact]]
+text = "美國房價 1995～2003 年已漲 91%，2004 年初到 2006 年 4 月高點再漲 36%"
+value = "+91%、+36%"
+as_of = "1995～2006-04"
+source = "FCIC 最終報告（2011）"
+url = "https://www.govinfo.gov/content/pkg/GPO-FCIC/pdf/GPO-FCIC.pdf"
+source_quality = "high"
+quote = "With house prices already up 91% from 1995 to 2003, this flood of money ... helped boost home prices another 36% from the beginning of 2004 until the peak in April 2006"
+
+[[step]]
+id = "lending"
+title = "放款標準放寬：次級、Alt-A、二順位、免文件"
+plain = "放款給信用較差的人（次級）、文件不齊的人（Alt-A、免文件貸款），以及在第一順位房貸之外再借一筆二順位貸款（piggyback、房屋淨值貸款），讓頭期款幾乎為零。房價只要不漲，這些借款人就很難再融資。"
+
+[[step.fact]]
+text = "2006 年次級房貸發行 6,000 億美元，占當年全部房貸發行的 23.5%"
+value = "6,000 億美元；23.5%"
+as_of = "2006"
+source = "FCIC 最終報告（2011）圖說"
+url = "https://www.govinfo.gov/content/pkg/GPO-FCIC/pdf/GPO-FCIC.pdf"
+source_quality = "high"
+quote = "In 2006, $600 billion of subprime loans were originated, most of which were securitized. That year, subprime lending accounted for 23.5% of all mortgage originations."
+
+[[step.fact]]
+text = "2006 年自住購屋的第一順位傳統房貸中，將近 24% 同時搭配一筆二順位貸款（piggyback）"
+value = "約 24%"
+as_of = "2006"
+source = "聯準會 Federal Reserve Bulletin（HMDA 2006 資料）"
+url = "https://www.federalreserve.gov/pubs/Bulletin/2007/pdf/hmda06final.pdf"
+source_quality = "high"
+quote = "Almost 24 percent of the 2006 first-lien conventional home-purchase loans on owner-occupied site-built homes for one to four families involved a piggyback loan"
+
+[[step.fact]]
+text = "二順位借款（含房屋淨值信用額度 HELOC）餘額從不到 2,000 億美元成長到 1.1 兆美元"
+value = "< 2,000 億 → 1.1 兆美元"
+as_of = "2000 年代初～危機前（紐約聯準銀行研究報告的期間）"
+source = "紐約聯準銀行 Staff Report 569（Lee、Mayer、Tracy）"
+url = "https://www.newyorkfed.org/medialibrary/media/research/staff_reports/sr569.html"
+source_quality = "high"
+quote = "Total balances of second lien borrowings grew from under $200 billion to $1.1 trillion over the same time period."
+
+[[step.fact]]
+text = "低文件／免文件貸款占全部未償房貸的比例：2000 年不到 2%，2007 年約 9%；2006 年 Alt-A 證券化的貸款 80% 文件不全或沒有文件"
+value = "< 2% → 約 9%；80%"
+as_of = "2000～2007"
+source = "FCIC 最終報告（2011）"
+url = "https://www.govinfo.gov/content/pkg/GPO-FCIC/pdf/GPO-FCIC.pdf"
+source_quality = "high"
+quote = "from 2000 to 2007, low- and no-doc loans skyrocketed from less than 2% to roughly 9% of all outstanding loans."
+
+[[step]]
+id = "securitize"
+title = "證券化：MBS → CDO → CDO 平方、合成 CDO、CDS"
+plain = "銀行把房貸打包賣掉（MBS），投資銀行再把 MBS 裡風險較高的分層拿來重新打包（CDO），甚至把 CDO 再打包（CDO 平方）；合成 CDO 不持有房貸，而是用信用違約交換（CDS）複製同樣的風險。同一筆房貸的風險因此被複製、轉賣很多次，名目規模遠大於底層房貸。"
+
+[[step.fact]]
+text = "2006 年次級房貸發行 6,000 億美元中，4,486 億美元被證券化（約 75%）"
+value = "75%"
+as_of = "2006"
+source = "紐約聯準銀行 Staff Report 318（Ashcraft、Schuermann）表 1"
+url = "https://www.newyorkfed.org/medialibrary/media/research/staff_reports/sr318.pdf"
+source_quality = "high"
+quote = "2006 $ 600.00 $ 448.60 75% $ 400.00 $ 365.70 91%"
+
+[[step.fact]]
+text = "全球 CDO 發行量 2006 年 4,886 億美元，接近 2005 年（2,493 億美元）的兩倍"
+value = "4,886 億美元"
+as_of = "2006"
+source = "SIFMA Research Quarterly 2006 Q4"
+url = "https://www.sifma.org/wp-content/uploads/2017/05/us-research-quarterly-2006-q4.pdf"
+source_quality = "high"
+quote = "Global CDO issuance increased to $488.6 billion, nearly twice the $249.3 billion issued last year."
+
+[[step.fact]]
+text = "合成 CDO 發行量從 2005 年 150 億美元跳到 2006 年 610 億美元"
+value = "150 億 → 610 億美元"
+as_of = "2005～2006"
+source = "FCIC 最終報告（2011）"
+url = "https://www.govinfo.gov/content/pkg/GPO-FCIC/pdf/GPO-FCIC.pdf"
+source_quality = "high"
+quote = "Issuance of synthetic CDOs jumped from $15 billion in 2005 to $61 billion just one year later."
+
+[[step.fact]]
+text = "名目規模 vs 底層：2008 年 9 月 CDS 市場估計 62 兆美元，同時民間部門債務約 16 兆美元（紐約州保險監理官證詞）"
+value = "62 兆 vs 16 兆美元"
+as_of = "2008-09"
+source = "FCIC 最終報告（2011）第 3 章註 54"
+url = "https://www.govinfo.gov/content/pkg/GPO-FCIC/pdf/GPO-FCIC.pdf"
+source_quality = "high"
+quote = "Dinallo testified that the market in CDS in September 2008 was estimated to be $62 trillion at a time when there was about $16 trillion of private-sector debt"
+
+[[step]]
+id = "rating"
+title = "評等與「大到不會倒」的品牌保證"
+plain = "CDO 的大部分分層拿到最高的 AAA 評等，加上大型投資銀行、保險公司（AIG 賣 CDS 保護）的名號，投資人把它當成接近無風險的資產買。風險沒有消失，只是轉到看起來最安全的地方。"
+
+[[step.fact]]
+text = "CDO 的分層約 80% 拿到 AAA，雖然它們的原料多半是 MBS 裡評等較低的分層"
+value = "約 80%"
+as_of = "2000 年代中期"
+source = "FCIC 最終報告（2011）"
+url = "https://www.govinfo.gov/content/pkg/GPO-FCIC/pdf/GPO-FCIC.pdf"
+source_quality = "high"
+quote = "Approximately 80% of these CDO tranches would be rated triple-A despite the fact that they generally comprised the lower-rated tranches of mortgage-backed securities."
+
+[[step.fact]]
+text = "2006 年穆迪每個工作天給 30 檔房貸相關證券 AAA；當年的 AAA 房貸證券最後有 83% 被降評"
+value = "每天 30 檔；83% 被降評"
+as_of = "2006 年發行"
+source = "FCIC 最終報告（2011）結論"
+url = "https://www.govinfo.gov/content/pkg/GPO-FCIC/pdf/GPO-FCIC.pdf"
+source_quality = "high"
+quote = "Moody's put its triple-A stamp of approval on 30 mortgage-related securities every working day. The results were disastrous: 83% of the mortgage securities rated triple-A that year ultimately were downgraded."
+
+[[step.fact]]
+text = "AIG 金融商品子公司對多類別 CDO 的超級優先分層賣出 790 億美元的 CDS 保護"
+value = "790 億美元"
+as_of = "2007"
+source = "FCIC 最終報告（2011）"
+url = "https://www.govinfo.gov/content/pkg/GPO-FCIC/pdf/GPO-FCIC.pdf"
+source_quality = "high"
+quote = "AIG's Financial Products subsidiary had written $79 billion in over-the-counter credit default swap (CDS) protection on super-senior tranches of multisector CDOs backed mostly by subprime mortgages."
+
+[[step]]
+id = "leverage"
+title = "槓桿：投資銀行與表外工具"
+plain = "投資銀行用很少的自有資本撐很大的資產（槓桿），而且大量靠隔夜、短天期借款；另外在資產負債表外設結構型投資工具（SIV）、發資產擔保商業本票（ABCP）買長期資產。資產跌 3% 就可能把資本吃光。"
+
+[[step.fact]]
+text = "雷曼總資產／股東權益（毛槓桿）：2007-11-30 為 30.7 倍、2008-02-29 為 31.7 倍、2008-05-31 為 24.3 倍"
+value = "30.7 倍"
+as_of = "2007-11-30"
+source = "雷曼破產檢查人報告（Valukas Report）第 3 冊，引 2007 年 10-K"
+url = "https://web.stanford.edu/~jbulow/lehmandocs/VOLUME%203.pdf"
+source_quality = "high"
+quote = "Leverage Ratio (a) / (c) 24.3 x 31.7 x 30.7 x 30.3 x"
+
+[[step.fact]]
+text = "五大投資銀行槓桿最高到 40 比 1：資產跌不到 3% 就可能把資本吃光（FCIC 另寫雷曼 2007 年底達 40 比 1，和上一格口徑不同）"
+value = "最高 40 比 1"
+as_of = "2007"
+source = "FCIC 最終報告（2011）"
+url = "https://www.govinfo.gov/content/pkg/GPO-FCIC/pdf/GPO-FCIC.pdf"
+source_quality = "high"
+quote = "their leverage ratios were as high as 40 to 1, meaning for every $40 in assets, there was only $1 in capital to cover losses. Less than a 3% drop in asset values could wipe out a firm."
+
+[[step.fact]]
+text = "Repo 105：雷曼在季底用這種附買回交易暫時把資產移出帳上，2007 Q4 約 386 億、2008 Q1 約 491 億、2008 Q2 約 503.8 億美元；沒有它，2007 Q4 淨槓桿是 18.0 倍而不是公布的 16.3 倍"
+value = "386 億／491 億／503.8 億美元"
+as_of = "2007 Q4～2008 Q2"
+source = "雷曼破產檢查人報告（Valukas Report）第 3 冊"
+url = "https://web.stanford.edu/~jbulow/lehmandocs/VOLUME%203.pdf"
+source_quality = "high"
+quote = "Lehman temporarily reduced its net balance sheet at quarter‐end through its Repo 105 practice by approximately $38.6 billion in fourth quarter 2007, $49.1 billion in first quarter 2008, and $50.38 billion in second quarter 2008."
+
+[[step.fact]]
+text = "危機前夕有 36 個 SIV，資產合計將近 4,000 億美元"
+value = "36 個；約 4,000 億美元"
+as_of = "2007"
+source = "FCIC 最終報告（2011）"
+url = "https://www.govinfo.gov/content/pkg/GPO-FCIC/pdf/GPO-FCIC.pdf"
+source_quality = "high"
+quote = "On the eve of the crisis, there were 36 SIVs with almost $400 billion in assets."
+
+[[step]]
+id = "reversal"
+title = "房價反轉、違約上升"
+plain = "2006 年房價見頂後開始跌，借款人無法再融資，次級浮動利率房貸的違約快速上升；放款機構接連倒閉，最底層的損失開始往上傳。"
+
+[[step.fact]]
+text = "次級浮動利率房貸嚴重逾期率 2007 年升到 20%，2009 年底到 40%"
+value = "20% → 40%"
+as_of = "2007～2009"
+source = "FCIC 最終報告（2011）"
+url = "https://www.govinfo.gov/content/pkg/GPO-FCIC/pdf/GPO-FCIC.pdf"
+source_quality = "high"
+quote = "the rate rose rapidly to 20% in 2007. By late 2009, the delinquency rate for subprime ARMs was 40%."
+
+[[step.fact]]
+text = "全國房價 2007 年跌 9%、2008 年跌 17%，到 2009 年底比 2006 年高點跌 28%"
+value = "−9%、−17%、累計 −28%"
+as_of = "2007～2009"
+source = "FCIC 最終報告（2011）"
+url = "https://www.govinfo.gov/content/pkg/GPO-FCIC/pdf/GPO-FCIC.pdf"
+source_quality = "high"
+quote = "home prices declined 9%. In 2008, they would drop a stunning 17%. Overall, by the end of 2009, prices would drop 28% from their peak in 2006."
+
+[[step.fact]]
+text = "貝爾斯登兩檔房貸避險基金：2006 年底資產 86 億、94 億美元，各只用 9 億美元自有資金；2007 年 7 月跌 91%、100%，7 月 31 日聲請破產"
+value = "約 10 倍槓桿；−91%／−100%"
+as_of = "2006 年底～2007-07-31"
+source = "FCIC 最終報告（2011）第 8 章"
+url = "https://www.govinfo.gov/content/pkg/GPO-FCIC/pdf/GPO-FCIC.pdf"
+source_quality = "high"
+quote = "At the end of 2006, the High-Grade fund contained $8.6 billion in assets (using $0.9 billion of his hedge fund investors' money and $7.7 billion in borrowed money)."
+
+[[step]]
+id = "run"
+title = "短期融資擠兌、流動性衝擊"
+plain = "持有長期房貸資產的機構靠商業本票、附買回（repo）這種隨時可能不續借的短期資金。一旦大家懷疑擔保品值多少，短期資金就同時抽走：資產不一定已經虧損，但必須馬上賤賣，於是變成流動性危機。"
+
+[[step.fact]]
+text = "美國資產擔保商業本票（ABCP）市場 2007-08-08 高點約 1.2 兆美元，到 2007 年底減少將近 4,000 億美元（FCIC 原文此處印成 billion，同書他處寫 1.2 兆美元的 ABCP 市場）"
+value = "約 1.2 兆 → 減少約 4,000 億美元"
+as_of = "2007-08-08～2007-12"
+source = "FCIC 最終報告（2011）第 13 章"
+url = "https://www.govinfo.gov/content/pkg/GPO-FCIC/pdf/GPO-FCIC.pdf"
+source_quality = "high"
+quote = "From its peak of $1.2 billion on August 8, the asset-backed commercial paper market would decline by almost $400 billion by the end of 2007."
+
+[[step.fact]]
+text = "三方附買回市場日均量：2002 年 8,000 億美元 → 2007 年 2.4 兆 → 2008 年初 2.8 兆"
+value = "2.8 兆美元"
+as_of = "2008 年初"
+source = "FCIC 最終報告（2011）"
+url = "https://www.govinfo.gov/content/pkg/GPO-FCIC/pdf/GPO-FCIC.pdf"
+source_quality = "high"
+quote = "The little-regulated tri-party repo market had grown from $800 billion in average daily volume in 2002 to $1.7 trillion in 2005, $2.4 trillion in 2007, and $2.8 trillion by early 2008."
+
+[[step.fact]]
+text = "3 個月 LIBOR-OIS 利差（銀行間互不信任的溫度計）：雷曼倒閉後 2008-10-10 達 365bp；雷曼之前的高點是 2007-12-06 的 108bp"
+value = "365bp"
+as_of = "2008-10-10"
+source = "聖路易聯準銀行 Monetary Trends（2008 年 11 月）"
+url = "https://files.stlouisfed.org/files/htdocs/publications/mt/20081101/cover.pdf"
+source_quality = "high"
+quote = "In the latest illiquidity wave following the failure of Lehman Brothers, the spread was 365 basis points (as of October 10, 2008)."
+
+[[step]]
+id = "failure"
+title = "雷曼倒閉、AIG 救助"
+plain = "2008 年 3 月貝爾斯登先被賤賣給摩根大通；9 月 15 日雷曼聲請破產，是美國史上最大的破產案；隔天聯準會緊急放款給 AIG，因為 AIG 賣了大量 CDS 保護，倒下會讓買保護的銀行一起出事。"
+
+[[step.fact]]
+text = "雷曼 2008-05-31 總資產 6,394 億美元（聲請破產時是美國史上最大的破產案）"
+value = "6,394 億美元"
+as_of = "2008-05-31"
+source = "雷曼破產檢查人報告（Valukas Report）第 3 冊資產負債表"
+url = "https://web.stanford.edu/~jbulow/lehmandocs/VOLUME%203.pdf"
+source_quality = "high"
+quote = "May 31 2008 ... 639,432"
+
+[[step.fact]]
+text = "2008-09-16 聯準會授權紐約聯準銀行對 AIG 放款最多 850 億美元"
+value = "850 億美元"
+as_of = "2008-09-16"
+source = "聯準會新聞稿"
+url = "https://www.federalreserve.gov/newsevents/pressreleases/other20080916a.htm"
+source_quality = "high"
+quote = "authorized the Federal Reserve Bank of New York to lend up to $85 billion to the American International Group (AIG)"
+
+[[step.fact]]
+text = "AIG 最後動用的納稅人資金承諾達 1,820 億美元（國會監督小組數字，含 TARP 491 億美元）"
+value = "1,820 億美元"
+as_of = "2008～2009"
+source = "FCIC 最終報告（2011）"
+url = "https://www.govinfo.gov/content/pkg/GPO-FCIC/pdf/GPO-FCIC.pdf"
+source_quality = "high"
+quote = "Ultimately, according to the Congressional Oversight Panel, taxpayer funds committed to AIG reached $182 billion."
+
+[[step.fact]]
+text = "摩根大通以每股 2 美元收購貝爾斯登（2008-03-16），3 月 24 日提高到 10 美元"
+value = "2 → 10 美元"
+as_of = "2008-03"
+source = "FCIC 最終報告（2011）"
+url = "https://www.govinfo.gov/content/pkg/GPO-FCIC/pdf/GPO-FCIC.pdf"
+source_quality = "high"
+quote = "JP Morgan publicly announced a deal to buy Bear Stearns for $2 a share."
+
+[[step]]
+id = "contagion"
+title = "全球傳染"
+plain = "雷曼的商業本票讓貨幣市場基金跌破面值，投資人一週內從優質貨幣基金撤出數千億美元；美元短期資金在全世界吃緊，各國央行靠聯準會的換匯額度取得美元，各國政府接著出手紓困。"
+
+[[step.fact]]
+text = "Reserve Primary 貨幣基金持有 7.85 億美元雷曼證券，2008-09-16 淨值跌破 1 美元"
+value = "7.85 億美元"
+as_of = "2008-09-16"
+source = "SEC 訴訟公告 LR-21025"
+url = "https://www.sec.gov/litigation/litreleases/lr-21025"
+source_quality = "high"
+quote = "The Reserve Primary Fund 'broke the buck' on Sept. 16, 2008, when its net asset value fell below $1.00 per share."
+
+[[step.fact]]
+text = "一週內投資人從優質貨幣市場基金撤出 3,490 億美元，之後三週再撤 850 億"
+value = "3,490 億美元"
+as_of = "2008-09"
+source = "FCIC 最終報告（2011）"
+url = "https://www.govinfo.gov/content/pkg/GPO-FCIC/pdf/GPO-FCIC.pdf"
+source_quality = "high"
+quote = "Within a week, investors in prime money market funds—funds that invested in highly rated securities—withdrew $349 billion; within three weeks, they withdrew another $85 billion."
+
+[[step.fact]]
+text = "聯準會與各國央行的換匯額度最高達 5,800 億美元（2001 年 911 後是 880 億）"
+value = "5,800 億美元"
+as_of = "2008"
+source = "FCIC 最終報告（2011）"
+url = "https://www.govinfo.gov/content/pkg/GPO-FCIC/pdf/GPO-FCIC.pdf"
+source_quality = "high"
+quote = "In late 2001, the swap lines totaled $88 billion. During the financial crisis seven years later, they would reach $580 billion."
+
+[[step.fact]]
+text = "IMF 2009 年 4 月估計全球金融資產可能減記將近 4.1 兆美元，其中源自美國的約 2.7 兆"
+value = "約 4.1 兆美元"
+as_of = "2009-04"
+source = "IMF Survey（全球金融穩定報告 GFSR 2009 年 4 月）"
+url = "https://www.imf.org/external/pubs/ft/survey/so/2009/RES042109C.htm"
+source_quality = "high"
+quote = "The Fund estimates potential writedowns could be nearly $4.1 trillion on some $58 trillion of assets"
+
+[misconception]
+title = "常見誤解：網路泡沫、911 → 降息 → 次貸危機？"
+plain = "網路泡沫破裂與 911 之後聯準會確實降息，但聯準會聲明寫的理由是「景氣轉弱、通膨受控、甚至擔心通膨太低」，不是為了特定事件本身；而 FCIC 的結論是，過多的資金本身不必然造成危機，主因是房貸與金融市場的失控。所以「網路泡沫／911 是次貸危機的直接、充分原因」這個說法站不住；利率決策要放回景氣與通膨的脈絡看。"
+fisher = "費雪方程式（白話）：名目利率 ≈ 實質利率 ＋ 預期通膨。通膨預期低、景氣弱時，名目利率本來就會被壓低；看利率高低要先問「扣掉預期通膨後的實質利率是多少」。"
+fisher_source = "聖路易聯準銀行 Monetary Trends（2010 年 10 月）"
+fisher_url = "https://files.stlouisfed.org/files/htdocs/publications/mt/20101001/cover.pdf"
+fisher_quality = "high"
+fisher_quote = "the Fisher equation, which states that the nominal interest rate is equal to the real interest rate plus the expected inflation rate"
+
+[[misconception.fact]]
+text = "2001-01-03 臨時降息 2 碼到 6%：理由是銷售與生產轉弱、消費信心下降、能源價格侵蝕購買力，同時通膨壓力受控"
+value = "6.5% → 6%"
+as_of = "2001-01-03"
+source = "FOMC 聲明"
+url = "https://www.federalreserve.gov/boarddocs/press/general/2001/20010103/"
+source_quality = "high"
+quote = "further weakening of sales and production ... lower consumer confidence ... inflation pressures remain contained"
+
+[[misconception.fact]]
+text = "2001-09-17（911 之後）降息 2 碼到 3%：聲明寫「在上週的悲劇之前，就業、生產與企業支出就已經疲弱」"
+value = "3.5% → 3%"
+as_of = "2001-09-17"
+source = "FOMC 聲明"
+url = "https://www.federalreserve.gov/boarddocs/press/general/2001/20010917/"
+source_quality = "high"
+quote = "Even before the tragic events of last week, employment, production, and business spending remained weak"
+
+[[misconception.fact]]
+text = "2003-06-25 降息 1 碼到 1%：理由是通膨「意外大幅下降」的機率高於通膨回升（擔心通縮）"
+value = "1.25% → 1%"
+as_of = "2003-06-25"
+source = "FOMC 聲明"
+url = "https://www.federalreserve.gov/boarddocs/press/monetary/2003/20030625/default.htm"
+source_quality = "high"
+quote = "the probability, though minor, of an unwelcome substantial fall in inflation exceeds that of a pickup in inflation from its already low level"
+
+[[misconception.fact]]
+text = "柏南克 2010 年演講：房價漲幅大到「很難只用貨幣政策解釋」，對房市泡沫最好的回應應該是監理，不是貨幣政策（這是當事人的說法，和 Taylor 等人的批評不同，研究時兩邊都要看）"
+value = "—"
+as_of = "2010-01-03"
+source = "Bernanke, Monetary Policy and the Housing Bubble"
+url = "https://www.federalreserve.gov/newsevents/speech/bernanke20100103a.htm"
+source_quality = "high"
+quote = "the magnitude of house price gains seems too large to be readily explainable by the stance of monetary policy alone"
+
+[[misconception.fact]]
+text = "FCIC 結論：過多的資金不必然造成危機；主因是沒有管住房貸與金融市場的過度行為"
+value = "—"
+as_of = "2011-01"
+source = "FCIC 最終報告（2011）結論"
+url = "https://www.govinfo.gov/content/pkg/GPO-FCIC/pdf/GPO-FCIC.pdf"
+source_quality = "high"
+quote = "excess liquidity did not need to cause a crisis. It was the failures outlined above—including the failure to effectively rein in excesses in the mortgage and financial markets—that were the principal causes"
+
+[[hypothesis]]
+text = "研究假說：低利率是「必要條件之一」但不是充分條件——同樣是低利率，沒有放寬的放款標準、證券化與高槓桿就不會有同樣規模的損失。可以拿 2003～2004 年同樣低利率、但房貸制度不同的國家比較來檢驗。"
+
+[[hypothesis]]
+text = "研究假說：損失被放大的關鍵是「短期資金撐長期資產」（期限錯配）而不是單一資產跌幅；可以比較同樣持有次貸資產、但資金來源是長期資本的機構（例：部分保險公司、退休基金）在 2007～2008 年的處境。"
+
+[[signal]]
+date = "2007-02-07"
+label = "HSBC 增提呆帳、New Century 虧損超乎預期"
+what = "HSBC 宣布美國房貸業務增提約 18 億美元呆帳；同月 New Century 公布高於預期的房貸信用損失（4 月 2 日聲請破產）"
+source = "HSBC 電話會議逐字稿（2007-02-08）；FCIC 最終報告"
+url = "https://www.hsbc.com/-/files/hsbc/investors/investing-in-hsbc/all-reporting/group/2006/070208-hsbc-trading-update-us-mortgage-services.pdf"
+source_quality = "high"
+
+[[signal]]
+date = "2007-06-07"
+label = "貝爾斯登兩檔基金暫停贖回"
+what = "貝爾斯登通知投資人暫停旗下房貸避險基金的贖回；兩檔基金 7 月 31 日聲請破產"
+source = "聖路易聯準銀行 FRASER 金融危機時間軸"
+url = "https://fraser.stlouisfed.org/timeline/financial-crisis"
+source_quality = "high"
+
+[[signal]]
+date = "2007-08-09"
+label = "BNP Paribas 凍結三檔基金"
+what = "法國巴黎銀行暫停三檔基金贖回（兩週內跌 20%，資產合計 22 億美元）；同一天銀行間利差跳升"
+source = "聖路易聯準銀行 FRASER 金融危機時間軸；FCIC 最終報告"
+url = "https://fraser.stlouisfed.org/timeline/financial-crisis"
+source_quality = "high"
+
+[[signal]]
+date = "2008-03-16"
+label = "貝爾斯登賤賣給摩根大通"
+what = "週日晚間貝爾斯登董事會同意以每股 2 美元出售給摩根大通；聯準會同日設立主要交易商融資機制（PDCF）。週日休市，表上用前一個交易日（3/14）收盤"
+source = "聖路易聯準銀行 FRASER 金融危機時間軸"
+url = "https://fraser.stlouisfed.org/timeline/financial-crisis"
+source_quality = "high"
+
+[[signal]]
+date = "2008-09-15"
+label = "雷曼聲請破產"
+what = "雷曼兄弟控股聲請第 11 章破產保護（當天美東清晨聲請，表上用前一個交易日 9/12 收盤當基準）"
+source = "聖路易聯準銀行 FRASER 金融危機時間軸"
+url = "https://fraser.stlouisfed.org/timeline/financial-crisis"
+source_quality = "high"
+
+[[pending]]
+text = "Case-Shiller 全國房價指數的實際點位與高點月份（S&P 原始頁面沒有打開；目前用 FCIC 的敘述）"
+
+[[pending]]
+text = "2007 年第 4 季 HELOC 餘額（Fed Z.1，FRED 序列 BOGZ1FL893065215Q；只看到搜尋摘要約 6,760 億美元，沒有開原頁）"
+
+[[pending]]
+text = "ABCP 餘額的聯準會原始商業本票統計（沒有打開聯準會 CP 資料頁；目前用 FCIC 敘述與其中的 billion／trillion 筆誤註記）"
+
+[[pending]]
+text = "CDS 名目本金 2007 年底 62.2 兆美元（ISDA 原始調查沒有打開；只有 Risk.net 轉述，medium，暫不放進鏈上）"
+
+[[pending]]
+text = "SEC 2004 年淨資本規則（Release 34-49830）原文沒有打開；FCIC 敘述是 2004 年 4 月通過 CSE 計畫"
+
+[[pending]]
+text = "常被引用的「SIFMA 2006 年 CDO 發行約 5,200 億美元」是後來修正的數字，原頁沒有找到；目前用 SIFMA 2006 Q4 當時的 4,886 億美元"

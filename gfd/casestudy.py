@@ -24,6 +24,8 @@ python3 -m gfd.casestudy --event lehman08 --md   印出 Markdown 版研究表（
 python3 -m gfd.casestudy --selftest              封閉自我測試（合成資料，不讀現行設定、不寫正式 data/）
 python3 -m gfd.casestudy --leakcheck lehman      真實資料的偷看檢查（事件日之後換成垃圾，事前段落不變）
 python3 -m gfd.casestudy --checkbase <訊號> --event <事件>   基準率手算對照（直接從月狀態矩陣數）
+python3 -m gfd.casestudy --mechanism lehman08 --md   雷曼／次貸機制鏈＋超額報酬拆解清單（gfd/csknow.py，settings/knowledge/mechanisms/）
+python3 -m gfd.casestudy --institutions --md         10 家機構 20 年策略檔案（gfd/csknow.py，settings/knowledge/institutions.toml）
 """
 import argparse
 import bisect
@@ -1500,9 +1502,31 @@ def main(argv=None):
     ap.add_argument("--checkbase", metavar="TRIGGER")
     ap.add_argument("--top10", action="store_true", help="前 10 大危機段（配 --md 印 Markdown，否則印 JSON）")
     ap.add_argument("--add-impacts", metavar="FILE", help="把補查的外部數字併進 impacts.json（只新增、不改舊；先留 .bak）")
+    ap.add_argument("--mechanism", metavar="EVENT", help="機制鏈（gfd/csknow.py；例 lehman08）：配 --md 印 Markdown（含超額報酬拆解清單），否則印 JSON")
+    ap.add_argument("--institutions", action="store_true", help="10 家機構 20 年策略檔案（gfd/csknow.py）：配 --md 印 Markdown，否則印 JSON")
     a = ap.parse_args(argv)
     if a.selftest:
-        return _selftest()
+        rc = _selftest()
+        from . import csknow as CK
+        return max(rc, CK._selftest())
+    if a.mechanism or a.institutions:
+        from . import csknow as CK
+        try:
+            p = pathlib.Path(a.raw_dir) / "daily_cascade.json"
+            P = CK.payload(json.loads(p.read_text(encoding="utf-8"))["series"] if p.exists() else None)
+        except CK.KnowledgeError as e:
+            print(f"知識檔格式錯：{e}", file=sys.stderr)
+            return 1
+        if a.institutions:
+            print(CK.markdown_institutions(P["institutions"]) if a.md else json.dumps(P["institutions"], ensure_ascii=False, indent=1), end="" if a.md else "\n")
+            return 0
+        ev = ALIASES.get(a.mechanism, a.mechanism)
+        m = P["mech"].get(ev)
+        if m is None:
+            print(f"找不到事件 {a.mechanism} 的機制檔（settings/knowledge/mechanisms/；現有：{'、'.join(P['mech']) or '無'}）", file=sys.stderr)
+            return 1
+        print(CK.markdown_mechanism(m, P["checklist"]) if a.md else json.dumps(m, ensure_ascii=False, indent=1), end="" if a.md else "\n")
+        return 0
     if a.leakcheck:
         return 0 if leakcheck(a.leakcheck, a.raw_dir) else 1
     if a.checkbase:

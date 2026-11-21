@@ -1,0 +1,710 @@
+# 10 家大型資金機構的 20 年（2006～2026）策略檔案（2026-11-21）。網頁：事件研究分頁 → 「大型機構 20 年策略檔案」。
+# 讀這份的程式：gfd/csknow.py（python3 -m gfd.casestudy --institutions --md 印 Markdown）。
+# 為什麼放 TOML、不放 research/*.md：網頁和 Markdown 都從這一份產生，格式錯會直接報錯（不會靜默略過），10 家同一個格式好比較。
+# 機構順序與 key 和 13F 段落（gfd/inst13f.py 的 INSTITUTIONS）相同，網頁「看 13F」按鈕靠 key 連過去。
+#
+# 規則：
+#   - 每一條都要有 url 和 source_quality（high＝機構官網／監理機關／法院／申報文件；medium＝主要媒體或業界媒體；low＝維基、部落格、轉載）。
+#   - quote＝出處原文摘錄（40 字以內）。新聞報的基金報酬多半引「知情人士」，不是基金正式文件，所以最高只給 medium。
+#   - 四大市場重心 level：main＝主要、minor＝次要、none＝幾乎沒有、traded＝有交易但比重沒有公開、unverified＝查不到可靠出處（UNVERIFIED）。
+#     只有出處寫了「最大／主要」才給 main；只列出有在做、沒有比重的一律 traded。
+#   - 查不到的寫進 [[pending]]（待查清單），不要寫推測。
+#
+# 欄位：
+#   [[inst]]            key、label、kind（策略類型一行）、kind_url、kind_quality、kind_quote
+#   [inst.markets.<fx|bonds|equities|commodities>]  level、note、url、source_quality
+#   [inst.leverage]     text、url、source_quality、quote（沒有出處就 text＝"UNVERIFIED"、url＝""、source_quality＝"unverified"）
+#   [[inst.event]]      year（"2008" 或 "2018-2020"）、text、url、source_quality、quote
+#   thirteenf           一行：13F 看得到什麼、看不到什麼（依 SEC 13F 常見問答推論，網頁標「推論」）
+#   [[pending]]         待查清單：inst（key）、text
+
+sec_13f_url = "https://www.sec.gov/rules-regulations/staff-guidance/division-investment-management-frequently-asked-questions/frequently-asked-questions-about-form-13f"
+sec_13f_quote = "You should not include short positions on Form 13F. / The Official List of Section 13(f) Securities primarily includes U.S. exchange-traded stocks"
+note = "四大市場的格子只說「有沒有做、出處有沒有說是主要」，不是持倉比重；這 10 家都不公開完整持倉。新聞報的年度報酬多半引知情人士，不是基金正式文件。"
+
+# ─────────────── Bridgewater ───────────────
+[[inst]]
+key = "bridgewater"
+label = "Bridgewater"
+kind = "全球總經（global macro）；Pure Alpha（主動押方向）＋ All Weather（風險平價，被動配置）"
+kind_url = "https://www.bridgewater.com/"
+kind_quality = "high"
+kind_quote = "a global macro investment firm, founded in 1975"
+thirteenf = "13F 只看得到它的美股（含 ETF）多頭；看不到外匯遠期、債券與利率期貨、商品期貨、交換、非美國證券與空單——也就是總經部位的大部分。"
+
+[inst.markets.fx]
+level = "traded"
+note = "交易 150 個以上市場，含貨幣（沒有比重）"
+url = "https://www.institutionalinvestor.com/index%2ephp/article/2bsxa6cu6tic60cizc8ao/portfolio/in-disappointing-year-bridgewaters-flagship-fund-returns-0-5"
+source_quality = "medium"
+[inst.markets.bonds]
+level = "traded"
+note = "All Weather 對抗通膨債券加槓桿、用長天期債券或期貨平衡風險（官網）；沒有公開比重"
+url = "https://www.bridgewater.com/research-and-insights/the-all-weather-story"
+source_quality = "high"
+[inst.markets.equities]
+level = "traded"
+note = "交易 150 個以上市場，含股票（沒有比重）"
+url = "https://www.institutionalinvestor.com/index%2ephp/article/2bsxa6cu6tic60cizc8ao/portfolio/in-disappointing-year-bridgewaters-flagship-fund-returns-0-5"
+source_quality = "medium"
+[inst.markets.commodities]
+level = "traded"
+note = "交易 150 個以上市場，含商品（沒有比重）"
+url = "https://www.institutionalinvestor.com/index%2ephp/article/2bsxa6cu6tic60cizc8ao/portfolio/in-disappointing-year-bridgewaters-flagship-fund-returns-0-5"
+source_quality = "medium"
+
+[inst.leverage]
+text = "官網：槓桿是「執行工具」，All Weather 對通膨連結債券加一點槓桿；衍生品舉例期貨與交換。Pure Alpha 分兩種槓桿版本（18% 與 12% 目標波動）"
+url = "https://www.bridgewater.com/research-and-insights/the-all-weather-story"
+source_quality = "high"
+quote = "Leverage is an implementation tool. / derivative instruments (e.g., futures and swaps)"
+
+[[inst.event]]
+year = "2008"
+text = "Pure Alpha 全年 +9.4%，同年 S&P 500 −37%"
+url = "https://www.institutionalinvestor.com/article/b1jsw5lw26ncfq/In-Disappointing-Year-Bridgewater-s-Flagship-Fund-Returns-0-5"
+source_quality = "medium"
+quote = "Pure Alpha especially rewarded investors in 2008, when it gained 9.4 percent in a year that the S&P 500 lost 37 percent."
+
+[[inst.event]]
+year = "2018"
+text = "Pure Alpha +14.6%，All Weather −5.1%（兩種策略同年表現可以相反）"
+url = "https://www.institutionalinvestor.com/article/b1jsw5lw26ncfq/In-Disappointing-Year-Bridgewater-s-Flagship-Fund-Returns-0-5"
+source_quality = "medium"
+quote = "In 2018 the Pure Alpha Strategy gained 14.6 percent / All Weather lost 5.1 percent in 2018."
+
+[[inst.event]]
+year = "2019"
+text = "Pure Alpha 18% 版本 −0.5%（約持平），All Weather +16%"
+url = "https://www.institutionalinvestor.com/article/b1jsw5lw26ncfq/In-Disappointing-Year-Bridgewater-s-Flagship-Fund-Returns-0-5"
+source_quality = "medium"
+quote = "Pure Alpha 18 Percent (more leveraged) … falling 0.5 percent for the year"
+
+[[inst.event]]
+year = "2020"
+text = "到 8 月為止 Pure Alpha II 跌 18.6%（不是全年數字）"
+url = "https://fortune.com/2020/09/15/the-losses-continue-to-pile-up-for-hedge-fund-king-ray-dalio/"
+source_quality = "medium"
+quote = "The damage as of August: an 18.6% drop in the flagship Pure Alpha II fund."
+
+[[inst.event]]
+year = "2025"
+text = "Pure Alpha 全年 +33%，報導歸因於債券與匯率波動"
+url = "https://www.hedgeweek.com/bridgewaters-pure-alpha-outpaces-peers-with-33-2025-gain/"
+source_quality = "medium"
+quote = "flagship Pure Alpha fund posted a standout 33% gain in 2025"
+
+# ─────────────── Millennium ───────────────
+[[inst]]
+key = "millennium"
+label = "Millennium"
+kind = "多經理人平台：370 個以上投資團隊各自操作，總部配資金與風控"
+kind_url = "https://www.mlp.com/"
+kind_quality = "high"
+kind_quote = "a global, diversified alternative investment firm / 370+ Investment Teams"
+thirteenf = "13F 只看得到美股與股票選擇權的多頭；看不到股票套利／市場中性的空單那一腳、固定收益、商品、期貨與交換。"
+
+[inst.markets.fx]
+level = "unverified"
+note = "官網策略清單沒有寫外匯"
+url = ""
+source_quality = "unverified"
+[inst.markets.bonds]
+level = "traded"
+note = "官網策略：固定收益、信用（沒有比重）"
+url = "https://www.mlp.com/approach/"
+source_quality = "high"
+[inst.markets.equities]
+level = "traded"
+note = "官網策略：基本面股票、股票套利、量化（沒有比重）"
+url = "https://www.mlp.com/approach/"
+source_quality = "high"
+[inst.markets.commodities]
+level = "traded"
+note = "官網策略：商品（沒有比重）"
+url = "https://www.mlp.com/approach/"
+source_quality = "high"
+
+[inst.leverage]
+text = "報導（轉述 WSJ）：單一經理人虧 5% 資金減半、虧約 7.5% 多半出局——用嚴格的停損控制整體風險；平台層的槓桿倍數沒有公開"
+url = "https://www.forbesargentina.com/money/como-hace-hedge-fund-us-69000-millones-perder-nunca-dinero-n60459"
+source_quality = "medium"
+quote = "pierde el 5%, se alcanza el primer umbral ... el capital disponible para negociar de ese gestor se reduce un 50%"
+
+[[inst.event]]
+year = "2007"
+text = "兩檔主要基金（Millennium International、Millennium USA）各淨賺略低於 11%"
+url = "https://www.institutionalinvestor.com/article/2btflf99tsnmseo3szrwg/premium/18-israel-englander"
+source_quality = "medium"
+quote = "Millennium International and Millennium USA, netted a little less than 11 percent each"
+
+[[inst.event]]
+year = "2008"
+text = "1989 年成立以來唯一虧損的一年（確切幅度見待查清單）"
+url = "https://www.forbesargentina.com/money/como-hace-hedge-fund-us-69000-millones-perder-nunca-dinero-n60459"
+source_quality = "medium"
+quote = "La firma que fue fundada en 1989 sólo perdió dinero en 2008"
+
+[[inst.event]]
+year = "2025"
+text = "出售管理公司 15% 少數股權約 20 億美元，估值約 140 億美元；資產約 790 億美元、330 個以上團隊"
+url = "https://www.hedgeweek.com/millennium-sells-2bn-minority-stake-to-diversify-ownership/"
+source_quality = "medium"
+quote = "sold a 15% minority stake in its management company for about $2bn / valuing the firm at roughly $14bn"
+
+# ─────────────── Citadel ───────────────
+[[inst]]
+key = "citadel"
+label = "Citadel"
+kind = "多策略（UNVERIFIED：官網策略頁這次被擋，見待查清單）"
+kind_url = ""
+kind_quality = "unverified"
+kind_quote = ""
+thirteenf = "13F 只看得到美股與選擇權多頭；看不到市場中性股票的空單、固定收益與總經（利率、外匯）、商品（衍生品與實物）、信用與交換。"
+
+[inst.markets.fx]
+level = "unverified"
+note = "官網固定收益與總經頁沒有打開（HTTP 403）"
+url = ""
+source_quality = "unverified"
+[inst.markets.bonds]
+level = "unverified"
+note = "官網固定收益與總經頁沒有打開（HTTP 403）"
+url = ""
+source_quality = "unverified"
+[inst.markets.equities]
+level = "unverified"
+note = "官網股票頁沒有打開（HTTP 403）"
+url = ""
+source_quality = "unverified"
+[inst.markets.commodities]
+level = "unverified"
+note = "官網商品頁沒有打開（HTTP 403）"
+url = ""
+source_quality = "unverified"
+
+[inst.leverage]
+text = "UNVERIFIED"
+url = ""
+source_quality = "unverified"
+quote = ""
+
+[[inst.event]]
+year = "2008"
+text = "Kensington 基金全年 −54.95%"
+url = "https://www.institutionalinvestor.com/article/b18bl2hjq8cv2f/citadels-kensington-is-still-below-mark-despite-rebound"
+source_quality = "medium"
+quote = "when the fund lost 54.95%"
+
+[[inst.event]]
+year = "2008-2009"
+text = "Kensington 與 Wellington 2008 年約 −55%，2009 年漲回同樣幅度（百分比相同不等於回本：−55% 之後要 +122% 才回到原點）"
+url = "https://www.cbsnews.com/news/citadel-investors-shouldnt-be-surprised-it-struck-out"
+source_quality = "medium"
+quote = "plunging 55 percent last year ... gaining exactly the same amount"
+
+[[inst.event]]
+year = "2022"
+text = "Wellington 全年 +38.1%"
+url = "https://www.institutionalinvestor.com/article/2bstpo0h7569w26l18hkw/premium/citadel-posts-its-biggest-gain-in-over-a-decade"
+source_quality = "medium"
+quote = "boosting its full-year gain to 38.1 percent"
+
+# ─────────────── Renaissance ───────────────
+[[inst]]
+key = "renaissance"
+label = "Renaissance"
+kind = "量化：用數學與統計方法交易；Medallion 只給員工，對外基金（RIEF、RIDA）是另一套策略"
+kind_url = "https://www.rentec.com/"
+kind_quality = "high"
+kind_quote = "an investment management firm that employs mathematical and statistical methods"
+thirteenf = "13F 只看得到對外基金（RIEF、RIDA 等）的美股多頭；Medallion 的期貨、空單、交換與放在銀行帳上的籃子選擇權都看不到——13F 上的部位不代表 Medallion。"
+
+[inst.markets.fx]
+level = "unverified"
+note = "打開的出處沒有寫"
+url = ""
+source_quality = "unverified"
+[inst.markets.bonds]
+level = "unverified"
+note = "打開的出處沒有寫"
+url = ""
+source_quality = "unverified"
+[inst.markets.equities]
+level = "main"
+note = "2016 年報導：Medallion 早期幾乎全是期貨，現在大部分獲利來自股票（用衍生品、4～5 倍槓桿）"
+url = "https://www.businessday.co.za/bd/companies/financial-services/2016-12-05-inside-the-worlds-greatest-money-making-machine/"
+source_quality = "medium"
+[inst.markets.commodities]
+level = "unverified"
+note = "早期以期貨為主，但出處沒有分商品或金融期貨"
+url = ""
+source_quality = "unverified"
+
+[inst.leverage]
+text = "2014 年參議院調查小組：用「籃子選擇權」繞過 2 比 1 的融資上限，基金出 10% 現金、銀行借 90%；2016 年報導股票部位 4～5 倍槓桿"
+url = "https://www.govinfo.gov/content/pkg/CHRG-113shrg89882/html/CHRG-113shrg89882.htm"
+source_quality = "high"
+quote = "The hedge fund put up 10 percent of the cash ... the bank lent the other 90 percent."
+
+[[inst.event]]
+year = "2014"
+text = "參議院常設調查小組聽證：籃子選擇權讓稅負少繳約 68 億美元"
+url = "https://www.govinfo.gov/content/pkg/CHRG-113shrg89882/html/CHRG-113shrg89882.htm"
+source_quality = "high"
+quote = "reduced taxes paid to the Treasury by approximately $6.8 billion"
+
+[[inst.event]]
+year = "2016"
+text = "Medallion 規模上限約 90～100 億美元、只開放給員工（1993 年起不收外部資金，2005 年清掉剩下的外部投資人）"
+url = "https://www.businessday.co.za/bd/companies/financial-services/2016-12-05-inside-the-worlds-greatest-money-making-machine/"
+source_quality = "medium"
+quote = "currently caps Medallion's assets between $9 billion and $10 billion"
+
+[[inst.event]]
+year = "2020"
+text = "Medallion +76%，同期對外基金 RIEF −22.62%、RIDA −33.58%（到 12/25）：同一家公司，員工基金和對外基金差很大"
+url = "https://www.institutionalinvestor.com/article/b1q3fndg77d0tg/Renaissance-s-Medallion-Fund-Surged-76-in-2020-But-Funds-Open-to-Outsiders-Tanked"
+source_quality = "medium"
+quote = "lost 22.62 percent through December 25 / fell 33.58 percent through the same time period"
+
+[[inst.event]]
+year = "2021"
+text = "高層同意與國稅局和解，最多付約 70 億美元，涉及 Medallion 2005～2015 年的籃子選擇權交易"
+url = "https://www.cnbc.com/2021/09/03/renaissance-executives-agree-to-pay-7-billion-to-settle-tax-dispute.html"
+source_quality = "medium"
+quote = "could pay as much as $7 billion to U.S. tax authorities"
+
+# ─────────────── Two Sigma ───────────────
+[[inst]]
+key = "twosigma"
+label = "Two Sigma"
+kind = "量化投資與交易（2001 年成立）；有股票量化、總經、多策略基金"
+kind_url = "https://www.twosigma.com/"
+kind_quality = "high"
+kind_quote = "Two Sigma is a quantitative investment and trading firm that applies rigorous scientific inquiry."
+thirteenf = "13F 只看得到美股與選擇權多頭；看不到股票量化的空單、總經基金的期貨與外匯、交換。"
+
+[inst.markets.fx]
+level = "unverified"
+note = "有總經基金（Compass），但出處沒有分外匯、債券、商品"
+url = ""
+source_quality = "unverified"
+[inst.markets.bonds]
+level = "unverified"
+note = "有總經基金（Compass），但出處沒有分外匯、債券、商品"
+url = ""
+source_quality = "unverified"
+[inst.markets.equities]
+level = "traded"
+note = "股票量化基金 Spectrum（沒有比重）"
+url = "https://www.hedgeweek.com/two-sigma-records-16-loss-for-compass-enhanced-fund/"
+source_quality = "medium"
+[inst.markets.commodities]
+level = "unverified"
+note = "有總經基金（Compass），但出處沒有分外匯、債券、商品"
+url = ""
+source_quality = "unverified"
+
+[inst.leverage]
+text = "UNVERIFIED"
+url = ""
+source_quality = "unverified"
+quote = ""
+
+[[inst.event]]
+year = "2023"
+text = "總經 Compass Enhanced −16%、多策略 Absolute Return +12%、股票量化 Spectrum +8.6%"
+url = "https://www.hedgeweek.com/two-sigma-records-16-loss-for-compass-enhanced-fund/"
+source_quality = "medium"
+quote = "the firm's macro Compass Enhanced fund falling 16% / its equity quant fund, Spectrum, gained 8.6%"
+
+[[inst.event]]
+year = "2023"
+text = "申報文件把兩位創辦人的意見分歧列為風險"
+url = "https://fortune.com/2023/06/20/two-sigma-cofounders-hedge-fund-material-risk"
+source_quality = "medium"
+quote = "If such disagreement were to continue, the adviser's ability to achieve client mandates could be impacted over time."
+
+[[inst.event]]
+year = "2024"
+text = "兩位創辦人卸下共同執行長（2024-09-30 生效），續任共同董事長"
+url = "https://www.twosigma.com/articles/two-sigma-announces-leadership-changes"
+source_quality = "high"
+quote = "Co-Founders John Overdeck and David Siegel Will Continue to Serve as Co-Chairmen."
+
+[[inst.event]]
+year = "2025"
+text = "SEC 和解：員工未經授權修改十多個模型，兩個實體各罰 4,500 萬美元（合計 9,000 萬），另退還客戶 1.65 億美元"
+url = "https://www.sec.gov/newsroom/press-releases/2025-15"
+source_quality = "high"
+quote = "made unauthorized changes to more than a dozen models"
+
+# ─────────────── D. E. Shaw ───────────────
+[[inst]]
+key = "deshaw"
+label = "D. E. Shaw"
+kind = "多策略：系統化（量化）＋主觀判斷兩種都做（1988 年成立）"
+kind_url = "https://www.deshaw.com/who-we-are"
+kind_quality = "high"
+kind_quote = "Founded in 1988 over a small bookstore in downtown New York City"
+thirteenf = "13F 只看得到美股與選擇權多頭；看不到系統化期貨、總經（外匯、利率）、信用與私募信用、賣出的選擇權、空單與非美國持股。"
+
+[inst.markets.fx]
+level = "unverified"
+note = "有主觀總經部門（2004 年成立），但出處沒有分資產"
+url = ""
+source_quality = "unverified"
+[inst.markets.bonds]
+level = "traded"
+note = "官網部門：可轉債、私募信用（信用為主，沒有比重）"
+url = "https://www.deshaw.com/who-we-are"
+source_quality = "high"
+[inst.markets.equities]
+level = "traded"
+note = "官網部門：基本面股票、選擇權（沒有比重）"
+url = "https://www.deshaw.com/who-we-are"
+source_quality = "high"
+[inst.markets.commodities]
+level = "unverified"
+note = "有系統化期貨部門，但出處沒有分商品或金融期貨"
+url = ""
+source_quality = "unverified"
+
+[inst.leverage]
+text = "官網部門有系統化期貨、選擇權交易；槓桿倍數 UNVERIFIED"
+url = "https://www.deshaw.com/who-we-are"
+source_quality = "high"
+quote = "Systematic Futures trading unit ... Discretionary Macro trading unit ... Options trading unit"
+
+[[inst.event]]
+year = "2008"
+text = "旗艦多策略基金 2008 年 −8～−9%（依股份類別）；資產從 2008 年 300 億美元以上降到 2010 年 210 億"
+url = "https://www.institutionalinvestor.com/index%2ephp/article/2btggevfgxo9ak4t5uxvk/portfolio/hard-times-for-d-e-shaw"
+source_quality = "medium"
+quote = "The firm's flagship multistrategy fund was down that year 8 to 9 percent, depending on the share class."
+
+[[inst.event]]
+year = "2010-2011"
+text = "Composite 基金照常贖回，估計流出約 30 億美元，裁員 150 人"
+url = "https://www.institutionalinvestor.com/article/b18bkfdzwmhrdw/looking-back-on-de-shaws-redemption-requests-and-oliver-stones-silver-screen-hedge-fund"
+source_quality = "medium"
+quote = "resulted in outflows of an estimated $3 billion ... laying off 150 people"
+
+[[inst.event]]
+year = "2022"
+text = "Composite 費後 +24.7%、總經 Oculus +20%（業界媒體轉述路透、引知情人士）"
+url = "https://www.hedgeweek.com/flagship-de-shaw-hedge-fund-chalks-247-gain-2022/"
+source_quality = "medium"
+quote = "chalk up gains of 24.7% after fees"
+
+[[inst.event]]
+year = "2026"
+text = "2026-09-01 投資與承諾資本超過 1,150 億美元"
+url = "https://deshaw.com/what-we-do/investment-approach"
+source_quality = "high"
+quote = "As of September 1, 2026, the D. E. Shaw group had more than $115 billion in investment and committed capital."
+
+# ─────────────── AQR ───────────────
+[[inst]]
+key = "aqr"
+label = "AQR"
+kind = "量化（1998 年成立）：股票、總經、套利、多策略；因子投資（價值、動能等）代表"
+kind_url = "https://www.aqr.com/About-Us/OurFirm"
+kind_quality = "high"
+kind_quote = "AQR is a quantitative investment management firm"
+thirteenf = "13F 只看得到美股多頭；看不到管理期貨與外匯遠期、交換、風格溢酬策略的空單、非美國股票。"
+
+[inst.markets.fx]
+level = "traded"
+note = "管理期貨基金多空交易全球貨幣（沒有比重）"
+url = "https://funds.aqr.com/funds/alternatives/aqr-managed-futures-strategy-fund/aqmix"
+source_quality = "high"
+[inst.markets.bonds]
+level = "traded"
+note = "管理期貨基金多空交易全球固定收益（沒有比重）"
+url = "https://funds.aqr.com/funds/alternatives/aqr-managed-futures-strategy-fund/aqmix"
+source_quality = "high"
+[inst.markets.equities]
+level = "traded"
+note = "官網：股票、總經、套利、多策略（沒有比重）"
+url = "https://www.aqr.com/About-Us/OurFirm"
+source_quality = "high"
+[inst.markets.commodities]
+level = "traded"
+note = "管理期貨基金多空交易全球商品（沒有比重）"
+url = "https://funds.aqr.com/funds/alternatives/aqr-managed-futures-strategy-fund/aqmix"
+source_quality = "high"
+
+[inst.leverage]
+text = "管理期貨基金用交換、遠期與期貨合約做多做空（基金說明）；整體槓桿倍數 UNVERIFIED"
+url = "https://funds.aqr.com/funds/alternatives/aqr-managed-futures-strategy-fund/aqmix"
+source_quality = "high"
+quote = "The use of derivatives, including swaps, forward and futures contracts"
+
+[[inst.event]]
+year = "2018-2021"
+text = "資產 2018 年高點 2,260 億美元，2021 年 11 月降到 1,370 億（約 −40%）：價值因子長期回撤期間的資金流出"
+url = "https://www.ai-cio.com/news/quant-hedge-fund-icon-aqr-cuts-back-as-investors-exit/"
+source_quality = "medium"
+quote = "AQR's assets under management (AUM) topped out at $226 billion in 2018 and now sit at $137 billion, an almost 40% slide."
+
+[[inst.event]]
+year = "2020"
+text = "創辦人 Asness 撰文談價值因子的「大回撤」"
+url = "https://www.aqr.com/Insights/Perspectives/The-Valuesburg-Address"
+source_quality = "high"
+quote = "Now we are engaged in a great drawdown"
+
+[[inst.event]]
+year = "2021"
+text = "Asness：2018～2020 是他經歷過最艱難的一段；同篇報導 Style Premia 基金 2020 年 −19.23%"
+url = "https://institutionalinvestor.com/article/2bswwnlydwnuijimpr4e8/portfolio/after-its-toughest-period-ever-aqr-is-making-a-big-comeback"
+source_quality = "medium"
+quote = "While 2018-2020 was actually the toughest period I've seen yet."
+
+[[inst.event]]
+year = "2025"
+text = "資產 1,420 億美元（2025 年中），2024 年初約 990 億"
+url = "https://www.nbcnewyork.com/news/business/money-report/cliff-asness-aqr-sees-multiple-hedge-funds-up-double-digits-in-2025-beating-the-market/6322103/"
+source_quality = "medium"
+quote = "AQR has $142 billion in assets under management ... up from about $99 billion at the start of 2024."
+
+# ─────────────── Elliott ───────────────
+[[inst]]
+key = "elliott"
+label = "Elliott"
+kind = "多策略、事件驅動：股東行動主義、不良債權（含主權債）、整個資本結構都交易（1977 年成立）"
+kind_url = "https://www.elliottmgmt.com/about-elliott/"
+kind_quality = "high"
+kind_quote = "trades in securities across the capital structure and often will take a leading role in event-driven situations"
+thirteenf = "13F 只看得到美股多頭；看不到不良債與主權債（例：阿根廷債券與訴訟債權）、用交換持有的「經濟上等同」部位、非美國的行動主義持股（三星物產、軟銀）、商品。"
+
+[inst.markets.fx]
+level = "unverified"
+note = "官網沒有寫外匯"
+url = ""
+source_quality = "unverified"
+[inst.markets.bonds]
+level = "traded"
+note = "官網：不良債權、非不良債、私募信用（沒有比重）"
+url = "https://www.elliottmgmt.com/what-we-do/"
+source_quality = "high"
+[inst.markets.equities]
+level = "traded"
+note = "官網：股票導向策略（含行動主義，沒有比重）"
+url = "https://www.elliottmgmt.com/what-we-do/"
+source_quality = "high"
+[inst.markets.commodities]
+level = "traded"
+note = "官網：商品交易（沒有比重）"
+url = "https://www.elliottmgmt.com/what-we-do/"
+source_quality = "high"
+
+[inst.leverage]
+text = "AT&T 一案持有 32 億美元的「普通股與經濟上等同部位」（含衍生品）；整體槓桿 UNVERIFIED"
+url = "https://www.cnbc.com/2019/09/09/att-shares-jump-after-activist-elliot-management-takes-stake-sees-shares-nearly-doubling.html"
+source_quality = "medium"
+quote = "Elliott owns $3.2 billion of the common stock and economic equivalents of AT&T Inc."
+
+[[inst.event]]
+year = "2014"
+text = "阿根廷債：旗下 NML Capital 是不接受重組的債權人；法院依「同等順位」條款判阿根廷付給一般債權人時也要付 NML 13.3 億美元"
+url = "https://www.tresor.economie.gouv.fr/Articles/2014/09/30/tresor-economics-no-136-argentina-the-vultures-and-the-debt"
+source_quality = "high"
+quote = "it must also pay $1.33 billion to NML Capital"
+
+[[inst.event]]
+year = "2015"
+text = "持有三星物產 7.1%，反對與第一毛織合併；首爾法院駁回禁制令聲請"
+url = "https://www.cnbc.com/2015/06/30/south-korean-court-denies-elliotts-request-to-block-samsung-subsidiaries-merger.html"
+source_quality = "medium"
+quote = "which owns 7.1 percent of Samsung C&T"
+
+[[inst.event]]
+year = "2016"
+text = "阿根廷與不接受重組的債權人達成 46.53 億美元協議（判決金額的 75%）；NML 4 月收到 24 億美元"
+url = "https://fortune.com/2016/02/29/argentina-debt-settlement/"
+source_quality = "medium"
+quote = "$4.653 billion agreement in principle ... represents 75% of their full judgments, including principal and interest."
+
+[[inst.event]]
+year = "2019"
+text = "公開持有 AT&T 32 億美元部位，要求改善經營"
+url = "https://www.cnbc.com/2019/09/09/att-shares-jump-after-activist-elliot-management-takes-stake-sees-shares-nearly-doubling.html"
+source_quality = "medium"
+quote = "Elliott owns $3.2 billion of the common stock and economic equivalents of AT&T Inc."
+
+[[inst.event]]
+year = "2020"
+text = "持有軟銀超過 25 億美元，要求 100～200 億美元庫藏股"
+url = "https://www.cnbc.com/2020/02/06/elliott-management-invests-more-than-2point5-billion-in-softbank-wsj.html"
+source_quality = "medium"
+quote = "has taken a more than $2.5 billion stake in SoftBank"
+
+# ─────────────── Man Group ───────────────
+[[inst]]
+key = "man"
+label = "Man Group"
+kind = "系統化＋主觀；旗下 Man AHL 是趨勢追蹤（CTA，1987 年成立），動能模型涵蓋 800 個以上市場"
+kind_url = "https://www.man.com/ahl"
+kind_quality = "high"
+kind_quote = "Man AHL was founded in 1987 as a Commodity Trading Advisor."
+thirteenf = "13F 幾乎看不到 AHL：它交易的是債券、外匯、股價指數與商品的期貨和外匯遠期；13F 上只有集團的美股多頭部位。"
+
+[inst.markets.fx]
+level = "traded"
+note = "AHL Diversified 交易 150 個以上市場，含貨幣（沒有比重）"
+url = "https://www.hedgeweek.com/man-announces-launch-managed-futures-product/"
+source_quality = "medium"
+[inst.markets.bonds]
+level = "traded"
+note = "同上，含債券（沒有比重）"
+url = "https://www.hedgeweek.com/man-announces-launch-managed-futures-product/"
+source_quality = "medium"
+[inst.markets.equities]
+level = "traded"
+note = "同上，含股票（指數期貨為主；沒有比重）"
+url = "https://www.hedgeweek.com/man-announces-launch-managed-futures-product/"
+source_quality = "medium"
+[inst.markets.commodities]
+level = "traded"
+note = "同上，含商品；2008 年能源（先做多、後做空原油）貢獻最大"
+url = "https://www.opalesque.com/OFI158/Tim_Wong_Chief_Executive_of_Man58.html"
+source_quality = "medium"
+
+[inst.leverage]
+text = "期貨與外匯遠期（官網頁面被擋，工具清單 UNVERIFIED）"
+url = ""
+source_quality = "unverified"
+quote = ""
+
+[[inst.event]]
+year = "2008"
+text = "AHL Diversified 全年 +33.2%：趨勢追蹤在危機年賺錢的代表"
+url = "https://www.hedgeweek.com/man-announces-launch-managed-futures-product/"
+source_quality = "medium"
+quote = "which generated a return of 33.2 per cent in 2008"
+
+[[inst.event]]
+year = "2008"
+text = "所有交易板塊都正貢獻，能源最大（先多後空原油）"
+url = "https://www.opalesque.com/OFI158/Tim_Wong_Chief_Executive_of_Man58.html"
+source_quality = "medium"
+quote = "all sectors traded contributed positively to performance."
+
+[[inst.event]]
+year = "2009"
+text = "儘管 2008 年大賺，集團預期之後 12 個月淨流出 42 億美元"
+url = "https://ipe.com/man-sees-outflows-despite-ahl-gains/31275.article"
+source_quality = "medium"
+quote = "rose 33.2% in the calendar year to 31 December 2008"
+
+# ─────────────── Point72 ───────────────
+[[inst]]
+key = "point72"
+label = "Point72（前 SAC）"
+kind = "多經理人、以基本面股票多空為主，另有總經、系統化（Cubist）、私募信用"
+kind_url = "https://point72.com/"
+kind_quality = "high"
+kind_quote = "fundamental equities, systematic, macro, private credit, and venture capital strategies"
+thirteenf = "13F 看得到美股多頭（它最大的策略是股票，所以 13F 相對有代表性）；看不到股票多空的空單、總經的利率／外匯／商品、Cubist 的期貨、非美國股票。"
+
+[inst.markets.fx]
+level = "minor"
+note = "總經策略交易外匯；股票是最大策略（官網），所以總經相對較小"
+url = "https://point72.com/what-we-do/"
+source_quality = "high"
+[inst.markets.bonds]
+level = "minor"
+note = "總經策略交易固定收益、信用；股票是最大策略（官網）"
+url = "https://point72.com/what-we-do/"
+source_quality = "high"
+[inst.markets.equities]
+level = "main"
+note = "官網：基本面股票是人數與資產配置最大的策略"
+url = "https://point72.com/what-we-do/"
+source_quality = "high"
+[inst.markets.commodities]
+level = "minor"
+note = "總經策略交易商品；股票是最大策略（官網）"
+url = "https://point72.com/what-we-do/"
+source_quality = "high"
+
+[inst.leverage]
+text = "官網：總經策略交易固定收益、外匯、信用、商品與衍生品；槓桿倍數 UNVERIFIED"
+url = "https://point72.com/what-we-do/"
+source_quality = "high"
+quote = "across asset classes including fixed income, FX, liquid credit, commodities, and derivatives"
+
+[[inst.event]]
+year = "2013"
+text = "SAC 認罪（內線交易），同意支付 18 億美元（扣掉與 SEC 和解的抵扣，新付現金約 12 億，報導數字因此不同），不得再管理外部資金"
+url = "https://www.pbs.org/newshour/nation/sac-pleads-guilty"
+source_quality = "medium"
+quote = "pay $1.8 billion"
+
+[[inst.event]]
+year = "2013"
+text = "SAC 轉為家族辦公室，只管理創辦人、家族與合格員工的資產"
+url = "https://point72.com/what-we-do/"
+source_quality = "high"
+quote = "exclusively managing the assets of Steve Cohen, his family, and eligible employees."
+
+[[inst.event]]
+year = "2014"
+text = "2014-04-07 正式改名 Point72 Asset Management"
+url = "https://point72.com/what-we-do/"
+source_quality = "high"
+quote = "The firm formally adopts the name Point72 Asset Management"
+
+[[inst.event]]
+year = "2018"
+text = "2 月起重新接受外部資金，2018 年募得 57.6 億美元"
+url = "https://point72.com/what-we-do/"
+source_quality = "high"
+quote = "Point72 begins accepting outside capital in February and raises $5.76 billion over the course of 2018."
+
+[[pending]]
+inst = "citadel"
+text = "官網策略頁（固定收益與總經、商品、股票、全球量化）HTTP 403 打不開；搜尋摘要寫固定收益與總經涵蓋利率、通膨、外匯、商品、股票、新興市場，全球量化 2012 年底成立——要用瀏覽器開原頁確認後才能填四大市場格子"
+
+[[pending]]
+inst = "citadel"
+text = "2008 年底暫停贖回（約 12 億美元申請、約資產 12%）只有搜尋摘要"
+
+[[pending]]
+inst = "citadel"
+text = "Citadel Securities 與避險基金的關係（不同法人、同一創辦人）沒有找到一手出處"
+
+[[pending]]
+inst = "bridgewater"
+text = "2020 全年報酬（Pure Alpha I −7.6%、II −12.6%）只見於付費牆後的搜尋摘要"
+
+[[pending]]
+inst = "millennium"
+text = "2008 年確切報酬（報導分別寫「約持平」與 −3.5%），原頁沒有打開"
+
+[[pending]]
+inst = "renaissance"
+text = "常被引用的 Medallion「約 12.5 倍槓桿」出自書籍估計，只見二手摘要"
+
+[[pending]]
+inst = "deshaw"
+text = "2008 年 Composite −11% 與 2008 年 11 月暫停贖回只見搜尋摘要"
+
+[[pending]]
+inst = "aqr"
+text = "2022 年各基金報酬（Absolute Return 約 +43.5%）與 2025 年資產 1,790 億美元：Bloomberg、路透頁面打不開"
+
+[[pending]]
+inst = "man"
+text = "AHL 使用的工具（期貨、外匯遠期、場外衍生品）官網頁面 403，只有搜尋摘要"
+
+[[pending]]
+inst = "elliott"
+text = "買進阿根廷債券的時間（常見說法 2001 年）沒有確認；2016 年三星案投票結果只有摘要"
+
+[[pending]]
+inst = "twosigma"
+text = "外匯、債券、商品的比重與槓桿：打開的頁面都沒有寫"
