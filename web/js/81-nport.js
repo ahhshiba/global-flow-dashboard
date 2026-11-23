@@ -27,7 +27,7 @@ function npLimits(D, I) {
     : `只是這 ${I.funds.length} 檔公開基金，不是整家機構；名目本金不是風險；季末快照、晚 60 天公開。`;
   return h("div", { class: "ne-notes np-limits", role: "note" }, h("b", {}, "先看這裡："), " ", lead,
     h("ul", {}, (D.limits || []).map((t) => h("li", {}, t)),
-      h("li", {}, "不同基金結算日不同，家級加總把同一日曆季的申報加在一起（例：5-31 與 6-30 都算 Q2、7-31 算 Q3）；預設看所有仍在申報的基金都有資料的最近一季。"),
+      h("li", {}, "不同基金結算日不同，家級加總把同一日曆季的申報加在一起（例：5-31 與 6-30 都算 Q2、7-31 算 Q3）；預設看所有仍在申報的基金都有資料的最近一季。最後一份申報比同機構最新一份早 200 天以上（正常一季約 92 天），視為已停止申報（清算、合併或改名），不算現有基金。"),
       (I.unresolved || []).length ? h("li", { class: "np-unres" }, `清單 ${I.funds.length} 檔中 ${I.unresolved.length} 檔查不到（沒有通過 N-PORT 表頭名稱核對或找不到 series）：${I.unresolved.join("、")}，不在數字裡。`) : null,
       stopped.length ? h("li", {}, `已停止申報、不算現有基金：${stopped.map(([n, q]) => `${n}（最後一季 ${q}）`).join("、")}；它們以前的季別仍算在當季加總裡。`) : null));
 }
