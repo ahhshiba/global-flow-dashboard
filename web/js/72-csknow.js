@@ -142,9 +142,20 @@ function ckInstitutions(I) {
     h("p", { class: "note" }, "13F 只涵蓋美國上市股票（含 ETF）、部分可轉債與股票選擇權的多頭，不含空單 ", ...ckSrc(I.sec_13f, "SEC 13F 常見問答"),
       `。內容在 ${I.file}；Markdown：python3 -m gfd.casestudy --institutions --md。`));
 }
+/* 2026-11-23：策略檔案搬到「機構檔案」分頁（24-profiles.js，加上 13F 習性與標的）；這裡只留一行連結卡，不重複兩份。
+   ckInstitutions／ckInstCard 留著給 Markdown 對照，不再畫在這裡。「看 13F」按鈕在機構檔案每家頁面上（profGo13f）。 */
+function ckInstLink(ctx) {
+  const K = ckKnow(ctx), I = K && K.institutions;
+  return h("div", { class: "ck ck-moved" },
+    h("p", {}, "10 家機構的策略檔案（策略類型、四大市場格子、公開大事與出處）已搬到", h("b", {}, "「機構檔案」分頁"),
+      "，並加上從 13F 算的投資習性與常客標的。"),
+    h("div", { class: "chips" }, h("span", { class: "lab" }, "打開"),
+      ...((I && I.institutions) || []).map((x) => h("button", { class: "chip ck-go-prof", type: "button", onclick: () => profOpen(x.key) }, x.label)),
+      I ? null : h("button", { class: "chip ck-go-prof", type: "button", onclick: () => profOpen("") }, "機構檔案")));
+}
 window.CS_EXTRA_SECTIONS.push({
-  id: "csknow-inst", title: "大型機構 20 年策略檔案（2006～2026）", scope: "page",
-  render: (host, ctx) => { const K = ckKnow(ctx); return K && K.institutions ? ckInstitutions(K.institutions) : ckMissing(); },
+  id: "csknow-inst", title: "大型機構策略檔案：已搬到「機構檔案」分頁", scope: "page",
+  render: (host, ctx) => ckInstLink(ctx),
 });
 
 /* ── 超額報酬拆解清單（scope "page"，常駐） ── */

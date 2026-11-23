@@ -16,6 +16,7 @@
 | 股市 | S&P 500、那斯達克、道瓊、費半、恆生、台灣加權（日經、上證參考）；美／台／港龍頭股各 10 檔 |
 | 台股 | 2026-11-17 起（`gfd/twmarket.py`、`web/js/22-twmarket.js`）：2016 年起加權指數、外資買賣超（證交所三大法人）、美元兌新台幣、融資餘額（證交所信用交易）四列同步時間軸（共用 x 軸，1／3／10 年），疊上事件庫、時事帳本（台股相關）與異常日標記，點標記看說明；下面是異常日表與描述性關係小表（常駐「相關不等於因果」與樣本數）。見下方「台股資金面」一節。網址 `#twmarket` |
 | 熱錢部位 | 2026-11-21 起（`gfd/cot.py`、`web/js/23-cot.js`）：CFTC 持倉報告（2006-06 起每週二的部位；金融期貨看 Leveraged Funds、商品看 Managed Money）27 個標的分外匯／債券／股票／商品四大市場：四大市場合成線（3 年 z 分數或淨部位占未平倉比，疊事件庫、前 10 大危機段、聯準會升降息循環）、標的熱度表（最新淨部位、3 年百分位、近 13 週變化、資產管理部位）、危機段撤退表（段前 4 週 → 段內低點）、事前登記檢定（部位極端之後 4／13 週延續或反轉，判準先 commit，91 組 BH 校正後 0 組成立）。限制常駐（只有美國期貨、類別不是機構、晚 3 天公布、美債空單多為基差交易）。原始 zip 快取在 `data/raw/cot/`，analyze 每次最多重抓 2 個當年度檔。`python3 -m gfd.cot --backfill／--md／--selftest／--leakcheck／--check 日期 代碼`。網址 `#cot` |
+| 機構檔案 | 2026-11-23 起（`gfd/inst13f_profiles.py`、`web/js/24-profiles.js`）：10 家機構（順序同 13F）各一頁——一句話看懂（策略類型、四大市場格子、13F 看得到／看不到）、13F 美股多頭部位的投資習性（逐年檔數、前 10 大集中度、檔數與市值換手、連續持有年數、選擇權名目占比、產業粗分；描述由固定門檻產生）、常客標的、最新一季前 20 大與 PUT／CALL 前 10、和上一季比的加減碼、公開大事時間軸。限制常駐。見下方「機構檔案」一節。網址 `#profiles` |
 | 商品 | 玉米、大豆、小麥、金銀白金、銅鋁鐵礦、原油天然氣；世界銀行商品指數；銅/金、油/金比值 |
 | 現金流 | 外國持有美債（TIC）、各國經常帳、美股與台股龍頭的營業／自由現金流 |
 | VIX | VIX 月底值、四個區間之後 1／3 個月的資產報酬 |
@@ -314,10 +315,23 @@ ETF 與期貨大多 1999–2000 年才有日線，所以 1980–1999 的事件�
 
 研究會議修正學生的雷曼簡報用。內容全在可編輯的 TOML（進版控），程式只負責驗證與呈現：
 - `settings/knowledge/mechanisms/lehman08.toml`：雷曼／次貸 9 格因果鏈（低利率與房價 → 放款放寬（次級、Alt-A、二順位）→ 證券化（MBS／CDO／合成 CDO／CDS）→ 評等與品牌保證 → 槓桿（Repo 105、SIV）→ 房價反轉 → 短期融資擠兌 → 雷曼／AIG → 全球傳染），每格 1～4 個附 URL、出處等級、原文摘錄的數字；「常見誤解」小框（網路泡沫／911 不是次貸的直接充分原因，附 FOMC 聲明與費雪方程式出處）；研究假說另列；「當時的市場訊號」用既有日線描述鏈上 5 個時點（只描述，不說可預測）。網頁：事件研究 → 雷曼 → 「機制鏈」（scope event，只有有機制檔的事件才出現）。
-- `settings/knowledge/institutions.toml`：13F 段落同一批 10 家，策略類型、四大市場（外匯／債券／股票／商品：主要／次要／幾乎沒有／有交易但比重未公開／UNVERIFIED）、槓桿與工具、2006～2026 有出處的大事、「13F 看得到／看不到」。選 TOML 而不是 research/*.md：網頁與 Markdown 同一份來源、格式錯直接報錯、10 家同格式好比較。查不到的放檔尾 `[[pending]]`。
+- `settings/knowledge/institutions.toml`（2026-11-23 起畫在「機構檔案」分頁，事件研究這裡只剩連結卡）：13F 段落同一批 10 家，策略類型、四大市場（外匯／債券／股票／商品：主要／次要／幾乎沒有／有交易但比重未公開／UNVERIFIED）、槓桿與工具、2006～2026 有出處的大事、「13F 看得到／看不到」。選 TOML 而不是 research/*.md：網頁與 Markdown 同一份來源、格式錯直接報錯、10 家同格式好比較。查不到的放檔尾 `[[pending]]`。
 - `settings/knowledge/excess_checklist.toml`：報酬高於同幣別同期限水準時依序問的 6 項（槓桿、匯率、賣選擇權、信用／流動性、期限錯配、費用與存活者偏誤），各附有出處的歷史例子與「怎麼查」。
 - 規則：外部數字要 https URL＋source_quality（high／medium／low）＋原文摘錄；格式錯（語法、缺欄位、等級、網址、日期、key 重複）→ `KnowledgeError`，不靜默略過。`analyze` 時寫 `data/casestudy/knowledge.json`，失敗記進 `SOFT_FAILS`（`csknow`），網頁沿用上一次；`build` 併進延後載入鍵 `casestudy` 的 `knowledge` 欄（沒有這個檔就不加，既有產出位元組不變）。不動 settings 版本。
 - 指令：`python3 -m gfd.casestudy --mechanism lehman08 --md`、`python3 -m gfd.casestudy --institutions --md`、`python3 -m gfd.csknow --check`、`python3 -m gfd.csknow --selftest`（也跟著 `gfd.casestudy --selftest` 跑）。網頁測試 `tests/test_csknow_sections.py`。
+
+## 機構檔案（2026-11-23，`gfd/inst13f_profiles.py`）
+
+擁有者要「一眼看懂每家機構過去的投資習性和常持有的標的」。原本的策略檔案藏在事件研究最底下，2026-11-23 搬成獨立分頁（放在「熱錢部位」後面）；事件研究那一段改成一張連結卡（10 顆「打開」鈕，不重複兩份），原本卡上的「看 13F」移到每家頁面（「看 13F 逐年表」會切到事件研究並選好這家）。
+
+- **資料**：只讀快取——`data/raw/inst13f/`（同 13F 段落那批申報，解析沿用 `inst13f.parse_filing／positions／_stock／split_factors／diff_year`）與 `data/casestudy/knowledge.json`（`institutions.toml` 驗證後的結果）。產出 `data/inst13f/profiles.json`（延後載入鍵 `profiles`；公開版 `docs/data/profiles.json`，約 0.5 MB），`site.json` 與五份 CSV 不變。
+- **習性（全部標明是 13F 美股多頭部位的習性）**：只用年底（第 4 季）申報算中位數，非第 4 季（2026 是 Q3）照畫但空心、不算進中位數。檔數換手＝（新進＋出清）÷ 前一年檔數；市值換手＝½ × Σ|股數變化 × 每股市值|（新進算今年、出清算去年市值）÷ 兩年股票部位平均；連續持有年數＝一檔股票連續出現在年度申報裡的年數（那年沒出現或機構那年沒有可用申報就重算，起訖被資料截斷）；選擇權占比＝名目 ÷ 申報總市值。白話描述由 `HABIT_RULES` 的固定門檻套在中位數上（例：檔數換手 ≥ 50%＝高換手），規則全文畫在頁面上。年底比年底少於 5 組標「樣本少」。
+- **疑似換代碼**：同期一出一進，名稱正規化後相同（股數比 0.5～2）或 CUSIP 前 6 碼相同（股數比 0.8～1.25），而且那個名稱／發行人碼在前後兩期都只有這一檔（ETF 信託多檔共用名稱，不配）→ 標「疑似換代碼，不算買賣」：不算進換手、新進、出清，持有年數接續。例：Exxon Mobil → ExxonMobil Holdings（2026 Q3）。
+- **最新一季**：`latest_two()` 從 submissions 找快取裡最新兩份 13F-HR（不取 /A），不寫死日期；`--refresh` 也會把每家最新兩份補進快取，新季度出來後自動換。季對季金額＝股數變化 × 本季每股市值；分割沿用 `split_factors`，但季對季另外要求調整後每股市值比 0.8～1.25（`qfix_splits`；年度口徑 0.3～3 太寬，抽查時把 Bridgewater 應用材料的真加碼當成 2 倍分割）。PUT／CALL 各列前 10（名目），常駐「PUT 不一定是看空，可能是避險」。
+- **掛點**：`window.PROF_EXTRA_SECTIONS.push({ id, title, order, render(host, ctx) })`，`ctx`＝`{ key（機構 key，同 13F）, label, profile（這家的 profiles.json 資料）, site（整包） }`。每家頁面在「最新一季持股」之後、「公開大事」之前依 `order`（小的在前）各畫成一張卡（`.prof-extra`）；`render` 可回傳節點或直接畫進 `host`，丟例外只影響那張卡；沒有掛件就不顯示。新的資料源（具名空單揭露、N-PORT 基金持股等）用自己的 js 檔與延後載入鍵接這裡，不用改 24-profiles.js。
+- **更新**：`analyze` 時呼叫 `inst13f_profiles.build()`：輸入指紋（快取申報與 submissions 的路徑／大小／修改時間、知識檔機構段、兩支程式內容，存在 `data/inst13f/profiles.fingerprint`）沒變就不重算，變了約 40 秒；失敗只記警告、記進 `SOFT_FAILS`（`profiles`「機構檔案」）。`python3 -m gfd.inst13f`（只讀快取重算）也會一起寫。
+- **指令**：`python3 -m gfd.inst13f --profiles`（強制重算寫檔）、`--profiles --md`（Markdown 給團隊：摘要表、每家一節）、`--selftest`（含持有年數、換手、季對季、換代碼、門檻的封閉測試）。網頁測試 `tests/test_profiles_tab.py`。
+- **限制（頁面常駐）**：13F 只有美股多頭、季末快照、晚 45 天，看不到債券／外匯／期貨／空單／槓桿；年底快照之間的進出看不到；量化與多經理人平台換手高，單季變化參考價值有限；選擇權名目會放大 Citadel／Millennium 等的總額；換代碼偵測可能漏掉（股數差太多、改名又換號）或誤配（同發行人不同股別）；分割只靠申報判斷；產業粗分的未分類多在 40～50%。CFTC 熱錢部位只有類別、沒有個別機構，頁面只放一行連結。
 
 ## 央行政策與資金流（2026-11-12，`gfd/policyflow.py`）
 

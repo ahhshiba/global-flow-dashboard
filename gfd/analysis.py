@@ -797,6 +797,16 @@ def run(log=print):
     except Exception as exc:  # noqa: BLE001
         log(f"[csknow] 警告：機制鏈／機構檔案／拆解清單失敗，這次略過（網頁沿用上一次）：{exc!r}")
         SOFT_FAILS.append(("csknow", exc))
+    # 機構檔案（2026-11-23，gfd/inst13f_profiles.py）：只讀 13F 快取與 knowledge.json（放在 csknow 之後），寫 data/inst13f/profiles.json（不進 analysis.json）。
+    # 輸入（快取申報、知識檔、程式）沒變就不重算（第一次約 40 秒）。失敗只記 SOFT_FAILS（網頁沿用上一次的檔）
+    try:
+        from . import inst13f_profiles as PRF
+        PRF.build(log=log)
+    except Exception as exc:  # noqa: BLE001
+        import traceback
+        tb = " ⏎ ".join(x for x in traceback.format_exc().strip().splitlines()[-6:] if x.strip())
+        log(f"[profiles] 警告：機構檔案失敗，這次略過（其他分析不受影響）：{exc!r}｜{tb}")
+        SOFT_FAILS.append(("profiles", exc))
     # 央行政策與資金流（2026-11-12，gfd/policyflow.py）：聯準會／歐洲央行／人行每一次升降息之後各資產怎麼走，寫 data/policyflow/site.json（不進 analysis.json）。
     # 失敗只記警告、記進 SOFT_FAILS（網頁沿用上一次的結果）
     try:

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """網頁測試（2026-11-21）：事件研究分頁的三段知識整理（web/js/72-csknow.js）——雷曼事件的「機制鏈」（scope event）、
 「大型機構 20 年策略檔案」與「超額報酬拆解清單」（scope page）——在 file／http、390／1280、亮／暗下沒有 JS 錯誤、
-因果鏈 6～9 格、10 張機構卡（每張四格市場）、拆解清單 6 項、限制常駐（.ck-persist 不在 details 裡）、出處等級標示、
+因果鏈 6～9 格、策略檔案連結卡（10 顆打開鈕，2026-11-23 起策略檔案在「機構檔案」分頁）、拆解清單 6 項、限制常駐（.ck-persist 不在 details 裡）、出處等級標示、
 沒有橫向捲動、文字對比足夠。打開 #casestudy（預設雷曼），把所有「點開」打開再量。探針沿用 tests/test_news_tab.py。
 
 用法：python3 tests/test_csknow_sections.py [--root 專案根目錄]（先 python3 -m gfd.csknow --build && python3 gfd.py build && python3 gfd.py build --public）
@@ -20,17 +20,17 @@ OPEN = (
     '    var q = function (s) { return tab ? tab.querySelectorAll(s).length : 0; };\n'
     '    var persistInDetails = tab ? Array.prototype.filter.call(tab.querySelectorAll(".ck-persist"), function (e) { return !!e.closest("details"); }).length : 0;\n'
     '    var out')
-EXTRA = ("hidden: sc ? sc.hidden : null, steps: q('.ck-chain > .ck-step'), insts: q('.ck-inst'), cells: q('.ck-inst .ck-mk4 > .ck-cell'), "
+EXTRA = ("hidden: sc ? sc.hidden : null, steps: q('.ck-chain > .ck-step'), insts: q('.ck-go-prof'), moved: q('.ck-moved'), "
          "xr: q('.ck-xi'), mis: q('.ck-mis'), persist: q('.ck-persist'), persistInDetails: persistInDetails, quality: q('.ck-q'), "
-         "hyp: q('.ck-hyp li'), chart: q('.ck-chart svg path'), mkt: q('.ck-mkt tbody tr'), go13: q('.ck-ih .tool'), "
+         "hyp: q('.ck-hyp li'), chart: q('.ck-chart svg path'), mkt: q('.ck-mkt tbody tr'), "
          "title: (function () { var x = document.querySelector('#tab-scenario .ces-body > .card h3'); return x ? x.textContent : null; })()")
 T.PROBE = (T.PROBE.replace('"#news"', '"#casestudy"')
            .replace('var tab = document.getElementById("tab-news");\n    var out', OPEN)
            .replace("hidden: tab ? tab.hidden : null", EXTRA)
-           .replace('tab.querySelectorAll(".ne-event").length', 'tab.querySelectorAll(".ck-inst").length')
+           .replace('tab.querySelectorAll(".ne-event").length', 'tab.querySelectorAll(".ck-go-prof").length')
            .replace('!!tab.querySelector(".ne-notes")', '!!tab.querySelector(".ck-persist")')
            .replace('var tab = document.getElementById("tab-news");\n    var ready = tab && !tab.hidden && (tab.querySelector(".ne-event") || tab.querySelector(".ne-notes") || tab.querySelector(".empty:not(.loading)"));',
-                    'var tab = document.getElementById("tab-scenario");\n    var ready = tab && !tab.hidden && tab.querySelector(".ck-chain") && tab.querySelector(".ck-inst") && tab.querySelector(".ck-chart svg");'))
+                    'var tab = document.getElementById("tab-scenario");\n    var ready = tab && !tab.hidden && tab.querySelector(".ck-chain") && tab.querySelector(".ck-go-prof") && tab.querySelector(".ck-chart svg");'))
 assert "tab-news" not in T.PROBE and ".ck-chain" in T.PROBE and "persistInDetails" in T.PROBE, "探針替換失敗（test_news_tab.py 的探針改過了？）"
 _judge = T.judge
 
@@ -41,15 +41,14 @@ def judge(res):
         f.append(f"預設沒有打開雷曼（第一張是「{res.get('title')}」）")
     if not 6 <= res.get("steps", 0) <= 9:
         f.append(f"機制鏈應有 6～9 格（{res.get('steps')}）")
-    if res.get("insts") != 10 or res.get("cells") != 40:
-        f.append(f"機構卡應有 10 張、每張四格（{res.get('insts')} 張、{res.get('cells')} 格）")
-    if res.get("go13") != 10:
-        f.append(f"每張機構卡都要有「看 13F」（{res.get('go13')}）")
+    # 2026-11-23：策略檔案搬到「機構檔案」分頁，這裡只剩一張連結卡＋10 顆「打開」鈕（四格與「看 13F」在 tests/test_profiles_tab.py 測）
+    if res.get("moved") != 1 or res.get("insts") != 10:
+        f.append(f"策略檔案連結卡 {res.get('moved')} 張、打開鈕 {res.get('insts')} 顆（應 1 張、10 顆）")
     if res.get("xr") != 6:
         f.append(f"超額報酬拆解清單應有 6 項（{res.get('xr')}）")
     if res.get("mis") != 1:
         f.append("沒有「常見誤解」小框")
-    if res.get("persist", 0) < 4 or res.get("persistInDetails"):
+    if res.get("persist", 0) < 3 or res.get("persistInDetails"):     # 2026-11-23：策略檔案那一則常駐說明搬到機構檔案分頁（.prof-limits），這裡剩 3 則
         f.append(f"限制說明要常駐、不能藏進點開（常駐 {res.get('persist')}、在點開裡 {res.get('persistInDetails')}）")
     if res.get("quality", 0) < 50:
         f.append(f"出處等級標示太少（{res.get('quality')}）")
@@ -69,7 +68,7 @@ def main():
     a = ap.parse_args()
     sys.argv = [sys.argv[0], "--root", str(pathlib.Path(a.root).resolve())]
     rc = T.main()
-    print("（上面「時事卡」數字＝機構卡張數；判斷另含：預設雷曼、機制鏈 6～9 格、10 家 × 4 格、拆解清單 6 項、限制常駐、出處等級、市場訊號圖表）")
+    print("（上面「時事卡」數字＝機構卡張數；判斷另含：預設雷曼、機制鏈 6～9 格、策略檔案連結卡、拆解清單 6 項、限制常駐、出處等級、市場訊號圖表）")
     return rc
 
 

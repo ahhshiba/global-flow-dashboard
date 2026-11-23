@@ -283,6 +283,12 @@ def refresh(raw=RAW, log=print, fetcher=None, only=None):
         for y, r in sorted(picks.items()):
             if not _filing_path(raw, r["cik"], r["acc"]).exists():
                 todo.append((inst, y, r))
+        # 機構檔案的「最新一季 vs 上一季」（2026-11-23）：最新兩份 13F-HR 也要在快取裡（每家最多多 1～2 次請求）
+        from .inst13f_profiles import latest_two
+        have = {t[2]["acc"] for t in todo}
+        for r in latest_two(inst, raw, cached_only=False):
+            if r["acc"] not in have and not _filing_path(raw, r["cik"], r["acc"]).exists():
+                todo.append((inst, r["report"], r))
     log(f"[inst13f] submissions 已抓（{f.n} 次請求）；還要抓 {len(todo)} 份申報（預估再 {len(todo)} 次請求、約 {len(todo) * GAP / 60:.1f} 分鐘以上）")
     missing = []
     for k, (inst, y, r) in enumerate(todo, 1):
@@ -706,8 +712,9 @@ def known_cusips(raw):
     return frozenset(c.upper() for c in out)
 
 
-def analyze(raw=RAW, out=OUT, log=print, write=True):
-    """只讀快取 → 年度整理、跨機構共同加碼 → site.json＋CSV。"""
+def analyze(raw=RAW, out=OUT, log=print, write=True, keep=None):
+    """只讀快取 → 年度整理、跨機構共同加碼 → site.json＋CSV。
+    keep：給 dict 就把中間結果（每家每年的股票部位 stock、和前一年的逐檔變化 diffs、known CUSIP）放進去（機構檔案 gfd/inst13f_profiles.py 用；不影響輸出）。"""
     labels = {i["key"]: i["label"] for i in INSTITUTIONS}
     per_inst, coverage, stock = {}, [], {}
     known = known_cusips(raw)
@@ -748,6 +755,8 @@ def analyze(raw=RAW, out=OUT, log=print, write=True):
             continue
         ks, r_med = split_factors(prev_by, cur_by)
         diffs = {k: diff_year(prev_by[k], cur_by[k], ks, r_med) for k in cur_by}
+        if keep is not None:
+            keep.setdefault("diffs", {}).update({(k, y): d for k, d in diffs.items()})
         for k, d in diffs.items():
             ys = next(s for s in per_inst[k]["years"] if s["year"] == y)
             ys["changes"] = dict(changes_top(d), vs=y - 1)
@@ -766,6 +775,9 @@ def analyze(raw=RAW, out=OUT, log=print, write=True):
                                    years=per_inst[i["key"]]["years"], coverage=per_inst[i["key"]]["coverage"]) for i in INSTITUTIONS],
                 common=common)
     site["summary"] = summarize(site, part)        # 2026-11-17：20 年總表（加在最後，前面的鍵位元組不變；CSV 不變）
+    if keep is not None:
+        keep.update(stock=stock, known=known)
+        keep.setdefault("diffs", {})
     if write:
         write_outputs(site, out)
     return site
@@ -1096,8 +1108,28 @@ def _selftest():
             r1 = S["rows"][0]
             check(r1["cells"][0]["year"] is None and r1["cut_years"] == [] and r1["add_years"] == [dict(year=2013, n=1)],
                   "總表：最接近的年份超過 ±2 年就空白；參與共同加碼 1 檔")
+            # 機構檔案（2026-11-23）：最新兩季自動找快取裡有的兩份（2013-09-30 原本沒快取 → 2012 Q4／2013 Q4；放進快取後 → 2013 Q3／Q4）
+            from . import inst13f_profiles as PR
+            PR.I.INSTITUTIONS = INSTITUTIONS     # 用 python3 -m 執行時 PR.I 是另一份模組物件
+            check([r["report"] for r in PR.latest_two(INSTITUTIONS[0], raw)] == ["2012-12-31", "2013-12-31"], "最新兩季：只用快取裡有的申報")
+            q3 = [("APPLE INC", "037833100", 20_000, 100_000, ""), ("MICROSOFT CORP", "594918104", 9_000, 150_000, ""), ("INTEL CORP", "458140100", 1_000, 50_000, ""),
+                  ("APPLE INC", "037833100", 500, 1_000, "Put")]
+            for cik in ("1", "2", "3"):
+                _atomic(_filing_path(raw, cik, f"000000000{cik}-13-000005"), gzip.compress(_fake_xml(q3, 30_500, 4).encode()))
+            keep = {}
+            site = analyze(raw, out, log=lambda *a: None, write=False, keep=keep)
+            P = PR.payload(site, keep, raw, None, log=lambda *a: None)
+            q = P["institutions"][0]["quarter"]
+            check(q["prev_report"] == "2013-09-30" and q["report"] == "2013-12-31" and q["gap"] == 1, f"最新兩季：新的一季進快取後自動換成 {q.get('prev_report')}→{q.get('report')}")
+            check([t["name"] for t in q["add"]] == ["APPLE INC"] and abs(q["add"][0]["delta"] - 25_000 * 25_000_000 / 125_000) < 1e-3
+                  and [t["name"] for t in q["exit"]] == ["INTEL CORP"] and q["counts"]["hold"] == 1,
+                  f"季對季：加碼金額＝增加股數×季底每股市值（千美元→美元）、出清、持平 {q['counts']}")
+            P0 = P["institutions"][0]
+            check(P0["years"][1]["turn_n"] == 0 and P0["med"]["hold"] == 2 and P0["regulars"][0]["n"] == 2, "端到端習性：換手 0、持有 2 年、前 10 大出現 2 次")
         finally:
             INSTITUTIONS = saved
+            from . import inst13f_profiles as PR
+            PR.I.INSTITUTIONS = saved if PR.I is sys.modules[__name__] else PR.I.INSTITUTIONS
     # 連網只准 SEC、被拒就停
     f = Fetcher(gap=0, opener=lambda req, timeout: (_ for _ in ()).throw(urllib.error.HTTPError(req.full_url, 403, "Forbidden", {}, None)))
     try:
@@ -1141,6 +1173,8 @@ def _selftest():
           "集體年：依檔數排、同數取早、0 不列、2026（非第 4 季）不算")
     md = markdown_summary(dict(fs, summary=S))
     check("| A |" in md and "〔2009〕" in md and "減碼多於加碼" in md and LIMITS[0] in md, "--summary --md")
+    from . import inst13f_profiles as PR
+    PR.selftest(check)
     print("selftest:", "OK" if ok else "FAILED")
     return 0 if ok else 1
 
@@ -1153,9 +1187,18 @@ def main(argv=None):
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--summary", action="store_true", help="20 年總表（配 --md 印 Markdown；只讀快取，不寫檔）")
     ap.add_argument("--md", action="store_true")
+    ap.add_argument("--profiles", action="store_true", help="機構檔案（data/inst13f/profiles.json；配 --md 印 Markdown、不寫檔）")
     a = ap.parse_args(argv)
     if a.selftest:
         return _selftest()
+    if a.profiles:
+        from . import inst13f_profiles as PR
+        if a.md:
+            P, _ = PR.compute(log=lambda *_: None)
+            print(PR.markdown(P))
+        else:
+            PR.build(force=True)
+        return 0
     if a.summary:
         site = analyze(log=lambda *_: None, write=False)
         print(markdown_summary(site) if a.md else json.dumps(site["summary"], ensure_ascii=False, indent=1))
@@ -1176,7 +1219,15 @@ def main(argv=None):
             print("名稱不符：", bad)
             return 1
         return 0
-    analyze()
+    keep = {}
+    site = analyze(keep=keep)
+    try:      # 機構檔案（2026-11-23）：同一批快取一起重算；失敗不影響 site.json
+        from . import inst13f_profiles as PR
+        P = PR.payload(site, keep, RAW, PR.load_know())
+        PR.write(P)
+        _atomic(OUT / "profiles.fingerprint", PR.fingerprint() + "\n")
+    except Exception as e:  # noqa: BLE001
+        print(f"[inst13f] 警告：機構檔案失敗，沿用上一次的 profiles.json：{e!r}")
     leaks = leak_check()
     if leaks:
         print(f"[inst13f] 錯誤：聯絡信箱出現在這些檔案：{leaks}")
