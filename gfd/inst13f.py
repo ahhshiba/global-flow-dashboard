@@ -658,6 +658,9 @@ SPLIT_REV_MIN_R = 1.33     # 合股後每股市值一定變大
 SPLIT_UNSURE_MED = 1.8      # 表外標「分割不確定」：股數比中位數 ≥ 1.8（合股 ≤ 0.55）
 SPLIT_UNSURE_MED_REV = 0.55
 SPLIT_TABLE_GUARD_R = 0.6  # 表內股票的保險門檻（見 split_plan）
+SPLIT_NET_R = 0.35         # 表外全域防漏網：每股市值比中位數 ≤ 0.35、股數比中位數 ≥ 2.5
+SPLIT_NET_MED = 2.5
+SPLIT_NET_BAND = (0.5, 2.5)
 SPLIT_COMMON_K = (1.5, 2, 3, 4, 5, 6, 8, 10, 15, 20, 25, 50)
 SPLIT_CONC_TOL = 0.08
 SPLIT_CONC_SHARE = 0.6
@@ -740,6 +743,17 @@ SPLIT_TABLE = [
     ("89235610", "TSCO", "2010-09-02", 2, "https://www.sec.gov/Archives/edgar/data/0000916365/000091636510000017/july292010pressrelease.htm", "high", None),
     ("89235610", "TSCO", "2013-09-27", 2, "https://www.fool.com/investing/general/2013/08/29/tractor-supply-to-split-stock-2-for-1.aspx", "medium", None),
     ("81762P10", "NOW", "2025-12-18", 5, "https://investor.servicenow.com/news/news-details/2025/ServiceNow-Shareholders-Approve-5-for-1-Stock-Split/default.aspx", "high", None),
+    ("05675210", "BIDU", "2010-05-12", 10, "https://baidu.gcs-web.com/node/10316/html ADS 比例由 1 ADS＝1 股改成 10 ADS＝1 股（對 ADS 持有者等於 10 拆 1）", "high", None),
+    ("54042410", "L", "2006-05-08", 3, "https://ir.loews.com/news-releases/news-release-details/loews-corporation-declares-three-one-split-loews-common-stock", "high", None),
+    ("12526910", "CF", "2015-06-17", 5, "https://ir.cfindustries.com/Investors/news/news-details/2015/CF-Industries-Declares-Five-for-One-Stock-Split", "high", None),
+    ("40621610", "HAL", "2006-07-17", 2, "https://ir.halliburton.com/node/18111/html", "high", None),
+    ("29101110", "EMR", "2006-12-11", 2, "https://ir.emerson.com/sec-filings/all-sec-filings/content/0000950138-06-000830/exh99-1.htm", "high", None),
+    ("65410610", "NKE", "2012-12-24", 2, "https://investors.nike.com/investors/news-events-and-reports/investor-news/investor-news-details/2012/NIKE-Inc-Announces-17-Percent-Increase-in-Quarterly-Dividend-and-Two-for-One-Stock-Split1131992/default.aspx", "high", None),
+    ("67010020", "NVO", "2014-01-09", 5, "https://www.globenewswire.com/news-release/2013/12/10/595738/0/en/Novo-Nordisk-A-S-Stock-split-information.html", "high", None),
+    ("G4776G10", "IR", "2005-09-01", 2, "https://investors.tranetechnologies.com/news-and-events/news-releases/news-release-details/2005/Ingersoll-Rand-Reports-Record-Third-Quarter-Earnings/default.aspx", "high", None),
+    ("67066G10", "NVDA", "2001-09-12", 2, "https://www.nvidia.com/content/timeline/time_01.html", "high", None),
+    ("48248010", "KLAC", "2026-06-12", 10, "https://www.benzinga.com/node/52389305", "medium", None),
+    ("46120210", "INTU", "2026-01-01", 1, "https://stockscan.io/stocks/INTU/stock-split 查無 2026 分割公告，最近一次是 2006-07-07 的 2 拆 1（倍數 1＝確認 2026 不是分割）", "low", None),
     ("45866F10", "ICE", "2016-11-04", 5, "https://ir.theice.com/press/news-details/2016/Intercontinental-Exchange-Announces-Approval-of-5-for-1-Stock-Split/default.aspx", "high", None),
     ("19416210", "CL", "2013-05-15", 2, "https://www.aol.com/news/2013-03-07-colgate-announces-2-for-1-stock-split-and-10-divid.html", "medium", None),
     ("69743510", "PANW", "2022-09-14", 3, "https://capital.com/en-ae/analysis/palo-alto-networks-stock-split", "medium", None),
@@ -792,17 +806,18 @@ def split_plan(prev_by_inst, cur_by_inst, band=SPLIT_BAND_YEAR, periods=None):
     plan = {}
     for c, hs in hold.items():
         if c[:8] in _SPLIT_BY and periods:
-            # 保險（2026-11-23 驗收）：表上這段倍數 1、但跨持有者每股市值比中位數 ≤ 0.6（像漏列的拆股）→ 不確定；
-            # 合股方向（≥ 1.67）只在前一期每股 < 10 美元時才算（表內都是大型股，價格大漲不代表合股）
+            # 保險（2026-11-23 驗收）：表上這段倍數 1、但看起來像漏列的拆股 → 不確定（條件見下）
             p0s = [x[2] for x in hs if x[2]]
             p0, r = (statistics.median(p0s) if p0s else None), r_med.get(c)
+            m = statistics.median(x[1] for x in hs)
+            # 保險只在「像漏列的拆股」時：每股市值比中位數 ≤ 0.6、股數比中位數 ≥ 1.8、市值連續（中位數 × 價比 0.5～2.5）（NVDA 2022、AAPL 2008 這種大跌照一般買賣）
+            guard = r is not None and r <= SPLIT_TABLE_GUARD_R and m >= SPLIT_UNSURE_MED and SPLIT_NET_BAND[0] <= m * r <= SPLIT_NET_BAND[1]
             for key, s, _ in hs:
                 if key in periods:
                     _, k = table_split(c, *periods[key])
                     if k != 1.0:
                         plan.setdefault(key, {})[c] = k
-                    elif r is not None and not _table_event(c, *periods[key]) and (
-                            r <= SPLIT_TABLE_GUARD_R or (r >= 1 / SPLIT_TABLE_GUARD_R and p0 is not None and p0 < SPLIT_REV_MAX_PRICE)):
+                    elif guard and not _table_event(c, *periods[key]):
                         plan.setdefault(key, {})[c] = None
             continue
         # 表外：一律不指定倍數。只有「像分割」才標 unsure：≥ 3 家持有、股數比中位數 ≥ 1.8（合股 ≤ 0.55）、
@@ -814,6 +829,11 @@ def split_plan(prev_by_inst, cur_by_inst, band=SPLIT_BAND_YEAR, periods=None):
         if p0 is None or r is None:
             continue
         m = statistics.median(s for _, s, _ in hs)
+        # 全域防漏網：每股市值比中位數 ≤ 0.35（約 ≥ 3 拆 1 的訊號）、股數比中位數 ≥ 2.5、市值連續（0.5～2.5）→ 不確定（不看集中）
+        if r <= SPLIT_NET_R and m >= SPLIT_NET_MED and SPLIT_NET_BAND[0] <= m * r <= SPLIT_NET_BAND[1]:
+            for key, s, _ in hs:
+                plan.setdefault(key, {})[c] = None
+            continue
         fwd = m >= SPLIT_UNSURE_MED and p0 >= SPLIT_FWD_MIN_PRICE
         rev = m <= SPLIT_UNSURE_MED_REV and p0 < SPLIT_REV_MAX_PRICE
         fwd = fwd and r <= SPLIT_FWD_MAX_R          # 每股市值比也要像分割（≤ 0.75；合股 ≥ 1.33）：股價沒動、各家同時加倍不算
@@ -1294,8 +1314,16 @@ def _selftest():
     d = run("64110L10", 1130, 94, [10.0, 12.5, 7.0, 9.3], 2025)          # Netflix 2025 10 拆 1（表內）
     check(all(x["split"] == 10 for x in d.values()) and d["h0"]["kind"] == "hold" and d["h2"]["kind"] == "cut" and d["h1"]["kind"] == "add",
           "表內 Netflix 2025：10 倍（股數比 10 的那家是持平，不是加碼）")
-    d = run("67066G10", 300, 140, [1.5, 2.2, 0.9], 2022)                 # 表內但表上那年沒分割、每股市值比 0.47（像漏列）→ 不確定
-    check(all(x["kind"] == "unsure" for x in d.values()), "表內股票、表上倍數 1、每股市值比 ≤ 0.6 → 分割不確定（防漏列）")
+    d = run("67066G10", 300, 140, [2.0, 2.2, 1.9], 2022)                 # 表內但表上那年沒分割、每股市值比 0.47、股數比約 2（像漏列）→ 不確定
+    check(all(x["kind"] == "unsure" for x in d.values()), "表內股票、表上倍數 1、每股市值比 ≤ 0.6 且股數比 ≥ 1.8 → 分割不確定（防漏列）")
+    d = run("67066G10", 300, 145, [1.3, 0.8, 1.1], 2022)                 # NVDA 2022 大跌、股數比 ≈ 1 → 照一般買賣
+    check(d["h0"]["kind"] == "add" and d["h1"]["kind"] == "cut", "表內 NVDA 2022 大跌、股數比 ≈ 1：照一般買賣（保險不套）")
+    d = run("05675210", 650, 72, [10.0, 8.0, 12.0], 2010)                # Baidu 2010 ADS 10 拆 1（表內）
+    check(all(x["split"] == 10 for x in d.values()) and d["h0"]["kind"] == "hold", "表內 Baidu 2010：ADS 比例變更 10 倍")
+    d = run("48248010", 1215, 194.9, [10.0, 6.0, 13.0], 2026)            # KLA 2026 10 拆 1（表內）
+    check(all(x["split"] == 10 for x in d.values()) and d["h1"]["kind"] == "cut" and d["h2"]["kind"] == "add", "表內 KLA 2026：10 倍")
+    d = run("ZZZZZZ10", 900, 200, [4.0, 6.5, 3.1], 2024)                 # 表外、每股市值比 0.22、股數比中位數 4、市值連續 → 全域防漏網
+    check(all(x["kind"] == "unsure" for x in d.values()), "表外全域防漏網：每股市值比 ≤ 0.35、股數比中位數 ≥ 2.5、市值連續 → 不確定")
     d = run("67066G10", 140, 480, [1.5, 0.95, 1.2], 2023)                 # 表內大漲（每股市值比 3.4）→ 照一般買賣（大型股不會合股）
     check(d["h0"]["kind"] == "add" and d["h1"]["kind"] == "hold", "表內股票大漲（每股市值比 ≥ 1.67、前一期每股 ≥ 10 美元）：照一般買賣")
     d = run("ZZZZZZ10", 200, 110, [2.0, 2.02, 1.97], 2024)              # 表外 3 家巧合貼近 2：不指定倍數（股數比中位數 2.0 × 每股市值比 0.55 ＝ 1.1，市值連續 → 不確定）
@@ -1313,7 +1341,9 @@ def _selftest():
     d = run("ZZZZZZ10", 2000, 105, [20.0, 19.0, 22.0, 18.5], 2024)       # 表外疑似 20 拆 1、市值連續 → 不確定
     check(all(x["kind"] == "unsure" for x in d.values()), "表外疑似 20 拆 1（股數比約 20、市值連續）：分割不確定")
     d = run("ZZZZZZ10", 200, 60, [9.8, 4.6, 2.9, 0.86], 2024)            # 股數比中位數 3.75 × 每股市值比 0.3 ＝ 1.1：像分割 → 不確定
-    check(not any(x["kind"] == "unsure" for x in d.values()), "表外：中位數像分割但各家股數比不集中 → 照一般買賣")
+    check(all(x["kind"] == "unsure" for x in d.values()), "表外：股數比不集中、但每股市值比 0.3 且中位數 3.75 → 全域防漏網接住（不確定）")
+    d = run("ZZZZZZ10", 200, 110, [2.6, 1.7, 1.9, 2.9], 2024)            # 不集中、每股市值比 0.55（不到防漏網）→ 照一般買賣
+    check(not any(x["kind"] == "unsure" for x in d.values()), "表外：股數比不集中、每股市值比 0.55 → 照一般買賣")
     d = run("ZZZZZZ10", 110, 113, [2.0, 3.0, 0.5], 2024)                 # 每股市值沒變小 → 不像分割，股數 2 倍就是加碼
     check(d["h0"]["kind"] == "add" and d["h0"]["split"] == 1.0, "表外：每股市值比 1.03（例 Abbott 2024）→ 不像分割，股數 2 倍＝加碼")
     st_ = split_alias({"51280730": dict(name="LAM", cls="", value=1.0, shares=1.0, cusip="512807306")})
