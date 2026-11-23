@@ -212,7 +212,9 @@ def _trust_nport(raw, cik):
 
 
 def _norm(s):
-    return re.sub(r"[^a-z0-9]+", " ", (s or "").lower().replace("&", " and ")).strip()
+    # 商標符號（(R)、(TM)、®、™）不算名稱差異：State Street 的表頭寫成 "State Street(R) Bridgewater(R) All Weather(R) ETF"
+    s = re.sub(r"\((?:r|tm|sm)\)|[®™℠]", " ", (s or "").lower())
+    return re.sub(r"[^a-z0-9]+", " ", s.replace("&", " and ")).strip()
 
 
 def name_ok(fund, series_name):
@@ -864,6 +866,8 @@ def selftest():
                 '<filing-type>NPORT-P</filing-type></content></entry><entry><content><accession-number>0001752724-24-000001</accession-number>'
                 '<filing-date>2024-01-02</filing-date><filing-type>497K</filing-type></content></entry></feed>')
         chk(parse_atom(atom) == [dict(acc="0001752724-24-113466", filed="2024-05-24", form="NPORT-P")], "atom 只留 NPORT-P")
+        chk(name_ok(dict(name="X", aliases=["State Street Bridgewater All Weather ETF"]), "State Street(R) Bridgewater(R) All Weather(R) ETF"), "商標符號 (R) 不影響名稱核對")
+        chk(not name_ok(dict(name="AQR Managed Futures Strategy Fund"), "AQR Managed Futures Strategy HV Fund"), "HV 仍然對不上")
         # 端到端：假 SEC（Fetcher 的 opener 換成假的）→ 快取 → site；HV 的 series 回傳主基金的表頭 → 名稱對不上、不收
         with tempfile.TemporaryDirectory() as td:
             raw, out = pathlib.Path(td) / "raw", pathlib.Path(td) / "out"
