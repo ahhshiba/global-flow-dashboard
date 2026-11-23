@@ -90,7 +90,9 @@ PROBE = r"""<script>
         limits: !!(lim && !lim.closest("details") && lim.getClientRects().length && /不是整家機構/.test(lim.textContent) && /名目本金不是風險/.test(lim.textContent) && /晚 60 天/.test(lim.textContent)),
         rects: host.querySelectorAll(".np-chart rect").length, topRows: host.querySelectorAll("table.np-tbl tbody tr").length,
         curBars: host.querySelectorAll(".np-bar").length, chips: host.querySelectorAll(".np-chips .chip").length,
-        loading: !!host.querySelector(".loading"), text: host.textContent.length };
+        loading: !!host.querySelector(".loading"), text: host.textContent.length,
+        lead: lim ? (lim.firstChild && lim.childNodes[2] ? lim.childNodes[2].textContent : lim.textContent).slice(0, 80) : "",
+        names: Array.prototype.map.call(host.querySelectorAll("table.np-tbl tbody tr td:nth-child(2)"), function (td) { return td.firstChild ? td.firstChild.textContent : ""; }).filter(function (s) { return !/^(外匯|債券|股票|商品|現金類|其他|美元指數)/.test(s); }) };
     });
     return o;
   }
@@ -124,8 +126,21 @@ PROBE = r"""<script>
 """
 
 
+EXCH = __import__("re").compile(r"^\s*N/?A\s*$|Exchange|Board of Trade|Eurex Deutschland|Clearing|Commodities Exchange Center", __import__("re").I)
+EXPECT = {}     # 機構 → 家級預設季的檔數（從 docs/data/nport.json 讀；限制欄主句要用同一組）
+
+
 def judge(res):
     f = []
+    for k, n in EXPECT.items():
+        o = (res.get("real") or {}).get(k) or {}
+        if f"這 {n} 檔" not in o.get("lead", ""):
+            f.append(f"real {k}：限制欄主句的檔數不是家級預設季的 {n} 檔：{o.get('lead')!r}")
+        bad = [x for x in o.get("names", []) if EXCH.search(x)]
+        if not o.get("names"):
+            f.append(f"real {k}：沒有最大多空表")
+        if bad:
+            f.append(f"real {k}：最大多空的名稱是 N/A 或交易所／交易對手：{bad[:4]}")
     if res.get("errs"):
         f.append(f"JS 錯誤：{res['errs'][:3]}")
     if not res.get("hasSec"):
@@ -134,7 +149,7 @@ def judge(res):
         for k, o in (res.get(rnd) or {}).items():
             if o["loading"]:
                 f.append(f"{rnd} {k}：還在載入（needData 沒回來）")
-            if k in WITH_FUNDS and rnd == "real" and not (o["limits"] and o["funds"] >= 1):
+            if k in WITH_FUNDS and rnd == "real" and not (o["limits"] and (o["funds"] >= 1 or o["rects"] > 0)):
                 f.append(f"{rnd} {k}：限制沒有常駐或基金清單沒列出（{o}）")
             if k not in WITH_FUNDS and not o["none"]:
                 f.append(f"{rnd} {k}：沒有基金的機構應顯示一行「沒有」（{o}）")
@@ -170,6 +185,12 @@ def main():
     if not local.exists() or not pub.exists():
         print(f"SKIP：{root} 沒有建好的頁面（先 python3 gfd.py build && python3 gfd.py build --public）")
         return 2
+    nj = root / "docs" / "data" / "nport.json"
+    site_real = json.loads(nj.read_text(encoding="utf-8")) if nj.exists() else None
+    for inst in (site_real or {}).get("institutions") or []:
+        fam = {x["q"]: x for x in inst.get("family") or []}
+        if inst.get("default_q") in fam:
+            EXPECT[inst["key"]] = fam[inst["default_q"]]["n_funds"]
     fake = subprocess.run([sys.executable, "-m", "gfd.nport", "--fake-site"], cwd=root, capture_output=True, text=True, check=True).stdout
     json.loads(fake)
     probe = PROBE.replace("__KEYS__", json.dumps(KEYS)).replace("__FAKE__", fake.replace("</", "<\\/"))

@@ -67,7 +67,7 @@ VERSION = "nport-1"
 TICKERS_MF_URL = "https://www.sec.gov/files/company_tickers_mf.json"
 
 MARKETS = [("fx", "外匯"), ("bond", "債券"), ("equity", "股票"), ("commodity", "商品")]
-EXTRA = [("cash", "現金類"), ("other", "其他")]
+EXTRA = [("usdx", "美元指數期貨"), ("cash", "現金類"), ("other", "其他")]
 ASSET_MARKET = {
     "DFE": "fx", "DIR": "bond", "DCR": "bond", "DBT": "bond", "LON": "bond", "SN": "bond", "ABS-MBS": "bond", "ABS-ASBS": "bond",
     "ABS-CBDO": "bond", "ABS-O": "bond", "ABS-APCP": "bond", "ABS-CMBS": "bond", "ABS-RMBS": "bond",
@@ -143,7 +143,9 @@ RULES = dict(
     side="證券看 payoffProfile（Short 或市值為負＝空）；期貨看 payOffProf；交換先看 payoffProfile，沒有就看收固定利率＝多（債券）、付固定＝空；選擇權看買賣權與買進賣出。",
     market="外匯＝DFE；債券＝DBT、ABS、貸款、結構型票券＋利率衍生 DIR＋信用衍生 DCR；股票＝EC、EP＋股票衍生 DE；商品＝DCO、COMM；現金類＝短期投資工具 STIV、附買回 RA。",
     ratio="占淨資產比＝名目 ÷ 該季淨資產（netAssets）；家級＝各基金名目相加 ÷ 淨資產相加。",
-    currency="幣別淨曝險＝以外幣計價的證券（多加空減）＋外匯衍生品各腳；以美元計價的外匯期貨只在合約名稱認得出幣別時才計。",
+    currency="幣別淨曝險＝以外幣計價的證券（多加空減）＋外匯衍生品各腳；以美元計價的外匯期貨只在合約名稱認得出幣別時才計。美元指數期貨（DX）另列「美元指數期貨」，不算外匯多空、不進幣別淨曝險（做多 DX＝做多美元、做空一籃子貨幣）。",
+    calendar="季別：以各基金的報告期間結算日歸到日曆季（5-31 與 6-30 都算 Q2、7-31 算 Q3）。不同基金結算日不同，家級加總把同一日曆季的申報加在一起；家級預設看「所有仍在申報的基金都有資料」的最近一季。",
+    names="最大多空的名稱：衍生品用標的名稱（descRefInstrmnt 的 issueTitle／indexName）或持股 title；申報 name 欄多半是交易所或交易對手，只當副標；外匯遠期寫成「買 X／賣 Y 遠期」。",
     pick="每檔每個日曆季取報告期間最晚的一份，同期間取最晚申報的（修正版優先）；每一筆都在網頁標明受理號。",
 )
 
@@ -399,12 +401,27 @@ def _cat(el, tag, cond):
     return ((c.get(tag) or "OTHER").upper(), c.get("desc") or "") if c is not None else ("OTHER", "")
 
 
+_NA = {"N/A", "NA", "NONE", "-", "—", "NULL", "UNKNOWN"}
+
+
+def _clean(v):
+    """申報常用 "N/A" 代替空值：大小寫、空白都當空的。"""
+    v = (v or "").strip()
+    return "" if v.upper().replace(" ", "") in _NA else v
+
+
 def _ref_name(d):
-    for p in (".//descRefInstrmnt//name", ".//descRefInstrmnt//title", ".//indexName", ".//issueTitle"):
-        v = d.findtext(p)
-        if v and v.strip():
-            return v.strip()
+    """衍生品的標的名稱（descRefInstrmnt）：issueTitle → indexName → name → title，"N/A" 不算。"""
+    for p in (".//descRefInstrmnt//issueTitle", ".//descRefInstrmnt//indexName", ".//descRefInstrmnt//name", ".//descRefInstrmnt//title",
+              ".//descRefInstrmnt//othIndName"):
+        for el in d.iterfind(p):
+            v = _clean(el.text)
+            if v:
+                return v
     return ""
+
+
+USDX_RE = re.compile(r"DOLLAR\s+INDEX", re.I)    # 美元指數期貨（ICE／NYBOT DX）：做多＝美元對一籃子貨幣升值，不是單一外幣的多空
 
 
 def parse_nport(body):
@@ -428,7 +445,7 @@ def parse_nport(body):
         cur, rate = _cur_rate(it)
         cat, cat_desc = _cat(it, "assetCat", "assetConditional")
         icat, _ = _cat(it, "issuerCat", "issuerConditional")
-        h = dict(name=g("name") or g("title"), title=g("title"), lei=g("lei"), cusip=g("cusip"), cat=cat, cat_desc=cat_desc, issuer_cat=icat,
+        h = dict(name=_clean(g("name")), title=_clean(g("title")), lei=g("lei"), cusip=g("cusip"), cat=cat, cat_desc=cat_desc, issuer_cat=icat,
                  country=g("invCountry").upper(), cur=cur, rate=rate, val=_f(g("valUSD")) or 0.0, pct=_f(g("pctVal")),
                  payoff=g("payoffProfile"), units=g("units"), balance=_f(g("balance")), maturity=(it.findtext(".//debtSec/maturityDt") or "").strip(),
                  deriv=None)
@@ -437,7 +454,7 @@ def parse_nport(body):
         if d is not None:
             kind = (d.get("derivCat") or {"futrDeriv": "FUT", "fwdDeriv": "FWD", "swapDeriv": "SWP", "optionSwaptionWarrantDeriv": "OPT",
                                           "othDeriv": "OTH"}.get(d.tag, "OTH")).upper()
-            dd = dict(kind=kind, ref=_ref_name(d))
+            dd = dict(kind=kind, ref=_ref_name(d), exp=(d.findtext("expDate") or d.findtext("terminationDt") or d.findtext("expDt") or d.findtext("settlementDt") or "").strip()[:10])
             if kind == "FWD" and d.find("amtCurPur") is not None:
                 dd.update(pur_amt=_f(d.findtext("amtCurPur")), pur_cur=(d.findtext("curPur") or "").strip().upper(),
                           sold_amt=_f(d.findtext("amtCurSold")), sold_cur=(d.findtext("curSold") or "").strip().upper())
@@ -504,7 +521,14 @@ def exposures(p):
             mk = "bond"
         d = x.get("deriv")
         kind = d["kind"] if d else None
-        base = dict(name=x["name"] or (d or {}).get("ref") or "", cat=x["cat"], kind=kind, country=x["country"], cur=x["cur"], val=x["val"],
+        # 顯示名稱：衍生品用標的名稱（descRefInstrmnt）或持股 title；name 欄通常是交易所或交易對手，只當副標 venue
+        if d:
+            disp, venue = (d.get("ref") or x["title"] or x["name"] or "（申報沒有名稱）"), x["name"]
+            if re.match(r"\d{4}-\d{2}", d.get("exp") or "") and kind != "FWD":
+                disp += f"（{d['exp'][:7]} 到期）"      # 同一標的不同月份的合約分得開
+        else:
+            disp, venue = (x["name"] or x["title"] or "（申報沒有名稱）"), ""
+        base = dict(name=disp, venue=venue if venue and venue != disp else "", cat=x["cat"], kind=kind, country=x["country"], cur=x["cur"], val=x["val"],
                     maturity=x["maturity"], issuer_cat=x["issuer_cat"], ref=(d or {}).get("ref", ""))
         if d and kind == "FWD" and d.get("pur_cur"):
             pu, so = _usd(d.get("pur_amt"), d["pur_cur"], tab), _usd(d.get("sold_amt"), d["sold_cur"], tab)
@@ -520,7 +544,7 @@ def exposures(p):
                 legs.append(("short", so, d["sold_cur"]))
             fxm = mk if mk != "other" else "fx"
             for side, usd, c in legs:
-                rows.append(dict(base, market=fxm, side=side, usd=usd, fx_cur=c, cur=c, label=f"外匯遠期（買 {d['pur_cur']}／賣 {d['sold_cur']}）"))
+                rows.append(dict(base, name=f"買 {d['pur_cur']}／賣 {d['sold_cur']} 遠期", market=fxm, side=side, usd=usd, fx_cur=c, cur=c, label=f"外匯遠期（買 {d['pur_cur']}／賣 {d['sold_cur']}）"))
             continue
         if d and kind in ("OPT", "SWO", "WAR"):
             n = (d.get("shares") or 0) * (d.get("strike") or 0) * (abs(d["delta"]) if d.get("delta") is not None and abs(d["delta"]) <= 1 else 1)
@@ -548,8 +572,10 @@ def exposures(p):
             else:
                 side = "short" if d["notional"] < 0 else ("long" if d["notional"] > 0 else "unknown")
             fxc = None
-            if mk == "fx":
-                fxc = d.get("ncur") if d.get("ncur") not in (None, "", "USD") else _fx_from_name(d.get("ref") or x["name"])
+            if USDX_RE.search(" ".join([d.get("ref") or "", x["title"], x["name"]])):
+                mk = "usdx"          # 美元指數期貨：另列，不算外匯多空、不進幣別淨曝險
+            elif mk == "fx":
+                fxc = d.get("ncur") if d.get("ncur") not in (None, "", "USD") else _fx_from_name(" ".join([d.get("ref") or "", x["title"], x["name"]]))
             rows.append(dict(base, market=mk, side=side, usd=usd, fx_cur=fxc, label=DERIV_ZH.get(kind, kind)))
             continue
         # 一般證券（或沒有名目的衍生品）：市值
@@ -586,7 +612,7 @@ def summarize_filing(p, acc, filed):
                        long_pct=round(v["long"] / nav, 4) if nav else None, short_pct=round(v["short"] / nav, 4) if nav else None) for k, v in mk.items()}
 
     def brief(r):
-        return dict(name=r["name"][:70], label=r["label"], market=r["market"], cur=r.get("fx_cur") or r["cur"], country=r["country"],
+        return dict(name=r["name"][:70], venue=(r.get("venue") or "")[:50], label=r["label"], market=r["market"], cur=r.get("fx_cur") or r["cur"], country=r["country"],
                     usd=round(r["usd"]), pct=round(r["usd"] / nav, 4) if nav else None)
     top_long = [brief(r) for r in sorted((r for r in rows if r["side"] == "long" and r["market"] != "cash"), key=lambda r: -r["usd"])[:TOPN]]
     top_short = [brief(r) for r in sorted((r for r in rows if r["side"] == "short"), key=lambda r: -r["usd"])[:TOPN]]
@@ -606,7 +632,13 @@ def summarize_filing(p, acc, filed):
     bond_info = dict(value=round(bv), countries=[dict(country=c, share=round(v / bv, 4)) for c, v in sorted(ctry.items(), key=lambda kv: -kv[1])[:8]] if bv else [],
                      maturity_years=round(sum(y * w for y, w in mats) / sum(w for _, w in mats), 2) if mats and sum(w for _, w in mats) else None,
                      dv01=round(dv01) if dv01 is not None else None, dv01_by_cur={k: round(v) for k, v in sorted(p["dv01"].items())},
-                     duration_from_dv01=round(abs(dv01) / nav * 1e4, 2) if dv01 and nav else None)
+                     # 保留正負號：DV01＝利率升 1bp 的價值變化，負＝利率升會虧＝淨多存續期間；換算的存續期間取 −DV01÷淨資產（正＝淨多、負＝淨空）
+                     duration_from_dv01=round(-dv01 / nav * 1e4, 2) if dv01 and nav else None)
+    if bond_info["duration_from_dv01"] is not None:
+        net_bond = mk["bond"]["long"] - mk["bond"]["short"]
+        bond_info["dur_side"] = "淨多" if bond_info["duration_from_dv01"] > 0 else "淨空"
+        # 符號和債券名目多空相反：可能是申報的正負號習慣不同（例 Man Active Income ETF 全是多頭債券但 DV01 為正），網頁照登並標明
+        bond_info["dv01_sign_mismatch"] = bool(net_bond and (net_bond > 0) != (bond_info["duration_from_dv01"] > 0) and abs(net_bond) > 0.1 * nav)
     kinds = {}
     for x in p["holdings"]:
         k = (x.get("deriv") or {}).get("kind") or "SEC"
@@ -650,8 +682,30 @@ def fund_quarters(raw, fund, series):
     return out
 
 
+STOP_DAYS = 200      # 最後一份申報比同機構最新的一份早 200 天以上＝已停止申報（清算、合併或改名），不算「現有」
+
+
+def fund_activity(quarters_by_fund):
+    """每檔最後一份的報告期間 → (現有基金, 已停止申報的基金 {名稱: 最後一季})。"""
+    last = {n: max(q["report"] for q in qq) for n, qq in quarters_by_fund.items() if qq}
+    if not last:
+        return [], {}
+    top = dt.date.fromisoformat(max(last.values()))
+    active = [n for n, r in last.items() if (top - dt.date.fromisoformat(r)).days <= STOP_DAYS]
+    stopped = {n: _qkey(r) for n, r in last.items() if n not in active}
+    return active, stopped
+
+
+def default_quarter(fam, active):
+    """家級預設季：所有現有基金都有資料的最近一季（各基金結算日不同，最新一季常常只有一部分基金申報了）；沒有就最新一季。"""
+    for f in reversed(fam):
+        if all(n in f["funds"] for n in active):
+            return f["q"]
+    return fam[-1]["q"] if fam else None
+
+
 def family(quarters_by_fund):
-    """家級：同一季所有基金名目相加 ÷ 淨資產相加。"""
+    """家級：同一日曆季所有基金名目相加 ÷ 淨資產相加（各基金結算日不同：5-31 與 6-30 都算 Q2）。"""
     qs = sorted({q["q"] for qq in quarters_by_fund.values() for q in qq if q.get("nav")})
     out = []
     for q in qs:
@@ -665,7 +719,7 @@ def family(quarters_by_fund):
         for _, x in rows:
             for c in x["currencies"]:
                 cur[c["cur"]] = cur.get(c["cur"], 0) + c["net"]
-        out.append(dict(q=q, nav=nav, n_funds=len(rows), funds=[n for n, _ in rows], markets=mk,
+        out.append(dict(q=q, nav=nav, n_funds=len(rows), funds=[n for n, _ in rows], reports={n: x["report"] for n, x in rows}, markets=mk,
                         currencies=[dict(cur=c, net=v, pct=round(v / nav, 4) if nav else None) for c, v in sorted(cur.items(), key=lambda kv: -abs(kv[1]))[:CUR_N]]))
     return out
 
@@ -685,7 +739,16 @@ def make_site(raw=RAW):
                               role=fd["role"], basis=fd["basis"], verified=verified, status=status, quarters=qs))
             if qs:
                 qbf[fd["name"]] = [q for q in qs if not q.get("error")]
-        insts.append(dict(key=inst["key"], label=inst["label"], funds=funds, family=family(qbf) if qbf else [],
+        active, stopped = fund_activity(qbf)
+        for f in funds:
+            if f["name"] in stopped:
+                f["status"] = f"已停止申報（最後一季 {stopped[f['name']]}）"
+            f["active"] = f["name"] in active
+        fam = family(qbf) if qbf else []
+        for x in fam:
+            x["missing_active"] = [n for n in active if n not in x["funds"]]
+        insts.append(dict(key=inst["key"], label=inst["label"], funds=funds, family=fam, active=active, stopped=stopped,
+                          default_q=default_quarter(fam, active), unresolved=[f["name"] for f in funds if f["status"].startswith("查不到")],
                           none_note=None if funds else NONE_NOTES.get(inst["key"], "網頁搜尋沒找到這家的美國註冊基金。")))
     n_q = sum(len(f["quarters"]) for i in insts for f in i["funds"])
     return dict(version=VERSION, limits=LIMITS, rules=RULES, markets=[dict(id=k, label=v) for k, v in MARKETS + EXTRA],
@@ -850,11 +913,40 @@ def selftest():
             # JPY：Toyota +20M、日經期貨不算（非外匯）、賣 JPY 遠期 −10M、JPY 期貨 −5M ＝ +5M；EUR：Bund +30M + 遠期 +10M − 5M ＝ 35M；GBP +5M
             chk(close(cur.get("JPY"), 5e6, 2) and close(cur.get("EUR"), 35e6, 2) and close(cur.get("GBP"), 5e6, 2) and "USD" not in cur,
                 f"幣別淨曝險 JPY +5M、EUR +35M、GBP +5M{tag}：{cur}")
-            chk(q["top_long"][0]["name"] == "US Treasury 2034" and q["top_short"][0]["name"] == "US 10YR NOTE FUT", f"最大多／空{tag}")
+            chk(q["top_long"][0]["name"] == "US Treasury 2034" and q["top_short"][0]["name"] == "10-Year T-Note（2025-03 到期）"
+                and q["top_short"][0]["venue"] == "US 10YR NOTE FUT", f"最大多／空（衍生品用標的名稱＋到期月，name 欄當副標）{tag}：{q['top_short'][0]}")
             b = q["bonds"]
             chk(b["countries"][0]["country"] == "US" and abs(b["countries"][0]["share"] - 100 / 130) < 1e-3, f"債券國家分布{tag}")
             chk(b["maturity_years"] and abs(b["maturity_years"] - (100 * 10.0 + 30 * 5.0) / 130) < 0.02, f"到期年數市值加權{tag}：{b['maturity_years']}")
-            chk(b["dv01"] == -70000 and abs(b["duration_from_dv01"] - 1.75) < 1e-6, f"DV01 加總與換算存續期間{tag}")
+            chk(b["dv01"] == -70000 and abs(b["duration_from_dv01"] - 1.75) < 1e-6 and b["dur_side"] == "淨多" and not b["dv01_sign_mismatch"],
+                f"DV01 加總、保留正負號（負 DV01＝淨多存續期間）{tag}")
+        # 名稱是 "N/A"：用 descRefInstrmnt 的 issueTitle；name／title 都 N/A 時用標的名稱；美元指數期貨另列、不算外匯多空
+        gas = ('<futrDeriv derivCat="FUT"><counterparties><counterpartyName>ICE Clear Europe</counterpartyName></counterparties><payOffProf>Long</payOffProf>'
+               '<descRefInstrmnt><otherRefInst><issuerName>N/A</issuerName><issueTitle>Gasoil</issueTitle></otherRefInst></descRefInstrmnt>'
+               '<expDate>2026-07-31</expDate><notionalAmt>3000000</notionalAmt><curCd>USD</curCd></futrDeriv>')
+        dx = ('<futrDeriv derivCat="FUT"><payOffProf>Long</payOffProf><descRefInstrmnt><indexBasketInfo><indexName>NYBOT FINEX U.S. Dollar Index Futures</indexName>'
+              '</indexBasketInfo></descRefInstrmnt><expDate>2026-09-14</expDate><notionalAmt>7000000</notionalAmt><curCd>USD</curCd></futrDeriv>')
+        aud = ('<futrDeriv derivCat="FUT"><payOffProf>Short</payOffProf><descRefInstrmnt><indexBasketInfo><indexName>CME Australian Dollar Currency Futures</indexName>'
+               '</indexBasketInfo></descRefInstrmnt><expDate>2026-09-14</expDate><notionalAmt>-2000000</notionalAmt><curCd>USD</curCd></futrDeriv>')
+        hs = [_h(" n/a ", "DCO", 0, deriv=gas), _h("ICE Futures U.S.", "DFE", 0, deriv=dx), _h("Chicago Mercantile Exchange", "DFE", 0, deriv=aud),
+              _h("N/A", "DBT", 5e6).replace("<title>N/A</title>", "<title>Bund 2030</title>")]
+        q2 = summarize_filing(parse_nport(fake_nport("S2", "x", "2026-06-30", 100e6, hs)), "a", "b")
+        names = [t["name"] for t in q2["top_long"]] + [t["name"] for t in q2["top_short"]]
+        chk("Gasoil（2026-07 到期）" in names and "Bund 2030" in names and not any(n.strip().upper() == "N/A" or "Exchange" in n or n.startswith("ICE ") for n in names),
+            f"名稱 N/A 當空值、交易所名稱不當主名稱：{names}")
+        chk(next(t for t in q2["top_short"] if "Australian" in t["name"])["venue"] == "Chicago Mercantile Exchange", "交易所名稱留作副標")
+        m2 = q2["markets"]
+        chk(m2["usdx"]["long"] == 7e6 and m2["fx"]["long"] == 0 and m2["fx"]["short"] == 2e6 and {c["cur"] for c in q2["currencies"]} == {"AUD"},
+            f"美元指數期貨另列、不算外匯多、不進幣別：usdx {m2['usdx']}、fx {m2['fx']}、幣別 {q2['currencies']}")
+        # 家級預設季：A 有 Q1～Q3（ETF 8-31 結算）、B 只到 Q2（6-30）、C 2020 年就停止申報 → 預設 Q2、C 不算現有
+        mkq = lambda n, rep: dict(q=_qkey(rep), report=rep, nav=1e8, currencies=[], markets={k: dict(long=0, short=0) for k, _ in MARKETS + EXTRA})   # noqa: E731
+        qbf = {"A": [mkq("A", "2026-02-28"), mkq("A", "2026-05-31"), mkq("A", "2026-08-31")], "B": [mkq("B", "2026-03-31"), mkq("B", "2026-06-30")],
+               "C": [mkq("C", "2020-09-30")]}
+        act, stp = fund_activity(qbf)
+        fam = family(qbf)
+        chk(sorted(act) == ["A", "B"] and stp == {"C": "2020Q3"}, f"已停止申報的基金不算現有：{act} {stp}")
+        chk(default_quarter(fam, act) == "2026Q2" and next(f for f in fam if f["q"] == "2026Q2")["n_funds"] == 2,
+            "家級預設季＝所有現有基金都有資料的最近一季（5-31 與 6-30 都算 Q2；最新 Q3 只有 A）")
         # 選擇權方向：賣出買權＝空、賣出賣權＝多
         hs = [_h("C", "DE", 0, deriv='<optionSwaptionWarrantDeriv derivCat="OPT"><putOrCall>Call</putOrCall><writtenOrPur>Written</writtenOrPur><shareNo>10</shareNo><exercisePrice>100</exercisePrice></optionSwaptionWarrantDeriv>'),
               _h("P", "DE", 0, deriv='<optionSwaptionWarrantDeriv derivCat="OPT"><putOrCall>Put</putOrCall><writtenOrPur>Written</writtenOrPur><shareNo>10</shareNo><exercisePrice>100</exercisePrice></optionSwaptionWarrantDeriv>')]

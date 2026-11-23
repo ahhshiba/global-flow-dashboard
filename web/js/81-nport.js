@@ -16,18 +16,20 @@ function npUsd(v) {
 const npPct = (v, d = 0) => (fin(v) ? `${(100 * v).toFixed(d)}%` : "—");
 const npSigned = (v, d = 0) => (fin(v) ? `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(100 * v).toFixed(d)}%` : "—");
 
-function npLatestNav(I) {
-  return I.funds.reduce((s, f) => { const q = (f.quarters || []).filter((x) => !x.error).pop(); return s + (q && fin(q.nav) ? q.nav : 0); }, 0);
-}
+/* 主句與限制欄用同一組基金：家級預設季（所有仍在申報的基金都有資料的最近一季）的檔數與淨資產 */
+function npDefaultFam(I) { return (I.family || []).find((x) => x.q === I.default_q) || (I.family || [])[(I.family || []).length - 1] || null; }
 
 function npLimits(D, I) {
-  const withData = I.funds.filter((f) => (f.quarters || []).length);
-  const nav = npLatestNav(I);
-  const lead = withData.length
-    ? `只是這 ${withData.length} 檔公開基金（最新一季淨資產合計 ${npUsd(nav)}），不是整家機構；名目本金不是風險；季末快照、晚 60 天公開。`
+  const F = npDefaultFam(I);
+  const stopped = Object.entries(I.stopped || {});
+  const lead = F
+    ? `只是這 ${F.n_funds} 檔公開基金（${F.q} 淨資產合計 ${npUsd(F.nav)}），不是整家機構；名目本金不是風險；季末快照、晚 60 天公開。`
     : `只是這 ${I.funds.length} 檔公開基金，不是整家機構；名目本金不是風險；季末快照、晚 60 天公開。`;
   return h("div", { class: "ne-notes np-limits", role: "note" }, h("b", {}, "先看這裡："), " ", lead,
-    h("ul", {}, (D.limits || []).map((t) => h("li", {}, t))));
+    h("ul", {}, (D.limits || []).map((t) => h("li", {}, t)),
+      h("li", {}, "不同基金結算日不同，家級加總把同一日曆季的申報加在一起（例：5-31 與 6-30 都算 Q2、7-31 算 Q3）；預設看所有仍在申報的基金都有資料的最近一季。"),
+      (I.unresolved || []).length ? h("li", { class: "np-unres" }, `清單 ${I.funds.length} 檔中 ${I.unresolved.length} 檔查不到（沒有通過 N-PORT 表頭名稱核對或找不到 series）：${I.unresolved.join("、")}，不在數字裡。`) : null,
+      stopped.length ? h("li", {}, `已停止申報、不算現有基金：${stopped.map(([n, q]) => `${n}（最後一季 ${q}）`).join("、")}；它們以前的季別仍算在當季加總裡。`) : null));
 }
 
 /* 季別堆疊圖：0 以上＝多（四大市場疊起來），0 以下＝空；占淨資產 % */
@@ -72,7 +74,9 @@ function npChart(qs, label) {
 }
 
 function npMarketTable(q) {
-  const rows = NP_MK.concat([["cash", "現金類"], ["other", "其他"]]).map(([k, zh]) => {
+  const ux = q.markets.usdx;
+  const extra = (ux && (ux.long || ux.short) ? [["usdx", "美元指數期貨（另列）"]] : []).concat([["cash", "現金類"], ["other", "其他"]]);
+  const rows = NP_MK.concat(extra).filter(([k]) => q.markets[k]).map(([k, zh]) => {
     const m = q.markets[k];
     return h("tr", {}, h("td", {}, zh), h("td", { class: "n" }, npPct(m.long_pct), h("span", { class: "sub" }, npUsd(m.long))),
       h("td", { class: "n" }, npPct(m.short_pct), h("span", { class: "sub" }, npUsd(m.short))),
@@ -87,7 +91,7 @@ function npTop(list, side) {
   return h("div", { class: "tbl-wrap" }, h("table", { class: "data np-tbl" },
     h("thead", {}, h("tr", {}, h("th", { class: "n" }, "#"), h("th", {}, side === "short" ? "空的部位" : "多的部位"), h("th", { class: "n" }, "名目"), h("th", { class: "n" }, "占淨資產"))),
     h("tbody", {}, list.map((t, k) => h("tr", {}, h("td", { class: "n" }, String(k + 1)),
-      h("td", {}, t.name, h("span", { class: "sub" }, [...new Set([t.label, (NP_MK.find(([m]) => m === t.market) || [0, t.market === "cash" ? "現金類" : "其他"])[1], t.cur, t.country, t.fund].filter(Boolean))].join("・"))),
+      h("td", {}, t.name, h("span", { class: "sub" }, [...new Set([t.label, t.venue, (NP_MK.find(([m]) => m === t.market) || [0, { cash: "現金類", usdx: "美元指數" }[t.market] || "其他"])[1], t.cur, t.country, t.fund].filter(Boolean))].join("・"))),
       h("td", { class: "n" }, npUsd(t.usd)), h("td", { class: "n" }, npPct(t.pct, 1)))))));
 }
 
@@ -121,14 +125,22 @@ function npDraw(host, D, key) {
         : "N-PORT 還沒抓（要手動執行 python3 -m gfd.nport --refresh，需要聯絡方式）。下面是事前寫死的基金清單。"),
       npFundList(I));
   }
-  const opts = [["__all", `全部 ${withData.length} 檔加總`]].concat(withData.map((f) => [f.name, f.name]));
+  const stoppedSet = I.stopped || {};
+  const opts = [["__all", `全部加總（現有 ${(I.active || []).length || withData.length} 檔）`]].concat(withData.map((f) => [f.name, stoppedSet[f.name] ? `${f.name}（已停止申報）` : f.name]));
+  let selQ = null;
   let cur = store.get("np:" + key, "__all");
   if (!opts.some(([k]) => k === cur)) cur = "__all";
   const box = h("div");
   const draw = () => {
     const fund = withData.find((f) => f.name === cur);
     const qs = fund ? fund.quarters.filter((q) => !q.error) : I.family;
-    const q = qs[qs.length - 1];
+    const dflt = fund ? qs[qs.length - 1].q : (I.default_q || qs[qs.length - 1].q);
+    if (!qs.some((x) => x.q === selQ)) selQ = dflt;
+    const q = qs.find((x) => x.q === selQ);
+    const qSel = h("label", { class: "i13-pick np-pick" }, h("span", { class: "lab" }, "季"),
+      h("select", { class: "i13-sel", "aria-label": "季", onchange: (e) => { selQ = e.target.value; draw(); } },
+        qs.slice().reverse().map((x) => h("option", { value: x.q, selected: x.q === selQ ? "" : null },
+          x.q + (fund ? `（${x.report}）` : `（${x.n_funds} 檔${(x.missing_active || []).length ? "，缺 " + x.missing_active.length + " 檔" : ""}）`) + (x.q === dflt ? "・預設" : "")))));
     let topL, topS, curs, bonds = null, unconv = 0, nFunds;
     if (fund) {
       topL = q.top_long; topS = q.top_short; curs = q.currencies; bonds = q.bonds; unconv = q.unconverted; nFunds = 1;
@@ -141,16 +153,20 @@ function npDraw(host, D, key) {
     }
     const gross = NP_MK.reduce((s, [k]) => s + (q.markets[k].long_pct || 0) + (q.markets[k].short_pct || 0), 0);
     const short = NP_MK.reduce((s, [k]) => s + (q.markets[k].short_pct || 0), 0);
-    box.replaceChildren(
-      h("p", { class: "np-lead" }, `${q.q}${fund ? `（期間 ${q.report}、受理號 ${q.acc}）` : `（${nFunds} 檔：${q.funds.join("、")}）`}：四大市場名目合計 `,
+    const miss = fund ? [] : (q.missing_active || []);
+    box.replaceChildren(qSel,
+      h("p", { class: "np-lead" }, `${q.q}${fund ? `（期間 ${q.report}、受理號 ${q.acc}）` : `（${nFunds} 檔：${q.funds.map((n) => `${n} ${String(q.reports[n] || "").slice(5)}`).join("、")}；淨資產合計 ${npUsd(q.nav)}）`}：四大市場名目合計 `,
         h("b", { class: "num" }, npPct(gross)), " 的淨資產，其中空的部位 ", h("b", { class: "num" }, npPct(short)), "。",
-        qs.length < 4 ? h("span", { class: "np-few" }, `只有 ${qs.length} 季資料，看不出趨勢。`) : null),
+        qs.length < 4 ? h("span", { class: "np-few" }, `只有 ${qs.length} 季資料，看不出趨勢。`) : null,
+        miss.length ? h("span", { class: "np-few" }, `這一季還缺 ${miss.length} 檔現有基金（${miss.join("、")}，結算日不同、還沒申報），和其他季不能直接比。`) : null),
       unconv ? h("p", { class: "note np-unconv" }, `這一季有 ${unconv} 筆衍生品缺匯率、沒換成美元，不在比例裡。`) : null,
       npChart(qs, `${fund ? fund.name : I.label + " 全部基金"}：四大市場多空名目占淨資產，${qs[0].q}～${q.q}`),
       statTiles([
         { label: `${q.q} 淨資產`, value: npUsd(q.nav), sub: fund ? `${q.n_holdings} 筆持股` : `${nFunds} 檔相加` },
         { label: "四大市場名目 ÷ 淨資產", value: npPct(gross), sub: "多＋空，不含現金類" },
         { label: "空的部位 ÷ 淨資產", value: npPct(short), sub: "名目，不是風險" },
+        bonds && fin(bonds.duration_from_dv01) ? { label: "存續期間（自報 DV01 換算）", value: `${bonds.dur_side} ${Math.abs(bonds.duration_from_dv01).toFixed(1)} 年`,
+          sub: bonds.dv01_sign_mismatch ? "正負號和債券多空相反，可能是申報習慣" : (bonds.dur_side === "淨空" ? "利率上升會賺" : "利率上升會虧") } : null,
       ]),
       h("h4", { class: "sub-h" }, `${q.q} 四大市場多空（占淨資產）`), npMarketTable(q),
       h("h4", { class: "sub-h" }, "最大 10 筆多"), npTop(topL, "long"),
@@ -158,7 +174,8 @@ function npDraw(host, D, key) {
       h("h4", { class: "sub-h" }, "幣別淨曝險（做多＋、做空−，占淨資產）"), npCurrencies(curs || []),
       h("p", { class: "note" }, D.rules.currency),
       bonds ? moreBox("債券：國家與到期年數", h("p", {}, `債券市值 ${npUsd(bonds.value)}；市值加權到期 ${fin(bonds.maturity_years) ? bonds.maturity_years.toFixed(1) + " 年" : "—"}（到期年數不是存續期間）`,
-        fin(bonds.duration_from_dv01) ? `；基金自報 DV01 ${npUsd(bonds.dv01)}，換算組合存續期間約 ${bonds.duration_from_dv01.toFixed(1)} 年` : "；基金沒有申報 DV01"),
+        fin(bonds.duration_from_dv01) ? `；基金自報 DV01（利率升 1bp 的價值變化）${npUsd(bonds.dv01)}，換算${bonds.dur_side}存續期間約 ${Math.abs(bonds.duration_from_dv01).toFixed(1)} 年（${bonds.dur_side === "淨空" ? "利率上升會賺" : "利率上升會虧"}）` : "；基金沒有申報 DV01",
+        bonds.dv01_sign_mismatch ? "。注意：DV01 的正負號和債券名目多空相反，可能是這檔基金的申報正負號習慣不同" : ""),
         bonds.countries.length ? h("p", {}, "國家：" + bonds.countries.map((c) => `${c.country} ${npPct(c.share)}`).join("、")) : null) : null,
       moreBox("怎麼算的", h("ul", {}, Object.values(D.rules).map((t) => h("li", {}, t)), h("li", {}, D.pre2019))),
       moreBox(`基金清單與依據（${I.funds.length} 檔）`, npFundList(I)));
@@ -166,7 +183,7 @@ function npDraw(host, D, key) {
   host.replaceChildren(npLimits(D, I),
     opts.length > 2 ? h("div", { class: "chips np-chips", role: "group", "aria-label": "基金" }, h("span", { class: "lab" }, "基金"),
       opts.map(([k, text]) => h("button", { class: "chip", type: "button", "aria-pressed": String(k === cur),
-        onclick: (e) => { cur = k; store.set("np:" + key, k); e.currentTarget.parentElement.querySelectorAll(".chip").forEach((b) => b.setAttribute("aria-pressed", String(b === e.currentTarget))); draw(); } }, text))) : null,
+        onclick: (e) => { cur = k; selQ = null; store.set("np:" + key, k); e.currentTarget.parentElement.querySelectorAll(".chip").forEach((b) => b.setAttribute("aria-pressed", String(b === e.currentTarget))); draw(); } }, text))) : null,
     box);
   draw();
 }
