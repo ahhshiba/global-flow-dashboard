@@ -649,13 +649,17 @@ def _holder_split(s, r):
 #       那段期間表內沒有分割 → 倍數 1。分割時換 CUSIP 的（Lam Research、Arista、Super Micro 2024）把新 CUSIP 併回舊 CUSIP（split_alias）。
 #   (2) 不在表內：一律不指定倍數（2026-11-23 裁示；股數比湊整數倍的規則在大跌年會把逢低加碼誤判成分割）。
 #   (3) 不在表內、但「像分割」→ kind＝unsure（分割倍數不確定，不算買賣、不進共同加減碼與換手）：≥ 3 家持有、股數比中位數 ≥ 1.8（合股 ≤ 0.55）、
-#       每股市值比 ≤ 0.75（合股 ≥ 1.33）、中位數 × 每股市值比（市值變化）在 0.5～2（市值連續）、拆股前每股 ≥ 30 美元（合股前 < 10）。其他一律照一般買賣算（大跌年逢低加碼要算進去）。
+#       每股市值比 ≤ 0.75（合股 ≥ 1.33）、中位數 × 每股市值比（市值變化）在 0.5～2（市值連續）、拆股前每股 ≥ 30 美元（合股前 < 10）、
+#       而且集中：有某個常見倍數 k（SPLIT_COMMON_K）使 ≥ 60% 持有者的股數比在 k 的 ±8% 內。其他一律照一般買賣算（大跌年逢低加碼要算進去）。
 SPLIT_FWD_MIN_PRICE = 30.0
 SPLIT_REV_MAX_PRICE = 10.0
 SPLIT_FWD_MAX_R = 0.75     # 拆股後每股市值一定變小：比 > 0.75（例：Abbott 2024 是 1.03）不當成拆股
 SPLIT_REV_MIN_R = 1.33     # 合股後每股市值一定變大
 SPLIT_UNSURE_MED = 1.8      # 表外標「分割不確定」：股數比中位數 ≥ 1.8（合股 ≤ 0.55）
 SPLIT_UNSURE_MED_REV = 0.55
+SPLIT_COMMON_K = (1.5, 2, 3, 4, 5, 6, 8, 10, 15, 20, 25, 50)
+SPLIT_CONC_TOL = 0.08
+SPLIT_CONC_SHARE = 0.6
 SPLIT_MIN_HOLDERS = 3
 SPLIT_BAND_YEAR = (0.5, 2.0)
 SPLIT_BAND_QUARTER = (0.5, 2.0)
@@ -716,6 +720,11 @@ SPLIT_TABLE = [
     ("86800U10", "SMCI", "2024-10-01", 10, "https://www.nasdaq.com/articles/wall-streets-newest-artificial-intelligence-ai-stock-split-has-arrived-and-its-following", "medium", "86800U30"),
     ("04041310", "ANET", "2021-11-18", 4, "https://s21.q4cdn.com/861911615/files/doc_news/Arista-Networks-Completes-Four-for-One-Stock-Split-2021.pdf", "high", None),
     ("04041310", "ANET", "2024-12-04", 4, "https://investors.arista.com/Communications/Press-Releases-and-Events/Press-Release-Detail/2024/Arista-Networks-Completes-Four-for-One-Stock-Split-2024-UzV4VbnUJu/default.aspx", "high", "04041320"),
+    ("88339J10", "TTD", "2021-06-17", 10, "https://businesswire.com/news/home/20210510005287/en/The-Trade-Desk-Announces-a-Ten-for-One-Stock-Split", "high", None),
+    ("22160N10", "CSGP", "2021-06-28", 10, "https://www.businesswire.com/news/home/20210607005206/en", "high", None),
+    ("12640810", "CSX", "2021-06-28", 3, "https://www.globenewswire.com/news-release/2021/06/04/2242069/0/en/CSX-Announces-Stock-Split.html", "high", None),
+    ("54414710", "LO", "2013-01-15", 3, "https://finance.yahoo.com/news/lorillard-declares-3-1-stock-135447060.html", "medium", None),
+    ("88023U10", "TPX", "2020-11-24", 4, "https://investor.tempursealy.com/node/20146", "high", None),
     ("45866F10", "ICE", "2016-11-04", 5, "https://ir.theice.com/press/news-details/2016/Intercontinental-Exchange-Announces-Approval-of-5-for-1-Stock-Split/default.aspx", "high", None),
     ("19416210", "CL", "2013-05-15", 2, "https://www.aol.com/news/2013-03-07-colgate-announces-2-for-1-stock-split-and-10-divid.html", "medium", None),
     ("69743510", "PANW", "2022-09-14", 3, "https://capital.com/en-ae/analysis/palo-alto-networks-stock-split", "medium", None),
@@ -782,6 +791,10 @@ def split_plan(prev_by_inst, cur_by_inst, band=SPLIT_BAND_YEAR, periods=None):
         rev = m <= SPLIT_UNSURE_MED_REV and p0 < SPLIT_REV_MAX_PRICE
         fwd = fwd and r <= SPLIT_FWD_MAX_R          # 每股市值比也要像分割（≤ 0.75；合股 ≥ 1.33）：股價沒動、各家同時加倍不算
         rev = rev and r >= SPLIT_REV_MIN_R
+        # 集中：存在常見分割倍數 k，使 ≥ 60% 的持有者股數比在 k 的 ±8% 內（大跌年各家加碼的股數比很分散，例 META 2022、Adobe 2024）
+        ks_ = SPLIT_COMMON_K if fwd else tuple(1 / x for x in SPLIT_COMMON_K)
+        if (fwd or rev) and not any(sum(abs(s / k - 1) <= SPLIT_CONC_TOL for _, s, _ in hs) >= SPLIT_CONC_SHARE * len(hs) for k in ks_):
+            fwd = rev = False
         if (fwd or rev) and band[0] <= m * r <= band[1]:
             for key, s, _ in hs:
                 plan.setdefault(key, {})[c] = None
@@ -1259,10 +1272,14 @@ def _selftest():
     check(all(x["kind"] != "unsure" and x["split"] == 1.0 for x in d.values()) and d["h0"]["kind"] == "add", "大跌年逢低加碼 1.3 倍：照一般買賣")
     d = run("ZZZZZZ10", 100, 102, [2.0, 2.1, 1.9, 2.05], 2024)            # 股價沒動、各家同時加倍：照一般加碼
     check(all(x["kind"] == "add" and x["split"] == 1.0 for x in d.values()), "股價沒動（每股市值比 1.02）、各家同時加倍：照一般加碼，不標不確定")
+    d = run("ZZZZZZ10", 300, 120, [1.6, 2.1, 2.8, 2.4, 1.9], 2024)         # 大跌、各家股數比分散 1.6～2.8：照一般加碼
+    check(all(x["kind"] == "add" for x in d.values()), "各家股數比分散（1.6～2.8）：照一般加碼，不標不確定")
+    d = run("ZZZZZZ10", 300, 110, [3.0, 2.95, 3.05, 2.9], 2024)          # 各家都 ≈ 3.0、市值連續 → 不確定
+    check(all(x["kind"] == "unsure" for x in d.values()), "各家股數比都 ≈ 3.0、市值連續：分割不確定")
     d = run("ZZZZZZ10", 2000, 105, [20.0, 19.0, 22.0, 18.5], 2024)       # 表外疑似 20 拆 1、市值連續 → 不確定
     check(all(x["kind"] == "unsure" for x in d.values()), "表外疑似 20 拆 1（股數比約 20、市值連續）：分割不確定")
     d = run("ZZZZZZ10", 200, 60, [9.8, 4.6, 2.9, 0.86], 2024)            # 股數比中位數 3.75 × 每股市值比 0.3 ＝ 1.1：像分割 → 不確定
-    check(all(x["kind"] == "unsure" for x in d.values()), "表外：像分割、市值連續 → 全部分割不確定（不算加減碼）")
+    check(not any(x["kind"] == "unsure" for x in d.values()), "表外：中位數像分割但各家股數比不集中 → 照一般買賣")
     d = run("ZZZZZZ10", 110, 113, [2.0, 3.0, 0.5], 2024)                 # 每股市值沒變小 → 不像分割，股數 2 倍就是加碼
     check(d["h0"]["kind"] == "add" and d["h0"]["split"] == 1.0, "表外：每股市值比 1.03（例 Abbott 2024）→ 不像分割，股數 2 倍＝加碼")
     st_ = split_alias({"51280730": dict(name="LAM", cls="", value=1.0, shares=1.0, cusip="512807306")})
