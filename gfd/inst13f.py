@@ -26,7 +26,7 @@
    和前一年比的新增／出清／加碼最多／減碼最多前 5 檔。
    加碼金額＝(今年股數 − 去年股數×分割倍數) × 今年每股市值；新增＝去年沒有；出清＝今年沒有（金額＝去年市值）。
    分割偵測（2026-11-23 改寫，見 split_plan）：寫死的已知分割表（SPLIT_TABLE，附出處）內的股票照表套倍數；表外不調整，只有像分割
-   （≥ 3 家持有、股數比中位數 ≥ 1.8、市值連續、拆股前每股 ≥ 30 美元）的標「分割不確定」不算買賣。CUSIP 換號（併購、反分割常換號）會被看成「出清＋新增」。
+   （≥ 3 家持有、股數比中位數 ≥ 1.8、每股市值比 ≤ 0.75、市值連續、拆股前每股 ≥ 30 美元）的標「分割不確定」不算買賣。CUSIP 換號（併購、反分割常換號）會被看成「出清＋新增」。
    只比相鄰兩年（前一年沒有資料就不比）；選擇權列（PUT／CALL）的市值是標的名目價值，不列入加減碼。
 5. 跨機構：每年「≥ COMMON_MIN 家同時加碼」（新增或股數增加 ≥ ADD_MIN）且每家加碼金額 ≥ ADD_USD_MIN 的標的；同樣列出共同減碼。
    這是 13F 上美股多頭部位的變化，不等於整體資金流向。
@@ -107,7 +107,7 @@ LIMITS = [
     "Bridgewater 主要做宏觀（債券、匯率、期貨），Millennium／Citadel 大量用衍生品與槓桿：13F 只是冰山一角，不等於這些機構的整體資金流向。",
     "每年取第 4 季（12 月底）那一份，是季末那一天的快照，季末後 45 天才公布；一年中間的進出看不到。",
     "2013 年第 2 季以前是文字格式，對不上封面總值的年份已略過並標明；申報主體換過（SAC→Point72、Elliott）的年份也可能有缺。",
-    "加碼／減碼用股數變化算；股票分割看寫死的已知分割表（附出處）；表外不調整，只有像分割（≥3 家股數比中位數 ≥ 1.8、市值連續）的標「分割不確定」、不算買賣；CUSIP 換號會被看成出清再新增；選擇權不列入。",
+    "加碼／減碼用股數變化算；股票分割看寫死的已知分割表（附出處）；表外不調整，只有像分割（≥3 家股數比中位數 ≥ 1.8、每股市值比 ≤ 0.75、市值連續）的標「分割不確定」、不算買賣；CUSIP 換號會被看成出清再新增；選擇權不列入。",
     "產業是依公司名稱關鍵字粗分，不是正式產業分類；金額 2023 年以後的申報是美元、以前是千美元，這裡一律換成美元。",
 ]
 
@@ -649,7 +649,7 @@ def _holder_split(s, r):
 #       那段期間表內沒有分割 → 倍數 1。分割時換 CUSIP 的（Lam Research、Arista、Super Micro 2024）把新 CUSIP 併回舊 CUSIP（split_alias）。
 #   (2) 不在表內：一律不指定倍數（2026-11-23 裁示；股數比湊整數倍的規則在大跌年會把逢低加碼誤判成分割）。
 #   (3) 不在表內、但「像分割」→ kind＝unsure（分割倍數不確定，不算買賣、不進共同加減碼與換手）：≥ 3 家持有、股數比中位數 ≥ 1.8（合股 ≤ 0.55）、
-#       中位數 × 每股市值比（市值變化）在 0.5～2（市值連續）、拆股前每股 ≥ 30 美元（合股前 < 10）。其他一律照一般買賣算（大跌年逢低加碼要算進去）。
+#       每股市值比 ≤ 0.75（合股 ≥ 1.33）、中位數 × 每股市值比（市值變化）在 0.5～2（市值連續）、拆股前每股 ≥ 30 美元（合股前 < 10）。其他一律照一般買賣算（大跌年逢低加碼要算進去）。
 SPLIT_FWD_MIN_PRICE = 30.0
 SPLIT_REV_MAX_PRICE = 10.0
 SPLIT_FWD_MAX_R = 0.75     # 拆股後每股市值一定變小：比 > 0.75（例：Abbott 2024 是 1.03）不當成拆股
@@ -716,6 +716,8 @@ SPLIT_TABLE = [
     ("86800U10", "SMCI", "2024-10-01", 10, "https://www.nasdaq.com/articles/wall-streets-newest-artificial-intelligence-ai-stock-split-has-arrived-and-its-following", "medium", "86800U30"),
     ("04041310", "ANET", "2021-11-18", 4, "https://s21.q4cdn.com/861911615/files/doc_news/Arista-Networks-Completes-Four-for-One-Stock-Split-2021.pdf", "high", None),
     ("04041310", "ANET", "2024-12-04", 4, "https://investors.arista.com/Communications/Press-Releases-and-Events/Press-Release-Detail/2024/Arista-Networks-Completes-Four-for-One-Stock-Split-2024-UzV4VbnUJu/default.aspx", "high", "04041320"),
+    ("45866F10", "ICE", "2016-11-04", 5, "https://ir.theice.com/press/news-details/2016/Intercontinental-Exchange-Announces-Approval-of-5-for-1-Stock-Split/default.aspx", "high", None),
+    ("19416210", "CL", "2013-05-15", 2, "https://www.aol.com/news/2013-03-07-colgate-announces-2-for-1-stock-split-and-10-divid.html", "medium", None),
     ("69743510", "PANW", "2022-09-14", 3, "https://capital.com/en-ae/analysis/palo-alto-networks-stock-split", "medium", None),
     ("69743510", "PANW", "2024-12-16", 2, "https://capital.com/en-ae/analysis/palo-alto-networks-stock-split", "medium", None),
 ]
@@ -778,6 +780,8 @@ def split_plan(prev_by_inst, cur_by_inst, band=SPLIT_BAND_YEAR, periods=None):
         m = statistics.median(s for _, s, _ in hs)
         fwd = m >= SPLIT_UNSURE_MED and p0 >= SPLIT_FWD_MIN_PRICE
         rev = m <= SPLIT_UNSURE_MED_REV and p0 < SPLIT_REV_MAX_PRICE
+        fwd = fwd and r <= SPLIT_FWD_MAX_R          # 每股市值比也要像分割（≤ 0.75；合股 ≥ 1.33）：股價沒動、各家同時加倍不算
+        rev = rev and r >= SPLIT_REV_MIN_R
         if (fwd or rev) and band[0] <= m * r <= band[1]:
             for key, s, _ in hs:
                 plan.setdefault(key, {})[c] = None
@@ -1253,6 +1257,8 @@ def _selftest():
     check(all(x["split"] == 1.0 and x["kind"] == "add" for x in d.values()), "表外 2 家巧合：不指定倍數，照一般買賣（加碼）")
     d = run("ZZZZZZ10", 200, 80, [1.3, 1.35, 1.25, 0.9], 2024)           # 大跌年逢低加碼 1.3 倍：一般加碼，不得標不確定
     check(all(x["kind"] != "unsure" and x["split"] == 1.0 for x in d.values()) and d["h0"]["kind"] == "add", "大跌年逢低加碼 1.3 倍：照一般買賣")
+    d = run("ZZZZZZ10", 100, 102, [2.0, 2.1, 1.9, 2.05], 2024)            # 股價沒動、各家同時加倍：照一般加碼
+    check(all(x["kind"] == "add" and x["split"] == 1.0 for x in d.values()), "股價沒動（每股市值比 1.02）、各家同時加倍：照一般加碼，不標不確定")
     d = run("ZZZZZZ10", 2000, 105, [20.0, 19.0, 22.0, 18.5], 2024)       # 表外疑似 20 拆 1、市值連續 → 不確定
     check(all(x["kind"] == "unsure" for x in d.values()), "表外疑似 20 拆 1（股數比約 20、市值連續）：分割不確定")
     d = run("ZZZZZZ10", 200, 60, [9.8, 4.6, 2.9, 0.86], 2024)            # 股數比中位數 3.75 × 每股市值比 0.3 ＝ 1.1：像分割 → 不確定
