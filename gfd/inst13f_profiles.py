@@ -53,8 +53,9 @@ LIMITS = [
     "選擇權列的市值是標的股票的名目價值，不是權利金，會放大 Citadel、Millennium 這類機構的申報總額；這裡的股票部位、前 10 大、換手都不含選擇權。",
     "CUSIP 換號（例：Exxon 改組成 ExxonMobil Holdings）會顯示成一出一進：同期一出一進、名稱相同或同發行人且股數相近的，標成「疑似換代碼，不算買賣」；"
     "股數差太多、或改名又換號的仍會被當成買賣；同發行人不同股別、同一信託的不同 ETF 也可能被配成換代碼。",
-    "股票分割只靠申報本身判斷（沒有外部股價）：要價格層級合理（拆股前每股 ≥ 30 美元且之後每股市值變成 0.75 倍以下；合股前 < 10 美元且之後變成 1.33 倍以上），而且這一家自己的股數比貼近分割倍數（±3%）才算；"
-    "有分割跡象但對不上的標「分割不確定」，不算買賣、不進換手（例：NVIDIA 2024 年 10 拆 1，多數機構那年同時大買大賣，股數比對不上任何倍數）。被當成分割的列會標「已調整 N 倍分割」，仍可能誤判。",
+    "股票分割：先查寫死的已知分割表（54 筆，附出處；NVIDIA、Apple、Tesla、Amazon、Alphabet、Walmart、Broadcom 等），表內的股票對所有持有者套表上的倍數；"
+    "表外的只有在「每股市值變化大到像分割」、而且 ≥ 3 家持有者股數比一致貼近某個倍數時才調整；像分割卻對不上的標「分割不確定」，不算買賣、不進換手。"
+    "大跌的年份（例 2022）各家逢低加碼常被標成不確定，所以那幾年的買賣會少算。",
     "產業是依公司名稱關鍵字粗分；ETF、可轉債與冷門名稱常落在「未分類」，未分類比例高的年份產業傾向不可靠。",
 ]
 
@@ -312,11 +313,12 @@ def quarters(raw, known, log=print):
             groups.setdefault((two[0]["report"], two[1]["report"]), []).append(k)
     plan_by = {}
     for pair, keys in groups.items():
-        plan_by[pair] = I.split_plan({k: I._stock(got[k][1][0][0]) for k in keys}, {k: I._stock(got[k][1][1][0]) for k in keys}, band=I.SPLIT_BAND_QUARTER)
+        plan_by[pair] = I.split_plan({k: I.split_alias(I._stock(got[k][1][0][0])) for k in keys}, {k: I.split_alias(I._stock(got[k][1][1][0])) for k in keys},
+                                     band=I.SPLIT_BAND_QUARTER, periods={k: pair for k in keys})
     out = {}
     for k, (two, parsed) in got.items():
         pos, p = parsed[-1]
-        st = I._stock(pos)
+        st = I.split_alias(I._stock(pos))
         eq = sum(v["value"] for v in st.values())
         top = sorted(st.items(), key=lambda kv: (-kv[1]["value"], kv[0]))[:Q_TOP]
         opts = {kind: sorted(((kk, v) for kk, v in pos.items() if kk[1] == kind and v["value"] > 0), key=lambda kv: (-kv[1]["value"], kv[0]))
@@ -327,7 +329,7 @@ def quarters(raw, known, log=print):
                  opt_total={kind: sum(v["value"] for _, v in opts[kind]) for kind in opts}, opt_n={kind: len(opts[kind]) for kind in opts},
                  opts={kind: [dict(name=v["name"], cusip=v["cusip"], value=v["value"], shares=v["shares"]) for _, v in opts[kind][:OPT_N]] for kind in opts})
         if len(two) == 2:
-            prev = I._stock(parsed[0][0])
+            prev = I.split_alias(I._stock(parsed[0][0]))
             plan, ks, r_med = plan_by[(two[0]["report"], two[1]["report"])]
             diffs = I.diff_year(prev, st, ks, r_med, plan.get(k, {}))
             pairs = recode_pairs(prev, st)

@@ -643,34 +643,127 @@ def _holder_split(s, r):
     return 1.0
 
 
-# 分割判定（2026-11-23 驗收退回後重寫）：原本 diff_year 直接套跨機構 split_factors 的倍數，2024 NVIDIA 判成 5 倍（實際 10 拆 1）、
-# META 判成 1/2、Cisco 判成 1/3（都沒分割），各機構約一成的逐檔變化被當成分割。新規則（split_plan）：
-#   (1) 價格層級：拆股（k > 1）前一期每股市值要 ≥ SPLIT_FWD_MIN_PRICE、每股市值比 ≤ SPLIT_FWD_MAX_R；合股（k < 1）前一期每股市值要 < SPLIT_REV_MAX_PRICE、每股市值比 ≥ SPLIT_REV_MIN_R；
-#       而且 k × 每股市值比落在 band（年度 0.3～3、季度 0.5～2）。大型股不會合股、低價股不會拆股。
-#   (2) 這一家自己的股數比要在 k 的 ±SPLIT_SELF_TOL（3%）內才算分割；跨機構推出的倍數只當「有分割跡象」。
-#   (3) 同一檔有好幾家持有時，要有旁證：至少 2 家的股數比貼近同一個 k、或每股市值比 ≤ 0.5（合股是 ≥ 2）大到像分割；只有這一家持有就看自己。
-#       沒有旁證 → 當成沒有分割（買賣），即使 split_factors 有倍數（它用股數比中位數 ±15%，大型股常被大買大賣弄出假倍數，例 Abbott 2024）。
-#   (4) 這一檔確認有分割、但這一家的股數比對不上 → kind＝unsure；每股市值比 ≤ 0.5、split_factors 也推得出倍數、卻沒有任何一家貼近 → 全部 unsure
-#       （分不出是分割還是腰斬，例 META 2022 跌 64%）；不同家貼近不同倍數（互相矛盾）也全部 unsure。（分割倍數不確定，不算買賣，不進加減碼、共同加減碼與換手）。
-#   年度沒有用 0.8～1.25：一年的股價變動大，NVIDIA 2024 真的 10 拆 1、全年漲 171%，k × 每股市值比＝2.71，用 0.8～1.25 會把真分割當成加碼。
-SPLIT_SELF_TOL = 0.03
+# 分割判定（2026-11-23 第二次驗收退回後重寫）。原本 diff_year 直接套跨機構 split_factors 的倍數（2024 NVIDIA 判 5 倍、META 1/2、Cisco 1/3），
+# 第一次修正改用「這一家股數比 ±3% 貼近倍數」，又因候選倍數太多而大量錯配（META 2022 判 8 倍、隨機抽 15 筆 14 筆那年根本沒分割），
+# 也漏掉 NVIDIA 2021、Walmart 2024、Broadcom 2024 等真分割。現在：
+#   (1) 已知分割表 SPLIT_TABLE（寫死，每筆附出處）：表內的股票，生效日落在兩期申報之間就對所有持有者套用該倍數（同一段有兩次就相乘）；
+#       那段期間表內沒有分割 → 倍數 1。分割時換 CUSIP 的（Lam Research、Arista、Super Micro 2024）把新 CUSIP 併回舊 CUSIP（split_alias）。
+#   (2) 不在表內：只有「像分割」（拆股前每股 ≥ SPLIT_FWD_MIN_PRICE 且每股市值比 ≤ SPLIT_FWD_MAX_R；合股前 < SPLIT_REV_MAX_PRICE 且 ≥ SPLIT_REV_MIN_R）
+#       才考慮分割；要 ≥ 3 家持有、股數比中位數在 k 的 ±SPLIT_MED_TOL（5%）內、至少一半（≥ 3 家）在 ±10% 內、而且 k × 每股市值比在 band（0.5～2）內，
+#       才對所有持有者套 k。
+#   (3) 不在表內、像分割、但 (2) 不成立：有 ≥ 2 家（只有 1～2 家持有時有任何一家）股數比同向大跳（拆股方向 ≥ 1.5、合股方向 ≤ 0.67）
+#       → 全部持有者標 unsure（分割倍數不確定，不算買賣、不進共同加減碼與換手）；沒有大跳 → 倍數 1。
+#   (4) 不像分割 → 倍數 1（不論股數比多像整數倍）。
 SPLIT_FWD_MIN_PRICE = 30.0
 SPLIT_REV_MAX_PRICE = 10.0
-SPLIT_AMB_R = 0.5          # 每股市值比 ≤ 0.5（拆股前價位）＝分不出是分割還是腰斬
-SPLIT_FWD_MAX_R = 0.75     # 拆股後每股市值一定變小：每股市值比 > 0.75（例：Abbott 2024 是 1.03）不可能是拆股（2 拆 1 又漲 50% 才到 0.75）
+SPLIT_FWD_MAX_R = 0.75     # 拆股後每股市值一定變小：比 > 0.75（例：Abbott 2024 是 1.03）不當成拆股
 SPLIT_REV_MIN_R = 1.33     # 合股後每股市值一定變大
-SPLIT_BAND_YEAR = (0.3, 3.0)
+SPLIT_MED_TOL = 0.05
+SPLIT_MIN_HOLDERS = 3
+SPLIT_CLUSTER_TOL = 0.10   # 另外要至少一半（且 ≥ 3 家）持有者的股數比在 k 的 ±10% 內：大跌時各家逢低加碼的股數比很分散，中位數碰巧貼近整數倍不算（例 Exxon 2020 中位數 ≈ 3）
+SPLIT_JUMP = 1.5
+SPLIT_BAND_YEAR = (0.5, 2.0)
 SPLIT_BAND_QUARTER = (0.5, 2.0)
 
+# 已知分割表（2026-11-23 以一般網頁查證；出處等級 high＝公司新聞稿／投資人關係頁或其 8-K 附件，medium＝主要財經媒體）。
+# 欄位：CUSIP 前 8 碼、代號、生效日（分割後第一個交易日或股票股利發放日，落在兩期申報期間之間才套用）、倍數、出處、等級、分割後的新 CUSIP 前 8 碼。
+# 查不到出處的不寫進來（例：Super Micro 2026 出現的 86800U50）。
+SPLIT_TABLE = [
+    ("67066G10", "NVDA", "2006-04-06", 2, "https://www.sec.gov/Archives/edgar/data/0001045810/000104581006000010/pressrelease.htm", "high", None),
+    ("67066G10", "NVDA", "2007-09-10", 1.5, "https://www.sec.gov/Archives/edgar/data/1045810/000104581007000042/exhibit.htm", "high", None),
+    ("67066G10", "NVDA", "2021-07-20", 4, "https://nvidianews.nvidia.com/news/nvidia-announces-four-for-one-stock-split-pending-stockholder-approval-at-annual-meeting-set-for-june-3", "high", None),
+    ("67066G10", "NVDA", "2024-06-10", 10, "https://www.nasdaq.com/articles/nvidia-has-split-its-stock-480-1-2000-heres-when-expect-next-stock-split", "medium", None),
+    ("03783310", "AAPL", "2005-02-28", 2, "https://www.fool.com/investing/how-to-invest/stocks/stock-split/apple-history", "medium", None),
+    ("03783310", "AAPL", "2014-06-09", 7, "https://www.apple.com/newsroom/2014/04/23Apple-Expands-Capital-Return-Program-to-Over-130-Billion/", "high", None),
+    ("03783310", "AAPL", "2020-08-31", 4, "https://www.apple.com/newsroom/2020/07/apple-reports-third-quarter-results/", "high", None),
+    ("88160R10", "TSLA", "2020-08-31", 5, "https://ir.tesla.com/press-release/tesla-announces-five-one-stock-split", "high", None),
+    ("88160R10", "TSLA", "2022-08-25", 3, "https://ir.tesla.com/press-release/tesla-announces-three-one-stock-split", "high", None),
+    ("02313510", "AMZN", "2022-06-06", 20, "https://www.cnbc.com/2022/03/09/amazon-announces-20-for-1-stock-split-10-billion-buyback.html", "medium", None),
+    ("02079K30", "GOOGL", "2022-07-18", 20, "https://fortune.com/2022/02/02/alphabet-20-to-1-stock-split-google-shares-masses-dow-djia/", "medium", None),
+    ("02079K10", "GOOG", "2022-07-18", 20, "https://fortune.com/2022/02/02/alphabet-20-to-1-stock-split-google-shares-masses-dow-djia/", "medium", None),
+    ("38259P50", "GOOGL", None, 1, "2014 年 C 股是另發新股（38259P70），A 股股數不變；列在表內＝這段期間沒有分割", "medium", None),
+    ("93114210", "WMT", "2024-02-26", 3, "https://corporate.walmart.com/news/2024/01/30/walmart-announces-3-for-1-stock-split", "high", None),
+    ("11135F10", "AVGO", "2024-07-15", 10, "https://investors.broadcom.com/news-releases/news-release-details/broadcom-inc-announces-second-quarter-fiscal-year-2024-financial", "high", None),
+    ("16965610", "CMG", "2024-06-26", 50, "https://ir.chipotle.com/2024-06-26-CHIPOTLE-NYSE-CMG-SHARES-TO-BEGIN-TRADING-ON-A-POST-SPLIT-BASIS-TODAY", "high", None),
+    ("46120E60", "ISRG", "2017-10-06", 3, "https://investor.intuitivesurgical.com/news-releases/news-release-details/intuitive-board-directors-approves-three-one-stock-split", "high", None),
+    ("46120E60", "ISRG", "2021-10-05", 3, "https://investor.intuitivesurgical.com/news-releases/news-release-details/intuitive-board-directors-approves-three-one-stock-split", "high", None),
+    ("17290810", "CTAS", "2024-09-12", 4, "https://www.cintas.com/about/newsroom/details/news/2024/05/02/cintas-board-of-directors-approves-4-for-1-stock-split/", "high", None),
+    ("24353710", "DECK", "2024-09-17", 6, "https://www.businesswire.com/news/home/20240913095482/en/Deckers-Brands-Announces-Stockholder-Approval-of-Six-For-One-Forward-Stock-Split-and-Proportionate-Increase-in-Authorized-Common-Stock", "high", None),
+    ("67958010", "ODFL", "2010-08-23", 1.5, "https://ir.odfl.com/news-events/press-releases/detail/22/old-dominion-freight-line-declares-three-for-two-stock-split", "high", None),
+    ("67958010", "ODFL", "2012-09-07", 1.5, "https://ir.odfl.com/news-events/press-releases/detail/61/old-dominion-freight-line-declares-three-for-two-stock-split", "high", None),
+    ("67958010", "ODFL", "2020-03-24", 1.5, "https://www.sec.gov/Archives/edgar/data/878927/000156459020005651/odfl-ex991_6.htm", "high", None),
+    ("67958010", "ODFL", "2024-03-28", 2, "https://www.sec.gov/Archives/edgar/data/878927/000095017024016210/odfl-ex99_1.htm", "high", None),
+    ("89235610", "TSCO", "2024-12-20", 5, "https://corporate.tractorsupply.com/newsroom/news-releases/news-releases-details/2025/Tractor-Supply-Company-Reports-Fourth-Quarter-and-Fiscal-Year-2024-Financial-Results-Provides-Fiscal-Year-2025-Outlook/default.aspx", "high", None),
+    ("21720410", "CPRT", "2017-04-11", 2, "https://www.sec.gov/Archives/edgar/data/0000900075/000090007517000023/cprt03272017ex991.htm", "high", None),
+    ("21720410", "CPRT", "2023-08-22", 2, "https://www.businesswire.com/news/home/20230804863446/en", "high", None),
+    ("28176E10", "EW", "2010-05-27", 2, "https://www.sec.gov/Archives/edgar/data/0001099800/000110465910019272/a10-7998_1ex99d1.htm", "high", None),
+    ("28176E10", "EW", "2015-12-11", 2, "https://www.prnewswire.com/news-releases/edwards-lifesciences-announces-two-for-one-stock-split-300181321.html", "high", None),
+    ("28176E10", "EW", "2020-05-29", 3, "https://www.edwards.com/gb/newsroom/news/2020-05-07-edwards-announces-updates-from-annual-meeting", "high", None),
+    ("08467070", "BRK.B", "2010-01-21", 50, "https://berkshirehathaway.com/news/2010news.html", "high", None),
+    ("65339F10", "NEE", "2020-10-27", 4, "https://www.investor.nexteraenergy.com/news-and-events/news-releases/2020/10-16-2020-194011006", "high", None),
+    ("35671D85", "FCX", "2011-02-01", 2, "https://investors.fcx.com/investors/news-releases/news-release-details/2010/FCX-Declares-100-per-Share-Supplemental-Common-Stock-Dividend-and-Two-for-one-Stock-Split/default.aspx", "high", None),
+    ("34341210", "FLR", "2008-07-16", 2, "https://www.sec.gov/Archives/edgar/data/0001124198/000110465908031775/a08-13918_1ex99d1.htm", "high", None),
+    ("19244610", "CTSH", "2014-03-07", 2, "https://news.cognizant.com/2014-02-05-Cognizant-Reports-Fourth-Quarter-and-Full-Year-2013-Results", "high", None),
+    ("20030N10", "CMCSA", "2017-02-17", 2, "https://corporate.comcast.com/news-information/news-feed/comcast-increases-dividend-announces-two-for-one-stock-split-and-expects-to-repurchase-5-billion-of-stock-in-2017", "high", None),
+    ("20825C10", "COP", "2005-06-01", 2, "https://www.pr.com/press-release/1274", "medium", None),
+    ("76171310", "RAI", "2006-08-14", 2, "https://www.sec.gov/Archives/edgar/data/0001275283/000095014406006928/g02524exv99w1.htm", "high", None),
+    ("64110L10", "NFLX", "2015-07-15", 7, "https://www.prnewswire.com/news-releases/netflix-announces-seven-for-one-stock-split-300103305.html", "high", None),
+    ("61174X10", "MNST", "2023-03-28", 2, "https://www.nasdaq.com/articles/the-monster-stock-split-stock-nobody-is-talking-about", "medium", None),
+    ("61174X10", "MNST", "2026-08-11", 2, "https://seekingalpha.com/pr/20577115-monster-beverage-declares-two-for-one-stock-split", "high", None),
+    ("22788C10", "CRWD", "2026-07-02", 4, "https://nasdaq.com/articles/crowdstrike-just-announced-4-1-stock-split-and-robust-results-stock-buy", "medium", None),
+    ("14686910", "CVNA", "2026-05-07", 5, "https://press.carvana.com/carvana-board-of-directors-approves-5-for-1-forward-stock-split/", "high", None),
+    ("09857L10", "BKNG", "2026-04-06", 25, "https://www.bloomberg.com/news/articles/2026-02-18/after-16-831-jump-booking-splits-one-of-the-priciest-us-stocks", "medium", None),
+    ("57636Q10", "MA", "2014-01-22", 10, "https://investor.mastercard.com/investor-news/investor-news-details/2013/MasterCards-Board-of-Directors-Announces-Capital-Actions/default.aspx", "high", None),
+    ("92826C83", "V", "2015-03-19", 4, "https://www.fool.com/investing/2016/09/01/mastercards-stock-split-history.aspx", "medium", None),
+    ("82509L10", "SHOP", "2022-06-29", 10, "https://www.fool.com/investing/2022/06/29/with-stock-splits-underway-these-2-beaten-down-sto", "medium", None),
+    ("25213110", "DXCM", "2022-06-13", 4, "https://www.nasdaq.com/articles/dexcoms-stock-split-is-complete%3A-is-it-time-to-buy", "medium", None),
+    ("51280710", "LRCX", "2024-10-03", 10, "https://ca.finance.yahoo.com/news/lam-research-repurchase-10-billion-112740289.html", "medium", "51280730"),
+    ("86800U10", "SMCI", "2024-10-01", 10, "https://www.nasdaq.com/articles/wall-streets-newest-artificial-intelligence-ai-stock-split-has-arrived-and-its-following", "medium", "86800U30"),
+    ("04041310", "ANET", "2021-11-18", 4, "https://s21.q4cdn.com/861911615/files/doc_news/Arista-Networks-Completes-Four-for-One-Stock-Split-2021.pdf", "high", None),
+    ("04041310", "ANET", "2024-12-04", 4, "https://investors.arista.com/Communications/Press-Releases-and-Events/Press-Release-Detail/2024/Arista-Networks-Completes-Four-for-One-Stock-Split-2024-UzV4VbnUJu/default.aspx", "high", "04041320"),
+    ("69743510", "PANW", "2022-09-14", 3, "https://capital.com/en-ae/analysis/palo-alto-networks-stock-split", "medium", None),
+    ("69743510", "PANW", "2024-12-16", 2, "https://capital.com/en-ae/analysis/palo-alto-networks-stock-split", "medium", None),
+]
+SPLIT_ALIAS = {e[6]: e[0] for e in SPLIT_TABLE if e[6]}          # 分割時換的新 CUSIP → 舊 CUSIP（併成同一檔）
+_SPLIT_BY = {}
+for _e in SPLIT_TABLE:
+    _SPLIT_BY.setdefault(_e[0], []).append(_e)
 
-def _split_ok(k, p0, r, band):
-    if r is None or p0 is None or not band[0] <= r * k <= band[1]:
-        return False
-    return p0 >= SPLIT_FWD_MIN_PRICE and r <= SPLIT_FWD_MAX_R if k > 1 else p0 < SPLIT_REV_MAX_PRICE and r >= SPLIT_REV_MIN_R
+
+def split_alias(st):
+    """股票部位 dict 的鍵：分割時換號的新 CUSIP 併回舊 CUSIP（舊的不在才換；顯示用的完整 CUSIP 不動）。就地修改並回傳。"""
+    for new, old in SPLIT_ALIAS.items():
+        for suf in ("", ":PRN"):
+            if new + suf in st and old + suf not in st:
+                st[old + suf] = st.pop(new + suf)
+    return st
 
 
-def split_plan(prev_by_inst, cur_by_inst, band=SPLIT_BAND_YEAR):
-    """{機構: {cusip: k（分割倍數）或 None（分割不確定）}}；沒列到的＝沒有分割（k＝1）。也回傳 split_factors 的 (ks, r_med)。"""
+def table_split(c, d0, d1):
+    """已知分割表：(在表內嗎, d0 之後到 d1（含）之間的分割倍數乘積)。日期是申報期間（季末）。"""
+    es = _SPLIT_BY.get(c[:8])
+    if not es:
+        return False, 1.0
+    k = 1.0
+    for e in es:
+        if e[2] and d0 < e[2] <= d1:
+            k *= e[3]
+    return True, k
+
+
+def _suspect(p0, r):
+    if r is None or p0 is None:
+        return 0
+    if p0 >= SPLIT_FWD_MIN_PRICE and r <= SPLIT_FWD_MAX_R:
+        return 1
+    if p0 < SPLIT_REV_MAX_PRICE and r >= SPLIT_REV_MIN_R:
+        return -1
+    return 0
+
+
+def split_plan(prev_by_inst, cur_by_inst, band=SPLIT_BAND_YEAR, periods=None):
+    """{機構: {cusip: k（分割倍數）或 None（分割不確定）}}；沒列到的＝倍數 1。periods＝{機構: (前一期申報期間, 這一期申報期間)}（查分割表用）。
+    也回傳 split_factors 的 (ks, r_med)（舊口徑，只留著給 diff_year 的舊路徑與報表）。"""
     ks, r_med = split_factors(prev_by_inst, cur_by_inst)
     hold = {}
     for key, cur in cur_by_inst.items():
@@ -683,25 +776,29 @@ def split_plan(prev_by_inst, cur_by_inst, band=SPLIT_BAND_YEAR):
     allk = SPLITS + tuple(1 / x for x in SPLITS)
     plan = {}
     for c, hs in hold.items():
+        if c[:8] in _SPLIT_BY and periods:
+            for key, s, _ in hs:
+                if key in periods:
+                    _, k = table_split(c, *periods[key])
+                    if k != 1.0:
+                        plan.setdefault(key, {})[c] = k
+            continue
         p0s = [x[2] for x in hs if x[2]]
         p0, r = (statistics.median(p0s) if p0s else None), r_med.get(c)
-        cands = [k for k in allk if _split_ok(k, p0, r, band)]
-        near = {key: min((k for k in cands if abs(s / k - 1) <= SPLIT_SELF_TOL), key=lambda k: abs(s / k - 1), default=None) for key, s, _ in hs}
-        votes = {}
-        for k in near.values():
-            if k is not None:
-                votes[k] = votes.get(k, 0) + 1
-        # 每股市值腰斬以上（拆股前價位）或翻倍以上（合股前價位）：可能是分割、也可能是大跌／大漲，只靠申報分不出來
-        amb = r is not None and p0 is not None and ((p0 >= SPLIT_FWD_MIN_PRICE and r <= SPLIT_AMB_R) or (p0 < SPLIT_REV_MAX_PRICE and r >= 1 / SPLIT_AMB_R))
-        evidence = amb and c in ks and _split_ok(ks[c], p0, r, band)
-        ok = {k for k, n in votes.items() if n >= 2 or len(hs) == 1 or amb}   # 有人貼近 k，而且有旁證：≥ 2 家、只有一家持有、或每股市值變化大到像分割
-        if len(ok) > 1:                        # 不同家貼近不同倍數（例 Alphabet 2022 有人像 20、有人像 40）：互相矛盾 → 全部不確定
-            ok = set()
-            evidence = True
-        if ok:
+        d = _suspect(p0, r)
+        if not d:
+            continue
+        k = None
+        if len(hs) >= SPLIT_MIN_HOLDERS:
+            m = statistics.median(s for _, s, _ in hs)
+            k = next((x for x in allk if (x > 1) == (d > 0) and abs(m / x - 1) <= SPLIT_MED_TOL and band[0] <= r * x <= band[1]
+                      and sum(abs(s / x - 1) <= SPLIT_CLUSTER_TOL for _, s, _ in hs) >= max(SPLIT_MIN_HOLDERS, (len(hs) + 1) // 2)), None)
+        if k is not None:
             for key, s, _ in hs:
-                plan.setdefault(key, {})[c] = near[key] if near[key] in ok else None
-        elif evidence:                         # 像分割、跨機構也推得出倍數，但沒有任何一家貼近：分不出是分割還是大跌 → 全部不確定
+                plan.setdefault(key, {})[c] = k
+            continue
+        jumps = sum(1 for _, s, _ in hs if (s >= SPLIT_JUMP if d > 0 else s <= 1 / SPLIT_JUMP))
+        if jumps >= (2 if len(hs) >= SPLIT_MIN_HOLDERS else 1):
             for key, s, _ in hs:
                 plan.setdefault(key, {})[c] = None
     return plan, ks, r_med
@@ -809,7 +906,7 @@ def analyze(raw=RAW, out=OUT, log=print, write=True, keep=None):
                 continue
             s = year_summary(parsed, meta)
             years.append(s)
-            stock[(inst["key"], y)] = _stock(positions(parsed["rows"]))
+            stock[(inst["key"], y)] = split_alias(_stock(positions(parsed["rows"])))
             note = "；".join(x for x in ("不是第 4 季（取當年最後一份）" if r.get("not_q4") else "", "單位依每股市值修正" if parsed["unit_fixed"] else "", "部分持股以機密方式另報，公開表不完整" if parsed.get("confidential") else "",
                                          "寬鬆模式解析（8 碼、選擇權或缺前導 0 的 CUSIP）" if parsed["fmt"] == "text-loose" else "",
                                          f"和封面總值差 {100 * s['check']:+.2f}%" if s["check"] is not None and abs(s["check"]) > 0.005 else "") if x)
@@ -824,7 +921,8 @@ def analyze(raw=RAW, out=OUT, log=print, write=True, keep=None):
         cur_by = {k: stock[(k, y)] for k in prev_by}
         if not cur_by:
             continue
-        plan, ks, r_med = split_plan(prev_by, cur_by)
+        rep = lambda k, yy: next(s["report"] for s in per_inst[k]["years"] if s["year"] == yy)   # noqa: E731
+        plan, ks, r_med = split_plan(prev_by, cur_by, periods={k: (rep(k, y - 1), rep(k, y)) for k in cur_by})
         diffs = {k: diff_year(prev_by[k], cur_by[k], ks, r_med, plan.get(k, {})) for k in cur_by}
         if keep is not None:
             keep.setdefault("diffs", {}).update({(k, y): d for k, d in diffs.items()})
@@ -837,7 +935,9 @@ def analyze(raw=RAW, out=OUT, log=print, write=True, keep=None):
         nq = sorted({next(s["report"] for s in per_inst[k]["years"] if s["year"] == y) for k in cur_by})
         common.append(dict(year=y, n_inst=len(cur_by), insts=[labels[k] for k in cur_by], adds=adds[:15], cuts=cuts[:10],
                            not_q4=any(not r.endswith("-12-31") for r in nq), report=nq[-1],
-                           n_adds=len(adds), n_cuts=len(cuts)))
+                           n_adds=len(adds), n_cuts=len(cuts),
+                           n_unsure=sum(sum(x["kind"] == "unsure" for x in d) for d in diffs.values()),        # 2026-11-23：分割不確定（不算買賣）的逐檔筆數
+                           n_split=sum(sum(x["split"] != 1.0 for x in d) for d in diffs.values())))
     fs = raw / "fetch_status.json"
     site = dict(version=VERSION, built=dt.date.today().isoformat(), limits=LIMITS,
                 fetch=json.loads(fs.read_text(encoding="utf-8")) if fs.exists() else None,
@@ -1145,32 +1245,38 @@ def _selftest():
     check(d["CCC"]["kind"] == "exit" and d["CCC"]["delta"] == -30e6 and d["DDD"]["kind"] == "new", "出清與新增")
     ks1, r1 = split_factors({"x": A0}, {"x": A1})
     check(diff_year(A0, A1, ks1, r1)[0] and {x["cusip"]: x for x in diff_year(A0, A1, ks1, r1)}["AAA"]["kind"] == "hold", "單一機構的精確 10 倍也當分割")
-    # 分割判定（2026-11-23 驗收退回）：跨機構推出錯的倍數時，要看這一家自己的股數比；價格層級擋掉大型股合股、低價股拆股
+    # 分割判定（2026-11-23 第二次退回後）：已知分割表優先；表外要 ≥ 3 家股數比中位數 ±5%；像分割又對不上 → unsure
     P_ = lambda v, sh: dict(name="X", cls="", value=v * sh, shares=sh)   # noqa: E731  v＝每股市值
-    nv0 = {h: {"NVDA": P_(500, 1e5)} for h in "abcd"}
-    nv1 = {"a": {"NVDA": P_(135, 9.8e5)}, "b": {"NVDA": P_(135, 4.6e5)}, "c": {"NVDA": P_(135, 3.2e5)}, "d": {"NVDA": P_(135, 0.86e5)}}
-    ksn, _ = split_factors(nv0, nv1)
-    pl, ks2, rm2 = split_plan(nv0, nv1)
-    dn = {h: diff_year(nv0[h], nv1[h], ks2, rm2, pl.get(h, {}))[0] for h in "abcd"}
-    check(ksn.get("NVDA") == 4 and dn["a"]["split"] == 10 and dn["a"]["kind"] == "hold" and dn["c"]["kind"] == "unsure" and dn["d"]["kind"] == "unsure"
-          and dn["c"]["delta"] == 0 and diff_year(nv0["c"], nv1["c"], ksn, rm2)[0]["kind"] == "cut",
-          f"跨機構推出錯的倍數（{ksn.get('NVDA')}）：股數比 9.8 的那家判 10 倍、對不上任何倍數的標「分割不確定」不算買賣（舊口徑會算成減碼）")
-    gg1 = {"a": {"NVDA": P_(135, 9.8e5)}, "b": {"NVDA": P_(135, 4.9e5)}, "c": {"NVDA": P_(135, 3.2e5)}, "d": {"NVDA": P_(135, 0.86e5)}}
-    pl, _, _ = split_plan(nv0, gg1)
-    check(all(v == {"NVDA": None} for v in pl.values()) and len(pl) == 4, f"不同家貼近不同倍數（10 與 5）互相矛盾 → 全部分割不確定 {pl}")
-    mt0 = {h: {"META": P_(350, 1e5)} for h in "abcd"}
-    mt1 = {"a": {"META": P_(580, 0.93e5)}, "b": {"META": P_(580, 0.48e5)}, "c": {"META": P_(580, 0.5e5)}, "d": {"META": P_(580, 0.6e5)}}
-    pl, ks2, rm2 = split_plan(mt0, mt1)
-    dm = diff_year(mt0["c"], mt1["c"], ks2, rm2, pl.get("c", {}))[0]
-    check(split_factors(mt0, mt1)[0].get("META") == 0.5 and pl == {} and dm["kind"] == "cut" and dm["split"] == 1.0,
-          "每股 350 美元的股票不會合股：跨機構看起來像 1/2 也不算分割，股數減半＝減碼")
-    sp0 = {h: {"SSS": P_(200, 1e5)} for h in "abc"}
-    sp1 = {"a": {"SSS": P_(110, 2e5)}, "b": {"SSS": P_(110, 2.01e5)}, "c": {"SSS": P_(110, 1.5e5)}}
-    pl, ks2, rm2 = split_plan(sp0, sp1)
-    check(pl == {"a": {"SSS": 2}, "b": {"SSS": 2}, "c": {"SSS": None}}, f"真的 2 拆 1：股數比貼近 2 的兩家算分割、1.5 那家不確定 {pl}")
-    rv0, rv1 = {"a": {"RRR": P_(2, 1e6)}}, {"a": {"RRR": P_(19, 1e5)}}
-    pl, ks2, rm2 = split_plan(rv0, rv1)
-    check(pl == {"a": {"RRR": 0.1}} and diff_year(rv0["a"], rv1["a"], ks2, rm2, pl["a"])[0]["kind"] == "hold", "低價股 10 合 1（只有一家持有）：看自己的股數比")
+    Y = lambda y: (f"{y - 1}-12-31", f"{y}-12-31")                      # noqa: E731
+
+    def run(c, p0, p1, ss, year):
+        prev = {f"h{i}": {c: P_(p0, 1e5)} for i in range(len(ss))}
+        cur = {f"h{i}": {c: P_(p1, 1e5 * x)} for i, x in enumerate(ss)}
+        pl, ks2, rm2 = split_plan(prev, cur, periods={h: Y(year) for h in prev})
+        return {h: diff_year(prev[h], cur[h], ks2, rm2, pl.get(h, {}))[0] for h in prev}
+    d = run("67066G10", 522, 294, [4.0, 1.0, 3.2, 0.7], 2021)          # NVIDIA 2021 4 拆 1（表內）
+    check(all(x["split"] == 4 for x in d.values()) and d["h0"]["kind"] == "hold" and d["h1"]["kind"] == "cut", "表內 NVIDIA 2021：所有持有者套 4 倍（股數比 1.0 的那家其實是減碼 75%）")
+    d = run("93114210", 155, 60, [3.0, 2.0, 4.5], 2024)                 # Walmart 2024 3 拆 1
+    check(all(x["split"] == 3 for x in d.values()) and d["h1"]["kind"] == "cut" and d["h2"]["kind"] == "add", "表內 Walmart 2024：3 倍")
+    d = run("11135F10", 1550, 230, [9.0, 10.0, 12.0], 2024)              # Broadcom 2024 10 拆 1
+    check(all(x["split"] == 10 for x in d.values()) and d["h0"]["kind"] == "cut" and d["h1"]["kind"] == "hold", "表內 Broadcom 2024：10 倍（股數比 9 的那家是減碼，不是共同加碼）")
+    d = run("30303M10", 336, 120, [8.0, 1.0, 0.6, 2.5], 2022)            # META 2022 沒分割、跌 64%（不在表內）
+    check(all(x["split"] == 1.0 for x in d.values()) and all(x["kind"] == "unsure" for x in d.values()) and not any(x["split"] == 8 for x in d.values()),
+          f"META 2022 不得判 8 倍 {[(x['kind'], x['split']) for x in d.values()]}")
+    d = run("88160R10", 1056, 123, [3.0, 4.6, 2.2], 2022)                # Tesla 2022 3 拆 1（表內；舊口徑有一家判 5 倍）
+    check(all(x["split"] == 3 for x in d.values()), "表內 Tesla 2022：3 倍（不是 5）")
+    d = run("67066G10", 140, 290, [4.4], 2019)                           # 表內但那一年沒有分割 → 倍數 1
+    check(d["h0"]["split"] == 1.0 and d["h0"]["kind"] == "add", "表內股票、那一年沒有分割：倍數 1")
+    d = run("ZZZZZZ10", 200, 110, [2.0, 2.02, 1.97, 1.5], 2024)          # 表外、像分割、≥ 3 家中位數 ±5% → 2 倍
+    check(all(x["split"] == 2 for x in d.values()), "表外：≥ 3 家股數比中位數貼近 2、每股市值比 0.55 → 2 倍")
+    d = run("ZZZZZZ10", 200, 110, [2.0, 2.02], 2024)                     # 表外、只有 2 家巧合 → 不指定倍數，標不確定
+    check(all(x["kind"] == "unsure" for x in d.values()), "表外：只有 2 家貼近 2，不指定倍數 → 分割不確定")
+    d = run("ZZZZZZ10", 200, 60, [9.8, 4.6, 2.9, 0.86], 2024)            # 跨機構推出錯的倍數、這家對不上 → 不算分割，也不算買賣
+    check(all(x["kind"] == "unsure" for x in d.values()), "表外：像分割、中位數對不上任何倍數、多家大跳 → 全部分割不確定（不算加減碼）")
+    d = run("ZZZZZZ10", 110, 113, [2.0, 3.0, 0.5], 2024)                 # 每股市值沒變小 → 不像分割，股數 2 倍就是加碼
+    check(d["h0"]["kind"] == "add" and d["h0"]["split"] == 1.0, "表外：每股市值比 1.03（例 Abbott 2024）→ 不像分割，股數 2 倍＝加碼")
+    st_ = split_alias({"51280730": dict(name="LAM", cls="", value=1.0, shares=1.0, cusip="512807306")})
+    check(list(st_) == ["51280710"] and table_split("51280710", "2023-12-31", "2024-12-31") == (True, 10), "Lam Research 2024 換號：新 CUSIP 併回舊的、套 10 倍")
     # 跨機構共同加碼
     adds, cuts = common_moves({"x": diff_year(A0, A1, ks, r), "y": diff_year(A0, A1, ks, r), "z": diff_year(A0, A1, ks, r)}, dict(x="X", y="Y", z="Z"))
     check([a["cusip"] for a in adds] == ["BBB", "DDD"] and adds[0]["n"] == 3 and [c["cusip"] for c in cuts] == ["CCC"], f"共同加碼／減碼 {[a['cusip'] for a in adds]}")

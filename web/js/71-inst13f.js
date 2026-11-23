@@ -50,6 +50,9 @@ function i13Common(D, box) {
       years.length > 1 ? i13Select("年", years.map((y) => [y.year, y.not_q4 ? `${y.year}（${String(y.report).slice(5)} 比 ${y.year - 1} 年底）` : `${y.year}（比 ${y.year - 1}）`]), cur, (k) => { cur = k; store.set("i13:cy", k); draw(); }) : null,
       h("p", { class: "i13-lead" }, h("b", { class: "num" }, `${Y.n_adds} 檔`), `被至少 ${D.rules.common_min} 家同時加碼（${Y.n_inst} 家有資料：${Y.insts.join("、")}）；`,
         h("b", { class: "num" }, `${Y.n_cuts} 檔`), "被同時減碼。"),
+      Y.n_unsure != null ? h("p", { class: "cs-warn i13-unsure" }, h("b", {}, "分割不確定："),
+        `這一年各家合計 ${Y.n_unsure} 筆逐檔變化像股票分割、但分割倍數對不上（不在已知分割表、股數比也湊不出一致的倍數），不算買賣，不進上面的共同加碼／減碼；`
+        + `另有 ${Y.n_split ?? 0} 筆依已知分割表或多家一致的倍數調整過。`) : null,
       Y.adds.length ? tbl(Y.adds.slice(0, SHOW)) : null,
       Y.adds.length > SHOW ? moreBox(`再看 ${Y.adds.length - SHOW} 檔（依家數、金額排序）`, tbl(Y.adds.slice(SHOW))) : null,
       h("p", { class: "note" }, `加碼＝新買或股數增加 ≥ ${Math.round(100 * D.rules.add_min)}%，而且每家金額 ≥ ${i13Usd(D.rules.add_usd_min)}；金額＝股數變化 × 年底每股市值。`,
