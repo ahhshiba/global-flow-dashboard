@@ -35,6 +35,7 @@ function applyLazy(key, v) {
   else if (key === "twmarket") GFD.twmarket = v;         // 「台股」分頁（22-twmarket.js）
   else if (key === "cot") GFD.cot = v;                   // 「熱錢部位」分頁（23-cot.js）
   else if (key === "profiles") GFD.profiles = v;         // 「機構檔案」分頁（24-profiles.js）
+  else if (key === "shorts") GFD.shorts = v;             // 機構具名空單（74-shorts.js，「機構檔案」分頁的一段）
   else if (key === "detail") {
     Object.assign(DETAIL, v);                        // DETAIL 和 GFD.detail 是同一個物件：尾巴換成完整日線
     for (const k of Object.keys(INSTR_CACHE)) delete INSTR_CACHE[k];

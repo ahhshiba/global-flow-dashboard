@@ -841,6 +841,18 @@ def run(log=print):
         tb = " ⏎ ".join(x for x in traceback.format_exc().strip().splitlines()[-6:] if x.strip())
         log(f"[cot] 警告：熱錢部位失敗，這次略過（其他分析不受影響）：{exc!r}｜{tb}")
         SOFT_FAILS.append(("cot", exc))
+    # 機構具名空單（2026-11-23，gfd/shorts.py）：歐洲／英國／日本主管機關的 ≥0.5% 具名揭露。只讀快取＋每次最多補 5 次請求
+    # （快取是空的＝還沒手動回補，略過不連網），寫 data/shorts/site.json（不進 analysis.json）。失敗只記 SOFT_FAILS
+    try:
+        from . import shorts as SHORTS
+        upd_err = SHORTS.build(log=log)
+        if upd_err is not None:
+            SOFT_FAILS.append(("shorts", upd_err))
+    except Exception as exc:  # noqa: BLE001
+        import traceback
+        tb = " ⏎ ".join(x for x in traceback.format_exc().strip().splitlines()[-6:] if x.strip())
+        log(f"[shorts] 警告：機構具名空單失敗，這次略過（其他分析不受影響）：{exc!r}｜{tb}")
+        SOFT_FAILS.append(("shorts", exc))
     out = dict(
         generated_at=dt.datetime.now(TPE).isoformat(timespec="seconds"),
         fetched_at=sraw.get("fetched_at"),
