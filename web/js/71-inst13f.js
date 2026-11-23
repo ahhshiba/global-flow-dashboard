@@ -141,7 +141,10 @@ function i13Yearly(S) {
       sv("text", { x: ml - 6, y: V(v) + 3.5, "text-anchor": "end" }, fmtNum(v, 0)));
   }
   Y.forEach((y, k) => {
-    if (y.n_cuts > y.n_adds) svg.append(sv("rect", { x: X(k) - pw / (Y.length - 1) / 2, y: mt, width: pw / (Y.length - 1), height: ph, style: "fill:var(--accent-soft)" }));
+    if (y.n_cuts > y.n_adds) {        // 底色限制在圖框內（頭尾兩年只畫半格；年份少時整格會超出圖框）
+      const hw = pw / (Y.length - 1) / 2, a0 = Math.max(ml, X(k) - hw), a1 = Math.min(ml + pw, X(k) + hw);
+      svg.append(sv("rect", { x: a0, y: mt, width: a1 - a0, height: ph, style: "fill:var(--accent-soft)" }));
+    }
     if (k % (Y.length > 14 ? 5 : 2) === 0 || k === Y.length - 1) svg.append(sv("text", { x: X(k), y: H - 8, "text-anchor": "middle" }, String(y.year) + (y.not_q4 ? "*" : "")));
   });
   for (const [key, color, dash] of [["n_adds", "var(--s1)", null], ["n_cuts", "var(--s2)", "5 3"]]) {
