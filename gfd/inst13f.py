@@ -25,9 +25,9 @@
    前 10 大與權重（權重＝÷股票部位市值）、產業粗分（發行人名稱關鍵字，SECTOR_RULES；不是正式產業分類）、
    和前一年比的新增／出清／加碼最多／減碼最多前 5 檔。
    加碼金額＝(今年股數 − 去年股數×分割倍數) × 今年每股市值；新增＝去年沒有；出清＝今年沒有（金額＝去年市值）。
-   分割偵測（沒有外部股價，只用申報本身）：同一個 CUSIP 跨機構的「每股市值」中位數比 r 和持股股數比 s，
-   ≥3 家同時持有時 s 的中位數落在某個倍數 k 的 ±15% 內、且 r×k 在 0.3～3 之間 → 視為 k 倍分割（反分割同理）；
-   不到 3 家時，該機構自己的 s 要落在 k 的 ±3% 內。CUSIP 換號（併購、反分割常換號）會被看成「出清＋新增」。
+   分割偵測（沒有外部股價，只用申報本身；2026-11-23 改寫，見 split_plan）：價格層級（拆股前每股 ≥ 30 美元且每股市值比 ≤ 0.75、合股前 < 10 美元且 ≥ 1.33）、
+   k × 每股市值比在 0.3～3，而且這一家自己的股數比在 k 的 ±3% 內（好幾家持有時另要跨機構有跡象或 ≥ 2 家一致）才算分割；
+   有分割跡象但對不上 → 「分割不確定」，不算買賣。CUSIP 換號（併購、反分割常換號）會被看成「出清＋新增」。
    只比相鄰兩年（前一年沒有資料就不比）；選擇權列（PUT／CALL）的市值是標的名目價值，不列入加減碼。
 5. 跨機構：每年「≥ COMMON_MIN 家同時加碼」（新增或股數增加 ≥ ADD_MIN）且每家加碼金額 ≥ ADD_USD_MIN 的標的；同樣列出共同減碼。
    這是 13F 上美股多頭部位的變化，不等於整體資金流向。
@@ -108,7 +108,7 @@ LIMITS = [
     "Bridgewater 主要做宏觀（債券、匯率、期貨），Millennium／Citadel 大量用衍生品與槓桿：13F 只是冰山一角，不等於這些機構的整體資金流向。",
     "每年取第 4 季（12 月底）那一份，是季末那一天的快照，季末後 45 天才公布；一年中間的進出看不到。",
     "2013 年第 2 季以前是文字格式，對不上封面總值的年份已略過並標明；申報主體換過（SAC→Point72、Elliott）的年份也可能有缺。",
-    "加碼／減碼用股數變化算（已嘗試排除股票分割，但只靠申報本身判斷）；CUSIP 換號會被看成出清再新增；選擇權不列入。",
+    "加碼／減碼用股數變化算；股票分割只靠申報本身判斷（價格層級＋這一家自己的股數比要貼近分割倍數），對不上的標「分割不確定」、不算買賣；CUSIP 換號會被看成出清再新增；選擇權不列入。",
     "產業是依公司名稱關鍵字粗分，不是正式產業分類；金額 2023 年以後的申報是美元、以前是千美元，這裡一律換成美元。",
 ]
 
@@ -643,8 +643,73 @@ def _holder_split(s, r):
     return 1.0
 
 
-def diff_year(prev, cur, ks, r_med):
-    """一家機構相鄰兩年 → 每檔變化 [dict(cusip, name, kind=new/exit/add/cut/hold, delta（美元）, ratio, split)]。"""
+# 分割判定（2026-11-23 驗收退回後重寫）：原本 diff_year 直接套跨機構 split_factors 的倍數，2024 NVIDIA 判成 5 倍（實際 10 拆 1）、
+# META 判成 1/2、Cisco 判成 1/3（都沒分割），各機構約一成的逐檔變化被當成分割。新規則（split_plan）：
+#   (1) 價格層級：拆股（k > 1）前一期每股市值要 ≥ SPLIT_FWD_MIN_PRICE、每股市值比 ≤ SPLIT_FWD_MAX_R；合股（k < 1）前一期每股市值要 < SPLIT_REV_MAX_PRICE、每股市值比 ≥ SPLIT_REV_MIN_R；
+#       而且 k × 每股市值比落在 band（年度 0.3～3、季度 0.5～2）。大型股不會合股、低價股不會拆股。
+#   (2) 這一家自己的股數比要在 k 的 ±SPLIT_SELF_TOL（3%）內才算分割；跨機構推出的倍數只當「有分割跡象」。
+#   (3) 同一檔有好幾家持有時，要有旁證：至少 2 家的股數比貼近同一個 k、或每股市值比 ≤ 0.5（合股是 ≥ 2）大到像分割；只有這一家持有就看自己。
+#       沒有旁證 → 當成沒有分割（買賣），即使 split_factors 有倍數（它用股數比中位數 ±15%，大型股常被大買大賣弄出假倍數，例 Abbott 2024）。
+#   (4) 這一檔確認有分割、但這一家的股數比對不上 → kind＝unsure；每股市值比 ≤ 0.5、split_factors 也推得出倍數、卻沒有任何一家貼近 → 全部 unsure
+#       （分不出是分割還是腰斬，例 META 2022 跌 64%）；不同家貼近不同倍數（互相矛盾）也全部 unsure。（分割倍數不確定，不算買賣，不進加減碼、共同加減碼與換手）。
+#   年度沒有用 0.8～1.25：一年的股價變動大，NVIDIA 2024 真的 10 拆 1、全年漲 171%，k × 每股市值比＝2.71，用 0.8～1.25 會把真分割當成加碼。
+SPLIT_SELF_TOL = 0.03
+SPLIT_FWD_MIN_PRICE = 30.0
+SPLIT_REV_MAX_PRICE = 10.0
+SPLIT_AMB_R = 0.5          # 每股市值比 ≤ 0.5（拆股前價位）＝分不出是分割還是腰斬
+SPLIT_FWD_MAX_R = 0.75     # 拆股後每股市值一定變小：每股市值比 > 0.75（例：Abbott 2024 是 1.03）不可能是拆股（2 拆 1 又漲 50% 才到 0.75）
+SPLIT_REV_MIN_R = 1.33     # 合股後每股市值一定變大
+SPLIT_BAND_YEAR = (0.3, 3.0)
+SPLIT_BAND_QUARTER = (0.5, 2.0)
+
+
+def _split_ok(k, p0, r, band):
+    if r is None or p0 is None or not band[0] <= r * k <= band[1]:
+        return False
+    return p0 >= SPLIT_FWD_MIN_PRICE and r <= SPLIT_FWD_MAX_R if k > 1 else p0 < SPLIT_REV_MAX_PRICE and r >= SPLIT_REV_MIN_R
+
+
+def split_plan(prev_by_inst, cur_by_inst, band=SPLIT_BAND_YEAR):
+    """{機構: {cusip: k（分割倍數）或 None（分割不確定）}}；沒列到的＝沒有分割（k＝1）。也回傳 split_factors 的 (ks, r_med)。"""
+    ks, r_med = split_factors(prev_by_inst, cur_by_inst)
+    hold = {}
+    for key, cur in cur_by_inst.items():
+        prev = prev_by_inst.get(key) or {}
+        for c, v in cur.items():
+            p = prev.get(c)
+            if p is None or ":" in c or not (v["shares"] > 0 and p["shares"] > 0):
+                continue
+            hold.setdefault(c, []).append((key, v["shares"] / p["shares"], _price(p)))
+    allk = SPLITS + tuple(1 / x for x in SPLITS)
+    plan = {}
+    for c, hs in hold.items():
+        p0s = [x[2] for x in hs if x[2]]
+        p0, r = (statistics.median(p0s) if p0s else None), r_med.get(c)
+        cands = [k for k in allk if _split_ok(k, p0, r, band)]
+        near = {key: min((k for k in cands if abs(s / k - 1) <= SPLIT_SELF_TOL), key=lambda k: abs(s / k - 1), default=None) for key, s, _ in hs}
+        votes = {}
+        for k in near.values():
+            if k is not None:
+                votes[k] = votes.get(k, 0) + 1
+        # 每股市值腰斬以上（拆股前價位）或翻倍以上（合股前價位）：可能是分割、也可能是大跌／大漲，只靠申報分不出來
+        amb = r is not None and p0 is not None and ((p0 >= SPLIT_FWD_MIN_PRICE and r <= SPLIT_AMB_R) or (p0 < SPLIT_REV_MAX_PRICE and r >= 1 / SPLIT_AMB_R))
+        evidence = amb and c in ks and _split_ok(ks[c], p0, r, band)
+        ok = {k for k, n in votes.items() if n >= 2 or len(hs) == 1 or amb}   # 有人貼近 k，而且有旁證：≥ 2 家、只有一家持有、或每股市值變化大到像分割
+        if len(ok) > 1:                        # 不同家貼近不同倍數（例 Alphabet 2022 有人像 20、有人像 40）：互相矛盾 → 全部不確定
+            ok = set()
+            evidence = True
+        if ok:
+            for key, s, _ in hs:
+                plan.setdefault(key, {})[c] = near[key] if near[key] in ok else None
+        elif evidence:                         # 像分割、跨機構也推得出倍數，但沒有任何一家貼近：分不出是分割還是大跌 → 全部不確定
+            for key, s, _ in hs:
+                plan.setdefault(key, {})[c] = None
+    return plan, ks, r_med
+
+
+def diff_year(prev, cur, ks, r_med, plan=None):
+    """一家機構相鄰兩年 → 每檔變化 [dict(cusip, name, kind=new/exit/add/cut/hold/unsure, delta（美元）, ratio, split)]。
+    plan＝split_plan() 給這一家的 {cusip: k 或 None}；給了就只用它（None＝分割不確定 → unsure、delta 0）；沒給＝舊口徑（ks／_holder_split）。"""
     out = []
     for c in set(prev) | set(cur):
         p, v = prev.get(c), cur.get(c)
@@ -657,7 +722,13 @@ def diff_year(prev, cur, ks, r_med):
         if not (p["shares"] > 0 and v["shares"] > 0):
             continue
         s = v["shares"] / p["shares"]
-        k = ks.get(c) or (_holder_split(s, r_med.get(c)) if ":" not in c else 1.0)
+        if plan is not None:
+            k = plan.get(c, 1.0) if ":" not in c else 1.0
+            if k is None:
+                out.append(dict(key=c, cusip=v.get("cusip", c), name=v["name"], kind="unsure", delta=0.0, value=v["value"], prev_value=p["value"], ratio=s, split=1.0))
+                continue
+        else:
+            k = ks.get(c) or (_holder_split(s, r_med.get(c)) if ":" not in c else 1.0)
         adj = s / k
         delta = (v["shares"] - p["shares"] * k) * (v["value"] / v["shares"])
         kind = "add" if adj >= 1 + ADD_MIN else "cut" if adj <= 1 - ADD_MIN else "hold"
@@ -677,7 +748,7 @@ def changes_top(diffs):
                 add=by("add", lambda d: -d["delta"]), cut=by("cut", lambda d: d["delta"]),
                 n_new=sum(d["kind"] == "new" for d in diffs), n_exit=sum(d["kind"] == "exit" for d in diffs),
                 n_add=sum(d["kind"] == "add" for d in diffs), n_cut=sum(d["kind"] == "cut" for d in diffs),
-                splits=sum(1 for d in diffs if d["split"] != 1.0))
+                splits=sum(1 for d in diffs if d["split"] != 1.0), n_unsure=sum(d["kind"] == "unsure" for d in diffs))
 
 
 def common_moves(diffs_by_inst, labels):
@@ -753,8 +824,8 @@ def analyze(raw=RAW, out=OUT, log=print, write=True, keep=None):
         cur_by = {k: stock[(k, y)] for k in prev_by}
         if not cur_by:
             continue
-        ks, r_med = split_factors(prev_by, cur_by)
-        diffs = {k: diff_year(prev_by[k], cur_by[k], ks, r_med) for k in cur_by}
+        plan, ks, r_med = split_plan(prev_by, cur_by)
+        diffs = {k: diff_year(prev_by[k], cur_by[k], ks, r_med, plan.get(k, {})) for k in cur_by}
         if keep is not None:
             keep.setdefault("diffs", {}).update({(k, y): d for k, d in diffs.items()})
         for k, d in diffs.items():
@@ -1074,6 +1145,32 @@ def _selftest():
     check(d["CCC"]["kind"] == "exit" and d["CCC"]["delta"] == -30e6 and d["DDD"]["kind"] == "new", "出清與新增")
     ks1, r1 = split_factors({"x": A0}, {"x": A1})
     check(diff_year(A0, A1, ks1, r1)[0] and {x["cusip"]: x for x in diff_year(A0, A1, ks1, r1)}["AAA"]["kind"] == "hold", "單一機構的精確 10 倍也當分割")
+    # 分割判定（2026-11-23 驗收退回）：跨機構推出錯的倍數時，要看這一家自己的股數比；價格層級擋掉大型股合股、低價股拆股
+    P_ = lambda v, sh: dict(name="X", cls="", value=v * sh, shares=sh)   # noqa: E731  v＝每股市值
+    nv0 = {h: {"NVDA": P_(500, 1e5)} for h in "abcd"}
+    nv1 = {"a": {"NVDA": P_(135, 9.8e5)}, "b": {"NVDA": P_(135, 4.6e5)}, "c": {"NVDA": P_(135, 3.2e5)}, "d": {"NVDA": P_(135, 0.86e5)}}
+    ksn, _ = split_factors(nv0, nv1)
+    pl, ks2, rm2 = split_plan(nv0, nv1)
+    dn = {h: diff_year(nv0[h], nv1[h], ks2, rm2, pl.get(h, {}))[0] for h in "abcd"}
+    check(ksn.get("NVDA") == 4 and dn["a"]["split"] == 10 and dn["a"]["kind"] == "hold" and dn["c"]["kind"] == "unsure" and dn["d"]["kind"] == "unsure"
+          and dn["c"]["delta"] == 0 and diff_year(nv0["c"], nv1["c"], ksn, rm2)[0]["kind"] == "cut",
+          f"跨機構推出錯的倍數（{ksn.get('NVDA')}）：股數比 9.8 的那家判 10 倍、對不上任何倍數的標「分割不確定」不算買賣（舊口徑會算成減碼）")
+    gg1 = {"a": {"NVDA": P_(135, 9.8e5)}, "b": {"NVDA": P_(135, 4.9e5)}, "c": {"NVDA": P_(135, 3.2e5)}, "d": {"NVDA": P_(135, 0.86e5)}}
+    pl, _, _ = split_plan(nv0, gg1)
+    check(all(v == {"NVDA": None} for v in pl.values()) and len(pl) == 4, f"不同家貼近不同倍數（10 與 5）互相矛盾 → 全部分割不確定 {pl}")
+    mt0 = {h: {"META": P_(350, 1e5)} for h in "abcd"}
+    mt1 = {"a": {"META": P_(580, 0.93e5)}, "b": {"META": P_(580, 0.48e5)}, "c": {"META": P_(580, 0.5e5)}, "d": {"META": P_(580, 0.6e5)}}
+    pl, ks2, rm2 = split_plan(mt0, mt1)
+    dm = diff_year(mt0["c"], mt1["c"], ks2, rm2, pl.get("c", {}))[0]
+    check(split_factors(mt0, mt1)[0].get("META") == 0.5 and pl == {} and dm["kind"] == "cut" and dm["split"] == 1.0,
+          "每股 350 美元的股票不會合股：跨機構看起來像 1/2 也不算分割，股數減半＝減碼")
+    sp0 = {h: {"SSS": P_(200, 1e5)} for h in "abc"}
+    sp1 = {"a": {"SSS": P_(110, 2e5)}, "b": {"SSS": P_(110, 2.01e5)}, "c": {"SSS": P_(110, 1.5e5)}}
+    pl, ks2, rm2 = split_plan(sp0, sp1)
+    check(pl == {"a": {"SSS": 2}, "b": {"SSS": 2}, "c": {"SSS": None}}, f"真的 2 拆 1：股數比貼近 2 的兩家算分割、1.5 那家不確定 {pl}")
+    rv0, rv1 = {"a": {"RRR": P_(2, 1e6)}}, {"a": {"RRR": P_(19, 1e5)}}
+    pl, ks2, rm2 = split_plan(rv0, rv1)
+    check(pl == {"a": {"RRR": 0.1}} and diff_year(rv0["a"], rv1["a"], ks2, rm2, pl["a"])[0]["kind"] == "hold", "低價股 10 合 1（只有一家持有）：看自己的股數比")
     # 跨機構共同加碼
     adds, cuts = common_moves({"x": diff_year(A0, A1, ks, r), "y": diff_year(A0, A1, ks, r), "z": diff_year(A0, A1, ks, r)}, dict(x="X", y="Y", z="Z"))
     check([a["cusip"] for a in adds] == ["BBB", "DDD"] and adds[0]["n"] == 3 and [c["cusip"] for c in cuts] == ["CCC"], f"共同加碼／減碼 {[a['cusip'] for a in adds]}")

@@ -113,7 +113,7 @@ function profHabits(P, x) {
     profMiniBox("持股檔數", fin(M.npos) ? fmtNum(M.npos, 0) : "—", "逐年持股檔數（不含選擇權）", pts((r) => r.n_pos), (v) => fmtNum(v, 0)),
     profMiniBox("前 10 大集中度", profPct(M.top10), "前 10 大 ÷ 股票部位市值", pts((r) => r.top10), (v) => profPct(v)),
     profMiniBox("檔數換手", profPct(M.turn_n), "（新進＋出清）÷ 前一年檔數；換代碼不算", pts((r) => (r.pq4 ? null : r.turn_n)), (v) => profPct(v)),
-    profMiniBox("市值換手", profPct(M.turn_v), "½ × Σ|股數變化×每股市值| ÷ 兩年平均市值", pts((r) => (r.pq4 ? null : r.turn_v)), (v) => profPct(v)),
+    profMiniBox("市值換手", profPct(M.turn_v), `½ × Σ|股數變化×每股市值| ÷ 兩年平均市值；「分割不確定」的 ${fmtNum(Y.reduce((a, r) => a + (r.n_unsure || 0), 0), 0)} 檔次不算`, pts((r) => (r.pq4 ? null : r.turn_v)), (v) => profPct(v)),
     profMiniBox("選擇權名目占比", profPct(M.opt, 1), "選擇權名目 ÷ 申報總市值（名目不是權利金）", pts((r) => r.opt), (v) => profPct(v, 1)));
   c.body.append(minis);
   // 持有年數分布
@@ -193,6 +193,12 @@ function profQuarter(P, x) {
       h("p", { class: "cs-warn prof-persist" }, "季末對季末的快照：中間買賣看不到；量化與多經理人平台換手高，單季變化參考價值有限。金額＝股數變化 × 本季每股市值（已排除偵測到的分割），新進算本季市值、出清算上季市值。"),
       h("div", { class: "prof-four" }, [["add", "加碼"], ["cut", "減碼"], ["new", "新進"], ["exit", "出清"]].map(([k, zh]) =>
         h("div", {}, h("h4", { class: "sub-h" }, `${zh}前 ${q[k].length}（共 ${fmtNum(q.counts[k], 0)} 檔）`), profChgTable(q[k], k)))));
+    if ((q.counts.unsure || 0) > 0) {
+      c.body.append(h("h4", { class: "sub-h" }, `分割倍數不確定，不算買賣（${q.counts.unsure} 檔）`),
+        h("div", { class: "tbl-wrap" }, h("table", { class: "data prof-un" }, h("tbody", {}, (q.unsure || []).map((t) => h("tr", {},
+          h("td", {}, t.name, h("span", { class: "sub" }, `股數比 ${fmtNum(t.ratio, 2)}；每股市值變化大到像分割，但股數比對不上分割倍數`)),
+          h("td", { class: "n" }, profUsd(t.value))))))));
+    }
     if (q.recode.length) {
       const rt = (rows) => h("div", { class: "tbl-wrap" }, h("table", { class: "data prof-rc" }, h("tbody", {}, rows.map((p) => h("tr", {},
         h("td", {}, `${p.old} → ${p.new}`, h("span", { class: "sub" }, `${p.cusip_old} → ${p.cusip_new}；${p.why}；股數比 ${fmtNum(p.ratio, 2)}`)),

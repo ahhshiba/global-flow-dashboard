@@ -52,8 +52,9 @@ LIMITS = [
     "量化與多經理人平台（Renaissance、Two Sigma、D. E. Shaw、Millennium、Citadel 等）換手很高，單季或單年的加減碼參考價值有限。",
     "選擇權列的市值是標的股票的名目價值，不是權利金，會放大 Citadel、Millennium 這類機構的申報總額；這裡的股票部位、前 10 大、換手都不含選擇權。",
     "CUSIP 換號（例：Exxon 改組成 ExxonMobil Holdings）會顯示成一出一進：同期一出一進、名稱相同或同發行人且股數相近的，標成「疑似換代碼，不算買賣」；"
-    "股數差太多、或改名又換號的仍會被當成買賣，同發行人不同股別也可能被誤標。",
-    "股票分割只靠申報本身判斷（沒有外部股價）：季對季要調整後每股市值比在 0.8～1.25 才當分割；被當成分割的列會標「已調整 N 倍分割」，仍可能誤判。",
+    "股數差太多、或改名又換號的仍會被當成買賣；同發行人不同股別、同一信託的不同 ETF 也可能被配成換代碼。",
+    "股票分割只靠申報本身判斷（沒有外部股價）：要價格層級合理（拆股前每股 ≥ 30 美元且之後每股市值變成 0.75 倍以下；合股前 < 10 美元且之後變成 1.33 倍以上），而且這一家自己的股數比貼近分割倍數（±3%）才算；"
+    "有分割跡象但對不上的標「分割不確定」，不算買賣、不進換手（例：NVIDIA 2024 年 10 拆 1，多數機構那年同時大買大賣，股數比對不上任何倍數）。被當成分割的列會標「已調整 N 倍分割」，仍可能誤判。",
     "產業是依公司名稱關鍵字粗分；ETF、可轉債與冷門名稱常落在「未分類」，未分類比例高的年份產業傾向不可靠。",
 ]
 
@@ -210,7 +211,7 @@ def profile_inst(Isite, stock, diffs, know=None):
             dd = [x for x in diffs[y] if x["key"] not in skip]
             bn = max((x for x in dd if x["kind"] == "new"), key=lambda x: (x["value"], x["key"]), default=None)
             be = max((x for x in dd if x["kind"] == "exit"), key=lambda x: (x["prev_value"], x["key"]), default=None)
-            r.update(t, vs=y - 1, pq4=ys[y - 1]["not_q4"], recode=[dict(old=p["name_old"], new=p["name_new"], cusip_old=p["cusip_old"], cusip_new=p["cusip_new"],
+            r.update(t, vs=y - 1, pq4=ys[y - 1]["not_q4"], n_unsure=sum(x["kind"] == "unsure" for x in dd), recode=[dict(old=p["name_old"], new=p["name_new"], cusip_old=p["cusip_old"], cusip_new=p["cusip_new"],
                                                                         ratio=round(p["ratio"], 3), value=p["value"], why=p["why"]) for p in pairs[y]],
                      big_new=dict(name=bn["name"], cusip=bn["cusip"], value=bn["value"]) if bn else None,
                      big_exit=dict(name=be["name"], cusip=be["cusip"], value=be["prev_value"]) if be else None)
@@ -309,9 +310,9 @@ def quarters(raw, known, log=print):
     for k, (two, parsed) in got.items():
         if len(two) == 2:
             groups.setdefault((two[0]["report"], two[1]["report"]), []).append(k)
-    ks_by = {}
+    plan_by = {}
     for pair, keys in groups.items():
-        ks_by[pair] = I.split_factors({k: I._stock(got[k][1][0][0]) for k in keys}, {k: I._stock(got[k][1][1][0]) for k in keys})
+        plan_by[pair] = I.split_plan({k: I._stock(got[k][1][0][0]) for k in keys}, {k: I._stock(got[k][1][1][0]) for k in keys}, band=I.SPLIT_BAND_QUARTER)
     out = {}
     for k, (two, parsed) in got.items():
         pos, p = parsed[-1]
@@ -327,8 +328,8 @@ def quarters(raw, known, log=print):
                  opts={kind: [dict(name=v["name"], cusip=v["cusip"], value=v["value"], shares=v["shares"]) for _, v in opts[kind][:OPT_N]] for kind in opts})
         if len(two) == 2:
             prev = I._stock(parsed[0][0])
-            ks, r_med = ks_by[(two[0]["report"], two[1]["report"])]
-            diffs = qfix_splits(I.diff_year(prev, st, ks, r_med), prev, st, r_med)
+            plan, ks, r_med = plan_by[(two[0]["report"], two[1]["report"])]
+            diffs = I.diff_year(prev, st, ks, r_med, plan.get(k, {}))
             pairs = recode_pairs(prev, st)
             skip = {x["old"] for x in pairs} | {x["new"] for x in pairs}
             d = [x for x in diffs if x["key"] not in skip]
@@ -337,29 +338,11 @@ def quarters(raw, known, log=print):
                      n_groups=len(groups[(two[0]["report"], two[1]["report"])]),
                      add=pick("add", lambda x: -x["delta"]), cut=pick("cut", lambda x: x["delta"]),
                      new=pick("new", lambda x: -x["value"]), exit=pick("exit", lambda x: -x["prev_value"]),
-                     counts={kind: sum(x["kind"] == kind for x in d) for kind in ("add", "cut", "new", "exit", "hold")},
+                     counts={kind: sum(x["kind"] == kind for x in d) for kind in ("add", "cut", "new", "exit", "hold", "unsure")},
+                     unsure=[dict(name=x["name"], cusip=x["cusip"], value=x["value"], ratio=round(x["ratio"], 3)) for x in sorted((x for x in d if x["kind"] == "unsure"), key=lambda x: (-x["value"], x["key"]))[:Q_CHG]],
                      recode=[dict(old=x["name_old"], new=x["name_new"], cusip_old=x["cusip_old"], cusip_new=x["cusip_new"], ratio=round(x["ratio"], 3),
                                   value=x["value"], why=x["why"]) for x in pairs])
         out[k] = q
-    return out
-
-
-Q_SPLIT_BAND = (0.8, 1.25)   # 季對季：分割調整後的每股市值比（r×k）要落在這裡才算分割（年度口徑是 0.3～3，一季的股價變動小，太寬會把真加碼當分割）
-
-
-def qfix_splits(diffs, prev, cur, r_med):
-    """季對季用：diff_year 判成分割、但調整後每股市值比 r×k 不在 Q_SPLIT_BAND 的，改回不算分割重算（2026-11-23 抽查 Bridgewater
-    應用材料 Q2→Q3 股數 1.93 倍、每股市值 0.71 倍，年度口徑會當成 2 倍分割，不算加碼）。"""
-    out = []
-    for d in diffs:
-        k = d["split"]
-        r = r_med.get(d["key"])
-        if k != 1.0 and d["kind"] not in ("new", "exit") and not (r is not None and Q_SPLIT_BAND[0] <= r * k <= Q_SPLIT_BAND[1]):
-            p, v = prev[d["key"]], cur[d["key"]]
-            s = v["shares"] / p["shares"]
-            d = dict(d, split=1.0, ratio=s, delta=(v["shares"] - p["shares"]) * (v["value"] / v["shares"]),
-                     kind="add" if s >= 1 + I.ADD_MIN else "cut" if s <= 1 - I.ADD_MIN else "hold")
-        out.append(d)
     return out
 
 
@@ -480,6 +463,8 @@ def markdown(P):
                 L += ["", f"和上一份（{q['prev_report']}{'，相隔 ' + str(q['gap']) + ' 季' if q['gap'] != 1 else ''}）比：", ""]
                 for kind, zh in (("add", "加碼"), ("cut", "減碼"), ("new", "新進"), ("exit", "出清")):
                     L.append(f"- {zh}（共 {q['counts'][kind]} 檔）：" + ("、".join(f"{t['name']} {'+' if t['delta'] >= 0 else '−'}{_usd(abs(t['delta']))}" for t in q[kind][:5]) or "—"))
+                if q["counts"].get("unsure"):
+                    L.append(f"- 分割倍數不確定，不算買賣（{q['counts']['unsure']} 檔）：" + "、".join(t["name"] for t in q["unsure"][:5]))
                 if q["recode"]:
                     L.append("- 疑似換代碼，不算買賣：" + "、".join(f"{p['old']} → {p['new']}" for p in q["recode"]))
             for kind in ("PUT", "CALL"):
@@ -529,9 +514,4 @@ def selftest(check):
     hb = {x["id"]: x for x in describe(dict(npos=40, top10=0.7, turn_n=0.1, turn_v=0.1, hold=6, opt=0.0, sector="能源", sector_w=0.5, unc=0.1))}
     check(hb["npos"]["label"] == "集中持股" and hb["top10"]["label"] == "集中" and hb["turn_n"]["label"] == "低換手" and hb["hold"]["label"] == "長抱"
           and hb["opt"]["label"] == "沒有申報選擇權" and "參考價值低" not in hb["sector"]["text"], "習性描述：另一端的門檻")
-    q0, q1 = {"AAA": S("A", 72e6, 1e5)}, {"AAA": S("A", 102e6, 2e5)}
-    fx = qfix_splits(I.diff_year(q0, q1, {"AAA": 2}, {"AAA": 0.71}), q0, q1, {"AAA": 0.71})[0]
-    ok2 = qfix_splits(I.diff_year(q0, q1, {"AAA": 2}, {"AAA": 0.5}), q0, q1, {"AAA": 0.5})[0]
-    check(fx["kind"] == "add" and fx["split"] == 1.0 and abs(fx["delta"] - 1e5 * 510) < 1e-6 and ok2["split"] == 2,
-          "季對季分割要調整後每股市值比 0.8～1.25（股數 2 倍、股價 0.71 倍＝加碼，不是分割）")
     check(_qgap("2026-06-30", "2026-09-30") == 1 and _qgap("2025-12-31", "2026-06-30") == 2, "季距")
