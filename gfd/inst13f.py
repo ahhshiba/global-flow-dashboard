@@ -872,6 +872,10 @@ def diff_year(prev, cur, ks, r_med, plan=None):
             k = ks.get(c) or (_holder_split(s, r_med.get(c)) if ":" not in c else 1.0)
         adj = s / k
         delta = (v["shares"] - p["shares"] * k) * (v["value"] / v["shares"])
+        # 防呆：單一列的每股市值異常（例：Citadel 2010 認股權證，股數與市值欄位不成比例）會讓「股數變化 × 今年每股市值」
+        # 爆成兆元；超過兩年市值較大者 3 倍時，改用市值差（不再用股數口徑）
+        if abs(delta) > 3 * max(v["value"], p["value"]):
+            delta = v["value"] - p["value"]
         kind = "add" if adj >= 1 + ADD_MIN else "cut" if adj <= 1 - ADD_MIN else "hold"
         out.append(dict(key=c, cusip=v.get("cusip", c), name=v["name"], kind=kind, delta=delta, value=v["value"], prev_value=p["value"], ratio=adj, split=k))
     return out
@@ -1218,6 +1222,9 @@ def _selftest():
 
     check(sector_of("RANDOM XYZ CO") == "未分類" and sector_of("BARRICK MNG CORP") == "原物料"
           and all(not (rx.endswith("|") or rx.startswith("|") or "||" in rx) for _, rx in SECTOR_RULES), "產業粗分沒有空的關鍵字（空的會吃掉所有未分類）")
+    _w = diff_year({"X:WT": dict(name="W", cusip="X", value=1_000_000.0, shares=5_000_000.0)},
+                   {"X:WT": dict(name="W", cusip="X", value=10_000.0, shares=1.0)}, {}, {}, plan={})
+    check(len(_w) == 1 and abs(_w[0]["delta"]) <= 3_000_000, f"每股市值異常的列不會爆成兆元（改用市值差）：{_w[0]['delta'] if _w else None}")
     check(cusip_ok("037833100") and cusip_ok("594918104") and cusip_ok("67066G104") and not cusip_ok("037833101"), "CUSIP 檢查碼")
     # 文字格式（千美元）
     t = _fake_text([("APPLE INC", "037833100", 1000, 50000), ("MICROSOFT CORP", "594918104", 3000, 100000)], 4000)
