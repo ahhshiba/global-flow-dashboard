@@ -646,7 +646,7 @@ def _holder_split(s, r):
 # 第一次修正改用「這一家股數比 ±3% 貼近倍數」，又因候選倍數太多而大量錯配（META 2022 判 8 倍、隨機抽 15 筆 14 筆那年根本沒分割），
 # 也漏掉 NVIDIA 2021、Walmart 2024、Broadcom 2024 等真分割。現在：
 #   (1) 已知分割表 SPLIT_TABLE（寫死，每筆附出處）：表內的股票，生效日落在兩期申報之間就對所有持有者套用該倍數（同一段有兩次就相乘）；
-#       那段期間表內沒有分割 → 倍數 1。分割時換 CUSIP 的（Lam Research、Arista、Super Micro 2024）把新 CUSIP 併回舊 CUSIP（split_alias）。
+#       那段期間表內沒有分割 → 倍數 1；但跨持有者每股市值比中位數 ≤ 0.6（可能是漏列的分割）→ 不確定（倍數 1 的列＝確認不是分割，不套保險）。分割時換 CUSIP 的（Lam Research、Arista、Super Micro 2024）把新 CUSIP 併回舊 CUSIP（split_alias）。
 #   (2) 不在表內：一律不指定倍數（2026-11-23 裁示；股數比湊整數倍的規則在大跌年會把逢低加碼誤判成分割）。
 #   (3) 不在表內、但「像分割」→ kind＝unsure（分割倍數不確定，不算買賣、不進共同加減碼與換手）：≥ 3 家持有、股數比中位數 ≥ 1.8（合股 ≤ 0.55）、
 #       每股市值比 ≤ 0.75（合股 ≥ 1.33）、中位數 × 每股市值比（市值變化）在 0.5～2（市值連續）、拆股前每股 ≥ 30 美元（合股前 < 10）、
@@ -657,6 +657,7 @@ SPLIT_FWD_MAX_R = 0.75     # 拆股後每股市值一定變小：比 > 0.75（�
 SPLIT_REV_MIN_R = 1.33     # 合股後每股市值一定變大
 SPLIT_UNSURE_MED = 1.8      # 表外標「分割不確定」：股數比中位數 ≥ 1.8（合股 ≤ 0.55）
 SPLIT_UNSURE_MED_REV = 0.55
+SPLIT_TABLE_GUARD_R = 0.6  # 表內股票的保險門檻（見 split_plan）
 SPLIT_COMMON_K = (1.5, 2, 3, 4, 5, 6, 8, 10, 15, 20, 25, 50)
 SPLIT_CONC_TOL = 0.08
 SPLIT_CONC_SHARE = 0.6
@@ -680,7 +681,7 @@ SPLIT_TABLE = [
     ("02313510", "AMZN", "2022-06-06", 20, "https://www.cnbc.com/2022/03/09/amazon-announces-20-for-1-stock-split-10-billion-buyback.html", "medium", None),
     ("02079K30", "GOOGL", "2022-07-18", 20, "https://fortune.com/2022/02/02/alphabet-20-to-1-stock-split-google-shares-masses-dow-djia/", "medium", None),
     ("02079K10", "GOOG", "2022-07-18", 20, "https://fortune.com/2022/02/02/alphabet-20-to-1-stock-split-google-shares-masses-dow-djia/", "medium", None),
-    ("38259P50", "GOOGL", None, 1, "2014 年 C 股是另發新股（38259P70），A 股股數不變；列在表內＝這段期間沒有分割", "medium", None),
+    ("38259P50", "GOOGL", "2014-04-03", 1, "https://www.fool.com/investing/how-to-invest/stocks/stock-split/calendar 2014 年 C 股是另發新股（38259P70），A 股股數不變（倍數 1＝確認不是分割；每股市值腰斬不標不確定）", "medium", None),
     ("93114210", "WMT", "2024-02-26", 3, "https://corporate.walmart.com/news/2024/01/30/walmart-announces-3-for-1-stock-split", "high", None),
     ("11135F10", "AVGO", "2024-07-15", 10, "https://investors.broadcom.com/news-releases/news-release-details/broadcom-inc-announces-second-quarter-fiscal-year-2024-financial", "high", None),
     ("16965610", "CMG", "2024-06-26", 50, "https://ir.chipotle.com/2024-06-26-CHIPOTLE-NYSE-CMG-SHARES-TO-BEGIN-TRADING-ON-A-POST-SPLIT-BASIS-TODAY", "high", None),
@@ -725,6 +726,20 @@ SPLIT_TABLE = [
     ("12640810", "CSX", "2021-06-28", 3, "https://www.globenewswire.com/news-release/2021/06/04/2242069/0/en/CSX-Announces-Stock-Split.html", "high", None),
     ("54414710", "LO", "2013-01-15", 3, "https://finance.yahoo.com/news/lorillard-declares-3-1-stock-135447060.html", "medium", None),
     ("88023U10", "TPX", "2020-11-24", 4, "https://investor.tempursealy.com/node/20146", "high", None),
+    ("64110L10", "NFLX", "2025-11-17", 10, "https://www.morningstar.com/news/dow-jones/2025103017295/netflix-approves-10-for-1-stock-split", "medium", None),
+    ("21720410", "CPRT", "2012-03-28", 2, "https://www.northbaybusinessjournal.com/article/industry-news/copart-announces-two-for-one-stock-split/", "medium", None),
+    ("21720410", "CPRT", "2022-11-04", 2, "https://www.tipranks.com/news/the-fly/copart-announces-2-for-1-stock-split", "medium", None),
+    ("61174X10", "MNST", "2016-11-10", 3, "https://investors.monsterbevcorp.com/static-files/23d56c94-2518-4f92-8a82-95525568da16", "high", None),
+    ("12640810", "CSX", "2006-08-15", 2, "https://www.ttnews.com/articles/csxs-2q-income-jumps-railroad-sets-stock-2-1-split", "medium", None),
+    ("12640810", "CSX", "2011-06-15", 3, "https://www.prnewswire.com/news-releases/csx-announces-stock-split-dividend-increase-share-buyback-121245909.html", "high", None),
+    ("76171310", "RAI", "2010-11-15", 2, "https://prnewswire.com/news-releases/reynolds-american-advisory-on-dividend-increase-stock-split-and-ceo-retirement-in-2011-105021509.html", "high", None),
+    ("76171310", "RAI", "2015-08-31", 2, "https://www.prnewswire.com/news-releases/advisory-strong-operating-performance-drives-rais-2q15-results-300119632.html", "high", None),
+    ("19244610", "CTSH", "2007-10-16", 2, "https://news.cognizant.com/pressreleases?item=20142", "high", None),
+    ("20030N10", "CMCSA", "2007-02-21", 1.5, "https://cmcsa.gcs-web.com/node/12761", "high", None),
+    ("24353710", "DECK", "2010-07-02", 3, "https://www.sec.gov/Archives/edgar/data/910521/000115752310003466/a6309167ex99_1.htm", "high", None),
+    ("89235610", "TSCO", "2010-09-02", 2, "https://www.sec.gov/Archives/edgar/data/0000916365/000091636510000017/july292010pressrelease.htm", "high", None),
+    ("89235610", "TSCO", "2013-09-27", 2, "https://www.fool.com/investing/general/2013/08/29/tractor-supply-to-split-stock-2-for-1.aspx", "medium", None),
+    ("81762P10", "NOW", "2025-12-18", 5, "https://investor.servicenow.com/news/news-details/2025/ServiceNow-Shareholders-Approve-5-for-1-Stock-Split/default.aspx", "high", None),
     ("45866F10", "ICE", "2016-11-04", 5, "https://ir.theice.com/press/news-details/2016/Intercontinental-Exchange-Announces-Approval-of-5-for-1-Stock-Split/default.aspx", "high", None),
     ("19416210", "CL", "2013-05-15", 2, "https://www.aol.com/news/2013-03-07-colgate-announces-2-for-1-stock-split-and-10-divid.html", "medium", None),
     ("69743510", "PANW", "2022-09-14", 3, "https://capital.com/en-ae/analysis/palo-alto-networks-stock-split", "medium", None),
@@ -757,6 +772,11 @@ def table_split(c, d0, d1):
     return True, k
 
 
+def _table_event(c, d0, d1):
+    """這段期間表內有沒有任何一筆（含倍數 1 的「確認不是分割」）。"""
+    return any(e[2] and d0 < e[2] <= d1 for e in _SPLIT_BY.get(c[:8], ()))
+
+
 def split_plan(prev_by_inst, cur_by_inst, band=SPLIT_BAND_YEAR, periods=None):
     """{機構: {cusip: k（分割倍數）或 None（分割不確定）}}；沒列到的＝倍數 1。periods＝{機構: (前一期申報期間, 這一期申報期間)}（查分割表用）。
     也回傳 split_factors 的 (ks, r_med)（舊口徑，只留著給 diff_year 的舊路徑與報表）。"""
@@ -772,11 +792,18 @@ def split_plan(prev_by_inst, cur_by_inst, band=SPLIT_BAND_YEAR, periods=None):
     plan = {}
     for c, hs in hold.items():
         if c[:8] in _SPLIT_BY and periods:
+            # 保險（2026-11-23 驗收）：表上這段倍數 1、但跨持有者每股市值比中位數 ≤ 0.6（像漏列的拆股）→ 不確定；
+            # 合股方向（≥ 1.67）只在前一期每股 < 10 美元時才算（表內都是大型股，價格大漲不代表合股）
+            p0s = [x[2] for x in hs if x[2]]
+            p0, r = (statistics.median(p0s) if p0s else None), r_med.get(c)
             for key, s, _ in hs:
                 if key in periods:
                     _, k = table_split(c, *periods[key])
                     if k != 1.0:
                         plan.setdefault(key, {})[c] = k
+                    elif r is not None and not _table_event(c, *periods[key]) and (
+                            r <= SPLIT_TABLE_GUARD_R or (r >= 1 / SPLIT_TABLE_GUARD_R and p0 is not None and p0 < SPLIT_REV_MAX_PRICE)):
+                        plan.setdefault(key, {})[c] = None
             continue
         # 表外：一律不指定倍數。只有「像分割」才標 unsure：≥ 3 家持有、股數比中位數 ≥ 1.8（合股 ≤ 0.55）、
         # 中位數 × 每股市值比（＝市值變化）在 0.5～2（市值連續，像分割而不是逢低大買）、拆股前每股 ≥ 30（合股 < 10）
@@ -1264,6 +1291,13 @@ def _selftest():
     check(all(x["split"] == 3 for x in d.values()), "表內 Tesla 2022：3 倍（不是 5）")
     d = run("67066G10", 140, 290, [4.4], 2019)                           # 表內但那一年沒有分割 → 倍數 1
     check(d["h0"]["split"] == 1.0 and d["h0"]["kind"] == "add", "表內股票、那一年沒有分割：倍數 1")
+    d = run("64110L10", 1130, 94, [10.0, 12.5, 7.0, 9.3], 2025)          # Netflix 2025 10 拆 1（表內）
+    check(all(x["split"] == 10 for x in d.values()) and d["h0"]["kind"] == "hold" and d["h2"]["kind"] == "cut" and d["h1"]["kind"] == "add",
+          "表內 Netflix 2025：10 倍（股數比 10 的那家是持平，不是加碼）")
+    d = run("67066G10", 300, 140, [1.5, 2.2, 0.9], 2022)                 # 表內但表上那年沒分割、每股市值比 0.47（像漏列）→ 不確定
+    check(all(x["kind"] == "unsure" for x in d.values()), "表內股票、表上倍數 1、每股市值比 ≤ 0.6 → 分割不確定（防漏列）")
+    d = run("67066G10", 140, 480, [1.5, 0.95, 1.2], 2023)                 # 表內大漲（每股市值比 3.4）→ 照一般買賣（大型股不會合股）
+    check(d["h0"]["kind"] == "add" and d["h1"]["kind"] == "hold", "表內股票大漲（每股市值比 ≥ 1.67、前一期每股 ≥ 10 美元）：照一般買賣")
     d = run("ZZZZZZ10", 200, 110, [2.0, 2.02, 1.97], 2024)              # 表外 3 家巧合貼近 2：不指定倍數（股數比中位數 2.0 × 每股市值比 0.55 ＝ 1.1，市值連續 → 不確定）
     check(all(x["split"] == 1.0 for x in d.values()) and all(x["kind"] == "unsure" for x in d.values()), "表外 3 家貼近 2、市值連續：不指定倍數，標不確定")
     d = run("ZZZZZZ10", 200, 110, [2.0, 2.02], 2024)                     # 表外只有 2 家：不指定倍數、也不標不確定（照一般買賣）
