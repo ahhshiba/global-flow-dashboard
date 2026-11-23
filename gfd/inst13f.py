@@ -25,9 +25,8 @@
    前 10 大與權重（權重＝÷股票部位市值）、產業粗分（發行人名稱關鍵字，SECTOR_RULES；不是正式產業分類）、
    和前一年比的新增／出清／加碼最多／減碼最多前 5 檔。
    加碼金額＝(今年股數 − 去年股數×分割倍數) × 今年每股市值；新增＝去年沒有；出清＝今年沒有（金額＝去年市值）。
-   分割偵測（沒有外部股價，只用申報本身；2026-11-23 改寫，見 split_plan）：價格層級（拆股前每股 ≥ 30 美元且每股市值比 ≤ 0.75、合股前 < 10 美元且 ≥ 1.33）、
-   k × 每股市值比在 0.3～3，而且這一家自己的股數比在 k 的 ±3% 內（好幾家持有時另要跨機構有跡象或 ≥ 2 家一致）才算分割；
-   有分割跡象但對不上 → 「分割不確定」，不算買賣。CUSIP 換號（併購、反分割常換號）會被看成「出清＋新增」。
+   分割偵測（2026-11-23 改寫，見 split_plan）：寫死的已知分割表（SPLIT_TABLE，附出處）內的股票照表套倍數；表外不調整，只有像分割
+   （≥ 3 家持有、股數比中位數 ≥ 1.8、市值連續、拆股前每股 ≥ 30 美元）的標「分割不確定」不算買賣。CUSIP 換號（併購、反分割常換號）會被看成「出清＋新增」。
    只比相鄰兩年（前一年沒有資料就不比）；選擇權列（PUT／CALL）的市值是標的名目價值，不列入加減碼。
 5. 跨機構：每年「≥ COMMON_MIN 家同時加碼」（新增或股數增加 ≥ ADD_MIN）且每家加碼金額 ≥ ADD_USD_MIN 的標的；同樣列出共同減碼。
    這是 13F 上美股多頭部位的變化，不等於整體資金流向。
@@ -108,7 +107,7 @@ LIMITS = [
     "Bridgewater 主要做宏觀（債券、匯率、期貨），Millennium／Citadel 大量用衍生品與槓桿：13F 只是冰山一角，不等於這些機構的整體資金流向。",
     "每年取第 4 季（12 月底）那一份，是季末那一天的快照，季末後 45 天才公布；一年中間的進出看不到。",
     "2013 年第 2 季以前是文字格式，對不上封面總值的年份已略過並標明；申報主體換過（SAC→Point72、Elliott）的年份也可能有缺。",
-    "加碼／減碼用股數變化算；股票分割只靠申報本身判斷（價格層級＋這一家自己的股數比要貼近分割倍數），對不上的標「分割不確定」、不算買賣；CUSIP 換號會被看成出清再新增；選擇權不列入。",
+    "加碼／減碼用股數變化算；股票分割看寫死的已知分割表（附出處）；表外不調整，只有像分割（≥3 家股數比中位數 ≥ 1.8、市值連續）的標「分割不確定」、不算買賣；CUSIP 換號會被看成出清再新增；選擇權不列入。",
     "產業是依公司名稱關鍵字粗分，不是正式產業分類；金額 2023 年以後的申報是美元、以前是千美元，這裡一律換成美元。",
 ]
 
@@ -648,20 +647,16 @@ def _holder_split(s, r):
 # 也漏掉 NVIDIA 2021、Walmart 2024、Broadcom 2024 等真分割。現在：
 #   (1) 已知分割表 SPLIT_TABLE（寫死，每筆附出處）：表內的股票，生效日落在兩期申報之間就對所有持有者套用該倍數（同一段有兩次就相乘）；
 #       那段期間表內沒有分割 → 倍數 1。分割時換 CUSIP 的（Lam Research、Arista、Super Micro 2024）把新 CUSIP 併回舊 CUSIP（split_alias）。
-#   (2) 不在表內：只有「像分割」（拆股前每股 ≥ SPLIT_FWD_MIN_PRICE 且每股市值比 ≤ SPLIT_FWD_MAX_R；合股前 < SPLIT_REV_MAX_PRICE 且 ≥ SPLIT_REV_MIN_R）
-#       才考慮分割；要 ≥ 3 家持有、股數比中位數在 k 的 ±SPLIT_MED_TOL（5%）內、至少一半（≥ 3 家）在 ±10% 內、而且 k × 每股市值比在 band（0.5～2）內，
-#       才對所有持有者套 k。
-#   (3) 不在表內、像分割、但 (2) 不成立：有 ≥ 2 家（只有 1～2 家持有時有任何一家）股數比同向大跳（拆股方向 ≥ 1.5、合股方向 ≤ 0.67）
-#       → 全部持有者標 unsure（分割倍數不確定，不算買賣、不進共同加減碼與換手）；沒有大跳 → 倍數 1。
-#   (4) 不像分割 → 倍數 1（不論股數比多像整數倍）。
+#   (2) 不在表內：一律不指定倍數（2026-11-23 裁示；股數比湊整數倍的規則在大跌年會把逢低加碼誤判成分割）。
+#   (3) 不在表內、但「像分割」→ kind＝unsure（分割倍數不確定，不算買賣、不進共同加減碼與換手）：≥ 3 家持有、股數比中位數 ≥ 1.8（合股 ≤ 0.55）、
+#       中位數 × 每股市值比（市值變化）在 0.5～2（市值連續）、拆股前每股 ≥ 30 美元（合股前 < 10）。其他一律照一般買賣算（大跌年逢低加碼要算進去）。
 SPLIT_FWD_MIN_PRICE = 30.0
 SPLIT_REV_MAX_PRICE = 10.0
 SPLIT_FWD_MAX_R = 0.75     # 拆股後每股市值一定變小：比 > 0.75（例：Abbott 2024 是 1.03）不當成拆股
 SPLIT_REV_MIN_R = 1.33     # 合股後每股市值一定變大
-SPLIT_MED_TOL = 0.05
+SPLIT_UNSURE_MED = 1.8      # 表外標「分割不確定」：股數比中位數 ≥ 1.8（合股 ≤ 0.55）
+SPLIT_UNSURE_MED_REV = 0.55
 SPLIT_MIN_HOLDERS = 3
-SPLIT_CLUSTER_TOL = 0.10   # 另外要至少一半（且 ≥ 3 家）持有者的股數比在 k 的 ±10% 內：大跌時各家逢低加碼的股數比很分散，中位數碰巧貼近整數倍不算（例 Exxon 2020 中位數 ≈ 3）
-SPLIT_JUMP = 1.5
 SPLIT_BAND_YEAR = (0.5, 2.0)
 SPLIT_BAND_QUARTER = (0.5, 2.0)
 
@@ -751,16 +746,6 @@ def table_split(c, d0, d1):
     return True, k
 
 
-def _suspect(p0, r):
-    if r is None or p0 is None:
-        return 0
-    if p0 >= SPLIT_FWD_MIN_PRICE and r <= SPLIT_FWD_MAX_R:
-        return 1
-    if p0 < SPLIT_REV_MAX_PRICE and r >= SPLIT_REV_MIN_R:
-        return -1
-    return 0
-
-
 def split_plan(prev_by_inst, cur_by_inst, band=SPLIT_BAND_YEAR, periods=None):
     """{機構: {cusip: k（分割倍數）或 None（分割不確定）}}；沒列到的＝倍數 1。periods＝{機構: (前一期申報期間, 這一期申報期間)}（查分割表用）。
     也回傳 split_factors 的 (ks, r_med)（舊口徑，只留著給 diff_year 的舊路徑與報表）。"""
@@ -773,7 +758,6 @@ def split_plan(prev_by_inst, cur_by_inst, band=SPLIT_BAND_YEAR, periods=None):
             if p is None or ":" in c or not (v["shares"] > 0 and p["shares"] > 0):
                 continue
             hold.setdefault(c, []).append((key, v["shares"] / p["shares"], _price(p)))
-    allk = SPLITS + tuple(1 / x for x in SPLITS)
     plan = {}
     for c, hs in hold.items():
         if c[:8] in _SPLIT_BY and periods:
@@ -783,22 +767,18 @@ def split_plan(prev_by_inst, cur_by_inst, band=SPLIT_BAND_YEAR, periods=None):
                     if k != 1.0:
                         plan.setdefault(key, {})[c] = k
             continue
+        # 表外：一律不指定倍數。只有「像分割」才標 unsure：≥ 3 家持有、股數比中位數 ≥ 1.8（合股 ≤ 0.55）、
+        # 中位數 × 每股市值比（＝市值變化）在 0.5～2（市值連續，像分割而不是逢低大買）、拆股前每股 ≥ 30（合股 < 10）
+        if len(hs) < SPLIT_MIN_HOLDERS:
+            continue
         p0s = [x[2] for x in hs if x[2]]
         p0, r = (statistics.median(p0s) if p0s else None), r_med.get(c)
-        d = _suspect(p0, r)
-        if not d:
+        if p0 is None or r is None:
             continue
-        k = None
-        if len(hs) >= SPLIT_MIN_HOLDERS:
-            m = statistics.median(s for _, s, _ in hs)
-            k = next((x for x in allk if (x > 1) == (d > 0) and abs(m / x - 1) <= SPLIT_MED_TOL and band[0] <= r * x <= band[1]
-                      and sum(abs(s / x - 1) <= SPLIT_CLUSTER_TOL for _, s, _ in hs) >= max(SPLIT_MIN_HOLDERS, (len(hs) + 1) // 2)), None)
-        if k is not None:
-            for key, s, _ in hs:
-                plan.setdefault(key, {})[c] = k
-            continue
-        jumps = sum(1 for _, s, _ in hs if (s >= SPLIT_JUMP if d > 0 else s <= 1 / SPLIT_JUMP))
-        if jumps >= (2 if len(hs) >= SPLIT_MIN_HOLDERS else 1):
+        m = statistics.median(s for _, s, _ in hs)
+        fwd = m >= SPLIT_UNSURE_MED and p0 >= SPLIT_FWD_MIN_PRICE
+        rev = m <= SPLIT_UNSURE_MED_REV and p0 < SPLIT_REV_MAX_PRICE
+        if (fwd or rev) and band[0] <= m * r <= band[1]:
             for key, s, _ in hs:
                 plan.setdefault(key, {})[c] = None
     return plan, ks, r_med
@@ -1261,18 +1241,22 @@ def _selftest():
     d = run("11135F10", 1550, 230, [9.0, 10.0, 12.0], 2024)              # Broadcom 2024 10 拆 1
     check(all(x["split"] == 10 for x in d.values()) and d["h0"]["kind"] == "cut" and d["h1"]["kind"] == "hold", "表內 Broadcom 2024：10 倍（股數比 9 的那家是減碼，不是共同加碼）")
     d = run("30303M10", 336, 120, [8.0, 1.0, 0.6, 2.5], 2022)            # META 2022 沒分割、跌 64%（不在表內）
-    check(all(x["split"] == 1.0 for x in d.values()) and all(x["kind"] == "unsure" for x in d.values()) and not any(x["split"] == 8 for x in d.values()),
+    check(all(x["split"] == 1.0 for x in d.values()) and d["h0"]["kind"] == "add" and d["h2"]["kind"] == "cut" and not any(x["split"] == 8 for x in d.values()),
           f"META 2022 不得判 8 倍 {[(x['kind'], x['split']) for x in d.values()]}")
     d = run("88160R10", 1056, 123, [3.0, 4.6, 2.2], 2022)                # Tesla 2022 3 拆 1（表內；舊口徑有一家判 5 倍）
     check(all(x["split"] == 3 for x in d.values()), "表內 Tesla 2022：3 倍（不是 5）")
     d = run("67066G10", 140, 290, [4.4], 2019)                           # 表內但那一年沒有分割 → 倍數 1
     check(d["h0"]["split"] == 1.0 and d["h0"]["kind"] == "add", "表內股票、那一年沒有分割：倍數 1")
-    d = run("ZZZZZZ10", 200, 110, [2.0, 2.02, 1.97, 1.5], 2024)          # 表外、像分割、≥ 3 家中位數 ±5% → 2 倍
-    check(all(x["split"] == 2 for x in d.values()), "表外：≥ 3 家股數比中位數貼近 2、每股市值比 0.55 → 2 倍")
-    d = run("ZZZZZZ10", 200, 110, [2.0, 2.02], 2024)                     # 表外、只有 2 家巧合 → 不指定倍數，標不確定
-    check(all(x["kind"] == "unsure" for x in d.values()), "表外：只有 2 家貼近 2，不指定倍數 → 分割不確定")
-    d = run("ZZZZZZ10", 200, 60, [9.8, 4.6, 2.9, 0.86], 2024)            # 跨機構推出錯的倍數、這家對不上 → 不算分割，也不算買賣
-    check(all(x["kind"] == "unsure" for x in d.values()), "表外：像分割、中位數對不上任何倍數、多家大跳 → 全部分割不確定（不算加減碼）")
+    d = run("ZZZZZZ10", 200, 110, [2.0, 2.02, 1.97], 2024)              # 表外 3 家巧合貼近 2：不指定倍數（股數比中位數 2.0 × 每股市值比 0.55 ＝ 1.1，市值連續 → 不確定）
+    check(all(x["split"] == 1.0 for x in d.values()) and all(x["kind"] == "unsure" for x in d.values()), "表外 3 家貼近 2、市值連續：不指定倍數，標不確定")
+    d = run("ZZZZZZ10", 200, 110, [2.0, 2.02], 2024)                     # 表外只有 2 家：不指定倍數、也不標不確定（照一般買賣）
+    check(all(x["split"] == 1.0 and x["kind"] == "add" for x in d.values()), "表外 2 家巧合：不指定倍數，照一般買賣（加碼）")
+    d = run("ZZZZZZ10", 200, 80, [1.3, 1.35, 1.25, 0.9], 2024)           # 大跌年逢低加碼 1.3 倍：一般加碼，不得標不確定
+    check(all(x["kind"] != "unsure" and x["split"] == 1.0 for x in d.values()) and d["h0"]["kind"] == "add", "大跌年逢低加碼 1.3 倍：照一般買賣")
+    d = run("ZZZZZZ10", 2000, 105, [20.0, 19.0, 22.0, 18.5], 2024)       # 表外疑似 20 拆 1、市值連續 → 不確定
+    check(all(x["kind"] == "unsure" for x in d.values()), "表外疑似 20 拆 1（股數比約 20、市值連續）：分割不確定")
+    d = run("ZZZZZZ10", 200, 60, [9.8, 4.6, 2.9, 0.86], 2024)            # 股數比中位數 3.75 × 每股市值比 0.3 ＝ 1.1：像分割 → 不確定
+    check(all(x["kind"] == "unsure" for x in d.values()), "表外：像分割、市值連續 → 全部分割不確定（不算加減碼）")
     d = run("ZZZZZZ10", 110, 113, [2.0, 3.0, 0.5], 2024)                 # 每股市值沒變小 → 不像分割，股數 2 倍就是加碼
     check(d["h0"]["kind"] == "add" and d["h0"]["split"] == 1.0, "表外：每股市值比 1.03（例 Abbott 2024）→ 不像分割，股數 2 倍＝加碼")
     st_ = split_alias({"51280730": dict(name="LAM", cls="", value=1.0, shares=1.0, cusip="512807306")})
