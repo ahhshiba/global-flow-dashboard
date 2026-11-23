@@ -853,6 +853,14 @@ def run(log=print):
         tb = " ⏎ ".join(x for x in traceback.format_exc().strip().splitlines()[-6:] if x.strip())
         log(f"[shorts] 警告：機構具名空單失敗，這次略過（其他分析不受影響）：{exc!r}｜{tb}")
         SOFT_FAILS.append(("shorts", exc))
+    # 註冊基金完整持股（2026-11-23，gfd/nport.py）：SEC N-PORT。只讀快取（連 SEC 只有手動 python3 -m gfd.nport --refresh），
+    # 寫 data/nport/site.json（不進 analysis.json）。失敗只記 SOFT_FAILS（網頁沿用上一次的檔）
+    try:
+        from . import nport as NP
+        NP.build(log=log)
+    except Exception as exc:  # noqa: BLE001
+        log(f"[nport] 警告：註冊基金完整持股失敗，這次略過（其他分析不受影響）：{exc!r}")
+        SOFT_FAILS.append(("nport", exc))
     out = dict(
         generated_at=dt.datetime.now(TPE).isoformat(timespec="seconds"),
         fetched_at=sraw.get("fetched_at"),

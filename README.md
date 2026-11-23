@@ -334,6 +334,16 @@ ETF 與期貨大多 1999–2000 年才有日線，所以 1980–1999 的事件�
 - **指令**：`python3 -m gfd.inst13f --profiles`（強制重算寫檔）、`--profiles --md`（Markdown 給團隊：摘要表、每家一節）、`--selftest`（含持有年數、換手、季對季、換代碼、門檻的封閉測試）。網頁測試 `tests/test_profiles_tab.py`。
 - **限制（頁面常駐）**：13F 只有美股多頭、季末快照、晚 45 天，看不到債券／外匯／期貨／空單／槓桿；年底快照之間的進出看不到；量化與多經理人平台換手高，單季變化參考價值有限；選擇權名目會放大 Citadel／Millennium 等的總額；換代碼偵測可能漏掉（股數差太多、改名又換號）或誤配（同發行人不同股別、同一信託的不同 ETF）；分割只靠申報判斷（對不上的標「分割不確定」）；產業粗分的未分類多在 40～50%。CFTC 熱錢部位只有類別、沒有個別機構，頁面只放一行連結。
 
+## 註冊基金完整持股（2026-11-23，`gfd/nport.py`、`web/js/81-nport.js`）
+
+13F 只看得到美股多頭；美國的註冊基金（共同基金、ETF）每季在 SEC N-PORT 公開**完整**持股，債券、外匯遠期、期貨、交換、選擇權、空單都有。這段掛在「機構檔案」分頁（`window.PROF_EXTRA_SECTIONS`，id `nport`），資料是延後載入鍵 `nport`（`data/nport/site.json` → 公開版 `docs/data/nport.json`）。
+
+- **基金清單寫死在程式**（`FUNDS`，附 trust CIK、series、代號、角色與依據）：AQR 9 檔（AQR Funds）、Bridgewater 1 檔（State Street 的 ALLW，Bridgewater 是子顧問）、Man Group 6 檔（Man ETF Series Trust 3 檔＋American Beacon 的 AHL 基金 3 檔，Man AHL 是子顧問）。Two Sigma、D. E. Shaw 只是 Blackstone 多經理人基金的部分子顧問，持股分不開，不收；其他 5 家查不到。series 不確定的由 `--refresh` 解析，**一律用 N-PORT 表頭的基金名稱核對**，對不上不收。
+- 每檔每個日曆季一份（期間最晚、同期取最晚申報）。四大市場（外匯＝DFE；債券＝債券＋利率／信用衍生；股票＝股票＋股票衍生；商品）× 多／空的名目占淨資產比、最大 10 筆多與空、幣別淨曝險、債券國家與到期年數（＋基金自報 DV01 換算的存續期間）；家級＝名目相加 ÷ 淨資產相加。口徑全文在 `RULES`，網頁「怎麼算的」也有。
+- 常駐限制：只是這幾檔公開基金（附規模），不是整家機構；名目本金不是風險；季末快照、晚 60 天；子顧問不等於自己的私募基金；2019 年以前的 N-Q／N-CSR 文字報告不硬猜。
+- 連線規則同 13F（`inst13f.user_agent()`，聯絡方式只從 `GFD_SEC_CONTACT` 或 `data/inst13f/contact.txt` 讀，沒有就停下）；只連 www.sec.gov 與 data.sec.gov，每秒 ≤ 4 次；原始回應快取在 `data/raw/nport/`。analyze 只讀快取，失敗記 SOFT_FAILS。
+- 指令：`python3 -m gfd.nport --refresh`（手動、不在排程）／`--plan`（不連網，預估請求數）／`--md`／`--selftest`。網頁測試 `python3 tests/test_nport_section.py`。
+
 ## 央行政策與資金流（2026-11-12，`gfd/policyflow.py`）
 
 事件研究檢視（`#casestudy`）裡的一段（`web/js/71-policyflow.js`，掛點 `CS_EXTRA_SECTIONS`，scope `page`）：聯準會／歐洲央行／人行每一次升降息之後，各資產比平常多漲或多跌多少。常駐一句「這是政策之後發生了什麼，不是政策造成了什麼」。

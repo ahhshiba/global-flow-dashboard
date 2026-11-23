@@ -48,11 +48,13 @@ XSECTION_CSVS = ("xsection.csv", "xsection_ranks.csv", "xsection_stats.csv")
 # 避險掃描與前向帳本（gfd/hedge_deep.py，2026-11-10）的三份 CSV：公開版原樣複製到 docs/data/
 HEDGE_CSVS = ("hedge_scan.csv", "hedge_weekly.csv", "hedge_events.csv")
 LAZY_KEYS = ("cascade", "playbook", "scenario", "detail", "daily_latest", "daily", "news_events", "news_history", "casestudy", "inst13f", "policyflow",
-             "twmarket", "cot", "profiles", "shorts")
+             "twmarket", "cot", "profiles", "shorts", "nport")
 # 機構檔案（gfd/inst13f_profiles.py，2026-11-23）：data/inst13f/profiles.json（延後載入鍵 profiles；「機構檔案」分頁，沒有就是 null）
 PROFILES_SITE = ROOT / "data" / "inst13f" / "profiles.json"
 # 機構具名空單（gfd/shorts.py，2026-11-23）：data/shorts/site.json（延後載入鍵 shorts；「機構檔案」分頁的一段，沒有就是 null）
 SHORTS_SITE = ROOT / "data" / "shorts" / "site.json"
+# 註冊基金完整持股（gfd/nport.py，2026-11-23）：data/nport/site.json（延後載入鍵 nport；「機構檔案」分頁的一段，沒有就是 null）
+NPORT_SITE = ROOT / "data" / "nport" / "site.json"
 # 四大市場熱錢部位（gfd/cot.py，2026-11-21）：data/cot/site.json（延後載入鍵 cot；「熱錢部位」分頁，沒有就是 null）
 COT_SITE = ROOT / "data" / "cot" / "site.json"
 # 台股資金面（gfd/twmarket.py，2026-11-17）：data/twmarket/site.json（延後載入鍵 twmarket；「台股」分頁，沒有就是 null）
@@ -179,6 +181,12 @@ def run(log=print, public=False, run_status=None):
             shorts_site = json.loads(SHORTS_SITE.read_text(encoding="utf-8"))
     except (ValueError, OSError, UnicodeDecodeError) as e:      # 只讓「機構檔案」裡的空單那一段顯示「還沒有資料」
         log(f"[build] 警告：data/shorts/site.json 讀不到，機構空單那一段這次沒有資料：{e}")
+    nport_site = None
+    try:
+        if NPORT_SITE.exists():
+            nport_site = json.loads(NPORT_SITE.read_text(encoding="utf-8"))
+    except (ValueError, OSError, UnicodeDecodeError) as e:      # 只讓 N-PORT 那一段顯示「還沒有資料」
+        log(f"[build] 警告：data/nport/site.json 讀不到，N-PORT 那一段這次沒有資料：{e}")
     case_tables = {}
     if public and case_site and case_site.get("tables"):
         # 公開版：事件研究的研究表每個事件一個檔（docs/data/casestudy_<事件>.json，點到才下載；放在 docs/data/ 第一層，deploy_pages.sh 才會一起推）；
@@ -190,7 +198,7 @@ def run(log=print, public=False, run_status=None):
                                     for k, t in case_tables.items()})
     lazy = dict(cascade=analysis.get("cascade"), playbook=analysis.get("playbook"), scenario=analysis.get("scenario"), detail=detail_items,
                 daily_latest=daily[0] if daily else None, daily=daily, news_events=news_site, news_history=news_hist, casestudy=case_site, inst13f=inst13f,
-                policyflow=policy_site, twmarket=tw_site, cot=cot_site, profiles=prof_site, shorts=shorts_site)
+                policyflow=policy_site, twmarket=tw_site, cot=cot_site, profiles=prof_site, shorts=shorts_site, nport=nport_site)
     lazy_text = {k: _json(v) for k, v in lazy.items()}
     if public:
         # 公開版：大塊資料各自一個檔，網址帶內容雜湊，內容沒變就沿用瀏覽器快取
