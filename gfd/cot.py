@@ -676,8 +676,9 @@ def _last_le(dates, day):
     return i if i >= 0 else None
 
 
-def crisis_table(P, segments):
-    """casestudy 前 10 大危機段（2006-06 以後）：段前 4 週 → 段內低點，四大市場熱錢部位怎麼變。"""
+def crisis_table(P, segments, prices=None, events=None, fed_events=None):
+    """casestudy 前 10 大危機段（2006-06 以後）：段前 4 週 → 段內低點，四大市場熱錢部位怎麼變。
+    給了 prices 就再加折線圖資料與規則敘述（crisis_detail）。"""
     dates = P["dates"]
     out = []
     for g in segments or []:
@@ -709,8 +710,208 @@ def crisis_table(P, segments):
                     + (f"，{MARKET_NAME[hi[0]]}升最多（{hi[1]:+.1f}）" if hi[1] > 0 else f"，四個市場都下降（降最少的是{MARKET_NAME[hi[0]]} {hi[1]:+.1f}）") + "。")
         out.append(dict(id=g.get("id"), name=g.get("name"), rank=g.get("rank"), start=st, trough_date=tr, dd=g.get("dd"),
                         pre_rep=dates[i0], trough_rep=dates[i1], weeks=i1 - i0, markets=mk, insts=ins, text=text))
+        if prices is not None:
+            out[-1].update(peak_date=g.get("peak_date"), fall_days=g.get("fall_days"))
+            crisis_detail(out[-1], P, prices, events, fed_events)
     out.sort(key=lambda x: x["start"])
     return out
+
+
+# 危機段的折線圖資料與規則敘述（2026-11-25，規格 F）。全部由下面寫死的規則從資料產生，不手寫形容詞、不臆測原因。
+# 這是事後描述：可以用低點之後的資料（低點後 12 週），但不影響上面「現在熱錢在哪裡」與事前登記的檢定。
+CR_PRE = 12             # 圖的 x 軸：段開始前 12 週起
+CR_POST = 12            # 低點後 12 週
+TURN_MIN = 52           # 「最先轉向」的 3 年標準差至少要有幾週歷史（不到 130 週照算，但敘述裡寫明週數）
+CR_CAVEAT = "這是部位的變化，不代表因果；期貨部位常是避險的另一腳（例如美債基差交易）。"
+TURN_DEF = "淨部位第一次比段前 4 週那天高或低超過 1 個 3 年標準差的週"
+FX_NOTE = "外匯期貨的淨多單＝做多該外幣、做空美元；美元指數相反"
+
+
+def _fri_close(pdates, px, tue):
+    """部位日（週二）那一週的週五收盤：週五以前最後一個有效收盤（日線，不連網）。"""
+    if not pdates:
+        return None
+    j = bisect.bisect_right(pdates, _iso(_day(tue) + dt.timedelta(days=3))) - 1
+    while j >= 0 and not (px[j] == px[j]):
+        j -= 1
+    return float(px[j]) if j >= 0 and _day(pdates[j]) > _day(tue) - dt.timedelta(days=7) else None
+
+
+def _pos_sd(dates, vals, i):
+    """第 i 週（含）往前 3 年內的淨部位占未平倉比的標準差（只用當時以前；回傳 (sd, 週數)）。"""
+    d0 = _day(dates[i]).toordinal() - WIN_DAYS
+    w = [vals[k] for k in range(i, -1, -1) if _day(dates[k]).toordinal() > d0 and vals[k] is not None]
+    if len(w) < TURN_MIN:
+        return None, len(w)
+    m = sum(w) / len(w)
+    sd = math.sqrt(sum((v - m) ** 2 for v in w) / len(w))
+    return (sd if sd > 0 else None), len(w)
+
+
+def _first_turn(dates, vals, i0, i1, sd):
+    """段前 4 週（i0）之後到低點（i1）之間，第一次 |部位 − 段前 4 週| > 1 個 3 年標準差的週。"""
+    a = vals[i0]
+    if a is None or not sd:
+        return None
+    for k in range(i0 + 1, i1 + 1):
+        v = vals[k]
+        if v is not None and abs(v - a) > sd:
+            return dict(date=dates[k], i=k, dir="down" if v < a else "up", d=r(v - a, 1), wk=k - i0)
+    return None
+
+
+def _fmt_pp(v):
+    return f"{v:+.1f}"
+
+
+def crisis_story(c):
+    """一段的 4～6 句敘述（寫死的規則）。c＝crisis_table 一列（含 crisis_detail 加的欄位）。"""
+    S = []
+    S.append(f"{c['name']}：S&P 500 從 {c.get('peak_date') or '段前高點'} 的高點跌到 {c['trough_date']} 的低點，最大跌幅 {c['dd']}%"
+             + (f"（{c['fall_days']} 個交易日）" if c.get("fall_days") is not None else "")
+             + f"；部位從段開始（{c['start']}）前 4 週的 {c['pre_rep']} 比到低點那週 {c['trough_rep']}，共 {c['weeks']} 週。")
+    mk = [(m, c["markets"][m]["d_pos"]) for m, _ in MARKETS if c["markets"][m]["d_pos"] is not None]
+    mk.sort(key=lambda t: t[1])
+    miss = [MARKET_NAME[m] for m, _ in MARKETS if c["markets"][m]["d_pos"] is None]
+    tr = c.get("turn") or {}
+    order = c.get("turn_order") or []
+    if order:
+        tt = "最先轉向（" + TURN_DEF + "）依序是 " + "、".join(
+            f"{MARKET_NAME[m]} {tr[m]['date']}（{'下降' if tr[m]['dir'] == 'down' else '上升'}，段前 4 週後第 {tr[m]['wk']} 週）" for m in order)
+        rest = [MARKET_NAME[m] for m, _ in MARKETS if m not in order and c["markets"][m]["d_pos"] is not None]
+        tt += (f"；{'、'.join(rest)}到低點都沒有超過" if rest else "")
+    else:
+        tt = "最先轉向（" + TURN_DEF + "）：到低點都沒有任何市場超過"
+    nsd = [c["sd"][m]["n"] for m, _ in MARKETS if (c.get("sd") or {}).get(m) and c["sd"][m]["n"] < WIN_MIN]
+    if nsd:
+        tt += f"（這段之前只有 {min(nsd)}" + (f"～{max(nsd)}" if max(nsd) != min(nsd) else "") + " 週資料，標準差不滿 3 年）"
+    S.append("四大市場段前 4 週 → 低點的變化，由撤最多到加最多：" + "、".join(f"{MARKET_NAME[m]} {_fmt_pp(v)}" for m, v in mk) + " 個百分點"
+             + (f"（{'、'.join(miss)}沒有資料）" if miss else "") + "；" + tt + "。")
+    ins = [(k, v["d"]) for k, v in c["insts"].items() if v.get("d") is not None]
+    outs = sorted([t for t in ins if t[1] < 0], key=lambda t: t[1])[:3]
+    adds = sorted([t for t in ins if t[1] > 0], key=lambda t: -t[1])[:3]
+    if outs or adds:
+        parts = []
+        if outs:
+            parts.append("淨部位下降最多的標的是 " + "、".join(f"{INST[k]['name']} {_fmt_pp(v)}" for k, v in outs) + " 個百分點")
+        if adds:
+            parts.append("上升最多的是 " + "、".join(f"{INST[k]['name']} {_fmt_pp(v)}" for k, v in adds) + " 個百分點")
+        fxn = any(INST[k]["m"] == "fx" for k, _ in outs + adds)
+        S.append("標的層級（原始方向，多單 − 空單占未平倉比）：" + "；".join(parts) + (f"（{FX_NOTE}）" if fxn else "") + "。")
+    a = c.get("after") or {}
+    am = [(m, a.get("markets", {}).get(m)) for m, _ in MARKETS]
+    am_txt = "、".join(f"{MARKET_NAME[m]} {_fmt_pp(v)}" for m, v in am if v is not None)
+    spx = a.get("spx")
+    spx_txt = (f"S&P 500 同期 {spx:+.1f}%" if spx is not None else "S&P 500 同期沒有價格")
+    if a.get("weeks", 0) <= 0:
+        S.append(f"低點後還不到 12 週：資料到 {a.get('last') or c['trough_rep']}，還沒有低點之後的週。")
+    elif a.get("complete"):
+        S.append(f"低點後 12 週（{c['trough_rep']} → {a['date']}）各市場又變了：{am_txt or '都沒有資料'}"
+                 + (" 個百分點" if am_txt else "") + f"；{spx_txt}。")
+    else:
+        S.append(f"低點後還不到 12 週（資料只到 {a['date']}，{a['weeks']} 週）：{am_txt or '都沒有資料'}"
+                 + (" 個百分點" if am_txt else "") + f"；{spx_txt}。")
+    ev = c.get("events_in") or []
+    fd = c.get("fed_in") or {}
+    if ev or fd.get("n"):
+        b = []
+        if ev:
+            b.append(f"事件庫落在段內（{c['start']}～{c['trough_date']}）的有 " + "、".join(f"{e['name']}（{e['date']}）" for e in ev[:3])
+                     + (f"等 {c['n_events_in']} 個（列最早 3 個）" if c.get("n_events_in", 0) > 3 else ""))
+        if fd.get("n"):
+            ff = []
+            if fd.get("down"):
+                ff.append(f"{fd['down']} 個月下調")
+            if fd.get("up"):
+                ff.append(f"{fd['up']} 個月上調")
+            b.append(f"聯準會政策利率段內有 {'、'.join(ff)}（月資料，同一個月調好幾次算一個月），累計 {fd['bp']:+.0f} bp")
+        else:
+            b.append("聯準會段內沒有調整政策利率（月資料）")
+        S.append("背景（只引用既有資料）：" + "；".join(b) + "。")
+    S.append(CR_CAVEAT)
+    return S
+
+
+def crisis_detail(c, P, prices, events, fed_events):
+    """crisis_table 一列加上：圖的週範圍、S&P 500 週五收盤累積報酬、最先轉向、低點後 12 週、段內事件與聯準會、敘述。"""
+    dates = P["dates"]
+    n = len(dates)
+    i0, i1 = dates.index(c["pre_rep"]), dates.index(c["trough_rep"])
+    i_st = _last_le(dates, c["start"])
+    ia = max(0, (i_st if i_st is not None else i0) - CR_PRE)
+    ib = min(n - 1, i1 + CR_POST)
+    c["win"] = [dates[ia], dates[ib]]
+    c["start_rep"] = dates[i_st] if i_st is not None else None
+    sp = prices.get(("d", "^GSPC"))
+    base = _fri_close(sp[0], sp[1], dates[i0]) if sp else None
+    curve = []
+    for k in range(ia, ib + 1):
+        v = _fri_close(sp[0], sp[1], dates[k]) if sp and base else None
+        curve.append(r(100 * (v / base - 1), 2) if v is not None else None)
+    c["spx"] = curve
+    have = [(k, v) for k, v in enumerate(curve) if v is not None]
+    if have:
+        k, v = min(have, key=lambda t: t[1])
+        c["spx_min"] = dict(date=dates[ia + k], v=v)
+    else:
+        c["spx_min"] = None
+    sd, turn = {}, {}
+    for m, _ in MARKETS:
+        s, nw = _pos_sd(dates, P["pos"][m], i0)
+        sd[m] = dict(sd=r(s, 2), n=nw) if s else None
+        t = _first_turn(dates, P["pos"][m], i0, i1, s)
+        if t:
+            turn[m] = {k: t[k] for k in ("date", "dir", "d", "wk")}
+    c["sd"], c["turn"] = sd, turn
+    c["turn_order"] = sorted(turn, key=lambda m: (turn[m]["date"], [x for x, _ in MARKETS].index(m)))
+    j = min(n - 1, i1 + CR_POST)
+    after = dict(weeks=j - i1, complete=(j - i1) == CR_POST, date=dates[j], last=dates[-1], markets={})
+    for m, _ in MARKETS:
+        a, b = P["pos"][m][i1], P["pos"][m][j]
+        after["markets"][m] = r(b - a, 1) if a is not None and b is not None and j > i1 else None
+    s0 = _fri_close(sp[0], sp[1], dates[i1]) if sp else None
+    s1 = _fri_close(sp[0], sp[1], dates[j]) if sp and j > i1 else None
+    after["spx"] = r(100 * (s1 / s0 - 1), 1) if s0 and s1 else None
+    c["after"] = after
+    ev = sorted([e for e in (events or []) if c["start"] <= e["date"] <= c["trough_date"]], key=lambda e: e["date"])
+    c["events_in"] = [dict(date=e["date"], name=e["name"]) for e in ev[:3]]
+    c["n_events_in"] = len(ev)
+    fm = [e for e in (fed_events or []) if e.get("dir") in ("up", "down") and c["start"][:7] <= e["m"] <= c["trough_date"][:7]]
+    c["fed_in"] = dict(n=len(fm), up=sum(1 for e in fm if e["dir"] == "up"), down=sum(1 for e in fm if e["dir"] == "down"),
+                       bp=r(sum(e.get("bp") or 0 for e in fm), 0))
+    c["story"] = crisis_story(c)
+    return c
+
+
+def crisis_summary(crisis):
+    """跨危機總結：各市場段前 4 週 → 低點下降幾段、中位數；最先轉向最常是哪個市場。"""
+    N = len(crisis)
+    mk = {}
+    for m, _ in MARKETS:
+        v = [c["markets"][m]["d_pos"] for c in crisis if c["markets"][m]["d_pos"] is not None]
+        mk[m] = dict(n=len(v), n_down=sum(1 for x in v if x < 0), median=r(float(np.median(v)), 1) if v else None,
+                     vals=[dict(id=c["id"], v=c["markets"][m]["d_pos"]) for c in crisis if c["markets"][m]["d_pos"] is not None])
+    first = {m: 0 for m, _ in MARKETS}
+    none, ties = 0, 0
+    for c in crisis:
+        o = c.get("turn_order") or []
+        if not o:
+            none += 1
+            continue
+        d0 = c["turn"][o[0]]["date"]
+        top = [m for m in o if c["turn"][m]["date"] == d0]
+        ties += len(top) > 1
+        for m in top:
+            first[m] += 1
+    rank = sorted([m for m, _ in MARKETS if first[m]], key=lambda m: (-first[m], [x for x, _ in MARKETS].index(m)))
+    T = []
+    if N:
+        T.append(f"{N} 段（事件研究前 10 大危機段裡、部位資料涵蓋得到的）段前 4 週 → 低點：" + "、".join(
+            f"{MARKET_NAME[m]} {mk[m]['n_down']}／{mk[m]['n']} 段下降（中位數 {_fmt_pp(mk[m]['median'])} 個百分點）" for m, _ in MARKETS if mk[m]["n"]) + "。")
+        T.append("最先轉向（" + TURN_DEF + "）：" + ("、".join(f"{MARKET_NAME[m]} {first[m]} 段" for m in rank) if rank else "沒有")
+                 + (f"；{none} 段到低點都沒有任何市場超過" if none else "") + (f"；{ties} 段有兩個以上市場同一週轉向，都算" if ties else "") + "。")
+        T.append(f"樣本只有 {N} 段、而且是 2006 年以後；這是事後描述，不是預測，各段長短不同（{min(c['weeks'] for c in crisis)}～{max(c['weeks'] for c in crisis)} 週），也不能拿來推論下一次。")
+    return dict(n=N, markets=mk, first=first, none=none, ties=ties, rank=rank, text=T, turn_def=TURN_DEF, caveat=CR_CAVEAT)
 
 
 def fed_cycles(fed_events, since="2006-06"):
@@ -824,13 +1025,14 @@ def build_site(P, prices, T, segments, fed_events, files, today=None):
         insts=insts,
         weekly=dict(dates=dates, comp={m: [r(v, 2) for v in P["comp"][m]] for m, _ in MARKETS},
                     pos={m: [r(v, 2) for v in P["pos"][m]] for m, _ in MARKETS}),
-        now=now_table(P), crisis=crisis_table(P, segments), fed=fed_cycles(fed_events), events=events,
+        now=now_table(P), crisis=crisis_table(P, segments, prices, events, fed_events), fed=fed_cycles(fed_events), events=events,
         test=dict(test, post_reg=POST_REG_CHANGES), limits=LIMITS, list_notes=LIST_NOTES,
         shutdowns=[dict(a=a, b=b, name=n) for a, b, n in SHUTDOWNS],
         sources=dict(cot="CFTC Commitments of Traders 歷史壓縮檔（Futures-only）：金融期貨 TFF、分類報告 Disaggregated（https://www.cftc.gov/MarketReports/CommitmentsofTraders/HistoricalCompressed/index.htm）",
                      prices="價格是系統既有的 Yahoo 日線／週線（不另外連網）"),
         files=[dict(name=n, sha=h, rows=k) for n, h, k in files],
     )
+    site["crisis_summary"] = crisis_summary(site["crisis"])
     site["meeting"] = meeting_check(site)
     return site
 
@@ -974,6 +1176,16 @@ def markdown(site):
     for c in site["crisis"]:
         if c["text"]:
             L.append(f"- {c['name']}：{c['text']}")
+    CS = site.get("crisis_summary")
+    if CS and CS.get("text"):
+        L += ["", "### 跨危機總結", ""] + [f"- {t}" for t in CS["text"]]
+        L += ["", "| 市場 | 下降段數 | 中位數變化（個百分點） | 最先轉向段數 |", "|---|---|---|---|"]
+        for m, nm in MARKETS:
+            x = CS["markets"][m]
+            L.append(f"| {nm} | {x['n_down']}／{x['n']} | {_f(x['median'], 1, True)} | {CS['first'][m]} |")
+    for c in site["crisis"]:
+        if c.get("story"):
+            L += ["", f"### {c['name']}（詳細敘述，由規則從資料產生）", ""] + [f"{k}. {t}" for k, t in enumerate(c["story"], 1)]
     T = site["test"]
     L += ["", "## 事前登記的檢定：部位極端之後是延續還是反轉？", "", f"**{T['verdict']}**", "",
           f"判準（2026-11-21 先 commit 再跑）：{T['prereg']['signal']}；{T['prereg']['entry_rule']}；{T['prereg']['entry']}；{T['prereg']['null']}；{T['prereg']['multiple']}。", "", f"登記後的改動：{T.get('post_reg', '無')}", "",
@@ -1290,6 +1502,31 @@ def selftest():
         fed = [dict(m="2015-12", dir="up", bp=25), dict(m="2016-06", dir="up", bp=25), dict(m="2017-06", dir="up", bp=25), dict(m="2019-08", dir="down", bp=-25)]
         site = build_site(P, prices_rw, T0, segs, fed, [("x.zip", "abc", 1)])
         ok(site["crisis"] and site["crisis"][0]["weeks"] == 14 and "降最多" in site["crisis"][0]["text"], "危機段：段前 4 週 → 低點，寫出哪個市場降最多")
+        # (7b) 危機段詳細敘述（規格 F，2026-11-25）：最先轉向、低點後不到 12 週、段內沒有事件不寫背景句
+        ok(_first_turn(["a", "b", "c", "d", "e"], [0.0, 0.5, -0.9, 1.2, -3.0], 0, 4, 1.0) == dict(date="d", i=3, dir="up", d=1.2, wk=3),
+           "最先轉向：段前 4 週之後第一次 |變化| > 1 個標準差的週（0.5、−0.9 不算，+1.2 算；方向＝上升）")
+        ok(_first_turn(["a", "b", "c"], [0.0, 0.9, -1.0], 0, 2, 1.0) is None, "最先轉向：剛好 1 個標準差不算（要超過），到低點都沒有就是 None")
+        ok(_first_turn(["a", "b", "c"], [0.0, 5.0, 5.0], 0, 2, None) is None, "最先轉向：標準差算不出來（歷史不夠）就不判定")
+        dc = crisis_table(P, segs + [dict(id="s2", name="假尾段", rank=2, start=wd[585], trough_date=wd[594], dd=12.0, peak_date=wd[580], fall_days=30)],
+                          prices_rw, [dict(date=wd[352], name="假事件甲", cat="x"), dict(date=wd[355], name="假事件乙", cat="x")],
+                          [dict(m=wd[356][:7], dir="down", bp=-50)])
+        d1, d2 = dc[0], dc[1]
+        ok(4 <= len(d1["story"]) <= 6 and d1["story"][-1] == CR_CAVEAT and all(t.endswith("。") for t in d1["story"]),
+           f"危機段敘述 4～6 句（{len(d1['story'])} 句）、最後一句常駐「不代表因果」")
+        ok(d1["after"]["complete"] and d1["after"]["weeks"] == CR_POST and "低點後 12 週" in d1["story"][-3 if d1["fed_in"]["n"] or d1["events_in"] else -2],
+           "低點後 12 週：資料夠就寫「低點後 12 週」")
+        ok(not d2["after"]["complete"] and d2["after"]["weeks"] == 5 and any("還不到 12 週" in t for t in d2["story"]),
+           f"低點後 12 週超過資料尾端：寫「還不到 12 週」（只有 {d2['after']['weeks']} 週）")
+        ok(any(t.startswith("背景") and "假事件甲（" in t and "1 個月下調" in t and "-50 bp" in t for t in d1["story"]), "段內有事件與聯準會變動：背景句附日期、次數、累計 bp")
+        ok(not any(t.startswith("背景") for t in d2["story"]), "段內沒有事件、聯準會也沒動：不寫背景句")
+        ok(d1["win"][0] == wd[350 - CR_PRE] and d1["win"][1] == wd[360 + CR_POST] and len(d1["spx"]) == CR_PRE + 10 + CR_POST + 1
+           and d1["spx"][CR_PRE - 4] == 0.0, "圖的週範圍＝段開始前 12 週到低點後 12 週；S&P 500 以段前 4 週那週的週五收盤為 0")
+        tw = d1["turn"]
+        ok(all(tw[m]["wk"] >= 1 and d1["pre_rep"] < tw[m]["date"] <= d1["trough_rep"] for m in tw)
+           and d1["turn_order"] == sorted(tw, key=lambda m: (tw[m]["date"], [x for x, _ in MARKETS].index(m))), "最先轉向只在段前 4 週之後到低點之間找，依日期排")
+        cs = crisis_summary(dc)
+        ok(cs["n"] == 2 and all(cs["markets"][m]["n_down"] == sum(1 for c in dc if (c["markets"][m]["d_pos"] or 0) < 0) for m, _ in MARKETS)
+           and "樣本只有 2 段" in cs["text"][-1], "跨危機總結：下降段數照數、寫明樣本只有 N 段")
         ok([(c["dir"], c["n"]) for c in site["fed"]] == [("up", 2), ("up", 1), ("down", 1)], "聯準會循環：同方向相隔 < 12 個月接成一段、相隔 12 個月另起一段")
         ok(len(site["now"]) == len(INSTRUMENTS), "現在熱度表每個標的一列")
         md = markdown(site)
