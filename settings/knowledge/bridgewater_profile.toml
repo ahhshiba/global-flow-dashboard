@@ -330,11 +330,11 @@ quote = "In 2020 alone, the Pure Alpha II fund sank 12.6%, and last year, it onl
 year = "2022"
 fund = "Pure Alpha"
 return_pct = 9.4
-text = "Pure Alpha II 上半年一度 +32%（Reuters 寫 18% 版 +32.2%，靠聯準會升息的利率部位），10～11 月回吐後全年 +9.4%"
+text = "Pure Alpha II 在 2022 年 10～11 月之前一度 +22%，之後回吐，全年 +9.4%"
 as_of = "2022"
 url = "https://www.fa-mag.com/news/bridgewater-s-flagship-macro-fund-lost-7-6--last-year-75988.html?print"
 source_quality = "medium"
-quote = "It ended that year up 9.4%."
+quote = "Pure Alpha II tumbled in October and November 2022 after having been up 22%. It ended that year up 9.4%"
 
 [[year]]
 year = "2022"
@@ -349,7 +349,7 @@ quote = "All Weather’s most popular iteration, which targets 10% volatility, l
 [[year]]
 year = "2022"
 fund = "部位"
-text = "2022 年 6 月歐股空單加到約 105 億美元、共 28 檔 Euro Stoxx 50 成分股；另據 Reuters 上半年獲利來自升息相關部位、虧在抗通膨債與新興市場貨幣"
+text = "2022 年 6 月歐股空單加到約 105 億美元、共 28 檔 Euro Stoxx 50 成分股；同一篇寫上半年旗艦基金約 +32%，主要來自公開的歐股空單"
 as_of = "2022-06"
 url = "https://fortune.com/2022/07/06/how-ray-dalio-flagship-hedge-fund-beat-bear-market-in-first-half-2022/"
 source_quality = "medium"

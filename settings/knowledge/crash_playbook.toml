@@ -252,7 +252,7 @@ quote = "In 2020 alone, the Pure Alpha II fund sank 12.6%, and last year, it onl
 
 [[crash.entry]]
 inst = "bridgewater"
-text = "同篇：3 月市場崩跌時橋水降風險，之後回升太慢"
+text = "3 月市場崩跌時橋水降風險，之後回升太慢（Fortune 2020-09-15）"
 as_of = "2020-03"
 url = "https://fortune.com/2020/09/15/the-losses-continue-to-pile-up-for-hedge-fund-king-ray-dalio/"
 source_quality = "medium"
@@ -397,7 +397,7 @@ quote = "All Weather’s most popular iteration, which targets 10% volatility, l
 
 [[crash.entry]]
 inst = "bridgewater"
-text = "上半年旗艦基金回報 32%，主要靠公開的做空歐洲企業部位（這是上半年數字；下半年回吐不少，全年數字未在已打開頁面確認）"
+text = "上半年旗艦基金回報 32%，主要靠公開的做空歐洲企業部位（這是上半年數字；10～11 月回吐，全年 +9.4%，見橋水逐年那一條）"
 as_of = "2022-06"
 url = "https://fortune.com/2022/07/06/how-ray-dalio-flagship-hedge-fund-beat-bear-market-in-first-half-2022/"
 source_quality = "medium"
@@ -461,7 +461,7 @@ quote = "US regulators gave Berkshire the go-ahead last month to buy as much as 
 
 [[crash.entry]]
 inst = "berkshire"
-text = "2022 年 4 月宣布起大買西方石油（Occidental），到 9 月持股從 20.2% 提高到 26.8%（Fox Business 引 Bloomberg）"
+text = "2022 年 4 月宣布起大買西方石油（Occidental）；Fox Business 引 Bloomberg 說到 9 月持股從 20.2% 提高到 26.8%（口徑不明，可能含認股權證——這一句是整理者推測）；波克夏 2022 年報寫年底持有普通股 21.4%（https://www.berkshirehathaway.com/2022ar/2022ar.pdf）"
 as_of = "2022-09"
 url = "https://www.foxbusiness.com/markets/buffetts-berkshire-continues-boost-stake-occidental"
 source_quality = "medium"
@@ -496,7 +496,7 @@ text = "Nasdaq 2000–2002 精確 78%：Goldman Sachs 歷史頁 403、Kiplinger 
 
 [[pending]]
 inst = "bridgewater"
-text = "dotcom 期間 Pure Alpha 表現沒有找到公開頁面；2022 全年數字（Pure Alpha 約 +6%、II 約 +7.8% 到 11 月）BNN 頁面 404、路透 StreetInsider 403，只寫上半年 32%"
+text = "dotcom 期間 Pure Alpha 表現沒有找到公開頁面；2022 年「上半年獲利來自升息相關部位、虧在抗通膨債與新興市場貨幣」「18% 波動版 +32.2%」這兩個說法沒有找到可打開的出處（BNN 頁面 404、路透 StreetInsider 403），不寫進正文"
 
 [[pending]]
 inst = "millennium"

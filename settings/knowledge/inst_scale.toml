@@ -320,9 +320,9 @@ quote = "reducing assets under management to around $67bn"
 [[inst.aum]]
 usd_bn = 71.0
 basis = "net"
-basis_note = "'oversees more than $71 billion in assets'（2026-07-01 時點；媒體報導）"
+basis_note = "'oversees more than $71 billion in assets'（Hedgeweek 2026-08-05 刊出、講 7 月績效；媒體報導）"
 text = "2026-07：管理資產 710 億美元以上（收購 Situational Awareness 股票部位那個月）"
-as_of = "2026-07-01"
+as_of = "2026-08"
 url = "https://www.hedgeweek.com/citadel-posts-strong-july-gains-following-acquisition-of-situational-awareness-equity-portfolio/"
 source_quality = "medium"
 quote = "The multi-strategy manager, which oversees more than $71 billion in assets"
