@@ -343,6 +343,8 @@ def view(x, scale, scale_inst, np_inst, sh_inst, sh_site, bs):
             flags = []
             if gap is not None and gap > DATE_GAP_MONTHS:
                 flags.append(f"兩個數字的日期差 {gap} 個月（13F {q['report']}、分母 {den_date}），倍數只能當量級參考")
+            if aum and aum.get("basis_note") and not B and (gap is not None and gap > DATE_GAP_MONTHS):
+                flags.append(f"分母的說明：{aum['basis_note']}")        # 2026-11-26 驗收：過期的規模數字到底涵蓋什麼要常駐（例 Renaissance 2016 年的數字）
             if aum and aum["basis"] == "unknown" and not B:
                 flags.append("規模出處沒講口徑（淨資產或含槓桿），倍數的意思跟著不同")
             ratio = dict(value=r, text=ratio_text(r), flags=flags, denom=den_lab, num_date=q["report"], den_date=den_date,
@@ -483,7 +485,12 @@ def build_all(insts, site, keep, Qfull, raw, focus, log=print):
     npby = {i["key"]: i for i in npsite.get("institutions") or []}
     shsite = _load(S["shorts"])
     shby = {i["key"]: i for i in (shsite or {}).get("institutions") or []}
-    B = BS.load(S["bs_raw"], subs=raw, facts=S["facts"])
+    try:
+        B = BS.load(S["bs_raw"], subs=raw, facts=S["facts"])
+    except Exception as exc:  # noqa: BLE001   資產負債表快取讀不到：只讓那張卡顯示「還沒抓」，其他機構檔案照常產出
+        import tempfile
+        print(f"[alloc] 警告：波克夏資產負債表快取讀不到，這次那張卡沒有資料：{exc!r}")
+        B = BS.load(pathlib.Path(tempfile.mkdtemp(prefix="gfd_bs_empty_")), subs=raw, facts=S["facts"])
     early = BS.early_cash((scale or {}).get("berkshire"))
     pc = BS.cash_vs_profile(B, early)
     Iby = {i["key"]: i for i in site["institutions"]}
