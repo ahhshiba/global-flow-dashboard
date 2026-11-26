@@ -39,7 +39,16 @@ SUBS = I.RAW                       # data/raw/inst13f（submissions 快取）
 FACTS = ROOT / "data" / "raw" / "sic" / "companyfacts_CIK0001067983.json"
 CIK = "1067983"
 FIRST_YEAR = 2009                  # 2009 年度（2010 年申報）起有 XBRL
-PAGES = ("R2.htm", "R3.htm", "R4.htm", "R2.xml")
+PAGES = ("R2.htm", "R3.htm", "R4.htm", "R2.xml")          # R2.htm 存在（新版檢視器）時的順序
+PAGES_XML = ("R2.htm", "R2.xml", "R3.xml", "R4.xml")      # R2.htm 404＝2010 年以前的 XML 檢視器（實檔：2009 年度 R2.xml 是 Entity Information，資產負債表在後面）
+PER_FILING = 4                                            # 每份 10-K 每次抓取最多 4 次新請求
+
+
+def page_seq(raw, acc):
+    """依快取決定試的順序：R2.htm 404 → XML 序列；另把以前試過的頁（舊順序留下的）排在後面，讀快取時也會看。"""
+    seq = PAGES_XML if _page_path(raw, acc, "R2.htm.404").exists() else PAGES
+    extra = [pg for pg in PAGES + PAGES_XML if pg not in seq]
+    return list(seq) + [pg for pg in dict.fromkeys(extra)]
 MAX_REQ = 80
 GAP = 0.25                          # 秒；每秒最多 4 次（規格 ≤ 5）
 URL = "https://www.sec.gov/Archives/edgar/data/{cik}/{acc}/{page}"
@@ -68,6 +77,9 @@ LIMITS = [
 
 def _zh_unit(s):
     s = (s or "").lower()
+    m = re.search(r"(?:\$|usd)[^,;]*?\bin\s+(billions?|millions?|thousands?)", s)   # 多幣別頁首（例 2019：€ in Millions, £ in Millions, $ in Millions, ¥ in Billions）取美元那一個
+    if m:
+        s = m.group(1)
     return 1e9 if "billion" in s else 1e6 if "million" in s else 1e3 if "thousand" in s else None
 
 
@@ -143,11 +155,13 @@ def parse_page(body):
     head = _text(" ".join(re.findall(r"<th[^>]*>(.*?)</th>", trs[0], re.S | re.I)[:1]))
     rows = []
     for tr in trs[1:]:
-        tds = re.findall(r"<td[^>]*>(.*?)</td>", tr, re.S | re.I)
+        tds = re.findall(r"<td([^>]*)>(.*?)</td>", tr, re.S | re.I)
         if not tds:
             continue
-        lab = _clean_label(_text(tds[0]))
-        rows.append((lab, _num(tds[1]) if len(tds) > 1 and _text(tds[1]) else None))
+        lab = _clean_label(_text(tds[0][1]))
+        # 第一個數字欄＝該年底。2018 年起標籤和數字中間多一格註腳欄（class="th"），數字後面還有註腳欄（class="fn"）：只看 nump／num／text 格
+        vals = [c for a, c in tds[1:] if re.search(r'class="?(nump|num|text|numn)\b', a)]
+        rows.append((lab, _num(vals[0]) if vals and _text(vals[0]) else None))
     return dict(title=head, unit=head, rows=rows, fmt="htm")
 
 
@@ -165,55 +179,79 @@ def _cat(label, header):
     return "rest"
 
 
+SEG_RE = r"insurance and other|railroad|utilities and energy|finance and financial"
+
+
 def extract(p):
-    """解析好的資產負債表頁 → 各類別金額（美元）＋每一列的歸類。"""
+    """解析好的資產負債表頁 → 各類別金額（美元）＋每一列的歸類。
+    真檔結構（2010～2025 實檔）：最上面是合併數（只有部分科目、最後是全公司 Total assets 與負債、股東權益），
+    接著每一大塊（Insurance and Other、Railroad, Utilities and Energy、2017 年以前還有 Finance and Financial Products）各自完整的資產列與自己的 Total assets。
+    → 總資產＝合併段的 Total assets（全表最大的那個）；各科目＝各大塊同名列相加（合併段的列不重複算）；沒有分塊的表才用合併段。
+    對帳：各大塊 Total assets 相加＝合併總資產（seg_gap）。"""
     mult = _zh_unit(p["unit"]) or 1e6
-    rows, header, section, sums = [], "", "", {c: 0.0 for c, _, _ in CATS}
-    sums["rest"] = 0.0
-    assets = se = tle = tl = None
-    cash_sec = {}
-    in_assets = True
+    blocks, order = {}, []
+    section, header = "", ""
     for lab, v in p["rows"]:
-        if not lab:
+        if not lab or re.match(r"^\[\d+\]$", lab):
             continue
         low = lab.lower()
         if v is None:
-            header = lab
-            if re.search(r"insurance and other|railroad|utilities and energy|finance and financial", low):
+            if re.search(SEG_RE, low):
                 section = lab
+            header = lab
             continue
+        B = blocks.get(section)
+        if B is None:
+            B = blocks[section] = dict(rows=[], total=None, cash=0.0)
+            order.append(section)
         if re.match(r"^total assets$", low):
-            assets = v
-            in_assets = False
+            if B["total"] is None:
+                B["total"] = v
             continue
-        if not in_assets:
-            if re.match(r"^total liabilities and (shareholders|stockholders).? equity", low):
-                tle = v
+        if B["total"] is not None:          # 這一塊的資產段已結束（負債、權益）：合併段優先，沒有合併段才用最後一塊的
+            if re.match(r"^total liabilities\b.*\b(shareholders|stockholders).? equity", low):
+                B.setdefault("tle", v)
             elif re.match(r"^total liabilities$", low):
-                tl = v
-            if re.search(r"berkshire( hathaway)? shareholders.? equity", low) and se is None:
-                se = v
-            elif re.match(r"^total shareholders.? equity", low) and se is None:
-                se = v
+                B.setdefault("tl", v)
+            elif re.search(r"berkshire( hathaway)? shareholders.? equity", low) or re.match(r"^total shareholders.? equity", low):
+                B.setdefault("se", v)
             continue
         if re.match(r"^total\b", low):          # 小計列（例：Total investments）不重複算
-            rows.append(dict(section=section, label=lab, value=v, cat="subtotal"))
+            B["rows"].append(dict(section=section, label=lab, value=v, cat="subtotal"))
             continue
         c = _cat(lab, header)
         if c == "cash":
-            cash_sec[section or "（未分塊）"] = cash_sec.get(section or "（未分塊）", 0.0) + v
-        rows.append(dict(section=section, label=lab, value=v, cat=c))
-    if assets is None:
+            B["cash"] += v
+        B["rows"].append(dict(section=section, label=lab, value=v, cat=c))
+    src = blocks.get("") if blocks.get("") and blocks[""]["total"] is not None else (blocks[order[-1]] if order else {})
+    se, tle, tl = src.get("se"), src.get("tle"), src.get("tl")
+    totals = [b["total"] for b in blocks.values() if b["total"] is not None]
+    if not totals:
         return None
+    segs = [k for k in order if k]
+    cons = blocks.get("")
+    assets = cons["total"] if cons and cons["total"] is not None else max(totals)
+    if assets < max(totals):                 # 合併總資產一定是全表最大的
+        assets = max(totals)
+    has_cons = bool(cons and cons["total"] is not None)
+    if has_cons and segs:                    # 實檔格式：合併段＋各大塊（各有 Total assets）→ 只加各大塊
+        use = [blocks[k] for k in segs if blocks[k]["total"] is not None]
+        seg_sum = sum(b["total"] for b in use)
+    else:                                    # 沒有分塊、或只有最後一個 Total assets 的簡式表：全部的列都算
+        use, seg_sum = [blocks[k] for k in order], None
     # 單位：XML 檢視器的 NumericAmount 有時是原值（美元）→ 總資產已經 > 1e9 就不乘
     if assets > 1e9:
         mult = 1.0
+    sums = {c: 0.0 for c, _, _ in CATS}
+    sums["rest"] = 0.0
+    rows = [r for b in use for r in b["rows"]]
     for r in rows:
         if r["cat"] != "subtotal":
             sums[r["cat"]] += r["value"]
     out = {c: v * mult for c, v in sums.items()}
     sc = lambda x: x * mult if x is not None else None   # noqa: E731
-    out.update(assets=assets * mult, se=sc(se), tle=sc(tle), tl=sc(tl), cash_sec={k: v * mult for k, v in cash_sec.items()}, mult=mult, unit=p["unit"],
+    out.update(assets=assets * mult, se=sc(se), tle=sc(tle), tl=sc(tl), cash_sec={(k or "（合併）"): blocks[k]["cash"] * mult for k in (segs or [""])},
+               seg_total=sc(seg_sum), seg_gap=(seg_sum / assets - 1) if seg_sum else None, n_segments=len(segs), mult=mult, unit=p["unit"],
                rows=[dict(r, value=r["value"] * mult) for r in rows])
     return out
 
@@ -224,7 +262,8 @@ FACT_MAP = {   # 同名科目和 companyfacts（us-gaap 標準概念，gfd/sic.p
              "現金：R 頁是各大塊相加；companyfacts 有的年份用含受限制現金的概念，差幾個百分點是口徑"),
     "fixed": (["AvailableForSaleSecuritiesDebtSecurities", "MarketableSecuritiesFixedMaturities", "DebtSecuritiesAvailableForSaleExcludingAccruedInterest", "HeldToMaturitySecurities"],
               "固定到期證券"),
-    "equity": (["EquitySecuritiesFvNi", "MarketableSecuritiesEquitySecurities", "AvailableForSaleSecuritiesEquitySecurities"], "權益證券"),
+    "equity": (["EquitySecuritiesFvNi", "MarketableSecuritiesEquitySecurities", "AvailableForSaleSecuritiesEquitySecurities"],
+               "權益證券：R 頁是各大塊相加（含鐵路公用能源、財務部門的少量持股）；2017 年以前 companyfacts 用「可供出售」權益證券概念、範圍較窄，差 1%～4% 是口徑"),
     "se": (["StockholdersEquity"], "歸屬波克夏股東權益"),
 }
 
@@ -252,9 +291,22 @@ def year_row(y, ext, facts_assets=None, page=None, acc=None, facts=None):
         fc.append(dict(item=k, ours=ours, concept=got[0] if got else None, facts=got[1] if got else None,
                        gap=(ours / got[1] - 1) if got and ours and got[1] else None, note=why if got else "companyfacts 沒有這個概念的這一年，無法對帳"))
     url = f"https://www.sec.gov/Archives/edgar/data/{CIK}/{acc.replace('-', '')}/{page}" if acc and page else None
-    return dict(year=y, acc=acc, page=page, url=url, unit=ext.get("unit"), assets=A, se=ext["se"], cash=ext["cash"], tbills=ext["tbills"], mixed=ext["mixed"],
+    return dict(year=y, acc=acc, page=page, url=url, unit=ext.get("unit"), assets=A, seg_total=ext.get("seg_total"), seg_gap=ext.get("seg_gap"), n_segments=ext.get("n_segments"), se=ext["se"], cash=ext["cash"], tbills=ext["tbills"], mixed=ext["mixed"],
                 otherinv=ext["otherinv"], cash_sec=ext.get("cash_sec") or {}, parts=parts, pct={k: v / A for k, v in parts.items()}, check=chk,
                 check_bad=chk is not None and abs(chk) > CHECK_TOL, recon=recon, facts_cmp=fc, rows=ext["rows"])
+
+
+def gate(r):
+    """每年都要過的對帳；不過就回傳原因（那一年不顯示比例）。"""
+    if r["check"] is None:
+        return "companyfacts 沒有這一年的 Assets，無法核對總資產"
+    if abs(r["check"]) > CHECK_TOL:
+        return f"總資產 {r['assets'] / 1e9:,.1f}B 和 companyfacts {100 * r['check']:+.2f}%（容許 ±{100 * CHECK_TOL:.1f}%）"
+    if not r["recon"]["sum_le_assets"]:
+        return "四類科目合計大於總資產"
+    if r.get("seg_gap") is not None and abs(r["seg_gap"]) > CHECK_TOL:
+        return f"各大塊 Total assets 相加和合併總資產差 {100 * r['seg_gap']:+.2f}%"
+    return None
 
 
 def _facts(path=FACTS):
@@ -285,11 +337,11 @@ def load(raw=RAW, subs=SUBS, facts=FACTS):
     raw = pathlib.Path(raw)
     F = _facts(facts)
     fa = F.get("Assets") or {}
-    years, missing = [], []
+    years, missing, failed = [], [], []
     for f in tenks(subs):
         got = None
         tried = []
-        for pg in PAGES:
+        for pg in page_seq(raw, f["acc"].replace("-", "")):
             pp = _page_path(raw, f["acc"].replace("-", ""), pg)
             if pp.exists():
                 p = parse_page(pp.read_bytes())
@@ -298,11 +350,18 @@ def load(raw=RAW, subs=SUBS, facts=FACTS):
                     ext = extract(p)
                     if ext:
                         got = year_row(f["year"], ext, fa.get(f["year"]), pg, f["acc"], facts=F)
+                        bad = gate(got)
+                        if bad:
+                            failed.append(dict(year=f["year"], acc=f["acc"], page=pg, why="解析失敗：" + bad, assets=got["assets"], check=got["check"]))
+                            got = None
+                            tried.append(pg + "（解析失敗）")
                         break
             elif pp.with_name(pg + ".404").exists():
                 tried.append(pg + "（404）")
         if got:
             years.append(got)
+        elif any(x["year"] == f["year"] for x in failed):
+            missing.append(next(x for x in failed if x["year"] == f["year"]))
         else:
             missing.append(dict(year=f["year"], acc=f["acc"], why=("還沒抓（python3 -m gfd.brk_bs --refresh）" if not tried else f"試過 {'、'.join(tried)}，沒有找到資產負債表頁")))
     return dict(version=VERSION, years=years, missing=missing, parts=[dict(id=a, label=b) for a, b in PARTS], cat_zh=CAT_ZH, limits=LIMITS,
@@ -316,8 +375,8 @@ def plan(raw=RAW, subs=SUBS, log=print):
     todo = []
     for f in fs:
         a = f["acc"].replace("-", "")
-        done = any(_page_path(raw, a, pg).exists() and is_bs(parse_page(_page_path(raw, a, pg).read_bytes())) for pg in PAGES)
-        left = [pg for pg in PAGES if not _page_path(raw, a, pg).exists() and not _page_path(raw, a, pg + ".404").exists()]
+        done = any(_page_path(raw, a, pg).exists() and is_bs(parse_page(_page_path(raw, a, pg).read_bytes())) for pg in page_seq(raw, a))
+        left = [pg for pg in page_seq(raw, a)[:4] if not _page_path(raw, a, pg).exists() and not _page_path(raw, a, pg + ".404").exists()][:PER_FILING]
         if not done:
             todo.append((f, left))
     n = sum(len(x[1]) for x in todo)
@@ -336,8 +395,14 @@ def refresh(raw=RAW, subs=SUBS, fetcher=None, log=print, limit=MAX_REQ):
     t0, n0, found, miss = time.monotonic(), fetcher.n, 0, []
     for f in tenks(subs):
         a = f["acc"].replace("-", "")
-        hit = False
-        for pg in PAGES:
+        hit, n_f = False, fetcher.n
+        for i in range(len(PAGES_XML) + len(PAGES)):
+            seq = page_seq(raw, a)             # R2.htm 的結果決定之後試 .htm 還是 .xml
+            if i >= len(seq) or (i >= 4 and not _page_path(raw, a, seq[i]).exists()):
+                break                          # 第 5 頁以後只讀快取（以前舊順序抓過的），不再新抓
+            pg = seq[i]
+            if fetcher.n - n_f >= PER_FILING:
+                break
             pp = _page_path(raw, a, pg)
             if pp.exists():
                 if is_bs(parse_page(pp.read_bytes())):
@@ -421,7 +486,40 @@ def report(log=print):
         log("   → " + "、".join(f"{lab} {100 * r['pct'][k]:.1f}%" for k, lab in PARTS))
     for m in B["missing"]:
         log(f"缺 {m['year']}：{m['why']}")
+    for L in recon_table(B, _early_from_know()):
+        log(L)
     return B
+
+
+def _early_from_know(path=ROOT / "data" / "casestudy" / "knowledge.json"):
+    try:
+        K = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return early_cash(((K.get("scale") or {}).get("berkshire")))
+
+
+def recon_table(B, early):
+    """--report 最後的逐年對帳表（也給 --md 用）。"""
+    ec = {c["year"]: c for c in early}
+    pc = {c["year"]: c for c in cash_vs_profile(B, early)}
+    pct = lambda v: "—" if v is None else f"{100 * v:+.2f}%"   # noqa: E731
+    L = ["", "逐年對帳表（R 頁 vs companyfacts／berkshire_profile.toml）：",
+         "| 年 | 總資產 | 對 companyfacts | 各塊相加 vs 合併 | 負債＋權益 vs 總資產 | 現金 vs companyfacts | 權益證券 vs companyfacts | 現金＋國庫券 | 年報現金 | 差（最接近的口徑） |",
+         "|---|---|---|---|---|---|---|---|---|---|"]
+    for r in B["years"]:
+        fc = {x["item"]: x for x in r["facts_cmp"]}
+        c = pc.get(r["year"])
+        L.append(f"| {r['year']} | {r['assets'] / 1e9:,.1f}B | {pct(r['check'])} | {pct(r.get('seg_gap'))} | {pct(r['recon']['le_gap'])} | "
+                 f"{pct(fc['cash']['gap'])}（{fc['cash']['concept'] or '無'}） | {pct(fc['equity']['gap'])}（{fc['equity']['concept'] or '無'}） | "
+                 f"{(r['cash'] + r['tbills']) / 1e9:,.1f}B | {ec[r['year']]['usd'] / 1e9:,.1f}B" if r["year"] in ec else
+                 f"| {r['year']} | {r['assets'] / 1e9:,.1f}B | {pct(r['check'])} | {pct(r.get('seg_gap'))} | {pct(r['recon']['le_gap'])} | "
+                 f"{pct(fc['cash']['gap'])}（{fc['cash']['concept'] or '無'}） | {pct(fc['equity']['gap'])}（{fc['equity']['concept'] or '無'}） | "
+                 f"{(r['cash'] + r['tbills']) / 1e9:,.1f}B | —")
+        L[-1] += (f" | {pct(c['gap'])}（{c['nearest']}）|" if c else " | 年報沒有這一年 |")
+    for m in B["missing"]:
+        L.append(f"| {m['year']} | {m.get('why')} |||||||||")
+    return L
 
 
 # ── 封閉自我測試 ──
@@ -486,6 +584,50 @@ def selftest(check=None):
           "舊格式：三大塊現金相加、「Fixed maturity securities」「Equity securities」舊寫法、Investments 下的 Other＝其他投資、股債合計列另計、Heinz＝權益法、Total investments 小計不重複、「Total Berkshire shareholders' equity」")
     r2 = year_row(2012, e2, facts_assets=430000e6)
     check(r2["check_bad"] and abs(sum(r2["pct"].values()) - 1) < 1e-12 and r2["parts"]["rest"] > e2["otherinv"], "總資產和 companyfacts 差 > 0.5% → 核對不符；其他投資與股債合計列算進其餘")
+    # 真檔縮出來的結構（2011 年度 10-K R2.htm：最上面是合併段、再來三大塊各自的資產列與 Total assets；數字是原表）
+    r11 = _fake_htm("Consolidated Balance Sheets (USD $)", "In Millions, unless otherwise specified", [
+        ("ASSETS", None), ("Cash and cash equivalents", 37299), ("Investments in equity securities", 76991), ("Inventories", 8975), ("Goodwill", 53213),
+        ("Total assets", 392647), ("LIABILITIES", None), ("Total liabilities", 223686), ("SHAREHOLDERS' EQUITY", None), ("Berkshire Hathaway shareholders' equity", 164850),
+        ("Noncontrolling interests", 4111), ("Total shareholders' equity", 168961), ("Total liabilities and shareholders' equity", 392647),
+        ("Insurance and Other", None), ("ASSETS", None), ("Cash and cash equivalents", 33513), ("Investments in fixed maturity securities", 31222),
+        ("Investments in equity securities", 76063), ("Other investments", 13111), ("Receivables", 19012), ("Inventories", 8975), ("Property, plant and equipment", 18177),
+        ("Goodwill", 32125), ("Other", 18121), ("Total assets", 250319), ("LIABILITIES", None), ("Total liabilities", 114887),
+        ("Railroad, Utilities and Energy", None), ("ASSETS", None), ("Cash and cash equivalents", 2246), ("Property, plant and equipment", 82214), ("Goodwill", 20056),
+        ("Other", 12861), ("Total assets", 117377), ("LIABILITIES", None), ("Total liabilities", 45596),
+        ("Finance and Financial Products", None), ("ASSETS", None), ("Cash and cash equivalents", 1540), ("Investments in fixed maturity securities", 966),
+        ("Other investments", 3810), ("Loans and finance receivables", 13934), ("Goodwill", 1032), ("Other", 3669), ("Total assets", 24951), ("LIABILITIES", None),
+        ("Total liabilities", 25399)], cols=("Dec. 31, 2011", "Dec. 31, 2010"))
+    e11 = extract(parse_page(r11))
+    y11 = year_row(2011, e11, facts_assets=392647e6)
+    check(abs(e11["assets"] - 392647e6) < 1 and abs(e11["cash"] - 37299e6) < 1 and abs(e11["equity"] - 76063e6) < 1 and abs(e11["fixed"] - 32188e6) < 1
+          and abs(e11["otherinv"] - 16921e6) < 1 and e11["seg_gap"] == 0 and e11["n_segments"] == 3 and abs(e11["se"] - 164850e6) < 1 and y11["recon"]["le_gap"] == 0
+          and gate(y11) is None and abs(sum(y11["pct"].values()) - 1) < 1e-12,
+          "真檔結構 2011：總資產取合併段（不是最後一塊的 24,951）、科目只加三大塊（合併段不重複）、三塊 Total assets 相加＝合併、對帳過關")
+    # 真檔結構（2019 年度起：標籤和數字中間多一格註腳欄 th、數字後面有註腳欄 fn；頁首多幣別「¥ in Billions」；股東權益用彎引號）
+    def h19(rows):
+        th = ('<th class="tl" colspan="2" rowspan="1"><div style="width: 200px;"><strong>Consolidated Balance Sheets<br> &#8364; in Millions, &#163; in Millions, $ in Millions, &#165; in Billions</strong></div></th>'
+              '<th class="th" colspan="2"><div>Dec. 31, 2019 </div><div>USD ($)</div></th><th class="th" colspan="2"><div>Dec. 31, 2018 </div><div>USD ($)</div></th>')
+        tr = []
+        for lab, v, fn in rows:
+            cell = '<td class="text">&#160;<span></span></td>' if v is None else f'<td class="nump">{"$ " if v > 1000 else ""}{v:,.0f}<span></span></td>'
+            tr.append(f'<tr class="re"><td class="pl " valign="top"><a class="a" href="javascript:void(0);">{lab}</a></td><td class="th"><sup>{fn}</sup></td>{cell}'
+                      f'<td class="fn"></td><td class="nump">1<span></span></td><td class="fn"><sup>[2]</sup></td></tr>')
+        return f'<table class="report" border="0" cellspacing="2"><tr>{th}</tr>{"".join(tr)}</table>'.encode()
+    r19 = h19([("<strong>ASSETS</strong>", None, ""), ("Investments in fixed maturity securities", 18685, ""), ("Investments in equity securities", 248027, ""),
+               ("Total assets", 817729, ""), ("Total liabilities", 393177, ""), ("Berkshire Hathaway shareholders’ equity", 424791, ""),
+               ("Total liabilities and shareholders' equity", 817729, ""), ("Insurance and Other [Member]", None, ""), ("<strong>ASSETS</strong>", None, ""),
+               ("Cash and cash equivalents", 61151, "[3]"), ("Short-term investments in U.S. Treasury Bills", 63822, ""), ("Investments in fixed maturity securities", 18685, ""),
+               ("Investments in equity securities", 248027, ""), ("Equity method investments", 17505, ""), ("Property, plant and equipment", 191000, ""), ("Total assets", 600190, ""),
+               ("Railroad, Utilities and Energy [Member]", None, ""), ("<strong>ASSETS</strong>", None, ""), ("Cash and cash equivalents", 3024, "[3]"),
+               ("Property, plant and equipment", 214515, ""), ("Total assets", 217539, ""), ("[1]", 67, "")])
+    p19 = parse_page(r19)
+    e19 = extract(p19)
+    y19 = year_row(2019, e19, facts_assets=817729e6)
+    check(is_bs(p19) and _zh_unit(p19["unit"]) == 1e6 and abs(e19["cash"] - 64175e6) < 1 and abs(e19["tbills"] - 63822e6) < 1 and abs(e19["assets"] - 817729e6) < 1
+          and abs(e19["se"] - 424791e6) < 1 and e19["seg_gap"] == 0 and gate(y19) is None,
+          "真檔結構 2019：跳過註腳欄取第一個數字、多幣別頁首取美元單位（不是 ¥ in Billions）、兩大塊現金相加、彎引號的股東權益、註腳列不算")
+    y19b = year_row(2019, e19, facts_assets=817729e3)
+    check(gate(y19b) and "companyfacts" in gate(y19b), "總資產對 companyfacts 超過 ±0.5% → 解析失敗（不顯示比例）")
     par = parse_page(_fake_htm("Consolidated Balance Sheets (Parenthetical)", "$ in Millions", [("Common stock par value", 1)]))
     check(not is_bs(par), "Parenthetical 頁不算資產負債表")
     xm = parse_page(_fake_xml("Consolidated Balance Sheets", [("Insurance and Other:", None), ("Cash and cash equivalents", 28223000000), ("Equity securities", 59034000000),
@@ -520,13 +662,17 @@ def selftest(check=None):
         P0 = plan(raw, td / "subs", log=lambda *a: None)
         check(P0["todo"] == 3 and P0["min"] == 3 and P0["max"] == 12, f"--plan：3 份、最少 3 次、最多 12 次 {P0}")
         st = refresh(raw, td / "subs", fetcher=FakeF(), log=lambda *a: None)
-        check(all(u.startswith("https://www.sec.gov/Archives/edgar/data/1067983/") for u in calls) and len(calls) == 8 and st["found"] == 3,
-              f"抓取：只連 SEC Archives；2009 試到 R2.xml（4 次）、2019 R2 就中（1 次）、2020 R2 不是、R3 404、R4 中（3 次）＝{len(calls)} 次")
+        check(all(u.startswith("https://www.sec.gov/Archives/edgar/data/1067983/") for u in calls) and len(calls) == 6 and st["found"] == 3,
+              f"抓取：只連 SEC Archives；2009 R2.htm 404 就改試 R2.xml（2 次）、2019 R2 就中（1 次）、2020 R2 不是、R3 404、R4 中（3 次）＝{len(calls)} 次")
         check((raw / "000121000001" / "R3.htm.404").exists() and (raw / "000121000001" / "R4.htm").exists(), "404 存標記、R 頁原樣存快取")
         n1 = len(calls)
         refresh(raw, td / "subs", fetcher=FakeF(), log=lambda *a: None)
         check(len(calls) == n1, f"已經找到的不重抓（第二次 {len(calls) - n1} 次）")
-        B = load(raw, td / "subs", facts=td / "none.json")
+        fx = td / "facts.json"
+        fx.write_text(json.dumps(dict(facts=dict(Assets=[dict(end=f"{y}-12-31", val=v, form="10-K", filed=f"{y + 1}-02-28") for y, v in ((2009, 297e9), (2019, 745000e6), (2020, 745000e6))]))), encoding="utf-8")
+        B = load(raw, td / "subs", facts=fx)
+        B0 = load(raw, td / "subs", facts=td / "none.json")
+        check(not B0["years"] and all("解析失敗" in m["why"] for m in B0["missing"]), "沒有 companyfacts 可以核對總資產 → 每年都標解析失敗、不顯示比例")
         check([r["year"] for r in B["years"]] == [2009, 2019, 2020] and B["years"][-1]["page"] == "R4.htm" and not B["missing"], "load：逐年取到資產負債表頁")
         cap = refresh(td / "bs2", td / "subs", fetcher=FakeF(), log=lambda *a: None, limit=2)
         check(cap["requests"] == 2, f"總請求上限 {cap}")
