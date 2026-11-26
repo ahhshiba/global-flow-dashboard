@@ -1,4 +1,12 @@
 # 機構檔案分頁預設顯示的機構（2026-11-26 擁有者會議：「10 家太多，挑 3～5 家」）。
 # 讀這份的程式：gfd/inst13f.py load_focus()。key 和 gfd/inst13f.py 的 INSTITUTIONS 相同；不認得的 key 會被丟掉。
 # 這裡列的機構在分頁上直接有按鈕、跨機構的表排在前面；其餘收在「其他機構」下拉，資料不刪。
-focus = ["bridgewater", "berkshire"]
+#
+# 2026-11-26 擁有者裁示：挑「資訊最多、資產最大」的前五家，照資產由大到小排。
+#   berkshire   波克夏：資產最大（股東權益 7,174 億美元），唯一有完整資產負債表（2009 起）與 29 年 13F
+#   man         Man Group：對沖基金中規模第一（2,709 億）；上市公司有年報、5 檔公開基金、具名空單最多之一；但 13F 只從 2018 年起
+#   aqr         AQR：規模第二（1,660 億）；26 年 13F、8 檔公開基金（最多）、具名空單、研究刊物
+#   deshaw      D. E. Shaw：規模第三（1,150 億）；25 年 13F（2000 年起，蓋到 .com）、具名空單
+#   bridgewater 橋水：規模第四（1,020 億）；20 年 13F、All Weather ETF 的公開持股、具名空單、研究刊物
+# 沒選的第五名候選 Millennium（950 億）：13F 從 2006 年起、沒有公開基金；要換的話把 deshaw 改成 millennium。
+focus = ["berkshire", "man", "aqr", "deshaw", "bridgewater"]
