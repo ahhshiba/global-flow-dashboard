@@ -829,7 +829,7 @@ def run(log=print):
         tb = " ⏎ ".join(x for x in traceback.format_exc().strip().splitlines()[-6:] if x.strip())
         log(f"[twmarket] 警告：台股資金面失敗，這次略過（其他分析不受影響）：{exc!r}｜{tb}")
         SOFT_FAILS.append(("twmarket", exc))
-    # 四大市場熱錢部位（2026-11-21，gfd/cot.py）：CFTC 持倉報告。只讀快取＋當年度檔還沒有最新一週才重抓（每次最多 2 次請求），
+    # 四大市場熱錢部位（2026-11-21，gfd/cot.py）：CFTC 持倉報告。只讀快取＋當年度檔還沒有最新一週才重抓（每次最多 3 次請求），
     # 寫 data/cot/site.json（不進 analysis.json）。放在事件研究與央行政策之後（讀它們的危機段與聯準會循環）。失敗只記 SOFT_FAILS
     try:
         from . import cot as COT

@@ -79,7 +79,7 @@ LONG_NOTES = [
 COT_SEG_NAMES = {"fedcut01": "2000–02 .com 泡沫破裂", "russia98": "1998 俄羅斯違約", "ltcm98": "1998 LTCM 紓困後"}
 PRE_WHY = ("起算點＝段開始前 4 週的部位日：部位每週二才有一筆，段開始那週的部位可能已經反應了消息，往前退 4 週才是「出事之前」的部位；"
            "它不是 S&P 500 的高點日（高點可能早很多，例如 2008 那段的高點在 2007-10）。")
-TABLE_NOTE = "這張表是對沖基金期貨部位的變化，不是價格漲跌；正數可能只是空單變少。"
+TABLE_NOTE = "這張表是熱錢（對沖基金；2006 年以前是大型投機客）期貨部位的變化，不是價格漲跌；正數可能只是空單變少。"
 BASIS_NAME = {"tff": "對沖基金口徑（Leveraged Funds／Managed Money，2006 起）", "long": "大型投機客口徑（非商業，1995 起）"}
 FED_NAME = {"up": "升息期", "down": "降息期", "hold": "不動期"}
 SMA_NAME = {True: "S&P 500 在 200 日線上", False: "S&P 500 在 200 日線下"}
@@ -297,6 +297,8 @@ def pos_label(a, b):
     d = b - a
     if abs(d) < 0.05:
         return "幾乎不變"
+    if abs(b) < 0.05 and abs(a) >= 0.05:      # 終點四捨五入後是 0.0：不說「轉成另一邊」
+        return "多單減到接近 0" if a > 0 else "空單補到接近 0"
     if a < 0 < b:
         return "由淨空轉淨多"
     if a > 0 > b:
