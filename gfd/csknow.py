@@ -101,10 +101,91 @@ def _src(d, where, allow_unverified=False, url_key="url", q_key="source_quality"
     return dict(url=url.strip(), source_quality=q)
 
 
+# 出處補強的兩個選用欄位（2026-11-26 規格 L，擁有者「驗證每項數字」）：
+#   derived = "2008 - 1975 = 33"：敘述裡推算出來的數字寫成算式（多個用「；」隔開）；讀檔時真的算一遍，和等號右邊（四捨五入到它的位數）不符就報錯。
+#             算式用出處的單位（例：billion），運算元要在 quote 或 more 的 quote 裡找得到（--check-quotes 檢查）。
+#   more = [{url = "https://…", source_quality = "medium", quote = "…"}]：括號裡另一個出處的數字；每筆有自己的網址、等級、逐字原文。
+MORE_KEYS = ("url", "source_quality", "quote", "source")
+_DERIVED = re.compile(r"^(?P<expr>[0-9.,\s+\-*/×÷−()]+?)=\s*(?P<res>[-−]?\d[\d,]*(?:\.\d+)?)$")
+
+
+def _calc(expr):
+    import ast
+    import operator as op
+    ops = {ast.Add: op.add, ast.Sub: op.sub, ast.Mult: op.mul, ast.Div: op.truediv}
+
+    def ev(n):
+        if isinstance(n, ast.Expression):
+            return ev(n.body)
+        if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)) and not isinstance(n.value, bool):
+            return float(n.value)
+        if isinstance(n, ast.BinOp) and type(n.op) in ops:
+            return ops[type(n.op)](ev(n.left), ev(n.right))
+        if isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.USub):
+            return -ev(n.operand)
+        raise ValueError("只能有數字、＋－×÷ 與括號")
+    return ev(ast.parse(expr, mode="eval"))
+
+
+def derived_parts(s, where="derived"):
+    """'2008 - 1975 = 33；…' → [dict(expr, operands, result, value)]；格式錯、算不出或算出來和結果不符 → KnowledgeError。"""
+    out = []
+    for part in (p.strip() for p in re.split(r"[；;]", s)):
+        if not part:
+            continue
+        m = _DERIVED.match(part)
+        if not m:
+            raise KnowledgeError(f"{where}：derived 要寫成「算式 = 結果」（例 2008 - 1975 = 33），現在是 {part!r}")
+        expr = m.group("expr").replace("×", "*").replace("÷", "/").replace("−", "-")
+        if re.search(r"\d,(?!\d{3}(?!\d))", expr):
+            raise KnowledgeError(f"{where}：derived 的千分位逗號寫錯：{part!r}")
+        res = m.group("res").replace("−", "-").replace(",", "")
+        try:
+            val = _calc(expr.replace(",", ""))
+        except (ValueError, SyntaxError, ZeroDivisionError) as e:
+            raise KnowledgeError(f"{where}：derived 算不出來（{e}）：{part!r}") from None
+        nd = len(res.split(".")[1]) if "." in res else 0
+        if abs(val - float(res)) > 0.5 * 10 ** -nd + 1e-9:
+            raise KnowledgeError(f"{where}：derived 算出來是 {val:g}，和寫的結果 {res} 不符：{part!r}")
+        operands = [float(x.replace(",", "")) for x in re.findall(r"\d[\d,]*(?:\.\d+)?", expr)]
+        out.append(dict(expr=part, operands=operands, result=float(res), value=val))
+    if not out:
+        raise KnowledgeError(f"{where}：derived 是空的")
+    return out
+
+
+def _extra(x, where):
+    """選用的 derived／more（沒寫就不加鍵，既有產出不變）。"""
+    out = {}
+    if "derived" in x:
+        d = x["derived"]
+        if not isinstance(d, str) or not d.strip():
+            raise KnowledgeError(f"{where}：derived 要是文字")
+        derived_parts(d, where)
+        out["derived"] = d.strip()
+    if "more" in x:
+        mv = x["more"]
+        if not isinstance(mv, list) or not mv or not all(isinstance(m, dict) for m in mv):
+            raise KnowledgeError(f"{where}：more 要是至少一筆 {{url, source_quality, quote}} 的清單")
+        items = []
+        for k, m in enumerate(mv):
+            wm = f"{where} more 第 {k + 1} 筆"
+            bad = sorted(set(m) - set(MORE_KEYS))
+            if bad:
+                raise KnowledgeError(f"{wm}：不認得的欄位 {'、'.join(bad)}（只能有 {'／'.join(MORE_KEYS)}）")
+            it = dict(quote=_s(m, "quote", wm), **_src(m, wm))
+            if "source" in m:
+                it["source"] = _s(m, "source", wm)
+            items.append(it)
+        out["more"] = items
+    return out
+
+
 def _fact(f, where):
     out = dict(text=_s(f, "text", where), value=_s(f, "value", where), as_of=_s(f, "as_of", where), source=_s(f, "source", where),
                quote=_s(f, "quote", where))
     out.update(_src(f, where))
+    out.update(_extra(f, where))
     return out
 
 
@@ -190,14 +271,14 @@ def load_institutions(path=INST_FILE):
         if not isinstance(lev, dict):
             raise KnowledgeError(f"{w}：缺少 [inst.leverage]")
         leverage = dict(text=_s(lev, "text", w + " leverage"), quote=_s(lev, "quote", w + " leverage", empty=True),
-                        **_src(lev, w + " leverage", allow_unverified=True))
+                        **_src(lev, w + " leverage", allow_unverified=True), **_extra(lev, w + " leverage"))
         events = []
         for j, e in enumerate(_list(x, "event", w)):
             we = f"{w} 第 {j + 1} 件大事"
             yr = _s(e, "year", we)
             if not YEAR_RE.match(yr) or not "2006" <= yr[:4] <= "2026":
                 raise KnowledgeError(f"{we}：year 要是 2006～2026 的 \"YYYY\" 或 \"YYYY-YYYY\"（現在是 {yr!r}）")
-            events.append(dict(year=yr, text=_s(e, "text", we), quote=_s(e, "quote", we), **_src(e, we)))
+            events.append(dict(year=yr, text=_s(e, "text", we), quote=_s(e, "quote", we), **_src(e, we), **_extra(e, we)))
         events.sort(key=lambda e: e["year"])
         out.append(dict(key=key, label=_s(x, "label", w), kind=kind, markets=markets, leverage=leverage, events=events,
                         thirteenf=_s(x, "thirteenf", w)))
@@ -245,7 +326,7 @@ def _f(x, where):
     a = _s(x, "as_of", where)
     if not ASOF_RE.match(a):
         raise KnowledgeError(f"{where}：as_of 要是 YYYY／YYYY-MM／YYYY-MM-DD（現在是 {a!r}）")
-    return dict(text=_s(x, "text", where), as_of=a, quote=_s(x, "quote", where), **_src(x, where))
+    return dict(text=_s(x, "text", where), as_of=a, quote=_s(x, "quote", where), **_src(x, where), **_extra(x, where))
 
 
 def _yr(x, where, lo=2000, hi=2026):
@@ -306,7 +387,7 @@ def load_scale(path):
         if (yr == 0) != (src["source_quality"] == "unverified"):
             raise KnowledgeError(f"{w} founded：year = 0（查不到）時出處要是 unverified，反之亦然")
         founded = dict(year=yr, text=_s(fd, "text", w + " founded", empty=True), as_of=fd.get("as_of", ""),
-                       quote=_s(fd, "quote", w + " founded", empty=src["source_quality"] == "unverified"), **src)
+                       quote=_s(fd, "quote", w + " founded", empty=src["source_quality"] == "unverified"), **src, **_extra(fd, w + " founded"))
         aum = []
         for j, a in enumerate(_list(x, "aum", w)):
             wa = f"{w} 第 {j + 1} 個規模"
@@ -462,6 +543,150 @@ def load_scale_all(know_dir=KNOW):
     return S
 
 
+# ───────────────────────── 出處自查（離線，--check-quotes；2026-11-26 規格 L） ─────────────────────────
+# 和獨立稽核（gfd/audit_cite.py，feat/audit 分支）同樣的離線檢查：敘述（text／value）裡的每個數字、結構化的 usd_bn／return_pct，
+# 都要出現在 quote ∪ more 的 quote ∪ derived 的結果裡（年份也可以對 as_of／網址；月份可以對英文月份名）。
+# 抽數字與容許誤差照抄稽核的規則（四捨五入到敘述的位數後相等），另外加：derived 的結果算數（單位可差 10³／10⁶／10⁹／10¹²，
+# 因為算式用出處的單位，例 billion）、derived 的每個運算元（1 與 100 這種換算常數除外）也要在 quote／more 裡找得到。
+CITE_FILES = ("inst_scale.toml", "bridgewater_profile.toml", "berkshire_profile.toml", "crash_playbook.toml", "institutions.toml", "mechanisms/lehman08.toml")
+_MONTHS = {m: i + 1 for i, m in enumerate(["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"])}
+_MONTHS.update({m[:3]: v for m, v in list(_MONTHS.items())})
+_MONTHS["sept"] = 9
+_ZH_UNIT = {"兆": 1e12, "億": 1e8, "萬": 1e4}
+_EN_UNIT = {"trillion": 1e12, "tn": 1e12, "billion": 1e9, "bn": 1e9, "b": 1e9, "million": 1e6, "mn": 1e6, "m": 1e6, "mil": 1e6, "thousand": 1e3, "k": 1e3}
+_ZNUM = re.compile(r"(?<![\w.])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?\s*(兆|億|萬|%|％|個百分點|bp)?")
+_ENUM = re.compile(r"(?:(?<=US\$)|(?<=USD)|(?<![\w.]))\$?(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?\s*(trillion|tn|billion|bn|b|million|mn|mil|m|thousand|k|percent|per cent|%|bp|basis points)?(?![a-z])", re.I)
+_ISO = re.compile(r"(?<!\d)((?:18|19|20)\d\d)-(\d\d)(?:-(\d\d))?(?!\d)")
+_UNIT_STEPS = (1.0, 1e3, 1e6, 1e9, 1e12)
+
+
+def cite_entries(know_dir=KNOW):
+    """六份知識檔裡每一個有 quote 的表格（more 裡的不算一條，併進所屬那條）。"""
+    out = []
+    for fn in CITE_FILES:
+        p = pathlib.Path(know_dir) / fn
+        if not p.exists():
+            continue
+        d = _read(p)
+
+        def walk(o, path):
+            if isinstance(o, dict):
+                if o.get("quote"):
+                    more = [m for m in o.get("more", []) if isinstance(m, dict)]
+                    out.append(dict(file=fn, path=path, text=str(o.get("text") or ""), value=str(o.get("value") or ""), quote=str(o["quote"]),
+                                    url=str(o.get("url") or ""), as_of=str(o.get("as_of") or o.get("year") or ""), usd_bn=o.get("usd_bn"),
+                                    return_pct=o.get("return_pct"), derived=o.get("derived") or "", more=more))
+                for k, v in o.items():
+                    if k != "more":
+                        walk(v, f"{path}.{k}" if path else k)
+            elif isinstance(o, list):
+                for i, v in enumerate(o):
+                    walk(v, f"{path}[{i}]")
+        walk(d, "")
+    return out
+
+
+def _text_numbers(s):
+    s = _ISO.sub(" ", s)
+    ms = list(_ZNUM.finditer(s))
+    out = []
+    for k, m in enumerate(ms):
+        unit = m.group(3)
+        if unit is None and k + 1 < len(ms) and ms[k + 1].group(3) in _ZH_UNIT and re.fullmatch(r"\s*[～~\-–到至]\s*", s[m.end():ms[k + 1].start()]):
+            unit = ms[k + 1].group(3)
+        whole, dec = m.group(1).replace(",", ""), m.group(2) or ""
+        v, mult = float(whole + dec), _ZH_UNIT.get(unit, 1.0)
+        nd = len(dec) - 1 if dec else 0
+        is_year = unit is None and not dec and 1800 <= v <= 2100 and len(whole) == 4
+        is_month = unit is None and not dec and s[m.end():m.end() + 2].lstrip().startswith("月")
+        out.append((m.group(0).strip(), v * mult, 0.5 * 10 ** -nd * mult, is_year, is_month))
+    return out
+
+
+def _quote_numbers(q):
+    vals, months = [], set()
+    for m in _ENUM.finditer(q):
+        u = (m.group(3) or "").lower()
+        v = float(m.group(1).replace(",", "") + (m.group(2) or ""))
+        vals.append(v * _EN_UNIT.get(u, 1.0))
+        if not u and "," in m.group(1):
+            vals.append(v * 1e6)
+        if u in ("b", "m") and not q[m.start():m.end()].startswith("$"):
+            vals.append(v)
+    for m in _ZNUM.finditer(q):
+        vals.append(float(m.group(1).replace(",", "") + (m.group(2) or "")) * _ZH_UNIT.get(m.group(3), 1.0))
+    for w in re.findall(r"[A-Za-z]+", q):
+        if w.lower() in _MONTHS:
+            months.add(_MONTHS[w.lower()])
+    return vals, months
+
+
+def check_entry(e):
+    """→ 找不到的數字清單（空＝通過）。"""
+    quotes = [e["quote"]] + [str(m.get("quote") or "") for m in e["more"]]
+    urls = [e["url"]] + [str(m.get("url") or "") for m in e["more"]]
+    qv, qm = [], set()
+    for q in quotes:
+        v, mo = _quote_numbers(q)
+        qv += v
+        qm |= mo
+    years = set(re.findall(r"(?<!\d)(1[89]\d\d|20\d\d)(?!\d)", e["as_of"] + " " + " ".join(urls)))
+    as_nums = {int(x) for x in re.findall(r"\d+", e["as_of"])}
+    miss = []
+    dv = []
+    if e["derived"]:
+        try:
+            parts = derived_parts(str(e["derived"]))
+        except KnowledgeError as ex:
+            return [f"derived 格式錯：{ex}"]
+        for p in parts:
+            for o in p["operands"]:
+                if o in (1.0, 100.0):
+                    continue
+                if not any(abs(o * u - q) <= 1e-6 * max(1.0, abs(q)) for q in qv for u in _UNIT_STEPS) and not (o == int(o) and str(int(o)) in years):
+                    miss.append(f"derived 運算元 {o:g}")
+            dv += [abs(p["value"]) * u for u in _UNIT_STEPS]
+    pool = [abs(q) for q in qv] + dv
+    for t in (e["text"], e["value"]):
+        for disp, v, tol, is_year, is_month in _text_numbers(t):
+            if any(abs(abs(v) - q) <= tol + 1e-9 * max(1.0, q) for q in pool):
+                continue
+            if is_year and str(int(v)) in years:
+                continue
+            if is_month and (int(v) in qm or int(v) in as_nums):
+                continue
+            miss.append(disp)
+        for d in (m.group(0) for m in _ISO.finditer(t)):
+            y, mo = d[:4], int(d[5:7])
+            if (d[:7] in e["as_of"]) or (y in years and (mo in qm or any(str(mo) in u or d[:7].replace("-", "/") in u for u in urls))) or any(d in q for q in quotes):
+                continue
+            miss.append(d)
+    for f, mult in (("usd_bn", 1e9), ("return_pct", 1.0)):
+        x = e.get(f)
+        if x in (None, "", 0, 0.0) or isinstance(x, bool):
+            continue
+        x = float(x)
+        dec = len(str(x).split(".")[1].rstrip("0")) if "." in str(x) else 0
+        tol = 0.5 * 10 ** -dec * mult
+        if not any(abs(abs(x * mult) - q) <= tol + 1e-9 * q for q in pool):
+            miss.append(f"{f}={x:g}")
+    return miss
+
+
+def check_quotes(know_dir=KNOW, log=print):
+    """→ [(檔名｜位置, 找不到的數字, 敘述)]。"""
+    bad = []
+    E = cite_entries(know_dir)
+    for e in E:
+        miss = check_entry(e)
+        if miss:
+            bad.append((f"{e['file']}｜{e['path']}", miss, (e["text"] + (f"｜value：{e['value']}" if e["value"] else ""))[:200]))
+    log(f"[csknow] 出處自查：{len(E)} 條有原文摘錄，{len(bad)} 條還有數字找不到")
+    for w, miss, t in bad:
+        log(f"  {w}：找不到 {'、'.join(miss)}｜{t}")
+    return bad
+
+
 # ───────────────────────── 市場訊號（既有日線，只描述） ─────────────────────────
 
 def _r(v, nd=2):
@@ -603,13 +828,13 @@ def markdown_mechanism(m, checklist=None):
         L += [f"### {k + 1}. {s['title']}", "", s["plain"], ""]
         for f in s["facts"]:
             L.append(f"- **{f['value']}**：{f['text']}（{f['as_of']}；{f['source']}；出處等級 {f['source_quality']}）  ")
-            L.append(f"  原文：\"{f['quote']}\" <{f['url']}>")
+            L.append(f"  原文：\"{f['quote']}\" <{f['url']}>{_xmd(f)}")
         L.append("")
     M = m["misconception"]
     L += [f"## {M['title']}", "", M["plain"], ""]
     for f in M["facts"]:
         L.append(f"- {f['as_of']}：{f['text']}（{f['source']}；{f['source_quality']}）  ")
-        L.append(f"  原文：\"{f['quote']}\" <{f['url']}>")
+        L.append(f"  原文：\"{f['quote']}\" <{f['url']}>{_xmd(f)}")
     F = M["fisher"]
     L += ["", f"**{F['text']}**（{F['source']}；{F['source_quality']}；原文：\"{F['quote']}\" <{F['url']}>）", ""]
     if m["hypotheses"]:
@@ -664,11 +889,11 @@ def markdown_institutions(I):
             c = x["markets"][m["id"]]
             L.append(f"- {m['label']}：**{I['levels'][c['level']]}**——{c['note']}" + (f"（{c['source_quality']}，<{c['url']}>）" if c["url"] else "（UNVERIFIED）"))
         lv = x["leverage"]
-        L += ["", f"**槓桿與工具**：{lv['text']}" + (f"（{lv['source_quality']}；原文：\"{lv['quote']}\" <{lv['url']}>）" if lv["url"] else "（UNVERIFIED）"), "",
+        L += ["", f"**槓桿與工具**：{lv['text']}" + (f"（{lv['source_quality']}；原文：\"{lv['quote']}\" <{lv['url']}>{_xmd(lv)}）" if lv["url"] else "（UNVERIFIED）"), "",
               "**公開大事**：", ""]
         for e in x["events"]:
             L.append(f"- {e['year']}：{e['text']}（{e['source_quality']}）  ")
-            L.append(f"  原文：\"{e['quote']}\" <{e['url']}>")
+            L.append(f"  原文：\"{e['quote']}\" <{e['url']}>{_xmd(e)}")
         L += ["", f"**13F 看得到／看不到（依 SEC 13F 常見問答推論）**：{x['thirteenf']}"]
         pend = [p["text"] for p in I["pending"] if p.get("inst") == x["key"]]
         if pend:
@@ -683,10 +908,18 @@ def _bn(v):
     return f"{v * 10:,.0f} 億美元" + (f"（約 {v / 1000:.1f} 兆）" if v >= 1000 else "")
 
 
+def _xmd(x):
+    """derived／more 的 Markdown 尾巴（沒有就是空字串）。"""
+    t = f"（推算：{x['derived']}）" if x.get("derived") else ""
+    for m in x.get("more") or []:
+        t += f"；另見（出處等級 {m['source_quality']}）原文：\"{m['quote']}\" <{m['url']}>"
+    return t
+
+
 def _src_md(x):
     if not x.get("url"):
         return "（UNVERIFIED）"
-    return f"（{x['as_of'] + '；' if x.get('as_of') else ''}出處等級 {x['source_quality']}；原文：\"{x['quote']}\" <{x['url']}>）" if x.get("quote") \
+    return f"（{x['as_of'] + '；' if x.get('as_of') else ''}出處等級 {x['source_quality']}；原文：\"{x['quote']}\" <{x['url']}>{_xmd(x)}）" if x.get("quote") \
         else f"（出處等級 {x['source_quality']} <{x['url']}>）"
 
 
@@ -720,7 +953,7 @@ def markdown_scale(S):
               f"**成立**：{f['year'] or 'UNVERIFIED'}——{f['text']}{_src_md(dict(f, as_of=''))}", "", "**規模時點**：", ""]
         for a in x["aum"]:
             L.append(f"- {a['as_of']}：**{_bn(a['usd_bn'])}**（{S['basis'][a['basis']]}；{a['basis_note']}）——{a['text']}  ")
-            L.append(f"  出處等級 {a['source_quality']}；原文：\"{a['quote']}\" <{a['url']}>")
+            L.append(f"  出處等級 {a['source_quality']}；原文：\"{a['quote']}\" <{a['url']}>{_xmd(a)}")
         L += ["", "**四大市場**：", ""]
         for m in S["markets"]:
             c = x["markets"][m["id"]]
@@ -741,7 +974,7 @@ def markdown_scale(S):
         L += [f"**{tl}**", ""] + [f"- {a['text']}{_src_md(a)}" for a in B["all_weather"] if a["topic"] == t] + [""]
     L += ["### 逐年（有紀錄的年份）", "", "| 年 | 類別 | 年報酬 | 內容 | 出處等級 | 出處 |", "|---|---|---|---|---|---|"]
     for y in B["years"]:
-        L.append(f"| {y['year']} | {y['fund']} | {_pct(y['return_pct'])} | {_cell(y['text'])} | {y['source_quality']} | <{y['url']}> |")
+        L.append(f"| {y['year']} | {y['fund']} | {_pct(y['return_pct'])} | {_cell(y['text'] + _xmd(y))} | {y['source_quality']} | <{y['url']}> |")
     if B["pending"]:
         L += ["", "待查：", ""] + [f"- {p['text']}" for p in B["pending"]]
     # 波克夏
@@ -749,10 +982,10 @@ def markdown_scale(S):
     L += [f"- {b['text']}{_src_md(b)}" for b in Bk["background"]]
     L += ["", "### 逐年大動作", "", "| 年 | 內容 | 出處等級 | 原文 | 出處 |", "|---|---|---|---|---|"]
     for y in Bk["years"]:
-        L.append(f"| {y['year']} | {_cell(y['text'])} | {y['source_quality']} | {_cell(y['quote'])} | <{y['url']}> |")
+        L.append(f"| {y['year']} | {_cell(y['text'])} | {y['source_quality']} | {_cell(y['quote'] + _xmd(y))} | <{y['url']}> |")
     L += ["", "### 年底現金（口徑見各列）", "", "| 年底 | 現金 | 口徑 | 出處等級 | 出處 |", "|---|---|---|---|---|"]
     for c in Bk["cash"]:
-        L.append(f"| {c['year']} | {_bn(c['usd_bn'])} | {_cell(c['basis_note'])} | {c['source_quality']} | <{c['url']}> |")
+        L.append(f"| {c['year']} | {_bn(c['usd_bn'])} | {_cell(c['basis_note'] + _xmd(c))} | {c['source_quality']} | <{c['url']}> |")
     if Bk["pending"]:
         L += ["", "待查：", ""] + [f"- {p['text']}" for p in Bk["pending"]]
     # 大跌
@@ -764,7 +997,7 @@ def markdown_scale(S):
             es = [e for e in c["entries"] if e["inst"] == k]
             if es:
                 have.append(k)
-                L += [f"- **{lab[k]}**：" + "；".join(f"{e['text']}（{e['as_of']}，{e['source_quality']}，<{e['url']}>）" for e in es)]
+                L += [f"- **{lab[k]}**：" + "；".join(f"{e['text']}（{e['as_of']}，{e['source_quality']}，<{e['url']}>{_xmd(e)}）" for e in es)]
         miss = [lab[k] for k in SCALE_KEYS if k not in have]
         L += ["", f"沒有公開紀錄（{len(miss)} 家）：{'、'.join(miss) or '無'}", ""]
     L += ["### 研究假說（不是事實，要另外檢驗）", ""] + [f"- {h}" for h in C["hypotheses"]]
@@ -958,6 +1191,40 @@ def _selftest():
         sp["crash_playbook.toml"].unlink()
         raises(lambda: payload(daily, kd), "四份一起", "四份規模檔缺一份 → 報錯")
         sp["crash_playbook.toml"].write_text(sg["crash_playbook.toml"], encoding="utf-8")
+
+        # ── derived（推算算式）與 more（另一個出處）（2026-11-26 規格 L） ──
+        ok([p["result"] for p in derived_parts("2008 - 1975 = 33；26 + 9 = 35")] == [33.0, 35.0], "derived：多個算式用「；」隔開、會真的算一遍")
+        ok(derived_parts("100 / (100 - 55) * 100 - 100 = 122.2")[0]["operands"] == [100.0, 100.0, 55.0, 100.0, 100.0], "derived：括號、乘除、運算元清單")
+        ok(derived_parts("1,600 + 20 = 1,620")[0]["value"] == 1620.0, "derived：千分位逗號")
+        raises(lambda: derived_parts("2008 - 1975 = 34", "測試"), "不符", "derived 算出來和結果不符 → 報錯")
+        raises(lambda: derived_parts("2008 - 1975", "測試"), "算式 = 結果", "derived 沒有等號 → 報錯")
+        raises(lambda: derived_parts("2008 ** 2 = 1", "測試"), "算不出來", "derived 用了不允許的運算 → 報錯")
+        raises(lambda: derived_parts("2008 - 1975 = 33；", "測試") and derived_parts("；", "測試"), "空的", "derived 只有分隔號 → 報錯")
+        P2 = payload(daily, kd)
+        bw = P2["scale"]["institutions"][0]["founded"]
+        ok(bw.get("derived") == "2008 - 1975 = 33" and bw.get("more") and bw["more"][0]["url"].startswith("https://") and bw["more"][0]["quote"],
+           "現行規模檔的 derived／more 讀進 knowledge.json（橋水成立年：33＝2008−1975，2008 另附出處）")
+        ok(any("derived" in e for x in P2["institutions"]["institutions"] for e in x["events"]) and any("more" in x["leverage"] for x in P2["institutions"]["institutions"])
+           and any("derived" in f for s in P2["mech"]["lehman"]["steps"] for f in s["facts"]),
+           "機構檔案與機制鏈也有 derived／more")
+        anchor = 'derived = "2008 - 1975 = 33"'
+        bs("inst_scale.toml", anchor, 'derived = "2008 - 1975 = 34"', "不符", "知識檔 derived 算錯 → 報錯")
+        bs("inst_scale.toml", anchor, "derived = 33", "derived 要是文字", "知識檔 derived 不是文字 → 報錯")
+        mline = next(l for l in sg["inst_scale.toml"].splitlines() if l.startswith("more = [") and "jbulow" in l)
+        bs("inst_scale.toml", mline, 'more = [{ url = "http://x.example/", source_quality = "high", quote = "q" }]', "https://", "more 的網址不是 https → 報錯")
+        bs("inst_scale.toml", mline, 'more = [{ url = "https://x.example/", source_quality = "great", quote = "q" }]', "source_quality 只能是", "more 的等級寫錯 → 報錯")
+        bs("inst_scale.toml", mline, 'more = [{ url = "https://x.example/", source_quality = "high" }]', "quote", "more 缺原文 → 報錯")
+        bs("inst_scale.toml", mline, 'more = [{ url = "https://x.example/", source_quality = "high", quote = "q", page = 3 }]', "不認得的欄位", "more 有不認得的欄位 → 報錯")
+        bs("inst_scale.toml", mline, "more = []", "至少一筆", "more 是空清單 → 報錯")
+        # 離線自查：數字要在 quote ∪ more.quote ∪ derived 的結果裡；derived 的運算元也要在原文裡
+        base = dict(file="t", path="p", text="1975 年成立，比 2008 年早 33 年", value="", quote="founded in 1975", url="https://a.example/", as_of="1975",
+                    usd_bn=None, return_pct=None, derived="", more=[])
+        ok(set(check_entry(base)) == {"2008", "33"}, "自查：推算與另一出處的數字沒寫 → 列為找不到")
+        full = dict(base, derived="2008 - 1975 = 33", more=[dict(url="https://b.example/", source_quality="high", quote="bankruptcy filing on September 15, 2008.")])
+        ok(check_entry(full) == [], "自查：加 derived＋more 之後全部找得到")
+        ok(any("運算元" in m for m in check_entry(dict(full, derived="2009 - 1975 = 34", text="1975 年成立，早 34 年"))), "自查：derived 的運算元不在原文 → 找不到")
+        ok(check_entry(dict(base, text="規模 1,600 億美元", quote="has $160 billion under management")) == [], "自查：億與 billion 換算（照稽核的規則）")
+        ok(check_entry(dict(base, text="規模 1,620 億美元", quote="has $160 billion under management")) == ["1,620 億"], "自查：差一位數就找不到")
     print("CSKNOW SELFTEST " + ("PASSED" if not fails else f"FAILED（{len(fails)}）"))
     return 0 if not fails else 1
 
@@ -967,6 +1234,7 @@ def main(argv=None):
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--check", action="store_true", help="只驗證三份知識檔的格式")
     ap.add_argument("--build", action="store_true", help="寫 data/casestudy/knowledge.json")
+    ap.add_argument("--check-quotes", action="store_true", help="離線自查：敘述裡的每個數字都要在 quote／more／derived 裡找得到（找不到的列出來，exit 1）")
     a = ap.parse_args(argv)
     if a.selftest:
         return _selftest()
@@ -977,6 +1245,9 @@ def main(argv=None):
     if a.build:
         build()
         return 0
+    if a.check_quotes:
+        payload(None)                     # 先確定格式（含 derived 算式）都對
+        return 1 if check_quotes() else 0
     ap.print_help()
     return 0
 

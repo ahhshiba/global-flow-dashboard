@@ -1,4 +1,5 @@
 # 雷曼／次貸危機的「機制鏈」（2026-11-21，研究會議修正學生簡報用）。網頁：事件研究分頁 → 雷曼事件 → 「機制鏈」一段。
+# 出處補強（2026-11-26 規格 L，選用欄位）：derived = "2008 - 1975 = 33"＝敘述裡推算出來的數字寫成算式（讀檔時真的算一遍，運算元要在 quote 或 more 的 quote 裡）；more = [{ url, source_quality, quote }]＝括號裡另一個出處的數字（各自逐字原文）。自查：python3 -m gfd.csknow --check-quotes。
 # 讀這份的程式：gfd/csknow.py（python3 -m gfd.casestudy --mechanism lehman08 --md 印 Markdown）。
 # 格式錯（缺欄位、出處等級不是 high／medium／low、網址不是 https、日期格式錯）→ 整份報錯，網頁沿用上一次的版本，不會靜默略過。
 #
@@ -82,7 +83,7 @@ as_of = "2000～2007"
 source = "FCIC 最終報告（2011）"
 url = "https://www.govinfo.gov/content/pkg/GPO-FCIC/pdf/GPO-FCIC.pdf"
 source_quality = "high"
-quote = "from 2000 to 2007, low- and no-doc loans skyrocketed from less than 2% to roughly 9% of all outstanding loans."
+quote = "from 2000 to 2007, low- and no-doc loans skyrocketed from less than 2% to roughly 9% of all outstanding loans. … Among Alt-A securitizations, 80% of loans issued in 2006 had limited or no documentation."
 
 [[step]]
 id = "securitize"
@@ -90,13 +91,14 @@ title = "證券化：MBS → CDO → CDO 平方、合成 CDO、CDS"
 plain = "銀行把房貸打包賣掉（MBS），投資銀行再把 MBS 裡風險較高的分層拿來重新打包（CDO），甚至把 CDO 再打包（CDO 平方）；合成 CDO 不持有房貸，而是用信用違約交換（CDS）複製同樣的風險。同一筆房貸的風險因此被複製、轉賣很多次，名目規模遠大於底層房貸。"
 
 [[step.fact]]
-text = "2006 年次級房貸發行 6,000 億美元中，4,486 億美元被證券化（約 75%）"
+text = "2006 年次級房貸發行 6,000 億美元中，被證券化的是紐約聯準會表 1 的 448.60（十億美元，約 75%）"
 value = "75%"
 as_of = "2006"
 source = "紐約聯準銀行 Staff Report 318（Ashcraft、Schuermann）表 1"
 url = "https://www.newyorkfed.org/medialibrary/media/research/staff_reports/sr318.pdf"
 source_quality = "high"
-quote = "2006 $ 600.00 $ 448.60 75% $ 400.00 $ 365.70 91%"
+quote = "Table 1: Origination and Issue of Non-Agency Mortgage Loans Year 2001 2002 2003 2004 2005 2006 Sub-prime Origination Issuance … $ 600.00 $ 448.60 Ratio 46% 53% 58% 67% 74% 75% … the non-agency sector originated $680 billion ($190 billion subprime"
+more = [{ url = "https://www.govinfo.gov/content/pkg/GPO-FCIC/pdf/GPO-FCIC.pdf", source_quality = "high", quote = "In 2006, $600 billion of subprime loans were originated, most of which were securitized.", source = "FCIC 最終報告（2011）" }]
 
 [[step.fact]]
 text = "全球 CDO 發行量 2006 年 4,886 億美元，接近 2005 年（2,493 億美元）的兩倍"
@@ -106,6 +108,7 @@ source = "SIFMA Research Quarterly 2006 Q4"
 url = "https://www.sifma.org/wp-content/uploads/2017/05/us-research-quarterly-2006-q4.pdf"
 source_quality = "high"
 quote = "Global CDO issuance increased to $488.6 billion, nearly twice the $249.3 billion issued last year."
+derived = "2006 - 1 = 2005"
 
 [[step.fact]]
 text = "合成 CDO 發行量從 2005 年 150 億美元跳到 2006 年 610 億美元"
@@ -163,13 +166,13 @@ title = "槓桿：投資銀行與表外工具"
 plain = "投資銀行用很少的自有資本撐很大的資產（槓桿），而且大量靠隔夜、短天期借款；另外在資產負債表外設結構型投資工具（SIV）、發資產擔保商業本票（ABCP）買長期資產。資產跌 3% 就可能把資本吃光。"
 
 [[step.fact]]
-text = "雷曼總資產／股東權益（毛槓桿）：2007-11-30 為 30.7 倍、2008-02-29 為 31.7 倍、2008-05-31 為 24.3 倍"
+text = "雷曼總資產／股東權益（毛槓桿）：2007-11-30 為 30.7 倍、2008 年 2 月 29 日為 31.7 倍、2008 年 5 月 31 日為 24.3 倍"
 value = "30.7 倍"
 as_of = "2007-11-30"
 source = "雷曼破產檢查人報告（Valukas Report）第 3 冊，引 2007 年 10-K"
 url = "https://web.stanford.edu/~jbulow/lehmandocs/VOLUME%203.pdf"
 source_quality = "high"
-quote = "Leverage Ratio (a) / (c) 24.3 x 31.7 x 30.7 x 30.3 x"
+quote = "(b) Net Assets May 31 2008 Feb 29, 2008 At the Quarter Ended Nov 30, Aug 31, May 31, 2007 2007 2007 … Leverage Ratio (a) / (c) 24.3 x 31.7 x 30.7 x 30.3 x"
 
 [[step.fact]]
 text = "五大投資銀行槓桿最高到 40 比 1：資產跌不到 3% 就可能把資本吃光（FCIC 另寫雷曼 2007 年底達 40 比 1，和上一格口徑不同）"
@@ -181,13 +184,13 @@ source_quality = "high"
 quote = "their leverage ratios were as high as 40 to 1, meaning for every $40 in assets, there was only $1 in capital to cover losses. Less than a 3% drop in asset values could wipe out a firm."
 
 [[step.fact]]
-text = "Repo 105：雷曼在季底用這種附買回交易暫時把資產移出帳上，2007 Q4 約 386 億、2008 Q1 約 491 億、2008 Q2 約 503.8 億美元；沒有它，2007 Q4 淨槓桿是 18.0 倍而不是公布的 16.1 倍（內部 email 寫 16.3 倍）"
+text = "Repo 105：雷曼在季底用這種附買回交易暫時把資產移出帳上，2007 Q4 約 386 億、2008 Q1 約 491 億、2008 Q2 約 503.8 億美元；檢查人報告算出沒有它，2007 Q4 淨槓桿是 17.8 倍而不是公布的 16.1 倍（內部 email 自己估 18.0 倍對 16.3 倍）"
 value = "386 億／491 億／503.8 億美元"
 as_of = "2007 Q4～2008 Q2"
 source = "雷曼破產檢查人報告（Valukas Report）第 3 冊"
 url = "https://web.stanford.edu/~jbulow/lehmandocs/VOLUME%203.pdf"
 source_quality = "high"
-quote = "Lehman temporarily reduced its net balance sheet at quarter‐end through its Repo 105 practice by approximately $38.6 billion in fourth quarter 2007, $49.1 billion in first quarter 2008, and $50.38 billion in second quarter 2008."
+quote = "Lehman temporarily reduced its net balance sheet at quarter‐end through its Repo 105 practice by approximately $38.6 billion in fourth quarter 2007, $49.1 billion in first quarter 2008, and $50.38 billion in second quarter 2008. … Lehman’s publicly reported net leverage ratio for November 30, 2007 (fourth quarter 2007), February 29, 2008 (first quarter 2008), and May 31, 2008 (second quarter 2008) was 16.1x, 15.4x and 12.1x, respectively. … Without the balance sheet benefit of Repo 105 transactions, Lehman’s net leverage ratios for the same periods would have been 17.8x, 17.3x and 13.9x, respectively … Lehman “would be at net leverage of 18.0x [vs say 16.3x] without repo 105/8”"
 
 [[step.fact]]
 text = "危機前夕有 36 個 SIV，資產合計將近 4,000 億美元"
@@ -228,7 +231,8 @@ as_of = "2006 年底～2007-07-31"
 source = "FCIC 最終報告（2011）第 8 章"
 url = "https://www.govinfo.gov/content/pkg/GPO-FCIC/pdf/GPO-FCIC.pdf"
 source_quality = "high"
-quote = "At the end of 2006, the High-Grade fund contained $8.6 billion in assets (using $0.9 billion of his hedge fund investors' money and $7.7 billion in borrowed money)."
+quote = "At the end of 2006, the High-Grade fund contained $8.6 billion in assets (using $0.9 billion of his hedge fund investors' money and $7.7 billion in borrowed money). The Enhanced Leverage Fund had $9.4 billion (using $0.9 billion from investors and $8.5 billion in borrowed money). … By July, the two hedge funds had shrunk to almost nothing: High-Grade Fund was down 91%; Enhanced Leverage Fund, 100%. … On July 31, both filed for bankruptcy."
+derived = "8.6 / 0.9 = 9.6；9.4 / 0.9 = 10.4"
 
 [[step]]
 id = "run"
@@ -242,7 +246,7 @@ as_of = "2007-08-08～2007-12"
 source = "FCIC 最終報告（2011）第 13 章"
 url = "https://www.govinfo.gov/content/pkg/GPO-FCIC/pdf/GPO-FCIC.pdf"
 source_quality = "high"
-quote = "From its peak of $1.2 billion on August 8, the asset-backed commercial paper market would decline by almost $400 billion by the end of 2007."
+quote = "From its peak of $1.2 billion on August 8, the asset-backed commercial paper market would decline by almost $400 billion by the end of 2007. … By mid-2007, hundreds of billions out of the $1.2 trillion U.S. ABCP market were backed by mortgage-related assets"
 
 [[step.fact]]
 text = "三方附買回市場日均量：2002 年 8,000 億美元 → 2007 年 2.4 兆 → 2008 年初 2.8 兆"
@@ -254,13 +258,13 @@ source_quality = "high"
 quote = "The little-regulated tri-party repo market had grown from $800 billion in average daily volume in 2002 to $1.7 trillion in 2005, $2.4 trillion in 2007, and $2.8 trillion by early 2008."
 
 [[step.fact]]
-text = "3 個月 LIBOR-OIS 利差（銀行間互不信任的溫度計）：雷曼倒閉後 2008-10-10 達 365bp；雷曼之前的高點是 2007-12-06 的 108bp"
+text = "3 個月 LIBOR-OIS 利差（銀行間互不信任的溫度計）：雷曼倒閉後 2008-10-10 達 365bp；雷曼之前的高點是 2007 年 12 月 6 日的 108bp"
 value = "365bp"
 as_of = "2008-10-10"
 source = "聖路易聯準銀行 Monetary Trends（2008 年 11 月）"
 url = "https://files.stlouisfed.org/files/htdocs/publications/mt/20081101/cover.pdf"
 source_quality = "high"
-quote = "In the latest illiquidity wave following the failure of Lehman Brothers, the spread was 365 basis points (as of October 10, 2008)."
+quote = "The 3-month London Interbank Offered Rate … In the latest illiquidity wave following the failure of … Lehman Brothers, the spread was 365 basis points (as of … October 10, 2008). … reached its all-time high at 108 basis points on December 6, … 2007. Around the same time"
 
 [[step]]
 id = "failure"
@@ -292,7 +296,7 @@ as_of = "2008～2009"
 source = "FCIC 最終報告（2011）"
 url = "https://www.govinfo.gov/content/pkg/GPO-FCIC/pdf/GPO-FCIC.pdf"
 source_quality = "high"
-quote = "Ultimately, according to the Congressional Oversight Panel, taxpayer funds committed to AIG reached $182 billion."
+quote = "Treasury added $49.1 billion under its Troubled Asset Relief Program (TARP). … Ultimately, according to the Congressional Oversight Panel, taxpayer funds committed to AIG reached $182 billion."
 
 [[step.fact]]
 text = "摩根大通以每股 2 美元收購貝爾斯登（2008-03-16），3 月 24 日提高到 10 美元"
@@ -301,7 +305,7 @@ as_of = "2008-03"
 source = "FCIC 最終報告（2011）"
 url = "https://www.govinfo.gov/content/pkg/GPO-FCIC/pdf/GPO-FCIC.pdf"
 source_quality = "high"
-quote = "JP Morgan publicly announced a deal to buy Bear Stearns for $2 a share."
+quote = "JP Morgan publicly announced a deal to buy Bear Stearns for $2 a share. … Eight days later, on March 24, Bear Stearns and JP Morgan agreed to increase the price to $10."
 
 [[step]]
 id = "contagion"
@@ -316,6 +320,7 @@ source = "SEC 訴訟公告 LR-21025"
 url = "https://www.sec.gov/litigation/litreleases/lr-21025"
 source_quality = "high"
 quote = "The Reserve Primary Fund 'broke the buck' on Sept. 16, 2008, when its net asset value fell below $1.00 per share."
+more = [{ url = "https://www.govinfo.gov/content/pkg/GPO-FCIC/pdf/GPO-FCIC.pdf", source_quality = "high", quote = "When Lehman declared bankruptcy, the Reserve Primary Fund had $785 million invested in Lehman’s commercial paper.", source = "FCIC 最終報告（2011）" }]
 
 [[step.fact]]
 text = "一週內投資人從優質貨幣市場基金撤出 3,490 億美元，之後三週再撤 850 億"
@@ -327,16 +332,16 @@ source_quality = "high"
 quote = "Within a week, investors in prime money market funds—funds that invested in highly rated securities—withdrew $349 billion; within three weeks, they withdrew another $85 billion."
 
 [[step.fact]]
-text = "聯準會與各國央行的換匯額度最高達 5,800 億美元（2001 年 911 後是 880 億）"
+text = "聯準會與各國央行的換匯額度最高達 5,800 億美元（2001 年 9/11 之後是 880 億）"
 value = "5,800 億美元"
 as_of = "2008"
 source = "FCIC 最終報告（2011）"
 url = "https://www.govinfo.gov/content/pkg/GPO-FCIC/pdf/GPO-FCIC.pdf"
 source_quality = "high"
-quote = "In late 2001, the swap lines totaled $88 billion. During the financial crisis seven years later, they would reach $580 billion."
+quote = "Central banks had used similar arrangements in the aftermath of the 9/11 attacks to bolster the global financial markets. In late 2001, the swap lines totaled $88 billion. During the financial crisis seven years later, they would reach $580 billion."
 
 [[step.fact]]
-text = "IMF 2009 年 4 月估計全球金融資產可能減記將近 4.1 兆美元，其中源自美國的約 2.7 兆"
+text = "IMF 2009 年 4 月估計全球金融資產可能減記將近 4.1 兆美元"
 value = "約 4.1 兆美元"
 as_of = "2009-04"
 source = "IMF Survey（全球金融穩定報告 GFSR 2009 年 4 月）"
@@ -354,31 +359,34 @@ fisher_quality = "high"
 fisher_quote = "the Fisher equation, which states that the nominal interest rate is equal to the real interest rate plus the expected inflation rate"
 
 [[misconception.fact]]
-text = "2001-01-03 臨時降息 2 碼到 6%：理由是銷售與生產轉弱、消費信心下降、能源價格侵蝕購買力，同時通膨壓力受控"
+text = "2001-01-03 臨時降息 50 個基點到 6%：理由是銷售與生產轉弱、消費信心下降、能源價格侵蝕購買力，同時通膨壓力受控"
 value = "6.5% → 6%"
 as_of = "2001-01-03"
 source = "FOMC 聲明"
 url = "https://www.federalreserve.gov/boarddocs/press/general/2001/20010103/"
 source_quality = "high"
-quote = "further weakening of sales and production ... lower consumer confidence ... inflation pressures remain contained"
+quote = "lower its target for the federal funds rate by 50 basis points to 6 percent … further weakening of sales and production ... lower consumer confidence ... inflation pressures remain contained"
+derived = "6 + 50 / 100 = 6.5"
 
 [[misconception.fact]]
-text = "2001-09-17（911 之後）降息 2 碼到 3%：聲明寫「在上週的悲劇之前，就業、生產與企業支出就已經疲弱」"
+text = "2001-09-17（聲明稱「上週的悲劇」之後）降息 50 個基點到 3%：聲明寫「在上週的悲劇之前，就業、生產與企業支出就已經疲弱」"
 value = "3.5% → 3%"
 as_of = "2001-09-17"
 source = "FOMC 聲明"
 url = "https://www.federalreserve.gov/boarddocs/press/general/2001/20010917/"
 source_quality = "high"
-quote = "Even before the tragic events of last week, employment, production, and business spending remained weak"
+quote = "lower its target for the federal funds rate by 50 basis points to 3 percent … Even before the tragic events of last week, employment, production, and business spending remained weak"
+derived = "3 + 50 / 100 = 3.5"
 
 [[misconception.fact]]
-text = "2003-06-25 降息 1 碼到 1%：理由是通膨「意外大幅下降」的機率高於通膨回升（擔心通縮）"
+text = "2003-06-25 降息 25 個基點到 1%：理由是通膨「意外大幅下降」的機率高於通膨回升（擔心通縮）"
 value = "1.25% → 1%"
 as_of = "2003-06-25"
 source = "FOMC 聲明"
 url = "https://www.federalreserve.gov/boarddocs/press/monetary/2003/20030625/default.htm"
 source_quality = "high"
-quote = "the probability, though minor, of an unwelcome substantial fall in inflation exceeds that of a pickup in inflation from its already low level"
+quote = "lower its target for the federal funds rate by 25 basis points to 1 percent … the probability, though minor, of an unwelcome substantial fall in inflation exceeds that of a pickup in inflation from its already low level"
+derived = "1 + 25 / 100 = 1.25"
 
 [[misconception.fact]]
 text = "柏南克 2010 年演講：房價漲幅大到「很難只用貨幣政策解釋」，對房市泡沫最好的回應應該是監理，不是貨幣政策（這是當事人的說法，和 Taylor 等人的批評不同，研究時兩邊都要看）"
@@ -461,3 +469,6 @@ text = "SEC 2004 年淨資本規則（Release 34-49830）原文沒有打開；FC
 
 [[pending]]
 text = "常被引用的「SIFMA 2006 年 CDO 發行約 5,200 億美元」是後來修正的數字，原頁沒有找到；目前用 SIFMA 2006 Q4 當時的 4,886 億美元"
+
+[[pending]]
+text = "IMF 2009 年 4 月減記估計中「源自美國的約 2.7 兆美元」：原文摘錄只有全球 4.1 兆，IMF 頁面連線 403，沒有重新核對到。"

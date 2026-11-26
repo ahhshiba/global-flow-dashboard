@@ -1,4 +1,5 @@
 # 四次股市大跌（2000–2002、2007–2009、2020、2022）時 11 家機構有出處的做法與結果（2026-11-26）。只整理有紀錄的歷史，不做預測。
+# 出處補強（2026-11-26 規格 L，選用欄位）：derived = "2008 - 1975 = 33"＝敘述裡推算出來的數字寫成算式（讀檔時真的算一遍，運算元要在 quote 或 more 的 quote 裡）；more = [{ url, source_quality, quote }]＝括號裡另一個出處的數字（各自逐字原文）。自查：python3 -m gfd.csknow --check-quotes。
 # 讀這份的程式：gfd/csknow.py（load_crash）。網頁：機構檔案分頁每家一段「四次大跌的公開紀錄」。
 # 欄位：
 #   [[crash]]          id（dotcom／gfc／covid／y2022）、label、period
@@ -21,21 +22,21 @@ text = "S&P 500 從 2000 年 3 月到 2002 年 10 月跌約 49%，歷時 31 個�
 as_of = "2002-10"
 url = "https://www.foxbusiness.com/markets/history-of-bear-markets-since-1929"
 source_quality = "medium"
-quote = "S&P 500 loss: 49 percent"
+quote = "March 2000 to October 2002 Duration: 31 months S&P 500 loss: 49 percent"
 
 [[crash.market]]
 text = "Nasdaq 2000 年 3 月 10 日收在 5,000 點出頭，2002 年 10 月見底約 1,100 點，跌將近 80%"
 as_of = "2002-10"
 url = "https://www.cbsnews.com/news/almanac-the-dot-com-bubble"
 source_quality = "medium"
-quote = "By October 2002, the NASDAQ hit bottom, at roughly 1,100, down nearly 80% from its peak."
+quote = "closing that fateful March 10 at just over 5,000. … On March 10, 2000, newly-formed online companies reached stratospheric heights on the stock market … By October 2002, the NASDAQ hit bottom, at roughly 1,100, down nearly 80% from its peak."
 
 [[crash.market]]
 text = "美國 10 年期公債殖利率從 2000 年 5 月約 6.5% 降到 2002 年 9 月約 3.8%（殖利率下跌＝公債價格上漲）"
 as_of = "2002-09"
 url = "https://marketrealist.com/2016/07/how-the-yield-will-react-if-it-faces-the-situation-similar-to-dot-com-bubble"
 source_quality = "low"
-quote = "The yield made a high of 6.5% in May 2000 and a low of 3.8% in September 2002."
+quote = "The US 10-Year Treasury yield fell by 41% during the same period. The yield made a high of 6.5% in May 2000 and a low of 3.8% in September 2002."
 
 [[crash.entry]]
 inst = "renaissance"
@@ -67,7 +68,7 @@ text = "2000 年波克夏每股帳面價值增加 6.5%（淨值增加 39.6 億�
 as_of = "2000"
 url = "https://www.berkshirehathaway.com/2000ar/2000letter.html"
 source_quality = "high"
-quote = "of both our Class A and Class B stock by 6.5%."
+quote = "Our gain in net worth during 2000 was $3.96 billion, which increased the per-share book value of both our Class A and Class B stock by 6.5%."
 
 [[crash]]
 id = "gfc"
@@ -79,7 +80,7 @@ text = "S&P 500 從 2007 年 10 月到 2009 年 3 月跌約 57%，歷時 17 個�
 as_of = "2009-03"
 url = "https://www.foxbusiness.com/markets/history-of-bear-markets-since-1929"
 source_quality = "medium"
-quote = "S&P 500 loss: 57 percent"
+quote = "October 2007 to March 2009 Duration: 17 months S&P 500 loss: 57 percent"
 
 [[crash.market]]
 text = "S&P 500 在 2008 這一年跌 37%"
@@ -126,11 +127,12 @@ text = "Kensington 與 Wellington 2008 年跌約 55%，2009 年漲回同樣百�
 as_of = "2009"
 url = "https://www.cbsnews.com/news/citadel-investors-shouldnt-be-surprised-it-struck-out"
 source_quality = "medium"
-quote = "And after plunging 55 percent last year, its main Kensington and Wellington funds have balanced the ledger this year"
+quote = "Citadel had a crummy 2008. … And after plunging 55 percent last year, its main Kensington and Wellington funds have balanced the ledger this year by gaining exactly the same amount."
+derived = "100 / (100 - 55) * 100 - 100 = 122.2"
 
 [[crash.entry]]
 inst = "renaissance"
-text = "據華爾街日報（經 Institutional Investor 轉述），Medallion 基金 2008 年賺 82.4%（其他報導有 80%、98% 等不同數字）"
+text = "據華爾街日報（經 Institutional Investor 轉述），Medallion 基金 2008 年賺 82.4%"
 as_of = "2008"
 url = "https://www.institutionalinvestor.com/article/b1q3fndg77d0tg/Renaissance-s-Medallion-Fund-Surged-76-in-2020-But-Funds-Open-to-Outsiders-Tanked"
 source_quality = "medium"
@@ -158,7 +160,7 @@ text = "據投資人說法，旗艦 Absolute Return 基金 2008 年跌約 40%；
 as_of = "2008"
 url = "https://www.realclearmarkets.com/2010/10/19/the_quant_who_won039t_shut_up_106852.html"
 source_quality = "low"
-quote = "From the start of 2007 through year-end 2008, AQR's flagship Absolute Return fund fell more than 50 percent"
+quote = "From the start of 2007 through year-end 2008, AQR's flagship Absolute Return fund fell more than 50 percent … Absolute Return fell about 40 percent, according to investors."
 
 [[crash.entry]]
 inst = "aqr"
@@ -178,11 +180,11 @@ quote = "the AHL Diversified Programme, which generated a return of 33.2 per cen
 
 [[crash.entry]]
 inst = "point72"
-text = "當時叫 SAC Capital：旗艦 SAC Capital International 2008 年虧 19%，是第一次虧損（另有報導寫將近 28%，數字不一致）"
+text = "當時叫 SAC Capital：旗艦 SAC Capital International 2008 年虧 19%，是第一次虧損"
 as_of = "2008"
 url = "https://www.realclearmarkets.com/2010/03/29/steve_cohen039s_trade_secrets_99866.html"
 source_quality = "low"
-quote = "suffered a 19 percent loss in 2008 -- its first ever."
+quote = "The firm’s flagship SAC Capital International Ltd. fund suffered a 19 percent loss in 2008 -- its first ever"
 
 [[crash.entry]]
 inst = "point72"
@@ -190,7 +192,7 @@ text = "SAC 2009 年反彈：60 億美元的 SAC Capital International 扣費後
 as_of = "2009"
 url = "https://www.realclearmarkets.com/2010/03/29/steve_cohen039s_trade_secrets_99866.html"
 source_quality = "low"
-quote = "Cohen snapped back from his 2008 loss in 2009."
+quote = "Cohen snapped back from his 2008 loss in 2009. The $6 billion SAC Capital International fund, open to investors outside the U.S. and to tax-exempt institutions within the country, was up 29 percent, after fees"
 
 [[crash.entry]]
 inst = "berkshire"
@@ -206,7 +208,7 @@ text = "2008 年每股帳面價值下跌 9.6%（淨值減少 115 億美元）"
 as_of = "2008"
 url = "https://www.berkshirehathaway.com/letters/2008ltr.pdf"
 source_quality = "high"
-quote = "both our Class A and Class B stock by 9.6%."
+quote = "Our decrease in net worth during 2008 was $11.5 billion, which reduced the per-share book value of both our Class A and Class B stock by 9.6%."
 
 [[crash.entry]]
 inst = "berkshire"
@@ -229,18 +231,18 @@ source_quality = "medium"
 quote = "The index fell 34% from its February high to its March low, just slightly below its average bear market loss of 37%."
 
 [[crash.market]]
-text = "從 2 月 19 日歷史高點到 3 月 23 日谷底，這段熊市只有 33 天"
+text = "從 2 月高點到 3 月谷底，這段熊市只有 33 天"
 as_of = "2020-03-23"
 url = "https://www.investing.com/news/stock-market-news/say-goodbye-to-the-shortest-bear-market-in-sp-500-history-2270085"
 source_quality = "medium"
-quote = "the pandemic-induced bear market lasted a mere 33 days"
+quote = "The index fell 34% from its February high to its March low … the pandemic-induced bear market lasted a mere 33 days"
 
 [[crash.market]]
 text = "美國 10 年期公債殖利率 3 月 9 日盤中一度跌到歷史最低 0.318%（公債大漲）；2 月中還在 1.5% 以上"
 as_of = "2020-03-09"
 url = "https://www.cnbc.com/2020/03/09/10-year-treasury-yield-plunges.html"
 source_quality = "medium"
-quote = "briefly touched an all-time low of 0.318% in overnight trading"
+quote = "10-year Treasury yield hits new all-time low of 0.318% … Updated Mon, Mar 9 2020 … briefly touched an all-time low of 0.318% in overnight trading … That rate was above 1.5% as recently as mid-February."
 
 [[crash.entry]]
 inst = "bridgewater"
@@ -260,11 +262,11 @@ quote = "Bridgewater cut risk in March as the market crashed and was slow to ram
 
 [[crash.entry]]
 inst = "bridgewater"
-text = "2020 年 3 月崩盤前 Pure Alpha II 是空債券＋多股票，兩邊都輸；到 3/6 Pure Alpha II 年初至今 −10.6%，All Weather +2.5%"
+text = "2020 年 3 月崩盤前 Pure Alpha II 是空債券＋多股票，兩邊都輸；到 3 月 6 日 Pure Alpha II 年初至今 −10.6%，All Weather +2.5%"
 as_of = "2020-03-06"
 url = "https://www.cnbc.com/2020/03/13/bridgewater-hedge-funds-post-mixed-results-amid-market-turmoil.html"
 source_quality = "medium"
-quote = "generally came into the market correction short bonds and long equities, twin losing bets"
+quote = "generally came into the market correction short bonds and long equities, twin losing bets … Pure Alpha II, declined 2.4% over the first six days of March, leaving it down 10.6% for the year … All Weather fund fared better with a gain of 2.5% year-to-date through March 6"
 
 [[crash.entry]]
 inst = "bridgewater"
@@ -272,23 +274,23 @@ text = "3 月大跌時降低風險、之後太慢加回；到 8 月旗艦 Pure A
 as_of = "2020-08"
 url = "https://fortune.com/2020/09/15/the-losses-continue-to-pile-up-for-hedge-fund-king-ray-dalio/"
 source_quality = "medium"
-quote = "The damage as of August: an 18.6% drop in the flagship Pure Alpha II fund."
+quote = "Bridgewater cut risk in March as the market crashed and was slow to ramp up again … The damage as of August: an 18.6% drop in the flagship Pure Alpha II fund."
 
 [[crash.entry]]
 inst = "citadel"
-text = "旗艦 Wellington 3 月一度月跌 5.25%，但到 3 月 23 日今年仍小賺；Griffin 2 月初就把病毒列為最具體的短期風險"
+text = "旗艦 Wellington 截至報導前的週五，3 月份跌 5.25%，但到報導前的週一今年仍小賺；Griffin 2 月 6 日就把病毒列為最具體的短期風險"
 as_of = "2020-03-23"
 url = "https://www.cnbc.com/2020/03/24/citadel-turns-2020-profit-after-spotting-virus-risk-early.html"
 source_quality = "medium"
-quote = "probably the most concrete short-run risk we see in the financial markets globally"
+quote = "turning a slight profit in its flagship Wellington hedge fund for the year through Monday … was as of Friday down 5.25% for March … On Feb. 6, Griffin called the coronavirus \"probably the most concrete short-run risk we see in the financial markets globally\""
 
 [[crash.entry]]
 inst = "renaissance"
-text = "文藝復興對投資人解釋：3 月崩跌時避險不足、4～6 月反彈時又避險過度（Bloomberg 報導，AMWatch 刊出）"
+text = "文藝復興對投資人解釋：3 月崩跌時避險不足、4 月到 6 月反彈時又避險過度（Bloomberg 報導，AMWatch 刊出）"
 as_of = "2020-10"
 url = "https://amwatch.com/article12576421.ece"
 source_quality = "medium"
-quote = "under-hedged during March's collapse"
+quote = "under-hedged during March’s collapse and then over-hedged in the rebound from April through June"
 
 [[crash.entry]]
 inst = "renaissance"
@@ -296,7 +298,7 @@ text = "對外開放的 RIEF 到 12 月 25 日今年跌 22.62%、RIDA 跌 33.58%
 as_of = "2020-12-25"
 url = "https://www.institutionalinvestor.com/article/b1q3fndg77d0tg/Renaissance-s-Medallion-Fund-Surged-76-in-2020-But-Funds-Open-to-Outsiders-Tanked"
 source_quality = "medium"
-quote = "lost 22.62 percent through December 25"
+quote = "lost 22.62 percent through December 25 … It fell 33.58 percent through the same time period … Renaissance Technologies’ famed Medallion fund, available only to current and former partners, had one of its best years ever, surging 76 percent, according to one of its investors."
 
 [[crash.entry]]
 inst = "twosigma"
@@ -304,7 +306,7 @@ text = "到 2020 年 10 月：風險溢酬策略今年跌 11.5%、絕對報酬�
 as_of = "2020-10"
 url = "https://amwatch.com/article12576421.ece"
 source_quality = "medium"
-quote = "Two Sigma saw its risk-premia strategy lose 11.5 percent this year through last month"
+quote = "Two Sigma saw its risk-premia strategy lose 11.5 percent this year through last month … The USD 58 billion firm’s absolute-return fund declined 2.7 percent, while its absolute-return macro fund slumped 23 percent. … Spectrum, an USD 8 billion fund run by Two Sigma, has gained 5 percent this year"
 
 [[crash.entry]]
 inst = "deshaw"
@@ -312,7 +314,7 @@ text = "2020 全年旗艦 Composite 扣費後 +19.4%、偏總經的 Oculus +25.4
 as_of = "2020"
 url = "https://www.hedgeweek.com/de-shaw-delivers-strong-returns-2020/"
 source_quality = "medium"
-quote = "DE Shaw's flagship multi-strategy fund delivered net returns of +19.4 per cent for investors in 2020"
+quote = "DE Shaw's flagship multi-strategy fund delivered net returns of +19.4 per cent for investors in 2020 … the DE Shaw Oculus Fund enjoyed an even stronger 12 months than the flagship fund, generating a net return of +25.4 per cent."
 
 [[crash.entry]]
 inst = "aqr"
@@ -320,7 +322,7 @@ text = "Style Premia 另類基金 2020 年跌 19.23%；Asness 說 2018～2020 �
 as_of = "2020"
 url = "https://institutionalinvestor.com/article/2bswwnlydwnuijimpr4e8/portfolio/after-its-toughest-period-ever-aqr-is-making-a-big-comeback"
 source_quality = "medium"
-quote = "While 2018-2020 was actually the toughest period I’ve seen yet"
+quote = "While 2018-2020 was actually the toughest period I’ve seen yet … That fund fell 19.23 percent last year, according to a private database."
 
 [[crash.entry]]
 inst = "point72"
@@ -370,22 +372,23 @@ text = "債券也跌 16%（某主要指標 1990 年以來最大跌幅）；10 �
 as_of = "2022-12-30"
 url = "https://fortune.com/2022/12/31/how-bad-was-2022-for-stocks-markets-bonds-worst-since-great-financial-crisis/"
 source_quality = "medium"
-quote = "Bonds lost 16% of value, the biggest decline since at least 1990 for one leading measure"
+quote = "Bonds lost 16% of value, the biggest decline since at least 1990 for one leading measure … the drop in Treasuries sent benchmark 10-year yields to 3.8% from 1.5% at the start of the year."
 
 [[crash.market]]
-text = "黃金 2022 年（1/4～12/30）大致持平，+0.18%"
+text = "黃金 2022 年（1 月 4 日到 12 月 30 日）大致持平，+0.18%"
 as_of = "2022-12-30"
 url = "https://www.lbma.org.uk/articles/lbma-precious-metals-market-report-q4-2022-a-quarter-of-two-halves"
 source_quality = "high"
-quote = "Performance 4 Jan – 30 Dec | +0.18%"
+quote = "Performance 4 Jan – 30 Dec +0.18%"
 
 [[crash.entry]]
 inst = "bridgewater"
-text = "Pure Alpha II 2022 全年 +9.4%（上半年一度 +32%，10～11 月回吐）"
+text = "Pure Alpha II 2022 全年 +9.4%（上半年一度 +32%，10 月、11 月回吐）"
 as_of = "2022"
 url = "https://www.fa-mag.com/news/bridgewater-s-flagship-macro-fund-lost-7-6--last-year-75988.html?print"
 source_quality = "medium"
-quote = "It ended that year up 9.4%."
+quote = "Pure Alpha II tumbled in October and November 2022 after having been up 22%. It ended that year up 9.4%."
+more = [{ url = "https://fortune.com/2022/07/06/how-ray-dalio-flagship-hedge-fund-beat-bear-market-in-first-half-2022/", source_quality = "medium", quote = "Pure Alpha II, managed to return 32% to investors through the first half of 2022" }]
 
 [[crash.entry]]
 inst = "bridgewater"
@@ -397,11 +400,12 @@ quote = "All Weather’s most popular iteration, which targets 10% volatility, l
 
 [[crash.entry]]
 inst = "bridgewater"
-text = "上半年旗艦基金回報 32%，主要靠公開的做空歐洲企業部位（這是上半年數字；10～11 月回吐，全年 +9.4%，見橋水逐年那一條）"
+text = "上半年旗艦基金回報 32%，主要靠公開的做空歐洲企業部位（這是上半年數字；10 月、11 月回吐，全年 +9.4%，見橋水逐年那一條）"
 as_of = "2022-06"
 url = "https://fortune.com/2022/07/06/how-ray-dalio-flagship-hedge-fund-beat-bear-market-in-first-half-2022/"
 source_quality = "medium"
-quote = "managed to return 32% to investors through the first half of 2022."
+quote = "Pure Alpha II, managed to return 32% to investors through the first half of 2022"
+more = [{ url = "https://www.fa-mag.com/news/bridgewater-s-flagship-macro-fund-lost-7-6--last-year-75988.html?print", source_quality = "medium", quote = "Pure Alpha II tumbled in October and November 2022 after having been up 22%. It ended that year up 9.4%." }]
 
 [[crash.entry]]
 inst = "millennium"
@@ -417,7 +421,7 @@ text = "旗艦 Wellington 2022 年 12 月漲 4.8%，全年 +38.1%（引看過成
 as_of = "2022"
 url = "https://www.institutionalinvestor.com/article/2bstpo0h7569w26l18hkw/premium/citadel-posts-its-biggest-gain-in-over-a-decade"
 source_quality = "medium"
-quote = "boosting its full-year gain to 38.1 percent"
+quote = "The multistrategy firm’s flagship Wellington fund surged 4.8 percent in December, boosting its full-year gain to 38.1 percent"
 
 [[crash.entry]]
 inst = "deshaw"
@@ -425,7 +429,7 @@ text = "旗艦 Composite 2022 年扣費後 +24.7%，偏總經的 Oculus +20%"
 as_of = "2022"
 url = "https://www.hedgeweek.com/flagship-de-shaw-hedge-fund-chalks-247-gain-2022/"
 source_quality = "medium"
-quote = "chalk up gains of 24.7% after fees"
+quote = "chalk up gains of 24.7% after fees … the macro-oriented Oculus Fund, also beta its 2021 showing with a 20% gain last year."
 
 [[crash.entry]]
 inst = "aqr"
@@ -433,15 +437,15 @@ text = "多策略 Absolute Return 2022 年扣費後 +43.5%；另類趨勢策略 
 as_of = "2022"
 url = "https://wsau.com/2023/01/06/investment-management-firm-aqr-books-best-year-in-several-strategies/"
 source_quality = "low"
-quote = "AQR's Absolute Return Strategy, a multi-strategy fund, returned 43.5% last year net of fees, the source said."
+quote = "AQR's Absolute Return Strategy, a multi-strategy fund, returned 43.5% last year net of fees, the source said. … Its Alternative Trend Strategy also had its best year ever, with a 48.9% net of fees"
 
 [[crash.entry]]
 inst = "elliott"
-text = "多策略旗艦基金 2022 年 +5.9%（引知情人士），同年 S&P 500 跌 19.4%；1977 年以來只有兩年虧損（Bloomberg Línea 葡文版）"
+text = "多策略旗艦基金 2022 年報酬 5,9%（葡文用逗號當小數點，即 5 點 9%；引知情人士），同年 S&P 500 跌 19,4%；1977 年以來只有兩年虧損（Bloomberg Línea 葡文版）"
 as_of = "2022"
 url = "https://www.bloomberglinea.com.br/2023/01/21/escassez-de-capital-elliott-de-paul-singer-levanta-valor-recorde-de-us-13-bi/"
 source_quality = "medium"
-quote = "Seu fundo de hedge multiestratégia ganhou 5,9% no ano passado, de acordo com uma pessoa familiarizada com o assunto."
+quote = "em ano com retorno de 5,9% vs. queda de 19,4% do S&P 500 … Seu fundo de hedge multiestratégia ganhou 5,9% no ano passado, de acordo com uma pessoa familiarizada com o assunto. Elliott perdeu dinheiro em apenas dois anos desde sua estreia em 1977."
 
 [[crash.entry]]
 inst = "point72"
@@ -461,11 +465,12 @@ quote = "US regulators gave Berkshire the go-ahead last month to buy as much as 
 
 [[crash.entry]]
 inst = "berkshire"
-text = "2022 年 4 月宣布起大買西方石油（Occidental）；Fox Business 引 Bloomberg 說到 9 月持股從 20.2% 提高到 26.8%（口徑不明，可能含認股權證——這一句是整理者推測）；波克夏 2022 年報寫年底持有普通股 21.4%（https://www.berkshirehathaway.com/2022ar/2022ar.pdf）"
+text = "2022 年 4 月宣布起大買西方石油（Occidental）；Fox Business 引 Bloomberg 說到 9 月持股從 20.2% 提高到 26.8%（口徑不明，可能含認股權證——這一句是整理者推測）；波克夏 2022 年報寫年底持有普通股 21.4%（另見出處）"
 as_of = "2022-09"
 url = "https://www.foxbusiness.com/markets/buffetts-berkshire-continues-boost-stake-occidental"
 source_quality = "medium"
-quote = "Buffett's conglomerate raised its stake in the company to 26.8% from 20.2%, according to Bloomberg."
+quote = "buying shares several times starting in April … Buffett's conglomerate raised its stake in the company to 26.8% from 20.2%, according to Bloomberg."
+more = [{ url = "https://www.berkshirehathaway.com/2022ar/2022ar.pdf", source_quality = "high", quote = "We own 26.6% of Kraft Heinz common stock and 21.4% of Occidental common stock", source = "波克夏 2022 年報" }]
 
 [[hypothesis]]
 text = "假說：趨勢追蹤（Man AHL、AQR 趨勢）在跌好幾個月的熊市（2008、2022）賺錢，但在一個月內急跌急漲的 2020 年 3 月沒有明顯獲利。檢驗：用公開基金淨值或 N-PORT 季報，對四段的月報酬做同一套比較。"
@@ -537,3 +542,14 @@ text = "2022 年各基金報酬未查"
 [[pending]]
 inst = "berkshire"
 text = "dotcom 期間 S&P 500 對照（2000 年跌 9.1%）沒有在已打開頁面確認；1999 年太陽谷演講等其他避開科技股的出處未查"
+
+[[pending]]
+inst = "renaissance"
+text = "Medallion 2008 年報酬的其他說法（約 80%、98%）：沒有留下出處網址，查到原文前不列。"
+
+[[pending]]
+inst = "point72"
+text = "SAC 2008 年虧損的另一說「將近 28%」：沒有留下出處網址，查到原文前不列。"
+
+[[pending]]
+text = "2020 年熊市的確切高低點日期（之前寫 2 月 19 日高點、3 月 23 日谷底）：原文摘錄沒有，出處（investing.com）連線 403，查到可開的頁面前不寫日期。"

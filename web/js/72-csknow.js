@@ -8,18 +8,30 @@ window.CS_EXTRA_SECTIONS = window.CS_EXTRA_SECTIONS || [];
 const CK_Q = { high: "出處：高", medium: "出處：中", low: "出處：低", unverified: "UNVERIFIED" };
 const ckKnow = (ctx) => ((ctx && ctx.site) || {}).knowledge || null;
 function ckQ(q) { return h("span", { class: `ck-q ck-q-${q || "unverified"}`, title: ({ high: "官方／法院／監理機關／原始文件", medium: "主要媒體或可信的二手整理", low: "維基、部落格或轉載", unverified: "查不到可靠出處" })[q] || "" }, CK_Q[q] || q); }
+/* 2026-11-26 規格 L：有 derived（推算算式）就接「（推算：2008 − 1975 = 33）」；有 more（另一個出處）就多列連結與等級，原文放 title。 */
+function ckExtra(x) {
+  const out = [];
+  if (x && x.derived) out.push(h("span", { class: "ck-derived" }, `（推算：${x.derived.replace(/\s-\s/g, " − ").replace(/\*/g, "×").replace(/\//g, "÷")}）`));
+  if (x && x.more && x.more.length) out.push(h("span", { class: "ck-more" }, "另見：",
+    ...x.more.flatMap((m, k) => [k ? "；" : "", ckQ(m.source_quality), " ", h("a", { href: m.url, target: "_blank", rel: "noopener", title: `原文：“${m.quote}”` }, m.source || `出處 ${k + 2}`)])));
+  return out;
+}
 function ckSrc(x, label) {
   if (!x || !x.url) return [ckQ("unverified")];
-  return [ckQ(x.source_quality), " ", h("a", { href: x.url, target: "_blank", rel: "noopener" }, label || x.source || "出處")];
+  return [ckQ(x.source_quality), " ", h("a", { href: x.url, target: "_blank", rel: "noopener" }, label || x.source || "出處"), ...ckExtra(x)];
 }
-function ckQuote(x) { return x && x.quote ? h("span", { class: "ck-quote" }, `原文：“${x.quote}”`) : null; }
+function ckQuote(x) {
+  if (!x || !x.quote) return null;
+  const more = (x.more || []).map((m, k) => `；${m.source || `出處 ${k + 2}`}原文：“${m.quote}”`).join("");
+  return h("span", { class: "ck-quote" }, `原文：“${x.quote}”${more}`);
+}
 function ckMissing() { return h("p", { class: "empty" }, "這個版本還沒有這一段的資料（先跑 python3 gfd.py analyze 或 python3 -m gfd.csknow --build，再 build）。"); }
 
 /* ── 機制鏈（scope "event"） ── */
 function ckFact(f) {
   return h("li", { class: "ck-fact" }, h("b", { class: "ck-val" }, f.value), h("span", {}, f.text),
     h("span", { class: "ck-meta" }, `${f.as_of}・`, ...ckSrc(f)),
-    moreBox("原文摘錄", h("p", { class: "ck-quote" }, `“${f.quote}”`)));
+    moreBox("原文摘錄", h("p", { class: "ck-quote" }, `“${f.quote}”`), ...(f.more || []).map((m, k) => h("p", { class: "ck-quote" }, `${m.source || `出處 ${k + 2}`}：“${m.quote}”`))));
 }
 function ckChart(M) {
   const C = M.chart || {};

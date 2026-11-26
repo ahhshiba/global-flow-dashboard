@@ -1,4 +1,5 @@
 # 11 家機構（10 家對沖基金＋波克夏）的規模、成立年、策略一句話、四大市場、整體輪廓公開程度（2026-11-26 擁有者會議）。
+# 出處補強（2026-11-26 規格 L，選用欄位）：derived = "2008 - 1975 = 33"＝敘述裡推算出來的數字寫成算式（讀檔時真的算一遍，運算元要在 quote 或 more 的 quote 裡）；more = [{ url, source_quality, quote }]＝括號裡另一個出處的數字（各自逐字原文）。自查：python3 -m gfd.csknow --check-quotes。
 # 讀這份的程式：gfd/csknow.py（load_scale；python3 -m gfd.casestudy --scale --md 印 Markdown）。網頁：機構檔案分頁每家一段「規模、策略與整體輪廓」。
 # 研究方式：2026-11-26 研究代理實際打開頁面摘錄原文；不連 sec.gov／data.sec.gov／Yahoo／CFTC（所以 Form ADV 的監理口徑只能引第三方轉錄，標 low）。
 #
@@ -34,6 +35,8 @@ as_of = "1975"
 url = "https://www.bridgewater.com/"
 source_quality = "high"
 quote = "Bridgewater Associates is a global macro investment firm, founded in 1975"
+derived = "2008 - 1975 = 33"
+more = [{ url = "https://web.stanford.edu/~jbulow/lehmandocs/VOLUME%203.pdf", source_quality = "high", quote = "served as Lehman’s CFO from June 12, 2008 through LBHI’s bankruptcy filing on September 15, 2008.", source = "雷曼破產檢查人報告第 3 冊" }]
 
 [[inst.aum]]
 usd_bn = 145.0
@@ -49,7 +52,7 @@ quote = "The firm manages $145 billion overall."
 usd_bn = 160.0
 basis = "unknown"
 basis_note = "出處寫 'has $160 billion under management'"
-text = "2018 年初約 1,600 億美元（維基另引 2019-09 約 1,620 億，屬低品質來源，未列）；這一段大約是歷史高點區"
+text = "2018 年初約 1,600 億美元；這一段大約是歷史高點區"
 as_of = "2018-02"
 url = "https://www.cnbc.com/2018/02/15/hedge-fund-bridgewater-makes-22-bln-bet-against-european-firms.html"
 source_quality = "medium"
@@ -68,12 +71,13 @@ quote = "entrusting its future and $150 billion in assets to a younger generatio
 [[inst.aum]]
 usd_bn = 102.0
 basis = "unknown"
-basis_note = "出處寫 'oversees about $102bn in assets'；2024 年底與 2025-09 媒體數字是 921 億／920 億（見 [[year]] 2024、2025）"
-text = "最新約 1,020 億美元（2026 年 10 月報導）；「700 多億」的說法找不到出處，2024～2026 的報導都在 920 億～1,020 億之間"
+basis_note = "出處寫 'oversees about $102bn in assets'；2024 年底與 2025-08 媒體數字都是 921 億（見 [[year]] 2024、2025）"
+text = "最新約 1,020 億美元（2026 年 10 月報導）；更早的 2024 年底與 2025 年 8 月報導都是約 921 億美元（另見出處）——都不是會議說的數字（見最上面「會議說法查證」）"
 as_of = "2026-10"
 url = "https://hedgeweek.com/news/bridgewaters-pure-alpha-up-18-4-ytd-as-macro-strategy-rebounds"
 source_quality = "medium"
 quote = "oversees about $102bn in assets"
+more = [{ url = "https://hedgeweek.com/news/bridgewater-aum-down-by-18-as-firm-shrinks-flagship-fund", source_quality = "medium", quote = "decline by 18.1% in 2024, falling to $92.1bn" }, { url = "https://hedgeweek.com/news/bridgewater-founder-dalio-fully-exits-hedge-fund-giant", source_quality = "medium", quote = "August 1, 2025 … which manages $92.1bn in assets" }]
 
 [inst.markets.fx]
 level = "traded"
@@ -159,7 +163,7 @@ text = "2009 年底：開放贖回後流出約 30 億美元，剩約 78 億美�
 as_of = "2009-12"
 url = "https://www.institutionalinvestor.com/index%2ephp/article/2btg49edbk5weyzc18f7k/premium/millennium-suffers-3-billion-in-redemptions"
 source_quality = "medium"
-quote = "with roughly $7.8 billion in assets."
+quote = "Millennium received $3 billion in redemptions since then … with roughly $7.8 billion in assets."
 
 [[inst.aum]]
 usd_bn = 34.0
@@ -205,11 +209,13 @@ quote = "$95BN+"
 usd_bn = 721.0
 basis = "raum"
 basis_note = "Form ADV Item 5.F regulatory AUM（含槓桿的毛額），第三方網站轉錄；filed 2026-08-25"
-text = "監理口徑（含槓桿）約 7,210 億美元——跟淨資產差 7 倍多，不能跟其他家的淨資產直接比"
+text = "監理口徑（含槓桿）約 7,210 億美元——是最新淨資產（約 970 億，見前面的時點）的 7 倍多，不能跟其他家的淨資產直接比"
 as_of = "2026-08-25"
 url = "https://formds.com/investment-advisers/millennium-management-llc"
 source_quality = "low"
 quote = "$721B"
+derived = "721 / 97 = 7.4"
+more = [{ url = "https://www.hedgeweek.com/millennium-closes-in-on-100bn-aum/", source_quality = "medium", quote = "the firm now manages approximately $97bn, more than twice the assets it oversaw six years ago." }]
 
 [inst.markets.fx]
 level = "unverified"
@@ -285,7 +291,7 @@ text = "Ken Griffin 22 歲在芝加哥以 460 萬美元創立（2008 年報導�
 as_of = "1990"
 url = "https://www.institutionalinvestor.com/article/2btfkcz8afbod141r89a8/premium/kenneth-griffin"
 source_quality = "medium"
-quote = "founded Chicago-based Citadel in 1990 at the age of 22 with $4.6 million from"
+quote = "June 24, 2008 … founded Chicago-based Citadel in 1990 at the age of 22 with $4.6 million from"
 
 [[inst.aum]]
 usd_bn = 24.0
@@ -295,13 +301,13 @@ text = "2014-10：約 240 億美元（2014 年初 161 億）"
 as_of = "2014-10"
 url = "https://www.cnbc.com/id/102063068"
 source_quality = "medium"
-quote = "Chicago-based Citadel now has $24 billion under management"
+quote = "Chicago-based Citadel now has $24 billion under management, 50 percent more than the $16.1 billion it managed at the beginning of 2014"
 
 [[inst.aum]]
 usd_bn = 35.0
 basis = "net"
 basis_note = "'Overall assets for the hedge funds'（只算對沖基金；Bloomberg 計算）"
-text = "2020-11：對沖基金總資產約 350 億美元，其中約 60 億是 Griffin 自己的錢"
+text = "2020-11：對沖基金總資產約 350 億美元"
 as_of = "2020-11"
 url = "https://www.ai-cio.com/news/ken-griffin-20-year/"
 source_quality = "medium"
@@ -315,7 +321,7 @@ text = "2025 年底：退還約 50 億美元獲利給投資人後，AUM 降到�
 as_of = "2025-12"
 url = "https://www.hedgeweek.com/citadel-to-return-5bn-of-profits-to-investors/"
 source_quality = "medium"
-quote = "reducing assets under management to around $67bn"
+quote = "Citadel is set to return approximately $5bn of profits to hedge fund investors, reducing assets under management to around $67bn"
 
 [[inst.aum]]
 usd_bn = 71.0
@@ -325,7 +331,7 @@ text = "2026-07：管理資產 710 億美元以上（收購 Situational Awarenes
 as_of = "2026-08"
 url = "https://www.hedgeweek.com/citadel-posts-strong-july-gains-following-acquisition-of-situational-awareness-equity-portfolio/"
 source_quality = "medium"
-quote = "The multi-strategy manager, which oversees more than $71 billion in assets"
+quote = "Citadel's flagship Wellington fund delivered a strong performance in July … The multi-strategy manager, which oversees more than $71 billion in assets"
 
 [[inst.aum]]
 usd_bn = 571.0
@@ -421,7 +427,7 @@ text = "2007-09：全公司約 354 億美元，一年內翻倍；其中對外的
 as_of = "2007-09-28"
 url = "https://web.stanford.edu/class/archive/cs/cs224n/cs224n.1114/renaissance.html"
 source_quality = "low"
-quote = "accumulating assets, which totaled $35.4 billion as of Sept. 28."
+quote = "accumulating assets, which totaled $35.4 billion as of Sept. 28. … As of Sept. 30, 2007, it had $25.6 billion in assets."
 
 [[inst.aum]]
 usd_bn = 5.1
@@ -432,6 +438,7 @@ as_of = "2009-08"
 url = "https://www.institutionalinvestor.com/index%2ephp/article/2btg17z1tl0p4vxazuku8/premium/renaissance-100-billion-fund-falls-to-5-1-billion"
 source_quality = "medium"
 quote = "fund falls to $5.1 billion"
+more = [{ url = "https://web.stanford.edu/class/archive/cs/cs224n/cs224n.1114/renaissance.html", source_quality = "medium", quote = "As of Sept. 30, 2007, it had $25.6 billion in assets." }]
 
 [[inst.aum]]
 usd_bn = 26.0
@@ -441,7 +448,8 @@ text = "2016-12：對外三檔約 260 億美元＋員工基金 Medallion 90～10
 as_of = "2016-12"
 url = "https://www.businessday.co.za/bd/companies/financial-services/2016-12-05-inside-the-worlds-greatest-money-making-machine/"
 source_quality = "medium"
-quote = "The company also operates three hedge funds, open to outside investors, that together oversee about $26 billion"
+quote = "The company also operates three hedge funds, open to outside investors, that together oversee about $26 billion … Renaissance currently caps Medallion’s assets between $9 billion and $10 billion"
+derived = "26 + 9 = 35；26 + 10 = 36"
 
 [[inst.aum]]
 usd_bn = 96.4
@@ -451,7 +459,7 @@ text = "監理口徑約 964 億美元；Medallion 毛資產 612 億（淨資產�
 as_of = "2026-07-01"
 url = "https://formds.com/investment-advisers/renaissance-technologies-llc?filing=2069000"
 source_quality = "low"
-quote = "$96.4B"
+quote = "$96.4B … $61.2B Gross asset value"
 
 [inst.markets.fx]
 level = "unverified"
@@ -557,7 +565,7 @@ text = "2024-08：官方公告約 600 億美元"
 as_of = "2024-08-28"
 url = "https://www.twosigma.com/articles/two-sigma-announces-leadership-changes"
 source_quality = "high"
-quote = "Today, the firm manages around $60 billion in assets."
+quote = "Today, the firm manages around $60 billion in assets"
 
 [[inst.aum]]
 usd_bn = 70.0
@@ -673,7 +681,7 @@ text = "2008 年 300 億美元以上"
 as_of = "2008"
 url = "https://www.institutionalinvestor.com/index%2ephp/article/2btggevfgxo9ak4t5uxvk/portfolio/hard-times-for-d-e-shaw"
 source_quality = "medium"
-quote = "D. E. Shaw’s assets have fallen from more than $30 billion in 2008 to $21 billion today."
+quote = "D.E. Shaw’s assets have fallen from more than $30 billion in 2008 to $21 billion today."
 
 [[inst.aum]]
 usd_bn = 33.1
@@ -819,7 +827,7 @@ text = "2024 年底約 1,140 億美元（2022 年低點 950 億、2023 年底 99
 as_of = "2024-12-31"
 url = "https://www.institutionalinvestor.com/index%2ephp/article/aqrs-big-year-funds-climb-stock-picks-and-macro-moves"
 source_quality = "medium"
-quote = "to $114 billion at the close of 2024"
+quote = "The firm’s assets under management had dropped to $95 billion in 2022 but grew to $99 billion by the end of 2023 and to $114 billion at the close of 2024."
 
 [[inst.aum]]
 usd_bn = 166.0
@@ -915,7 +923,7 @@ text = "2017 年底資產約 390 億美元（報導說幾年內接近翻倍，�
 as_of = "2017-12"
 url = "https://fortune.com/2017/12/07/elliott-management-hedge-fund-paul-singer/"
 source_quality = "medium"
-quote = "Elliott's assets have nearly doubled to roughly $39 billion"
+quote = "Elliott’s assets have nearly doubled to roughly $39 billion, including $5 billion it raised in a 23-hour span in May"
 
 [[inst.aum]]
 usd_bn = 38.0
@@ -1007,11 +1015,11 @@ visibility_summary = "倫敦上市公司，每季公布管理資產與流入流�
 
 [inst.founded]
 year = 1783
-text = "1783 年 James Man 在倫敦創立，最早是糖桶製造與經紀；旗下 AHL 是 1987 年成立的 CTA"
+text = "1783 年 James Man 在倫敦創立，最早是糖桶製造與經紀"
 as_of = "1783"
 url = "https://www.man.com/about-us"
 source_quality = "high"
-quote = "James Man founds the company as a sugar cooperage and brokerage in the City of London"
+quote = "1783 James Man founds the company as a sugar cooperage and brokerage in the City of London"
 
 [[inst.aum]]
 usd_bn = 74.6
@@ -1021,7 +1029,7 @@ text = "2008 年 3 月底管理資產 746 億美元；金融海嘯後 2008 年�
 as_of = "2008-03-31"
 url = "https://www.hedgeweek.com/man-group-reports-decline-funds-under-management/"
 source_quality = "medium"
-quote = "down from USD74.6bn in March 2008 and USD53.3bn at 31 December 2008"
+quote = "estimated to be USD47.7bn as at 31 March 2009, down from USD74.6bn in March 2008 and USD53.3bn at 31 December 2008"
 
 [[inst.aum]]
 usd_bn = 78.7
@@ -1041,7 +1049,7 @@ text = "2020 年底管理資產 1,236 億美元"
 as_of = "2020-12-31"
 url = "https://www.man.com/news-centre/trading-statement-for-the-quarter-ended-31-march-2021"
 source_quality = "high"
-quote = "Funds under management (FUM) of $127.0 billion at 31 March 2021 (31 December 2020: $123.6 billion)"
+quote = "Funds under management (FUM) of $ 127.0 billion at 31 March 2021 (31 December 2020: $ 123.6 billion)"
 
 [[inst.aum]]
 usd_bn = 270.9
@@ -1052,6 +1060,7 @@ as_of = "2026-09-30"
 url = "https://www.man.com/shareholder-relations"
 source_quality = "high"
 quote = "have combined funds under management of US$ 270.9bn"
+more = [{ url = "https://www.man.com/document?doc-type=pre&locale=en&display-name=Results+for+the+financial+year+ended+31+December+2025", source_quality = "high", quote = "AUM1 of $227.6 billion as at 31 December 2025 (31 December 2024: $168.6 billion)", source = "Man Group 2025 年度業績公告" }]
 
 [inst.markets.fx]
 level = "traded"
@@ -1127,7 +1136,7 @@ text = "前身 SAC Capital 1992 年以 2,000 萬美元成立；2013 年認罪後
 as_of = "1992"
 url = "https://point72.com/what-we-do/"
 source_quality = "high"
-quote = "Steve Cohen founds SAC Capital with $20 million of AUM, based in New York."
+quote = "Steve Cohen founds SAC Capital with $20 million of AUM, based in New York. … November 2013 SAC Capital transitions to family office … April 7, 2014 Point72 Asset Management founded … Point72 begins accepting outside capital in February and raises $5.76 billion over the course of 2018."
 
 [[inst.aum]]
 usd_bn = 11.0
@@ -1147,7 +1156,7 @@ text = "2022 年 7 月管理資產超過 250 億美元（2018 年起收外部資
 as_of = "2022-07"
 url = "https://point72.com/what-we-do/"
 source_quality = "high"
-quote = "Point72 surpasses $25 billion in AUM"
+quote = "Point72 surpasses $25 billion in AUM … Point72 begins accepting outside capital in February and raises $5.76 billion over the course of 2018."
 
 [[inst.aum]]
 usd_bn = 50.0
@@ -1238,12 +1247,12 @@ quote = "Sixty years ago, present management took control of Berkshire."
 [[inst.aum]]
 usd_bn = 109.3
 basis = "book"
-basis_note = "合併資產負債表的股東權益（當年少數股權另列，'Total shareholders’ equity' 即歸屬波克夏股東）；單位百萬美元"
+basis_note = "近五年財務摘要表的 Shareholders’ equity 列（當年少數股權另列，即歸屬波克夏股東）；單位百萬美元"
 text = "2008 年底股東權益 1,093 億美元（2007 年底 1,207 億）"
 as_of = "2008-12-31"
 url = "https://www.berkshirehathaway.com/2008ar/2008ar.pdf"
 source_quality = "high"
-quote = "Total shareholders’ equity 109,267 120,733"
+quote = "Selected Financial Data for the Past Five Years (dollars in millions except per share data) 2008 2007 2006 2005 2004 … Shareholders’ equity … 109,267 120,733 108,419"
 
 [[inst.aum]]
 usd_bn = 255.6
@@ -1253,27 +1262,27 @@ text = "2015 年底歸屬波克夏股東權益 2,556 億美元"
 as_of = "2015-12-31"
 url = "https://www.berkshirehathaway.com/2015ar/2015ar.pdf"
 source_quality = "high"
-quote = "Berkshire Hathaway shareholders’ equity 255,550 240,170"
+quote = "Selected Financial Data for the Past Five Years (dollars in millions except per-share data) 2015 2014 2013 2012 2011 … Berkshire Hathaway shareholders’ equity … 255,550 240,170 221,890"
 
 [[inst.aum]]
 usd_bn = 443.2
 basis = "book"
-basis_note = "'Berkshire Hathaway shareholders’ equity'（不含非控制權益）；單位百萬美元"
+basis_note = "年報管理階層討論（Financial Condition）的句子；數字等於資產負債表的 Berkshire Hathaway shareholders’ equity 443,164 百萬美元（不含非控制權益）"
 text = "2020 年底歸屬波克夏股東權益 4,432 億美元"
 as_of = "2020-12-31"
 url = "https://www.berkshirehathaway.com/2020ar/2020ar.pdf"
 source_quality = "high"
-quote = "Berkshire Hathaway shareholders’ equity 443,164 424,791"
+quote = "Consolidated shareholders’ equity at December 31, 2020 was $443.2 billion, an increase of $18.4 billion since December 31, 2019"
 
 [[inst.aum]]
 usd_bn = 717.4
 basis = "book"
-basis_note = "'Berkshire shareholders’ equity'（不含非控制權益）；單位百萬美元。同一表 2024 年底 6,494 億"
+basis_note = "年報管理階層討論（Financial Condition）的句子；2024 年底 6,494 億取資產負債表 2024 欄（Berkshire shareholders’ equity 649,368、非控制權益 2,287、合計 651,655、負債與權益總計 1,153,881，百萬美元）"
 text = "2025 年底歸屬波克夏股東權益 7,174 億美元（2024 年底 6,494 億）"
 as_of = "2025-12-31"
 url = "https://www.berkshirehathaway.com/2025ar/2025ar.pdf"
 source_quality = "high"
-quote = "Berkshire shareholders’ equity 717,419 649,368"
+quote = "Berkshire’s shareholders’ equity at December 31, 2025 was $717.4 billion, an increase of $68.1 billion since December 31, 2024. … (78,939) 649,368 2,287 651,655 1,153,881"
 
 [inst.markets.fx]
 level = "traded"
@@ -1391,3 +1400,15 @@ text = "13F 涵蓋範圍沒有實際對照申報（sec.gov 禁連），只是推
 
 [[pending]]
 text = "英國 FCA 2026-07-13 起新制：個別空單匿名、只公布加總；本檔的 eu_shorts 筆數來自舊制封存檔（Historic Disclosures 10.07.2026），歐盟各國登記處未查"
+
+[[pending]]
+inst = "bridgewater"
+text = "橋水 2019-09 約 1,620 億美元：只有維基轉引（低品質），沒有打開原始出處，不列進規模時點。"
+
+[[pending]]
+inst = "citadel"
+text = "Citadel 2020-11 對沖基金資產中約 60 億美元是 Griffin 自己的錢：原出處（ai-cio）連線 403、原文摘錄沒有這個數字，沒有其他可開的頁面，不寫進規模時點。"
+
+[[pending]]
+inst = "man"
+text = "Man 旗下 AHL 的成立年（之前寫 1987）：man.com 公司介紹頁的年表沒有這一年，還沒找到可開的出處。"

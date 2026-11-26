@@ -59,6 +59,11 @@ HOST_JS = r"""
       if (c.querySelectorAll("h4.sub-h").length !== 4) bad.push(k + " 大跌段不是 4 段");
       if (!s.querySelector(".ck-q")) bad.push(k + " 沒有出處等級");
       if (k === "bridgewater" && (s.textContent.indexOf("整理者判斷") < 0 || s.textContent.indexOf("All Weather") < 0 || s.textContent.indexOf("30/40/15/7.5/7.5") < 0)) bad.push("橋水輪廓缺整理者判斷／All Weather／30/40/15/7.5/7.5");
+      if (k === "bridgewater") {   // 2026-11-26 規格 L：推算算式與另一個出處
+        var dv = s.querySelector(".ck-derived"), mo = s.querySelector(".ck-more a[href^='https://']");
+        if (!dv || dv.textContent.indexOf("推算：2008 − 1975 = 33") < 0) bad.push("橋水成立年沒有顯示「推算：2008 − 1975 = 33」");
+        if (!mo) bad.push("沒有顯示另一個出處（more）的連結");
+      }
       if (k === "berkshire" && (s.textContent.indexOf("逐年大動作") < 0 || s.textContent.indexOf("年底現金") < 0)) bad.push("波克夏缺逐年或年底現金");
     });
     return bad;

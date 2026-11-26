@@ -318,6 +318,7 @@ ETF 與期貨大多 1999–2000 年才有日線，所以 1980–1999 的事件�
 - `settings/knowledge/institutions.toml`（2026-11-23 起畫在「機構檔案」分頁，事件研究這裡只剩連結卡）：13F 段落同一批 10 家，策略類型、四大市場（外匯／債券／股票／商品：主要／次要／幾乎沒有／有交易但比重未公開／UNVERIFIED）、槓桿與工具、2006～2026 有出處的大事、「13F 看得到／看不到」。選 TOML 而不是 research/*.md：網頁與 Markdown 同一份來源、格式錯直接報錯、10 家同格式好比較。查不到的放檔尾 `[[pending]]`。
 - `settings/knowledge/excess_checklist.toml`：報酬高於同幣別同期限水準時依序問的 6 項（槓桿、匯率、賣選擇權、信用／流動性、期限錯配、費用與存活者偏誤），各附有出處的歷史例子與「怎麼查」。
 - 規則：外部數字要 https URL＋source_quality（high／medium／low）＋原文摘錄；格式錯（語法、缺欄位、等級、網址、日期、key 重複）→ `KnowledgeError`，不靜默略過。`analyze` 時寫 `data/casestudy/knowledge.json`，失敗記進 `SOFT_FAILS`（`csknow`），網頁沿用上一次；`build` 併進延後載入鍵 `casestudy` 的 `knowledge` 欄（沒有這個檔就不加，既有產出位元組不變）。不動 settings 版本。
+- 出處補強（2026-11-26 規格 L，擁有者「驗證每項數字」）：敘述裡的每個數字都要對得到原文——推算出來的寫 `derived = "2008 - 1975 = 33"`（讀檔時真的算一遍，算錯就報錯；網頁在出處後面顯示「（推算：2008 − 1975 = 33）」），另一個出處的數字寫 `more = [{ url, source_quality, quote }]`（網頁多列一個連結與等級）；沒有出處的數字移到 `[[pending]]`。離線自查 `python3 -m gfd.csknow --check-quotes`（規則同獨立稽核 gfd/audit_cite.py：敘述數字 ⊂ quote ∪ more.quote ∪ derived 的結果）。
 - 指令：`python3 -m gfd.casestudy --mechanism lehman08 --md`、`python3 -m gfd.casestudy --institutions --md`、`python3 -m gfd.csknow --check`、`python3 -m gfd.csknow --selftest`（也跟著 `gfd.casestudy --selftest` 跑）。網頁測試 `tests/test_csknow_sections.py`。
 
 ## 機構檔案（2026-11-23，`gfd/inst13f_profiles.py`）

@@ -1,4 +1,5 @@
 # 10 家大型資金機構的 20 年（2006～2026）策略檔案（2026-11-21）。網頁：事件研究分頁 → 「大型機構 20 年策略檔案」。
+# 出處補強（2026-11-26 規格 L，選用欄位）：derived = "2008 - 1975 = 33"＝敘述裡推算出來的數字寫成算式（讀檔時真的算一遍，運算元要在 quote 或 more 的 quote 裡）；more = [{ url, source_quality, quote }]＝括號裡另一個出處的數字（各自逐字原文）。自查：python3 -m gfd.csknow --check-quotes。
 # 讀這份的程式：gfd/csknow.py（python3 -m gfd.casestudy --institutions --md 印 Markdown）。
 # 為什麼放 TOML、不放 research/*.md：網頁和 Markdown 都從這一份產生，格式錯會直接報錯（不會靜默略過），10 家同一個格式好比較。
 # 機構順序與 key 和 13F 段落（gfd/inst13f.py 的 INSTITUTIONS）相同，網頁「看 13F」按鈕靠 key 連過去。
@@ -54,10 +55,11 @@ url = "https://www.institutionalinvestor.com/index%2ephp/article/2bsxa6cu6tic60c
 source_quality = "medium"
 
 [inst.leverage]
-text = "官網：槓桿是「執行工具」，All Weather 對通膨連結債券加一點槓桿；衍生品舉例期貨與交換。Pure Alpha 分兩種槓桿版本（18% 與 12% 目標波動）"
+text = "官網：槓桿是「執行工具」，All Weather 對通膨連結債券加一點槓桿；衍生品舉例期貨與交換。Pure Alpha 分兩種槓桿版本（名稱是 Pure Alpha 18% 與 12%，18% 是槓桿較高的那一檔）"
 url = "https://www.bridgewater.com/research-and-insights/the-all-weather-story"
 source_quality = "high"
 quote = "Leverage is an implementation tool. / derivative instruments (e.g., futures and swaps)"
+more = [{ url = "https://www.institutionalinvestor.com/article/b1jsw5lw26ncfq/In-Disappointing-Year-Bridgewater-s-Flagship-Fund-Returns-0-5", source_quality = "medium", quote = "Pure Alpha 18 Percent, the more leveraged version, falling 0.5 percent for the year … Pure Alpha 12 percent, gained 0.5 percent for the year" }]
 
 [[inst.event]]
 year = "2008"
@@ -78,7 +80,7 @@ year = "2019"
 text = "Pure Alpha 18% 版本 −0.5%（約持平），All Weather +16%"
 url = "https://www.institutionalinvestor.com/article/b1jsw5lw26ncfq/In-Disappointing-Year-Bridgewater-s-Flagship-Fund-Returns-0-5"
 source_quality = "medium"
-quote = "Pure Alpha 18 Percent (more leveraged) … falling 0.5 percent for the year"
+quote = "Pure Alpha 18 Percent, the more leveraged version, falling 0.5 percent for the year / Bridgewater’s All Weather fund gained 16 percent for the year"
 
 [[inst.event]]
 year = "2020"
@@ -126,10 +128,10 @@ url = "https://www.mlp.com/approach/"
 source_quality = "high"
 
 [inst.leverage]
-text = "報導（轉述 WSJ）：單一經理人虧 5% 資金減半、虧約 7.5% 多半出局——用嚴格的停損控制整體風險；平台層的槓桿倍數沒有公開"
+text = "報導（轉述 WSJ）：單一經理人虧 5% 資金減半、累計虧到 7,5%（西文用逗號當小數點）多半出局——用嚴格的停損控制整體風險；平台層的槓桿倍數沒有公開"
 url = "https://www.forbesargentina.com/money/como-hace-hedge-fund-us-69000-millones-perder-nunca-dinero-n60459"
 source_quality = "medium"
-quote = "pierde el 5%, se alcanza el primer umbral ... el capital disponible para negociar de ese gestor se reduce un 50%"
+quote = "pierde el 5%, se alcanza el primer umbral y el capital disponible para negociar de ese gestor se reduce un 50% … o un total de 7,5% de los US$ 1.000 millones iniciales, probablemente también pierda su puesto laboral"
 
 [[inst.event]]
 year = "2007"
@@ -150,7 +152,7 @@ year = "2025"
 text = "出售管理公司 15% 少數股權約 20 億美元，估值約 140 億美元；資產約 790 億美元、330 個以上團隊"
 url = "https://www.hedgeweek.com/millennium-sells-2bn-minority-stake-to-diversify-ownership/"
 source_quality = "medium"
-quote = "sold a 15% minority stake in its management company for about $2bn / valuing the firm at roughly $14bn"
+quote = "Millennium Management, the $79bn multi-strategy hedge fund led by Izzy Englander, has sold a 15% minority stake in its management company for about $2bn / valuing the firm at roughly $14bn / Millennium has grown to more than 330 investment teams"
 
 # ─────────────── Citadel ───────────────
 [[inst]]
@@ -202,6 +204,7 @@ text = "Kensington 與 Wellington 2008 年約 −55%，2009 年漲回同樣幅�
 url = "https://www.cbsnews.com/news/citadel-investors-shouldnt-be-surprised-it-struck-out"
 source_quality = "medium"
 quote = "plunging 55 percent last year ... gaining exactly the same amount"
+derived = "100 / (100 - 55) * 100 - 100 = 122.2"
 
 [[inst.event]]
 year = "2022"
@@ -242,10 +245,11 @@ url = ""
 source_quality = "unverified"
 
 [inst.leverage]
-text = "2014 年參議院調查小組：用「籃子選擇權」繞過 2 比 1 的融資上限，基金出 10% 現金、銀行借 90%；2016 年報導股票部位 4～5 倍槓桿"
+text = "2014 年參議院調查小組：用「籃子選擇權」繞過 2:1 的融資上限，基金出 10% 現金、銀行借 90%；2016 年報導股票部位用四到五倍槓桿（four to five times）"
 url = "https://www.govinfo.gov/content/pkg/CHRG-113shrg89882/html/CHRG-113shrg89882.htm"
 source_quality = "high"
-quote = "The hedge fund put up 10 percent of the cash ... the bank lent the other 90 percent."
+quote = "July 22, 2014 / The hedge fund put up 10 percent of the cash needed to buy the securities, and the bank lent the other 90 percent. / they would have been subject to the 2:1 leverage limit"
+more = [{ url = "https://www.businessday.co.za/bd/companies/financial-services/2016-12-05-inside-the-worlds-greatest-money-making-machine/", source_quality = "medium", quote = "Today the equities group accounts for the majority of Medallion’s profits, primarily using derivatives and leverage of four to five times its capital" }]
 
 [[inst.event]]
 year = "2014"
@@ -259,21 +263,21 @@ year = "2016"
 text = "Medallion 規模上限約 90～100 億美元、只開放給員工（1993 年起不收外部資金，2005 年清掉剩下的外部投資人）"
 url = "https://www.businessday.co.za/bd/companies/financial-services/2016-12-05-inside-the-worlds-greatest-money-making-machine/"
 source_quality = "medium"
-quote = "currently caps Medallion's assets between $9 billion and $10 billion"
+quote = "currently caps Medallion’s assets between $9 billion and $10 billion / In 1993, Renaissance stopped accepting new money from outsiders. / was finally booted from Medallion in 2005"
 
 [[inst.event]]
 year = "2020"
-text = "Medallion +76%，同期對外基金 RIEF −22.62%、RIDA −33.58%（到 12/25）：同一家公司，員工基金和對外基金差很大"
+text = "Medallion +76%，同期對外基金 RIEF −22.62%、RIDA −33.58%（到 12 月 25 日）：同一家公司，員工基金和對外基金差很大"
 url = "https://www.institutionalinvestor.com/article/b1q3fndg77d0tg/Renaissance-s-Medallion-Fund-Surged-76-in-2020-But-Funds-Open-to-Outsiders-Tanked"
 source_quality = "medium"
-quote = "lost 22.62 percent through December 25 / fell 33.58 percent through the same time period"
+quote = "surging 76 percent, according to one of its investors / lost 22.62 percent through December 25 / fell 33.58 percent through the same time period"
 
 [[inst.event]]
 year = "2021"
 text = "高層同意與國稅局和解，最多付約 70 億美元，涉及 Medallion 2005～2015 年的籃子選擇權交易"
 url = "https://www.cnbc.com/2021/09/03/renaissance-executives-agree-to-pay-7-billion-to-settle-tax-dispute.html"
 source_quality = "medium"
-quote = "could pay as much as $7 billion to U.S. tax authorities"
+quote = "could pay as much as $7 billion to U.S. tax authorities / the trades in question were done by its flagship Medallion fund between 2005 and 2015"
 
 # ─────────────── Two Sigma ───────────────
 [[inst]]
@@ -317,25 +321,25 @@ year = "2023"
 text = "總經 Compass Enhanced −16%、多策略 Absolute Return +12%、股票量化 Spectrum +8.6%"
 url = "https://www.hedgeweek.com/two-sigma-records-16-loss-for-compass-enhanced-fund/"
 source_quality = "medium"
-quote = "the firm's macro Compass Enhanced fund falling 16% / its equity quant fund, Spectrum, gained 8.6%"
+quote = "the firm's macro Compass Enhanced fund falling 16% while its Absolute Return fund, which trades across several strategies, gained 12% / its equity quant fund, Spectrum, gained 8.6%"
 
 [[inst.event]]
 year = "2023"
 text = "申報文件把兩位創辦人的意見分歧列為風險"
 url = "https://fortune.com/2023/06/20/two-sigma-cofounders-hedge-fund-material-risk"
 source_quality = "medium"
-quote = "If such disagreement were to continue, the adviser's ability to achieve client mandates could be impacted over time."
+quote = "If such disagreement were to continue, the adviser's ability to achieve client mandates could be impacted over time"
 
 [[inst.event]]
 year = "2024"
 text = "兩位創辦人卸下共同執行長（2024-09-30 生效），續任共同董事長"
 url = "https://www.twosigma.com/articles/two-sigma-announces-leadership-changes"
 source_quality = "high"
-quote = "Co-Founders John Overdeck and David Siegel Will Continue to Serve as Co-Chairmen."
+quote = "Co-Founders John Overdeck and David Siegel Will Continue to Serve as Co-Chairmen. / as Co-Chief Executive Officers, effective September 30, 2024"
 
 [[inst.event]]
 year = "2025"
-text = "SEC 和解：員工未經授權修改十多個模型，兩個實體各罰 4,500 萬美元（合計 9,000 萬），另退還客戶 1.65 億美元"
+text = "SEC 和解：員工未經授權修改十多個模型（罰款與退款金額見待查）"
 url = "https://www.sec.gov/newsroom/press-releases/2025-15"
 source_quality = "high"
 quote = "made unauthorized changes to more than a dozen models"
@@ -382,7 +386,7 @@ year = "2008"
 text = "旗艦多策略基金 2008 年 −8～−9%（依股份類別）；資產從 2008 年 300 億美元以上降到 2010 年 210 億"
 url = "https://www.institutionalinvestor.com/index%2ephp/article/2btggevfgxo9ak4t5uxvk/portfolio/hard-times-for-d-e-shaw"
 source_quality = "medium"
-quote = "The firm's flagship multistrategy fund was down that year 8 to 9 percent, depending on the share class."
+quote = "September 27, 2010 / The firm’s flagship multistrategy fund was down that year 8 to 9 percent, depending on the share class. / D.E. Shaw’s assets have fallen from more than $30 billion in 2008 to $21 billion today."
 
 [[inst.event]]
 year = "2010-2011"
@@ -396,7 +400,7 @@ year = "2022"
 text = "Composite 費後 +24.7%、總經 Oculus +20%（業界媒體轉述路透、引知情人士）"
 url = "https://www.hedgeweek.com/flagship-de-shaw-hedge-fund-chalks-247-gain-2022/"
 source_quality = "medium"
-quote = "chalk up gains of 24.7% after fees"
+quote = "chalk up gains of 24.7% after fees / the macro-oriented Oculus Fund, also beta its 2021 showing with a 20% gain last year."
 
 [[inst.event]]
 year = "2026"
@@ -444,7 +448,7 @@ quote = "The use of derivatives, including swaps, forward and futures contracts"
 
 [[inst.event]]
 year = "2018-2021"
-text = "資產 2018 年高點 2,260 億美元，2021 年 11 月降到 1,370 億（約 −40%）：價值因子長期回撤期間的資金流出"
+text = "資產 2018 年高點 2,260 億美元，2021 年報導時降到 1,370 億（約 −40%）：價值因子長期回撤期間的資金流出"
 url = "https://www.ai-cio.com/news/quant-hedge-fund-icon-aqr-cuts-back-as-investors-exit/"
 source_quality = "medium"
 quote = "AQR's assets under management (AUM) topped out at $226 billion in 2018 and now sit at $137 billion, an almost 40% slide."
@@ -461,7 +465,7 @@ year = "2021"
 text = "Asness：2018～2020 是他經歷過最艱難的一段；同篇報導 Style Premia 基金 2020 年 −19.23%"
 url = "https://institutionalinvestor.com/article/2bswwnlydwnuijimpr4e8/portfolio/after-its-toughest-period-ever-aqr-is-making-a-big-comeback"
 source_quality = "medium"
-quote = "While 2018-2020 was actually the toughest period I've seen yet."
+quote = "While 2018-2020 was actually the toughest period I've seen yet / That fund fell 19.23 percent last year, according to a private database."
 
 [[inst.event]]
 year = "2025"
@@ -523,7 +527,7 @@ quote = "which owns 7.1 percent of Samsung C&T"
 
 [[inst.event]]
 year = "2016"
-text = "阿根廷與不接受重組的債權人達成 46.53 億美元協議（判決金額的 75%）；NML 4 月收到 24 億美元"
+text = "阿根廷與不接受重組的債權人達成 46.53 億美元協議（判決金額的 75%）"
 url = "https://fortune.com/2016/02/29/argentina-debt-settlement/"
 source_quality = "medium"
 quote = "$4.653 billion agreement in principle ... represents 75% of their full judgments, including principal and interest."
@@ -540,7 +544,7 @@ year = "2020"
 text = "持有軟銀超過 25 億美元，要求 100～200 億美元庫藏股"
 url = "https://www.cnbc.com/2020/02/06/elliott-management-invests-more-than-2point5-billion-in-softbank-wsj.html"
 source_quality = "medium"
-quote = "has taken a more than $2.5 billion stake in SoftBank"
+quote = "has taken a more than $2.5 billion stake in SoftBank / pushing SoftBank to repurchase between $10 billion and $20 billion in stock"
 
 # ─────────────── Man Group ───────────────
 [[inst]]
@@ -595,10 +599,10 @@ quote = "all sectors traded contributed positively to performance."
 
 [[inst.event]]
 year = "2009"
-text = "儘管 2008 年大賺，集團預期之後 12 個月淨流出 42 億美元"
+text = "儘管旗下 AHL Alpha 2008 年大賺（2008 年全年 +33.2%），集團預期之後 12 個月淨流出 42 億美元"
 url = "https://ipe.com/man-sees-outflows-despite-ahl-gains/31275.article"
 source_quality = "medium"
-quote = "expects to see net outflows of $4.2bn over the 12 months"
+quote = "gained 14.4% in the financial year and rose 33.2% in the calendar year to 31 December 2008 / expects to see net outflows of $4.2bn over the 12 months"
 
 # ─────────────── Point72 ───────────────
 [[inst]]
@@ -656,7 +660,7 @@ year = "2014"
 text = "2014-04-07 正式改名 Point72 Asset Management"
 url = "https://point72.com/what-we-do/"
 source_quality = "high"
-quote = "The firm formally adopts the name Point72 Asset Management"
+quote = "April 7, 2014 Point72 Asset Management founded The firm formally adopts the name Point72 Asset Management"
 
 [[inst.event]]
 year = "2018"
@@ -708,3 +712,15 @@ text = "買進阿根廷債券的時間（常見說法 2001 年）沒有確認；
 [[pending]]
 inst = "twosigma"
 text = "外匯、債券、商品的比重與槓桿：打開的頁面都沒有寫"
+
+[[pending]]
+inst = "twosigma"
+text = "Two Sigma 2025 年 SEC 和解的金額（之前寫兩個實體各罰 4,500 萬美元、合計 9,000 萬、退還客戶 1.65 億）：原文摘錄只有「修改十多個模型」，規定不連 sec.gov，沒有其他可開的頁面核對。"
+
+[[pending]]
+inst = "aqr"
+text = "AQR 資產降到 1,370 億美元的報導月份（之前寫 2021 年 11 月）：出處（ai-cio）連線 403，原文摘錄只寫 now，沒有核對到月份。"
+
+[[pending]]
+inst = "elliott"
+text = "Elliott 旗下 NML 2016 年 4 月實際收到約 24 億美元：Fortune 那篇沒有這個數字，還沒找到可開的出處。"

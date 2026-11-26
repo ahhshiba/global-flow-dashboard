@@ -1462,6 +1462,8 @@ table.data.cot-rot td { white-space: normal; min-width: 9em; }
 .ck-q-low, .ck-q-unverified { color: var(--warn-ink); background: var(--warn-soft); }
 .ck-meta { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }
 .ck-meta a, .ck-line a, .ck-kind a, .ck-xe a, .ck .note a { overflow-wrap: anywhere; }
+.ck-derived, .ck-more { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.ck-more { display: block; }
 .ck-quote { display: block; font-size: 12px; color: var(--ink-2); font-style: italic; overflow-wrap: anywhere; margin-top: 2px; }
 .ck-chain { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); counter-reset: ck; }
 @media (min-width: 900px) { .ck-chain { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
