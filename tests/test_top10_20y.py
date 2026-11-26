@@ -60,8 +60,8 @@ def judge(res):
         f.append("前 10 大沒有常駐「排名依 S&P 500 跌幅…」那句")
     if "新冠" not in (res.get("picked") or ""):
         f.append(f"點第 2 名（新冠段）沒有打開段內主要事件的研究表（現在是「{res.get('picked')}」）")
-    if res.get("sumRows") != 10:
-        f.append(f"13F 20 年總表列數 {res.get('sumRows')}（應為 10 家）")
+    if res.get("sumRows") != 11:      # 2026-11-26：10 家對沖基金＋波克夏（會議指定的對照）
+        f.append(f"13F 20 年總表列數 {res.get('sumRows')}（應為 11 家）")
     if res.get("lines", 0) < 2:
         f.append(f"逐年集體加減碼圖的線不足（{res.get('lines')}）")
     return f
@@ -76,7 +76,7 @@ def main():
     a = ap.parse_args()
     sys.argv = [sys.argv[0], "--root", str(pathlib.Path(a.root).resolve())]
     rc = T.main()
-    print("（上面「時事卡」數字＝前 10 大列數＋20 年總表列數；判斷另含：10 列、常駐那句、點新冠段會換研究表、總表 10 家、圖兩條線）")
+    print("（上面「時事卡」數字＝前 10 大列數＋20 年總表列數；判斷另含：10 列、常駐那句、點新冠段會換研究表、總表 11 家、圖兩條線）")
     return rc
 
 

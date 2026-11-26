@@ -1,0 +1,4 @@
+# 機構檔案分頁預設顯示的機構（2026-11-26 擁有者會議：「10 家太多，挑 3～5 家」）。
+# 讀這份的程式：gfd/inst13f.py load_focus()。key 和 gfd/inst13f.py 的 INSTITUTIONS 相同；不認得的 key 會被丟掉。
+# 這裡列的機構在分頁上直接有按鈕、跨機構的表排在前面；其餘收在「其他機構」下拉，資料不刪。
+focus = ["bridgewater", "berkshire"]

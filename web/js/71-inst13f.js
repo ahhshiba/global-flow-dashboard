@@ -104,7 +104,8 @@ function i13Inst(D, box) {
         h("thead", {}, h("tr", {}, h("th", { class: "n" }, "#"), h("th", {}, "發行人"), h("th", { class: "n" }, "市值"), h("th", { class: "n" }, "權重"))), h("tbody", {}, top))),
       h("h4", { class: "sub-h" }, S.changes ? `和 ${S.changes.vs} 年底比` : "和前一年比"),
       S.changes ? i13Changes(S.changes) : h("p", { class: "muted" }, "前一年沒有可用的申報，不比較。"),
-      moreBox("產業粗分（依公司名稱關鍵字，不是正式分類）", sec),
+      h("p", { class: "note i13-basis" }, (D.sector_basis && D.sector_basis.text) || ""),
+      moreBox("產業（SEC SIC 代碼；對不到的用公司名稱關鍵字）", sec),
       moreBox("歷年總市值與檔數", hist));
   };
   draw();
@@ -161,6 +162,13 @@ function i13Yearly(S) {
     h("p", { class: "note" }, "有資料的機構數與持股檔數逐年變多，所以檔數本身會變大；同一年看兩條線誰高。" + (Y.some((y) => y.not_q4) ? "標 * 的年份還沒有年底申報，是最近一季比前一年底。" : "")));
 }
 
+/* 2026-11-26：focus 清單（settings/inst_focus.toml）的機構排前面，其餘照原順序 */
+function i13FocusFirst(D, rows) {
+  const f = D.focus || [];
+  const rk = (k) => { const i = f.indexOf(k); return i < 0 ? 99 : i; };
+  return rows.map((r, i) => [r, i]).sort((a, b) => rk(a[0].key) - rk(b[0].key) || a[1] - b[1]).map((x) => x[0]);
+}
+
 function i13Summary(D) {
   const S = D.summary;
   if (!S || !S.rows || !S.rows.length) return null;
@@ -169,14 +177,14 @@ function i13Summary(D) {
   const tbl = h("div", { class: "tbl-wrap" }, h("table", { class: "data i13-tbl i13-sum" },
     h("thead", {}, h("tr", {}, h("th", {}, "機構"), ...S.targets.map((t) => h("th", { class: "n" }, String(t))),
       h("th", {}, "前 10 大產業重心"), h("th", {}, "最大集體減碼年"), h("th", {}, "最大集體加碼年"))),
-    h("tbody", {}, S.rows.map((r) => h("tr", {}, h("td", {}, r.label),
+    h("tbody", {}, i13FocusFirst(D, S.rows).map((r) => h("tr", {}, h("td", {}, r.label),
       ...r.cells.map((c) => h("td", { class: "n" }, c.year ? i13Usd(c.total) : h("span", { class: "muted" }, "—"),
         c.year ? h("span", { class: "sub" }, `${c.n_pos} 檔${c.year !== c.target ? `・${c.year}` : ""}`) : null)),
       h("td", {}, r.first ? [`${r.focus_from} → ${r.focus_to}`, h("span", { class: "sub" }, `${r.first}→${r.last}・未分類 ${pct(r.unc_from)} → ${pct(r.unc_to)}`)] : "—"),
       h("td", {}, yy(r.cut_years)), h("td", {}, yy(r.add_years)))))));
   return h("div", { class: "i13-summary" },
     h("p", { class: "i13-lead" }, "格子＝年底申報總市值，下面是持股檔數（那年沒有就用前後 2 年最接近的，標實際年份）。集體減碼／加碼年＝這家參與「≥ 3 家同時減碼／加碼」最多檔的 3 年（括號是檔數）。",
-      h("b", {}, "近年持股檔數多，這兩欄偏向近年，不同年份的檔數不能直接比。")),
+      h("b", {}, "近年持股檔數多，這兩欄偏向近年，不同年份的檔數不能直接比。"), " ", (D.sector_basis && D.sector_basis.text) || ""),
     tbl, i13Yearly(S),
     moreBox("總表怎麼算", h("ul", { class: "hg-list" }, (S.rules || []).map((t) => h("li", {}, t)))));
 }
@@ -197,7 +205,7 @@ function i13Draw(D, body) {
     [k ? "、" : "", h("a", { href: `data/inst13f_${n}.csv`, download: "" }, `inst13f_${n}.csv`)]).flat()) : h("p", { class: "note" }, "CSV 在公開版可以下載（本機版在 data/inst13f/）。");
   const sum = i13Summary(D);
   body.replaceChildren(...head,
-    ...(sum ? [h("h4", { class: "sub-h" }, "20 年總表：10 家一眼看完"), sum] : []),
+    ...(sum ? [h("h4", { class: "sub-h" }, "20 年總表：一眼看完（10 家對沖基金＋波克夏對照）"), sum] : []),
     h("h4", { class: "sub-h" }, "多家同時加碼的標的（每年第 4 季比前一年）"), common,
     h("h4", { class: "sub-h" }, "單一機構"), inst,
     moreBox("哪幾年有資料", i13Coverage(D)), dl);

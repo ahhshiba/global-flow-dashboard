@@ -100,6 +100,9 @@ INSTITUTIONS = [
     dict(key="point72", label="Point72（前 SAC）", ciks=[("0001018103", "SAC CAPITAL ADVISORS LLC"), ("0001451928", "SAC Capital Advisors LP"),
                                                        ("0001603466", "Point72 Asset Management, L.P.")],
          style="多經理人基本面平台；2014 年前是 SAC Capital"),
+    # 2026-11-26 擁有者會議指定的對照：不是對沖基金（保險控股集團），整體資產配置公開（gfd/sic.py brk_alloc）。extra＝不是原本 10 家（N-PORT 等其他段落不列）
+    dict(key="berkshire", label="Berkshire Hathaway", ciks=[("0001067983", "BERKSHIRE HATHAWAY INC")], extra=True,
+         style="不是對沖基金；會議指定的對照。保險控股集團，長期持有美股；13F 只看得到它的美股，現金、國庫券與債券看整體資產配置"),
 ]
 
 LIMITS = [
@@ -108,8 +111,26 @@ LIMITS = [
     "每年取第 4 季（12 月底）那一份，是季末那一天的快照，季末後 45 天才公布；一年中間的進出看不到。",
     "2013 年第 2 季以前是文字格式，對不上封面總值的年份已略過並標明；申報主體換過（SAC→Point72、Elliott）的年份也可能有缺。",
     "加碼／減碼用股數變化算；股票分割看寫死的已知分割表（附出處）；表外不調整，只有像分割（≥3 家股數比中位數 ≥ 1.8、每股市值比 ≤ 0.75、市值連續）的標「分割不確定」、不算買賣；CUSIP 換號會被看成出清再新增；選擇權不列入。",
-    "產業是依公司名稱關鍵字粗分，不是正式產業分類；金額 2023 年以後的申報是美元、以前是千美元，這裡一律換成美元。",
+    "產業依 SEC 的 SIC 代碼；未分類＝對不到代碼的公司（多為已下市或外國公司），不是別種資產。13F 全部是美國上市的股票、ETF 與選擇權。"
+    "對不到 SIC 的才用公司名稱關鍵字粗分；金額 2023 年以後的申報是美元、以前是千美元，這裡一律換成美元。",
 ]
+
+
+FOCUS_FILE = ROOT / "settings" / "inst_focus.toml"
+FOCUS_DEFAULT = ["bridgewater", "berkshire"]
+
+
+def load_focus(path=None):
+    """settings/inst_focus.toml 的 focus 清單（機構檔案分頁預設顯示的機構）；檔案沒有或格式錯 → 預設；不認得的 key 丟掉。"""
+    import tomllib
+    p = pathlib.Path(path or FOCUS_FILE)
+    keys = {i["key"] for i in INSTITUTIONS}
+    try:
+        got = tomllib.loads(p.read_text(encoding="utf-8")).get("focus") if p.exists() else None
+    except (tomllib.TOMLDecodeError, OSError):
+        got = None
+    got = [k for k in (got if isinstance(got, list) else FOCUS_DEFAULT) if isinstance(k, str) and k in keys]
+    return list(dict.fromkeys(got))
 
 
 def contact(env=None, path=None):
@@ -529,12 +550,12 @@ def parse_filing(text, filed, known=frozenset()):
 
 
 # ── 年度整理 ──
-SECTOR_RULES = [   # (產業, 名稱關鍵字)：依序比對，第一個中的算；只是粗分
+SECTOR_RULES = [   # (產業, 名稱關鍵字)：依序比對，第一個中的算；只是粗分。2026-11-26 起只在對不到 SEC SIC 代碼時才用（gfd/sic.py），產業名稱和 SIC 對照表一致
     ("ETF／基金", r"\bETF\b|SPDR|ISHARES|INVESCO QQQ|VANGUARD|SELECT SECTOR|PROSHARES|\bINDEX FD\b|\bTR UNIT\b|DIREXION|WISDOMTREE|\bFUND\b|\bFD\b"),
     ("科技", r"MICROSOFT|APPLE|NVIDIA|INTEL\b|ORACLE|CISCO|BROADCOM|ADVANCED MICRO|QUALCOMM|TEXAS INSTR|SALESFORCE|ADOBE|IBM|INTL BUSINESS|INTERNATIONAL BUSINESS|"
              r"MICRON|APPLIED MATL|LAM RESEARCH|KLA|SERVICENOW|INTUIT|PALANTIR|SNOWFLAKE|DELL|HEWLETT|\bHP\b|SEMICONDUCTOR|SOFTWARE|TECHNOLOG|SYSTEMS|COMPUTER|"
              r"MICRO|ELECTRONIC|DIGITAL|DATA|NETWORK|CLOUD|SEMI|ANALOG|MARVELL|AUTODESK|WORKDAY|CROWDSTRIKE|FORTINET|PALO ALTO|ACCENTURE|TAIWAN SEMICONDUCTOR"),
-    ("通訊／媒體", r"ALPHABET|GOOGLE|META PLATFORMS|FACEBOOK|NETFLIX|COMCAST|VERIZON|AT&T|\bAT & T\b|T-MOBILE|DISNEY|WARNER|CHARTER COMM|COMMUNICATION|"
+    ("通訊與網路媒體", r"ALPHABET|GOOGLE|META PLATFORMS|FACEBOOK|NETFLIX|COMCAST|VERIZON|AT&T|\bAT & T\b|T-MOBILE|DISNEY|WARNER|CHARTER COMM|COMMUNICATION|"
                  r"TELECOM|WIRELESS|MEDIA|BROADCAST|ENTERTAINMENT|YAHOO|TWITTER|PINTEREST|SNAP INC|SPOTIFY|BAIDU|TENCENT|NEWS CORP|VIACOM|CBS|TIME WARNER"),
     ("金融", r"BANK|BANCORP|FINANCIAL|FINL|JPMORGAN|J P MORGAN|GOLDMAN|MORGAN STANLEY|CITIGROUP|WELLS FARGO|BERKSHIRE|BLACKROCK|AMERICAN EXPRESS|"
             r"VISA\b|MASTERCARD|PAYPAL|INSURANCE|ASSURANCE|\bINS\b|CAPITAL ONE|SCHWAB|CHUBB|AMERICAN INTL|METLIFE|PRUDENTIAL|TRAVELERS|HOLDINGS CORP FINL|"
@@ -544,24 +565,51 @@ SECTOR_RULES = [   # (產業, 名稱關鍵字)：依序比對，第一個中的�
     ("能源", r"EXXON|CHEVRON|CONOCO|PETROL|\bOIL\b|\bGAS\b|ENERGY|SCHLUMBERGER|HALLIBURTON|BAKER HUGHES|OCCIDENTAL|PIONEER NAT|DEVON|MARATHON|VALERO|"
             r"PHILLIPS 66|KINDER MORGAN|WILLIAMS COS|EOG|HESS|APACHE|ANADARKO|MIDSTREAM|PIPELINE|DRILLING|EXPLORATION|RESOURCES"),
     ("公用事業", r"UTILIT|ELECTRIC|\bPOWER\b|EDISON|DUKE ENERGY|SOUTHERN CO|NEXTERA|DOMINION|EXELON|WATER WORKS|AMERICAN WTR"),
-    ("不動產", r"REIT|REALTY|PROPERTIES|PROPERTY|REAL ESTATE|AMERICAN TOWER|PROLOGIS|EQUINIX|SIMON PPTY|PUBLIC STORAGE|\bTOWER\b"),
+    ("房地產", r"REIT|REALTY|PROPERTIES|PROPERTY|REAL ESTATE|AMERICAN TOWER|PROLOGIS|EQUINIX|SIMON PPTY|PUBLIC STORAGE|\bTOWER\b"),
     ("原物料", r"CHEMICAL|STEEL|MINING|\bMNG\b|GOLD|COPPER|ALUMIN|METAL|MATERIAL|PAPER|DOW INC|DUPONT|LINDE|FREEPORT|NEWMONT|NUCOR|MOSAIC|NUTRIEN|FERTILIZ|LITHIUM|SHERWIN"),
     ("工業", r"BOEING|LOCKHEED|RAYTHEON|GENERAL ELECTRIC|HONEYWELL|CATERPILLAR|DEERE|3M|UNION PAC|UNITED PARCEL|FEDEX|NORTHROP|GENERAL DYNAMICS|"
             r"AIRLINES|AIR LINES|RAILWAY|RAILROAD|AEROSPACE|DEFENSE|INDUSTR|MACHINE|EQUIPMENT|CONSTRUCTION|ENGINEERING|LOGISTICS|TRANSPORT|WASTE|EATON|EMERSON|ILLINOIS TOOL|UBER"),
-    ("消費", r"AMAZON|TESLA|WALMART|WAL-MART|WAL MART|HOME DEPOT|COSTCO|PROCTER|COCA|PEPSI|MCDONALD|NIKE|STARBUCKS|LOWES|TARGET|ALIBABA|BOOKING|"
-            r"PHILIP MORRIS|ALTRIA|MONDELEZ|KRAFT|GENERAL MOTORS|FORD MTR|FORD MOTOR|RETAIL|STORES|FOODS|FOOD|BEVERAGE|RESTAURANT|HOTEL|RESORTS|CASINO|"
-            r"APPAREL|AUTO|MOTORS|BRANDS|COLGATE|KIMBERLY|ESTEE|TJX|DOLLAR|EBAY|CHIPOTLE|MARRIOTT|HILTON|CRUISE|LULULEMON|ROSS STORES|BEST BUY|KROGER|SYSCO"),
+    # 原本的「消費」拆成兩類（2026-11-26，和 SIC 對照表一致）：日用品、食品飲料、菸草、超市與量販 → 必需；其餘 → 非必需
+    ("必需消費", r"WALMART|WAL-MART|WAL MART|COSTCO|PROCTER|COCA|PEPSI|PHILIP MORRIS|ALTRIA|MONDELEZ|KRAFT|FOODS|FOOD|BEVERAGE|COLGATE|KIMBERLY|ESTEE|KROGER|SYSCO|DOLLAR"),
+    ("非必需消費", r"AMAZON|TESLA|HOME DEPOT|MCDONALD|NIKE|STARBUCKS|LOWES|TARGET|ALIBABA|BOOKING|GENERAL MOTORS|FORD MTR|FORD MOTOR|RETAIL|STORES|RESTAURANT|HOTEL|"
+              r"RESORTS|CASINO|APPAREL|AUTO|MOTORS|BRANDS|TJX|EBAY|CHIPOTLE|MARRIOTT|HILTON|CRUISE|LULULEMON|ROSS STORES|BEST BUY"),
 ]
 _SECTOR_RE = [(s, re.compile(p)) for s, p in SECTOR_RULES]
-SECTORS = [s for s, _ in SECTOR_RULES] + ["未分類"]
+SECTORS = ["ETF／基金", "科技", "通訊與網路媒體", "非必需消費", "必需消費", "醫療", "金融", "工業", "能源", "原物料", "公用事業", "房地產", "未分類"]
+TECH = ("科技", "通訊與網路媒體")      # 「科技股」＝科技＋通訊與網路媒體（Alphabet、Meta、Netflix 在後者）
+CLASSIFIER = None                     # gfd/sic.py 的 Classifier；analyze() 讀完所有申報後建（沒有 SIC 快取時只剩關鍵字）
 
 
-def sector_of(name, cls=""):
+def keyword_sector(name, cls=""):
+    """舊的名稱關鍵字粗分（對不到 SIC 時才用）。"""
     u = f"{name or ''} {cls or ''}".upper()
     for s, rx in _SECTOR_RE:
         if rx.search(u):
             return s
     return "未分類"
+
+
+def sector_of(name, cls="", cusip=None):
+    """產業：ETF 關鍵字 → SIC 覆寫表 → SIC 代碼 → 名稱關鍵字 → 未分類（見 gfd/sic.py）。CLASSIFIER 還沒建時只用關鍵字。"""
+    return CLASSIFIER.sector(name, cls, cusip) if CLASSIFIER is not None else keyword_sector(name, cls)
+
+
+def build_classifier(stocks, raw=RAW):
+    """所有年度股票部位 → 設定 CLASSIFIER（SIC 快取在 raw 的上一層 sic/）。回傳分類器。"""
+    global CLASSIFIER
+    from . import sic as SIC
+    CLASSIFIER = SIC.Classifier(SIC.groups_from_stock(stocks), pathlib.Path(raw).parent / "sic")
+    return CLASSIFIER
+
+
+def sector_weights(st):
+    """股票部位 dict → [dict(sector, value, weight)]（依 SECTORS 順序；權重＝÷ 股票部位市值）。"""
+    eq = sum(v["value"] for v in st.values())
+    sec = {}
+    for k, v in st.items():
+        s = sector_of(v["name"], v.get("cls", ""), v.get("cusip") or k)
+        sec[s] = sec.get(s, 0.0) + v["value"]
+    return [dict(sector=s, value=sec[s], weight=sec[s] / eq if eq else None) for s in SECTORS if s in sec]
 
 
 def positions(rows):
@@ -582,16 +630,13 @@ def _stock(pos):
     return {k[0] + ("" if k[1] == "SH" else ":" + k[1]): v for k, v in pos.items() if k[1] not in ("PUT", "CALL") and v["value"] > 0}
 
 
-def year_summary(parsed, meta):
+def year_summary(parsed, meta, sectors=True):
+    """sectors＝False：產業先留空（analyze 讀完所有申報、建好 SIC 分類器後再補）。"""
     pos = positions(parsed["rows"])
     st = _stock(pos)
     eq = sum(v["value"] for v in st.values())
     opt = sum(v["value"] for k, v in pos.items() if k[1] in ("PUT", "CALL"))
     top = sorted(st.items(), key=lambda kv: -kv[1]["value"])[:TOPN]
-    sec = {}
-    for k, v in st.items():
-        s = sector_of(v["name"], v["cls"])
-        sec[s] = sec.get(s, 0.0) + v["value"]
     total = parsed["sum_total"]
     return dict(year=meta["year"], report=meta["report"], filed=meta["filed"], acc=meta["acc"], cik=meta["cik"], not_q4=meta.get("not_q4", False),
                 fmt=parsed["fmt"], unit=parsed["unit"], unit_fixed=parsed["unit_fixed"], confidential=parsed.get("confidential", False), total=total, declared_total=parsed["declared_total"],
@@ -599,7 +644,7 @@ def year_summary(parsed, meta):
                 n_rows=parsed["n_rows"], entries=parsed["entries"], n_pos=len(st), equity=eq, options=opt,
                 top10=[dict(cusip=v["cusip"], name=v["name"], value=v["value"], weight=v["value"] / eq if eq else None) for k, v in top],
                 top10_weight=sum(v["value"] for _, v in top) / eq if eq else None,
-                sectors=[dict(sector=s, value=sec[s], weight=sec[s] / eq if eq else None) for s in SECTORS if s in sec])
+                sectors=sector_weights(st) if sectors else None)
 
 
 def _price(v):
@@ -758,6 +803,9 @@ SPLIT_TABLE = [
     ("19416210", "CL", "2013-05-15", 2, "https://www.aol.com/news/2013-03-07-colgate-announces-2-for-1-stock-split-and-10-divid.html", "medium", None),
     ("69743510", "PANW", "2022-09-14", 3, "https://capital.com/en-ae/analysis/palo-alto-networks-stock-split", "medium", None),
     ("69743510", "PANW", "2024-12-16", 2, "https://capital.com/en-ae/analysis/palo-alto-networks-stock-split", "medium", None),
+    # 2026-11-26（加入波克夏後補其常見持股；一般網頁查證，不連 sec.gov／Yahoo）
+    ("19121610", "KO", "2012-08-13", 2, "https://investors.coca-colacompany.com/news-events/press-releases/detail/385/shareowners-of-the-coca-cola-company-approve-two-for-one-stock-split 股權登記 2012-07-27、新股 2012-08-10 發放", "high", None),
+    ("02581610", "AXP", "2000-05-11", 3, "https://money.cnn.com/2000/01/24/companies/americanexpress/ 2000-01-24 宣布 3 拆 1，2000-05-11 起以拆後價交易", "medium", None),
 ]
 SPLIT_ALIAS = {e[6]: e[0] for e in SPLIT_TABLE if e[6]}          # 分割時換的新 CUSIP → 舊 CUSIP（併成同一檔）
 _SPLIT_BY = {}
@@ -911,7 +959,7 @@ def common_moves(diffs_by_inst, labels):
                 cuts.setdefault(c, []).append((labels[key], d["delta"], d["kind"]))
 
     def pack(m):
-        rows = [dict(cusip=names[c][1], name=names[c][0], n=len(v), usd=sum(x[1] for x in v), sector=sector_of(names[c][0]),
+        rows = [dict(cusip=names[c][1], name=names[c][0], n=len(v), usd=sum(x[1] for x in v), sector=sector_of(names[c][0], "", names[c][1]),
                      who=[dict(inst=x[0], usd=x[1], kind=x[2]) for x in sorted(v, key=lambda x: (-abs(x[1]), x[0]))])
                 for c, v in m.items() if len(v) >= COMMON_MIN]
         return sorted(rows, key=lambda r: (-r["n"], -abs(r["usd"]), r["cusip"]))
@@ -952,7 +1000,7 @@ def analyze(raw=RAW, out=OUT, log=print, write=True, keep=None):
             if not parsed["ok"]:
                 cov.append(dict(year=y, status="略過", why=parsed["why"], acc=r["acc"], fmt=parsed["fmt"]))
                 continue
-            s = year_summary(parsed, meta)
+            s = year_summary(parsed, meta, sectors=False)
             years.append(s)
             stock[(inst["key"], y)] = split_alias(_stock(positions(parsed["rows"])))
             note = "；".join(x for x in ("不是第 4 季（取當年最後一份）" if r.get("not_q4") else "", "單位依每股市值修正" if parsed["unit_fixed"] else "", "部分持股以機密方式另報，公開表不完整" if parsed.get("confidential") else "",
@@ -962,6 +1010,11 @@ def analyze(raw=RAW, out=OUT, log=print, write=True, keep=None):
         per_inst[inst["key"]] = dict(years=years, coverage=cov, names=names)
         coverage.append(dict(key=inst["key"], label=inst["label"], rows=cov))
         log(f"[inst13f] {inst['label']}：{sum(c['status'] == '有' for c in cov)} 年可用、{sum(c['status'] != '有' for c in cov)} 年略過或未抓")
+    # 2026-11-26：所有申報讀完才建 SIC 分類器（同一 CUSIP6 不同年份的名稱寫法互通），再補每年的產業
+    build_classifier(stock.values(), raw)
+    for inst in INSTITUTIONS:
+        for s in per_inst[inst["key"]]["years"]:
+            s["sectors"] = sector_weights(stock[(inst["key"], s["year"])])
     all_years = sorted({y for (_, y) in stock})
     common, part = [], {}
     for y in all_years:
@@ -994,6 +1047,10 @@ def analyze(raw=RAW, out=OUT, log=print, write=True, keep=None):
                                    years=per_inst[i["key"]]["years"], coverage=per_inst[i["key"]]["coverage"]) for i in INSTITUTIONS],
                 common=common)
     site["summary"] = summarize(site, part)        # 2026-11-17：20 年總表（加在最後，前面的鍵位元組不變；CSV 不變）
+    from . import sic as SIC
+    site["sector_basis"] = dict(text=SIC.BASIS, has_sic=CLASSIFIER.has_sic, version=SIC.VERSION,       # 2026-11-26：產業分類依據
+                                stats=SIC.stats(CLASSIFIER, SIC.groups_from_stock(stock.values())))
+    site["focus"] = load_focus()                   # 2026-11-26：機構檔案分頁預設顯示的機構（settings/inst_focus.toml）
     if keep is not None:
         keep.update(stock=stock, known=known)
         keep.setdefault("diffs", {})
@@ -1008,7 +1065,7 @@ SUM_NEAR = 2
 SUM_TOP_YEARS = 3                              # 每家列出參與「集體減碼／加碼」檔數最多的 3 年
 SUM_RULES = [
     f"總市值與檔數：{'、'.join(map(str, SUM_TARGETS))} 年底的申報；那年沒有就用前後 {SUM_NEAR} 年內最接近的年底申報（格子裡標實際年份），再沒有就空白。不用非第 4 季的申報。",
-    "產業重心：前 10 大持股依公司名稱關鍵字粗分產業（不是正式分類），只看分得出產業的部分，依市值占比由大到小取到過半（最多 2 個）；另標前 10 大裡「未分類」的市值比例。",
+    "產業重心：前 10 大持股的產業（SEC SIC 代碼；對不到的用公司名稱關鍵字），只看分得出產業的部分，依市值占比由大到小取到過半（最多 2 個）；另標前 10 大裡「未分類」的市值比例。",
     f"集體減碼年／加碼年：那一年這家參與了幾檔「≥ {COMMON_MIN} 家同時減碼（加碼）」的標的（每家金額 ≥ 500 萬美元、股數變化 ≥ 10%），取檔數最多的 {SUM_TOP_YEARS} 年；只算年底比年底。近年持股檔數多，近年比較容易排在前面。",
     "逐年圖：每年「≥ 3 家同時加碼」與「≥ 3 家同時減碼」的檔數。有資料的機構數與持股檔數逐年變多，所以檔數本身會變大；看同一年兩條線誰高（減碼多於加碼＝集體轉向減碼）。",
 ]
@@ -1023,7 +1080,7 @@ def _focus(top10):
     """前 10 大 → (產業重心字串, 未分類占比)。"""
     sec = {}
     for t in top10:
-        k = sector_of(t["name"])
+        k = sector_of(t["name"], "", t.get("cusip"))
         sec[k] = sec.get(k, 0.0) + (t["value"] or 0.0)
     tot = sum(sec.values())
     unc = sec.pop("未分類", 0.0)
@@ -1075,7 +1132,7 @@ def _fmt_usd(v):
 
 def markdown_summary(site):
     S = site["summary"]
-    L = ["# 10 家大型對沖基金 13F：20 年總表", "", "> " + LIMITS[0], "> " + LIMITS[1], "",
+    L = ["# 大型機構 13F：20 年總表（10 家對沖基金＋波克夏對照）", "", "> " + LIMITS[0], "> " + LIMITS[1], "> " + LIMITS[-1], "",
          "## 每家一列：申報總市值（持股檔數）", ""]
     head = ["機構"] + [str(t) for t in S["targets"]] + ["前 10 大產業重心（未分類比例）", "最大集體減碼年（檔數）", "最大集體加碼年（檔數）"]
     body = []
@@ -1125,7 +1182,7 @@ def write_outputs(site, out):
                         "" if s["top10_weight"] is None else f"{s['top10_weight']:.4f}", "Y" if s["not_q4"] else ""])
             for rank, t in enumerate(s["top10"], 1):
                 top.append([i["label"], s["year"], rank, t["cusip"], t["name"], _r(t["value"]), "" if t["weight"] is None else f"{t['weight']:.4f}",
-                            sector_of(t["name"])])
+                            sector_of(t["name"], "", t["cusip"])])
             c = s.get("changes")
             if c:
                 for kind, zh in (("new", "新增"), ("exit", "出清"), ("add", "加碼"), ("cut", "減碼")):
@@ -1142,10 +1199,10 @@ def write_outputs(site, out):
     files = {
         "inst13f_years.csv": _csv_text(["機構", "年", "申報期間", "申報日", "受理號", "格式", "原始單位", "總市值_美元", "封面總值_美元", "對帳差", "股票部位_美元",
                                         "選擇權名目_美元", "持股檔數", "資訊表列數", "前10大權重", "非第4季"], yrs),
-        "inst13f_top10.csv": _csv_text(["機構", "年", "名次", "CUSIP", "發行人", "市值_美元", "權重", "產業粗分"], top),
+        "inst13f_top10.csv": _csv_text(["機構", "年", "名次", "CUSIP", "發行人", "市值_美元", "權重", "產業"], top),
         "inst13f_changes.csv": _csv_text(["機構", "年", "比較年", "類別", "名次", "CUSIP", "發行人", "變化金額_美元", "去年市值_美元", "今年市值_美元",
                                           "分割調整後股數比", "分割倍數"], chg),
-        "inst13f_common.csv": _csv_text(["年", "類別", "CUSIP", "發行人", "家數", "合計金額_美元", "產業粗分", "各家"], com),
+        "inst13f_common.csv": _csv_text(["年", "類別", "CUSIP", "發行人", "家數", "合計金額_美元", "產業", "各家"], com),
         "inst13f_coverage.csv": _csv_text(["機構", "年", "狀態", "格式", "受理號", "說明"], cov),
     }
     for name, text in files.items():
@@ -1384,13 +1441,14 @@ def _selftest():
             check(site["common"] and site["common"][0]["n_adds"] == 1 and site["common"][0]["adds"][0]["n"] == 3, "端到端共同加碼 ≥3 家、金額不到 500 萬不算")
             check(all((out / n).exists() for n in CSV_FILES + ("site.json",)), "輸出 CSV 與 site.json")
             S = site["summary"]
-            check(list(site)[-1] == "summary" and [r["label"] for r in S["rows"]] == ["ONE", "TWO", "THREE"]
-                  and S["yearly"] and S["yearly"][0]["n_adds"] == site["common"][0]["n_adds"], "端到端 20 年總表：加在最後、每家一列、逐年＝共同加碼檔數")
+            check(list(site)[-3:] == ["summary", "sector_basis", "focus"] and [r["label"] for r in S["rows"]] == ["ONE", "TWO", "THREE"]
+                  and S["yearly"] and S["yearly"][0]["n_adds"] == site["common"][0]["n_adds"], "端到端 20 年總表：加在既有鍵之後（再後面是 2026-11-26 的產業依據與 focus）、每家一列、逐年＝共同加碼檔數")
             r1 = S["rows"][0]
             check(r1["cells"][0]["year"] is None and r1["cut_years"] == [] and r1["add_years"] == [dict(year=2013, n=1)],
                   "總表：最接近的年份超過 ±2 年就空白；參與共同加碼 1 檔")
             # 機構檔案（2026-11-23）：最新兩季自動找快取裡有的兩份（2013-09-30 原本沒快取 → 2012 Q4／2013 Q4；放進快取後 → 2013 Q3／Q4）
             from . import inst13f_profiles as PR
+            saved_pr = PR.I.INSTITUTIONS
             PR.I.INSTITUTIONS = INSTITUTIONS     # 用 python3 -m 執行時 PR.I 是另一份模組物件
             check([r["report"] for r in PR.latest_two(INSTITUTIONS[0], raw)] == ["2012-12-31", "2013-12-31"], "最新兩季：只用快取裡有的申報")
             q3 = [("APPLE INC", "037833100", 20_000, 100_000, ""), ("MICROSOFT CORP", "594918104", 9_000, 150_000, ""), ("INTEL CORP", "458140100", 1_000, 50_000, ""),
@@ -1410,7 +1468,7 @@ def _selftest():
         finally:
             INSTITUTIONS = saved
             from . import inst13f_profiles as PR
-            PR.I.INSTITUTIONS = saved if PR.I is sys.modules[__name__] else PR.I.INSTITUTIONS
+            PR.I.INSTITUTIONS = saved_pr if "saved_pr" in locals() else (saved if PR.I is sys.modules[__name__] else PR.I.INSTITUTIONS)
     # 連網只准 SEC、被拒就停
     f = Fetcher(gap=0, opener=lambda req, timeout: (_ for _ in ()).throw(urllib.error.HTTPError(req.full_url, 403, "Forbidden", {}, None)))
     try:
@@ -1456,6 +1514,8 @@ def _selftest():
     check("| A |" in md and "〔2009〕" in md and "減碼多於加碼" in md and LIMITS[0] in md, "--summary --md")
     from . import inst13f_profiles as PR
     PR.selftest(check)
+    from . import sic as SIC                          # 2026-11-26：SIC 分類與波克夏 companyfacts（假回應）
+    SIC.selftest(check)
     print("selftest:", "OK" if ok else "FAILED")
     return 0 if ok else 1
 

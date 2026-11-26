@@ -1570,6 +1570,26 @@ table.data tr.prof-nq4 td { color: var(--ink-2); }
 .prof-persist { max-width: 52em; }
 .prof-ev { list-style: none; margin: 6px 0 0; padding: 0 0 0 12px; border-left: 2px solid var(--line-strong); display: grid; gap: 10px; font-size: 13px; line-height: 1.6; }
 .prof-ev li > span:not(.ck-meta) { display: block; }
+/* 2026-11-26：產業比重折線、主動 vs 漲跌、科技股大跌、波克夏配置、focus 下拉 */
+.prof-see-line { margin: 6px 0; font-size: 13.5px; line-height: 1.6; max-width: 52em; }
+.prof-lwrap { margin: 4px 0 8px; min-width: 0; }
+.prof-lg { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 0 0 4px; }
+.prof-lg-b { display: inline-flex; align-items: center; gap: 5px; font: inherit; font-size: 12px; color: var(--ink); background: var(--surface); border: 1px solid var(--line-strong); border-radius: 999px; padding: 2px 9px; cursor: pointer; }
+.prof-lg-b i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+.prof-lg-b[aria-pressed="false"] { color: var(--muted); border-style: dashed; }
+.prof-lg-b[aria-pressed="false"] i { opacity: 0.25; }
+.prof-lines .prof-grid { stroke: var(--grid); stroke-width: 1; }
+.prof-lines .prof-lc-line { fill: none; stroke-width: 1.8; stroke-linejoin: round; }
+.prof-dleg { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; margin: 4px 0; }
+.prof-dleg i { display: inline-block; width: 12px; height: 8px; margin-right: 4px; border-radius: 2px; }
+.prof-d-act { background: var(--s2); }
+.prof-d-px { background: var(--s1); }
+.prof-dbc { min-width: 110px; width: 22%; }
+.prof-db { position: relative; display: block; height: 7px; margin: 2px 0; background: linear-gradient(var(--line-strong), var(--line-strong)) 50% 0 / 1px 100% no-repeat; }
+.prof-db i { position: absolute; top: 0; height: 100%; border-radius: 1px; }
+.prof-other-l { margin: 0 0 0 4px; }
+.prof-top-grid { margin-bottom: 12px; }
+@media (max-width: 520px) { .prof-dbh, .prof-dbc { display: none; } }
 .ck-moved p { margin: 0 0 8px; }
 @media (max-width: 560px) {
   .prof-dist li { grid-template-columns: 4.5em minmax(0, 1fr) 7.5em; }

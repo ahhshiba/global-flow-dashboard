@@ -728,7 +728,7 @@ def make_site(raw=RAW):
     resolved = _resolved(raw)
     st = _load_json(raw / "fetch_status.json", None)
     insts = []
-    for inst in I13.INSTITUTIONS:
+    for inst in (x for x in I13.INSTITUTIONS if not x.get("extra")):     # 2026-11-26：波克夏（extra＝會議指定的對照）沒有 N-PORT 基金，不列
         funds, qbf = [], {}
         for fd in (x for x in FUNDS if x["inst"] == inst["key"]):
             s = fd["series"] if fd["series"] and resolved.get(fd["name"], fd["series"]) == fd["series"] else resolved.get(fd["name"])

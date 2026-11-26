@@ -1,6 +1,6 @@
 "use strict";
 /* 分頁：機構檔案（2026-11-23，gfd/inst13f_profiles.py）
-   10 家機構各一頁：(a) 一句話看懂（策略類型、四大市場格子、13F 看得到／看不到）；(b) 13F 美股多頭部位的投資習性（逐年小折線＋固定門檻的白話描述）；
+   10 家機構＋波克夏（2026-11-26 會議指定的對照）各一頁：(a) 一句話看懂（策略類型、四大市場格子、13F 看得到／看不到）；(b) 13F 美股多頭部位的投資習性（逐年小折線＋固定門檻的白話描述）；
    (c) 常客標的；(d) 最新一季持股與季對季變化（含 PUT／CALL 前 10）；［掛件段落］；(e) 公開大事時間軸。限制常駐在最上面。
    資料＝GFD.profiles（延後載入鍵 profiles；公開版 docs/data/profiles.json）。純 SVG。
 
@@ -128,7 +128,7 @@ function profHabits(P, x) {
   const secAvg = {};
   for (const r of Y.filter((r) => !r.not_q4)) for (const [k, v] of Object.entries(r.sectors)) secAvg[k] = (secAvg[k] || 0) + v;
   const cols = Object.entries(secAvg).filter(([k]) => k !== "未分類").sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k]) => k);
-  c.body.append(h("h4", { class: "sub-h" }, `產業傾向逐年（粗分；${hb.sector ? hb.sector.text : ""}）`),
+  c.body.append(h("h4", { class: "sub-h" }, `產業傾向逐年（SIC；${hb.sector ? hb.sector.text : ""}）`),
     h("div", { class: "tbl-wrap" }, h("table", { class: "data prof-sec" },
       h("thead", {}, h("tr", {}, h("th", {}, "年"), ...cols.map((k) => h("th", { class: "n" }, k)), h("th", { class: "n" }, "未分類"))),
       h("tbody", {}, Y.slice().reverse().map((r) => h("tr", { class: r.not_q4 ? "prof-nq4" : null },
@@ -176,7 +176,7 @@ function profQuarter(P, x) {
     sub: q ? `最新一份 13F：申報期間 ${q.report}（${q.filed} 申報，季末後約 45 天公布）；股票部位 ${profUsd(q.equity)}、${fmtNum(q.n_pos, 0)} 檔；申報總市值（含選擇權名目）${profUsd(q.total)}。` : null });
   if (!q) { c.body.append(h("p", { class: "empty" }, "快取裡沒有可以解析的最新申報。")); return c.el; }
   c.body.append(h("h4", { class: "sub-h" }, "前 20 大（股票與可轉債，不含選擇權）"), h("div", { class: "tbl-wrap" }, h("table", { class: "data prof-top" },
-    h("thead", {}, h("tr", {}, h("th", { class: "n" }, "#"), h("th", {}, "標的"), h("th", { class: "n" }, "市值"), h("th", { class: "n" }, "權重"), h("th", {}, "產業（粗分）"))),
+    h("thead", {}, h("tr", {}, h("th", { class: "n" }, "#"), h("th", {}, "標的"), h("th", { class: "n" }, "市值"), h("th", { class: "n" }, "權重"), h("th", {}, "產業"))),
     h("tbody", {}, q.top.map((t, i) => h("tr", {}, h("td", { class: "n" }, String(i + 1)), h("td", {}, t.name, t.prn ? h("span", { class: "sub" }, "債券／可轉債（PRN）") : null),
       h("td", { class: "n" }, profUsd(t.value)), h("td", { class: "n" }, profPct(t.weight, 1)), h("td", {}, t.sector)))))));
   // 選擇權
@@ -239,28 +239,213 @@ function profEvents(P, x) {
   return c.el;
 }
 
+
+/* ── 2026-11-26：產業比重折線（SIC）、主動買賣 vs 股價漲跌、科技股大跌時怎麼跑、波克夏整體資產配置、focus 清單 ──
+   擁有者會議：「不用花時間做漂亮網頁；圖表簡單（橫軸時間、縱軸比例）」。每張圖旁邊一句規則產生的「看到什麼」（gfd/inst13f_profiles.py）。 */
+const PROF_SEC_COLOR = { "ETF／基金": "var(--s12)", "科技": "var(--s1)", "通訊與網路媒體": "var(--s7)", "非必需消費": "var(--s2)", "必需消費": "var(--s4)",
+  "醫療": "var(--s3)", "金融": "var(--s10)", "工業": "var(--s9)", "能源": "var(--s8)", "原物料": "var(--s6)", "公用事業": "var(--s11)", "房地產": "var(--s5)", "未分類": "var(--muted)" };
+const profPP = (v) => (fin(v) ? `${v >= 0 ? "+" : "−"}${Math.abs(100 * v).toFixed(1)}` : "—");
+
+/* 折線圖：series＝[{ key, label, color, dash, pts:[{x, v}] }]；橫軸年、縱軸比例（0 起）。圖例是按鈕，點了開關那條線（狀態存在 hidden Set）。 */
+function profLines(host, series, opts = {}) {
+  const hidden = new Set(opts.hidden || []);
+  const plot = h("div", { class: "chart prof-lc" });
+  const legend = h("div", { class: "prof-lg", role: "group", "aria-label": `${opts.label || "折線"}：點圖例開關線` });
+  const draw = () => {
+    const vis = series.filter((s) => !hidden.has(s.key));
+    const all = series.flatMap((s) => s.pts).filter((p) => fin(p.v));
+    if (!all.length) { plot.replaceChildren(h("p", { class: "muted" }, "沒有資料")); return; }
+    const W = Math.max(280, plot.clientWidth || 600), H = opts.height || 220, ml = 40, mr = 10, mt = 10, mb = 24, pw = W - ml - mr, ph = H - mt - mb;
+    const xs = all.map((p) => p.x), x0 = Math.min(...xs), x1 = Math.max(...xs);
+    const top = Math.max(0.05, ...vis.flatMap((s) => s.pts).filter((p) => fin(p.v)).map((p) => p.v));
+    const t = linTicks(0, Math.min(1, top), 4);
+    const X = (x) => ml + ((x - x0) / ((x1 - x0) || 1)) * pw, Y = (v) => mt + (1 - v / (t.max || 1)) * ph;
+    const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", class: "prof-lines",
+      "aria-label": `${opts.label || "折線"}：${x0}～${x1}；顯示 ${vis.map((s) => s.label).join("、") || "（全部關掉）"}` });
+    for (const v of t.ticks) svg.append(sv("line", { x1: ml, x2: ml + pw, y1: Y(v), y2: Y(v), class: "prof-grid" }), sv("text", { x: ml - 5, y: Y(v) + 3.5, "text-anchor": "end" }, `${Math.round(100 * v)}%`));
+    const step = Math.max(1, Math.ceil((x1 - x0) / Math.max(2, Math.floor(pw / 56))));
+    for (let x = x0; x <= x1; x += step) svg.append(sv("text", { x: X(x), y: H - 6, "text-anchor": "middle" }, String(x)));
+    for (const s of vis) {
+      let d = "", prev = null;
+      for (const p of s.pts) { if (!fin(p.v)) { prev = null; continue; } d += `${prev != null && p.x === prev + 1 ? "L" : "M"}${X(p.x).toFixed(1)},${Y(p.v).toFixed(1)}`; prev = p.x; }
+      svg.append(sv("path", { d, class: "prof-lc-line", style: `stroke:${s.color}${s.dash ? ";stroke-dasharray:" + s.dash : ""}`, "data-key": s.key }));
+      for (const p of s.pts) if (fin(p.v)) svg.append(sv("circle", { cx: X(p.x), cy: Y(p.v), r: 2.2, style: `fill:${s.color}` }));
+    }
+    plot.replaceChildren(svg);
+  };
+  legend.append(...series.map((s) => {
+    const b = h("button", { class: "prof-lg-b", type: "button", "aria-pressed": String(!hidden.has(s.key)) },
+      h("i", { style: `background:${s.color}` }), s.label);
+    b.onclick = () => { hidden.has(s.key) ? hidden.delete(s.key) : hidden.add(s.key); b.setAttribute("aria-pressed", String(!hidden.has(s.key))); draw(); };
+    return b;
+  }));
+  draw();
+  mount(plot, draw);
+  return h("div", { class: "prof-lwrap" }, legend, plot);
+}
+
+function profBasis(P) {
+  const B = P.sector_basis || {};
+  return h("p", { class: "cs-warn prof-persist prof-basis" }, h("b", {}, "產業分類："), B.text || "",
+    B.has_sic === false ? h("b", {}, " 這個版本還沒抓 SIC 代碼（python3 -m gfd.sic --refresh），目前全部是名稱關鍵字粗分，未分類偏高。") : null);
+}
+
+/* 產業比重逐年（每家） */
+function profSectors(P, x) {
+  const c = card({ title: "產業比重逐年（13F 股票部位）", span: 12,
+    sub: "橫軸年（年底申報）、縱軸占 13F 股票部位市值（不含選擇權）。點圖例開關線；預設顯示平均比重最高的 5 個產業與未分類。" });
+  const Y = x.years.filter((r) => !r.not_q4);
+  c.body.append(profBasis(P));
+  if (Y.length < 2) { c.body.append(h("p", { class: "empty" }, (x.lines && x.lines.sector) || "沒有年底資料。")); return c.el; }
+  const avg = {};
+  for (const r of Y) for (const [k, v] of Object.entries(r.sectors)) avg[k] = (avg[k] || 0) + v / Y.length;
+  const keys = Object.keys(PROF_SEC_COLOR).filter((k) => k in avg && k !== "ETF／基金");
+  const top = keys.filter((k) => k !== "未分類").sort((a, b) => avg[b] - avg[a]).slice(0, 5);
+  const ser = keys.map((k) => ({ key: k, label: k, color: PROF_SEC_COLOR[k], dash: k === "未分類" ? "4 3" : null, pts: Y.map((r) => ({ x: r.year, v: r.sectors[k] || 0 })) }));
+  c.body.append(h("p", { class: "prof-see-line" }, h("b", {}, "看到什麼："), ...emNums(x.lines.sector)),
+    profLines(null, ser, { label: `${x.label} 產業比重`, hidden: keys.filter((k) => k !== "未分類" && !top.includes(k)) }));
+  const last = Y[Y.length - 1], src = last.src || {};
+  c.body.append(h("p", { class: "note prof-tight" }, ...emNums(`${last.year} 年：SIC 代碼對到 ${profPct((src.sic || 0) + (src.override || 0))} 的市值（其中覆寫表 ${profPct(src.override || 0, 1)}）、`
+    + `ETF 關鍵字 ${profPct(src.etf || 0)}、名稱關鍵字 ${profPct(src.keyword || 0)}、未分類 ${profPct(src.none || 0)}。`)));
+  // ETF vs 個股
+  const ser2 = [{ key: "etf", label: "ETF／基金", color: "var(--s12)", pts: Y.map((r) => ({ x: r.year, v: r.sectors["ETF／基金"] || 0 })) },
+    { key: "single", label: "個股", color: "var(--s1)", pts: Y.map((r) => ({ x: r.year, v: 1 - (r.sectors["ETF／基金"] || 0) })) }];
+  c.body.append(h("h4", { class: "sub-h" }, "ETF／基金 vs 個股"), h("p", { class: "prof-see-line" }, h("b", {}, "看到什麼："), ...emNums(x.lines.etf || "")),
+    profLines(null, ser2, { label: `${x.label} ETF 與個股`, height: 170 }));
+  const conf = Y.filter((r) => r.confidential).map((r) => r.year);
+  if (conf.length) c.body.append(h("p", { class: "cs-warn prof-persist" }, h("b", {}, "機密另報："), `${conf.join("、")} 年的原始申報註明部分持股以機密方式另報（之後的修正申報 13F-HR/A 不取），那幾年的比重不含那些持股。`));
+  return c.el;
+}
+
+/* 主動買賣 vs 股價漲跌（每家） */
+function profDecomp(P, x) {
+  const c = card({ title: "比重變化：主動買賣 vs 股價漲跌", span: 12,
+    sub: "先分清楚比重變化是「買的」還是「漲的」。年底比前一年底；兩塊加總剛好等於比重變化。" });
+  const rows = x.years.filter((r) => r.decomp && !r.not_q4 && !r.pq4);
+  c.body.append(h("p", { class: "cs-warn prof-persist" }, h("b", {}, "怎麼拆："), P.decomp_rule || ""));
+  if (!rows.length) { c.body.append(h("p", { class: "empty" }, "沒有連續兩年的年底申報，拆不出來。")); return c.el; }
+  let year = rows[rows.length - 1].year;
+  const box = h("div", {});
+  const draw = () => {
+    const r = rows.find((q) => q.year === year), D = r.decomp;
+    const list = Object.entries(D.sectors).sort((a, b) => Math.abs(b[1].dw) - Math.abs(a[1].dw));
+    const mx = Math.max(0.005, ...list.flatMap(([, v]) => [Math.abs(v.active), Math.abs(v.price), Math.abs(v.dw)]));
+    const bar = (v, cls) => { const w = (50 * Math.min(1, Math.abs(v) / mx)).toFixed(1);
+      return h("span", { class: "prof-db" }, h("i", { class: cls, style: v >= 0 ? `left:50%;width:${w}%` : `left:${(50 - w).toFixed(1)}%;width:${w}%` })); };
+    box.replaceChildren(
+      i13Select("年", rows.map((q) => [q.year, `${q.year}（比 ${q.vs}）`]), year, (k) => { year = k; draw(); }),
+      h("p", { class: "prof-see-line" }, h("b", {}, "看到什麼："), ...emNums(D.text || "")),
+      h("p", { class: "note prof-tight" }, ...emNums(`13F 股票部位 ${profUsd(D.v0)} → ${profUsd(D.v1)}；全部淨${D.flow >= 0 ? "買進" : "賣出"} ${profUsd(Math.abs(D.flow))}（占前一年 ${profPct(Math.abs(D.flow_pct || 0), 1)}）；`
+        + `假設一整年都沒買賣，部位會變化 ${profPP(D.passive_ret)}%（股價漲跌）。`)),
+      h("div", { class: "prof-dleg" }, h("span", {}, h("i", { class: "prof-d-act" }), "主動買賣"), h("span", {}, h("i", { class: "prof-d-px" }), "股價漲跌"),
+        h("span", { class: "muted" }, "（長條：左＝比重變小、右＝變大）")),
+      h("div", { class: "tbl-wrap" }, h("table", { class: "data prof-dec" },
+        h("thead", {}, h("tr", {}, h("th", {}, "產業"), h("th", { class: "n" }, `${r.vs}→${r.year}`), h("th", { class: "n" }, "變化"), h("th", { class: "n" }, "主動買賣"),
+          h("th", { class: "n" }, "股價漲跌"), h("th", { class: "prof-dbh" }, "圖"), h("th", { class: "n" }, "淨買賣金額"))),
+        h("tbody", {}, list.map(([k, v]) => h("tr", {}, h("td", {}, k), h("td", { class: "n" }, `${profPct(v.w0, 1)} → ${profPct(v.w1, 1)}`),
+          h("td", { class: "n" }, profPP(v.dw)), h("td", { class: "n" }, profPP(v.active)), h("td", { class: "n" }, profPP(v.price)),
+          h("td", { class: "prof-dbc" }, bar(v.active, "prof-d-act"), bar(v.price, "prof-d-px")),
+          h("td", { class: "n" }, `${v.flow >= 0 ? "+" : "−"}${profUsd(Math.abs(v.flow))}`, h("span", { class: "sub" }, `占前一年 ${profPP(v.flow_pct)}%`))))))),
+      h("p", { class: "note prof-tight" }, "單位：百分點（例：+2.0＝比重多 2 個百分點）。"));
+  };
+  draw();
+  c.body.append(box);
+  const tx = rows.map((q) => q.decomp.text).filter(Boolean);
+  if (tx.length > 1) c.body.append(moreBox(`每年一句（${tx.length} 年）`, h("ul", { class: "hg-list" }, tx.slice().reverse().map((t) => h("li", {}, t)))));
+  return c.el;
+}
+
+/* 波克夏整體資產配置 */
+function profAlloc(P, x) {
+  const A = x.alloc;
+  const c = card({ title: "波克夏整體資產配置（股票以外的配置）", span: 12,
+    sub: "波克夏是少數整體輪廓公開的機構：10-K 年報的資產負債表。橫軸年、縱軸占「現金＋國庫券、債券、股票」三者合計。" });
+  if (!A || !A.years.length) { c.body.append(h("p", { class: "empty" }, "還沒抓 SEC XBRL companyfacts（python3 -m gfd.sic --refresh，1 次請求）。")); return c.el; }
+  const Y = A.years.filter((a) => fin(a.cash_pct));
+  const ser = [{ key: "cash", label: "現金＋國庫券", color: "var(--s4)", pts: Y.map((a) => ({ x: a.year, v: a.cash_pct })) },
+    { key: "bond", label: "債券", color: "var(--s10)", pts: Y.map((a) => ({ x: a.year, v: a.bond_pct })) },
+    { key: "stock", label: "股票", color: "var(--s1)", pts: Y.map((a) => ({ x: a.year, v: a.stock_pct })) }];
+  let see = "沒有同時有現金與股票的年份。";
+  if (Y.length >= 2) {
+    const hi = Y.reduce((m, a) => (a.cash_pct > m.cash_pct ? a : m)), f = Y[0], l = Y[Y.length - 1];
+    see = `現金＋國庫券從 ${f.year} 年 ${profPct(f.cash_pct)} 到 ${l.year} 年 ${profPct(l.cash_pct)}（最高 ${hi.year} 年 ${profPct(hi.cash_pct)}）；股票 ${profPct(f.stock_pct)} → ${profPct(l.stock_pct)}。`;
+  }
+  c.body.append(h("p", { class: "prof-see-line" }, h("b", {}, "看到什麼："), ...emNums(see)), profLines(null, ser, { label: "波克夏整體資產配置" }),
+    h("p", { class: "cs-warn prof-persist" }, A.note),
+    h("ul", { class: "hg-list" }, Object.keys(A.used).map((b) => h("li", {}, `${A.labels[b]}：${A.used[b].length ? A.used[b].join("、") : "找不到對應概念"}（${A.have[b].length ? `${A.have[b][0]}～${A.have[b][A.have[b].length - 1]}，${A.have[b].length} 年` : "沒有"}）`))),
+    A.missing.length ? h("p", { class: "cs-warn prof-persist" }, `沒有對應概念的類別：${A.missing.map((b) => A.labels[b]).join("、")}；那一類算 0，比重會偏。`) : null);
+  return c.el;
+}
+
+/* 科技股大跌時怎麼跑（跨機構，分頁最上面） */
+function profCrash(P) {
+  const c = card({ title: "科技股大跌時，機構的 13F 怎麼跑", span: 12,
+    sub: "兩段科技股大跌：每家科技（＋通訊與網路媒體）比重前→後、其中主動賣了多少、主動買進最多的 3 個產業。focus 的機構排前面。" });
+  c.el.classList.add("prof-crash");
+  c.body.append(h("p", { class: "cs-warn prof-persist" }, h("b", {}, "限制："), P.crash_limit || ""), profBasis(P));
+  const focus = P.focus || [];
+  const rank = (k) => { const i = focus.indexOf(k); return i < 0 ? 99 : i; };
+  for (const C of P.crash || []) {
+    const ix = (P.crash_index || {})[C.id] || {};
+    const idx = ["^NDX", "^GSPC"].filter((s) => ix[s]).map((s) => `${ix[s].name} ${ix[s].d0.slice(0, 4)} 年底 → ${ix[s].d1.slice(0, 4)} 年底 ${profPP(ix[s].chg)}%`);
+    const rows = C.rows.slice().sort((a, b) => rank(a.key) - rank(b.key));
+    c.body.append(h("h4", { class: "sub-h" }, C.label), h("p", { class: "note prof-tight" }, C.note, idx.length ? ` ${idx.join("；")}。` : "", ix["^NDX"] ? "" : "（系統沒有那斯達克日線，只列 S&P 500。）"),
+      h("p", { class: "prof-see-line" }, h("b", {}, "看到什麼："), ...emNums(C.lead)),
+      rows.length ? h("div", { class: "tbl-wrap" }, h("table", { class: "data prof-cr" },
+        h("thead", {}, h("tr", {}, h("th", {}, "機構"), h("th", { class: "n" }, "科技＋通訊"), h("th", { class: "n" }, "主動"), h("th", { class: "n" }, "漲跌"),
+          h("th", {}, "主動買進最多"), h("th", { class: "n" }, "13F 股票部位"), h("th", { class: "n" }, "ETF"))),
+        h("tbody", {}, rows.map((r) => h("tr", { class: r.small ? "prof-nq4" : null },
+          h("td", {}, r.label, focus.includes(r.key) ? h("span", { class: "tag" }, "focus") : null,
+            h("span", { class: "sub" }, [`${r.y0}→${r.y1} 年底`, r.small ? "持股太少，不算進統計" : "", r.late ? `從 ${r.y0} 年底才有資料，錯過前一段跌幅` : "",
+              r.missing.length ? `缺 ${r.missing.join("、")}` : "", r.unc1 >= 0.1 ? `未分類 ${profPct(r.unc1)}` : "",
+              r.cash && r.cash.length ? `整體配置的現金＋國庫券 ${r.cash.map((q) => `${q.year} ${profPct(q.pct)}`).join(" → ")}` : ""].filter(Boolean).join("；"))),
+          h("td", { class: "n" }, `${profPct(r.tech0)} → ${profPct(r.tech1)}`), h("td", { class: "n" }, r.full ? profPP(r.tech_active) : "拆不出"),
+          h("td", { class: "n" }, r.full ? profPP(r.tech_price) : "—"),
+          h("td", {}, r.buys.length ? r.buys.map((b) => `${b.sector} ${profPP(b.active)}`).join("、") : "—"),
+          h("td", { class: "n" }, `${profUsd(r.eq0)} → ${profUsd(r.eq1)}`), h("td", { class: "n" }, `${profPct(r.etf0)} → ${profPct(r.etf1)}`)))))) : h("p", { class: "muted" }, "沒有機構有這一段的資料。"));
+  }
+  c.body.append(h("p", { class: "note prof-tight" }, "主動／漲跌單位是百分點（科技＋通訊的比重變化拆成兩塊）。多年段（2000～2002）＝逐年拆完再加總；中間缺年份的拆不出。"));
+  return c.el;
+}
+
 function profPage(P, x) {
-  return [profBrief(P, x), profHabits(P, x), profRegulars(P, x), profQuarter(P, x), ...profExtras(P, x), profEvents(P, x)];
+  if (!x.years.length) {
+    const c = card({ title: "13F 資料", span: 12 });
+    c.body.append(h("p", { class: "empty prof-nodata" }, `${x.label} 還沒有 13F 資料（快取裡沒有它的申報；主對話跑 python3 -m gfd.inst13f --refresh --only ${x.key} 之後重算）。`));
+    return [profBrief(P, x), c.el, ...(x.key === "berkshire" ? [profAlloc(P, x)] : []), profEvents(P, x)];
+  }
+  return [profBrief(P, x), profHabits(P, x), profSectors(P, x), profDecomp(P, x), ...(x.key === "berkshire" ? [profAlloc(P, x)] : []),
+    profRegulars(P, x), profQuarter(P, x), ...profExtras(P, x), profEvents(P, x)];
 }
 
 TABS.profiles = lazyTab("profiles", (root) => {
   const P = GFD.profiles;
   if (!P || !P.institutions || !P.institutions.length) {
-    root.replaceChildren(tabHead("機構檔案：10 家機構的投資習性與標的"),
+    root.replaceChildren(tabHead("機構檔案：大型機構的投資習性與標的"),
       h("p", { class: "empty" }, "機構檔案還沒有資料（先跑 python3 -m gfd.inst13f --profiles，再 python3 gfd.py build）。"));
     return;
   }
-  let key = store.get("prof:inst", P.institutions[0].key);
-  if (!P.institutions.some((x) => x.key === key)) key = P.institutions[0].key;
-  root.replaceChildren(tabHead("機構檔案：10 家機構的投資習性與標的",
+  const k0 = ((P.focus || []).find((k) => P.institutions.some((x) => x.key === k))) || P.institutions[0].key;
+  let key = store.get("prof:inst", k0);
+  if (!P.institutions.some((x) => x.key === key)) key = k0;
+  root.replaceChildren(tabHead("機構檔案：大型機構的投資習性與標的",
     "習性數字全部由 SEC 13F 年度申報算出（gfd/inst13f_profiles.py），描述是固定門檻產生的；策略類型、四大市場格子與公開大事來自 settings/knowledge/institutions.toml（附出處等級）。",
-    false, null, "選一家機構：先看一句話，再看 13F 美股多頭部位上的習性、常客標的、最新一季持股與公開大事。"));
+    false, null, "最上面是科技股大跌時各家怎麼跑；再選一家機構：一句話、13F 美股多頭部位上的習性、產業比重與「買的 vs 漲的」、常客標的、最新一季持股與公開大事。"));
   root.append(h("div", { class: "cs-warn prof-limits prof-persist" }, h("b", {}, "先看限制（會改變結論）："), h("ul", {}, P.limits.map((t) => h("li", {}, t)))));
+  if (P.crash) root.append(h("div", { class: "grid prof-top-grid" }, profCrash(P)));
+  // focus 清單（settings/inst_focus.toml）：直接有按鈕；其餘收在「其他機構」下拉（資料不刪）
+  const focus = (P.focus || []).filter((k) => P.institutions.some((x) => x.key === k));
+  const fx = focus.length ? P.institutions.filter((x) => focus.includes(x.key)).sort((a, b) => focus.indexOf(a.key) - focus.indexOf(b.key)) : P.institutions;
+  const others = P.institutions.filter((x) => !fx.includes(x));
   const chips = h("div", { class: "chips prof-inst", role: "group", "aria-label": "機構" });
   const page = h("div", { class: "grid prof-page" });
+  const pick = (k) => { if (k === key) return; key = k; store.set("prof:inst", key); draw(); addToc(root); };
   const draw = () => {
-    chips.replaceChildren(h("span", { class: "lab" }, "機構"), ...P.institutions.map((x) => h("button", { class: "chip", type: "button", "aria-pressed": String(x.key === key),
-      onclick: () => { if (x.key === key) return; key = x.key; store.set("prof:inst", key); draw(); addToc(root); } }, x.label)));
+    const sel = others.length ? h("select", { class: "i13-sel prof-other", "aria-label": "其他機構", onchange: (e) => e.target.value && pick(e.target.value) },
+      h("option", { value: "", selected: others.some((x) => x.key === key) ? null : "" }, `其他機構（${others.length}）`),
+      others.map((x) => h("option", { value: x.key, selected: x.key === key ? "" : null }, x.label))) : null;
+    chips.replaceChildren(h("span", { class: "lab" }, "機構"), ...fx.map((x) => h("button", { class: "chip", type: "button", "aria-pressed": String(x.key === key),
+      onclick: () => pick(x.key) }, x.label)), sel ? h("label", { class: "i13-pick prof-other-l" }, sel) : null);
     page.replaceChildren(...profPage(P, P.institutions.find((x) => x.key === key)));
   };
   root.append(chips, page);

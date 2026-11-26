@@ -822,7 +822,7 @@ def _selftest():
         ok(len(I["institutions"]) == 10, f"機構 10 家（{len(I['institutions'])}）")
         try:
             from . import inst13f as I13
-            want = [x["key"] for x in I13.INSTITUTIONS]
+            want = [x["key"] for x in I13.INSTITUTIONS if not x.get("extra")]     # 2026-11-26：波克夏是會議指定的對照，策略檔案還沒寫（要附出處）
         except Exception as e:  # noqa: BLE001
             want = None
             print(f"  （inst13f 載入失敗，略過 key 比對：{e}）")

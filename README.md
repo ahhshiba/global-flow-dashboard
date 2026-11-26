@@ -331,6 +331,11 @@ ETF 與期貨大多 1999–2000 年才有日線，所以 1980–1999 的事件�
 - **最新一季**：`latest_two()` 從 submissions 找快取裡最新兩份 13F-HR（不取 /A），不寫死日期；`--refresh` 也會把每家最新兩份補進快取，新季度出來後自動換。季對季金額＝股數變化 × 本季每股市值；分割用和年度同一套 `inst13f.split_plan`（季度 band 0.5～2）。PUT／CALL 各列前 10（名目），常駐「PUT 不一定是看空，可能是避險」。
 - **掛點**：`window.PROF_EXTRA_SECTIONS.push({ id, title, order, render(host, ctx) })`，`ctx`＝`{ key（機構 key，同 13F）, label, profile（這家的 profiles.json 資料）, site（整包） }`。每家頁面在「最新一季持股」之後、「公開大事」之前依 `order`（小的在前）各畫成一張卡（`.prof-extra`）；`render` 可回傳節點或直接畫進 `host`，丟例外只影響那張卡；沒有掛件就不顯示。新的資料源（具名空單揭露、N-PORT 基金持股等）用自己的 js 檔與延後載入鍵接這裡，不用改 24-profiles.js。
 - **更新**：`analyze` 時呼叫 `inst13f_profiles.build()`：輸入指紋（快取申報與 submissions 的路徑／大小／修改時間、知識檔機構段、兩支程式內容，存在 `data/inst13f/profiles.fingerprint`）沒變就不重算，變了約 40 秒；失敗只記警告、記進 `SOFT_FAILS`（`profiles`「機構檔案」）。`python3 -m gfd.inst13f`（只讀快取重算）也會一起寫。
+- **2026-11-26（擁有者會議）產業改用 SIC、加入波克夏、比重拆解、科技股大跌卡、focus**：
+  - `gfd/sic.py`：13F 發行人（CUSIP 前 6 碼一組，不同名稱寫法互通）名稱正規化後**精確**比對 SEC `company_tickers.json`（不做模糊比對）→ 依 13F 合計市值由大到小抓 `data.sec.gov/submissions/CIK…json` 取 SIC（上限 3,500 家、≈ 6.7 次／秒，只留 SIC 相關欄位在 `data/raw/sic/`）→ 第二輪用 formerNames 再比。分類順序：ETF 關鍵字 → 覆寫表 `OVERRIDES`（Alphabet／Meta→通訊與網路媒體等，每筆附理由）→ `SIC_RULES` 對照表 → 舊名稱關鍵字 → 未分類。頁面常駐「未分類＝對不到代碼的公司，不是別種資產」。指令：`--plan`（不連網估請求數）、`--refresh`（手動）、`--report`（各家各年未分類比例）、`--selftest`；抓完再跑 `python3 -m gfd.inst13f`。
+  - 波克夏（CIK 1067983）是第 11 家（`extra=True`：不是對沖基金，N-PORT 段與 institutions.toml 不列）；13F 用 `python3 -m gfd.inst13f --refresh --only berkshire`；整體資產配置用 XBRL companyfacts（`sic.brk_alloc`，候選概念依序、年底 10-K、同年取最早申報，用了哪些概念逐年列出）。
+  - 每家：產業比重折線、ETF／基金 vs 個股折線、比重變化＝主動買賣＋股價漲跌（`inst13f_profiles.decompose`：反事實「沒買賣時的比重」，兩塊加總＝比重變化；另列淨買賣金額 ÷ 前一年市值）。分頁最上面「科技股大跌時怎麼跑」（2000～2002、2022，`crash_rows`）。每張圖旁邊一句規則產生的「看到什麼」。
+  - `settings/inst_focus.toml` 的 `focus`：分頁預設只列這幾家按鈕，其餘在「其他機構」下拉；跨機構表 focus 排前面。
 - **指令**：`python3 -m gfd.inst13f --profiles`（強制重算寫檔）、`--profiles --md`（Markdown 給團隊：摘要表、每家一節）、`--selftest`（含持有年數、換手、季對季、換代碼、門檻的封閉測試）。網頁測試 `tests/test_profiles_tab.py`。
 - **限制（頁面常駐）**：13F 只有美股多頭、季末快照、晚 45 天，看不到債券／外匯／期貨／空單／槓桿；年底快照之間的進出看不到；量化與多經理人平台換手高，單季變化參考價值有限；選擇權名目會放大 Citadel／Millennium 等的總額；換代碼偵測可能漏掉（股數差太多、改名又換號）或誤配（同發行人不同股別、同一信託的不同 ETF）；分割只靠申報判斷（對不上的標「分割不確定」）；產業粗分的未分類多在 40～50%。CFTC 熱錢部位只有類別、沒有個別機構，頁面只放一行連結。
 
