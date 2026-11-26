@@ -1623,3 +1623,6 @@ table.data.np-funds td { white-space: normal; }
 .np-bt i.pos { left: 50%; background: var(--accent); }
 .np-bt i.neg { right: 50%; background: var(--ink-2); }
 .np-bv { text-align: right; font-family: var(--f-mono); color: var(--ink); }
+
+/* 知識檔的文字若含很長的網址或英文單字，手機上要能斷行（2026-11-26） */
+.ck-ev li, .ck-ev li > span, .hg-list li, .hg-list li > span { overflow-wrap: anywhere; min-width: 0; }
