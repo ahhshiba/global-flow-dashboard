@@ -565,6 +565,10 @@ def load_know(path=KNOW):
 
 def payload(site, keep, raw=I.RAW, know=None, log=print):
     """site＝inst13f.analyze() 的結果；keep＝analyze(keep=...) 收集的 stock／diffs／known。"""
+    # 守門（2026-11-26 稽核）：analyze() 一定會建分類器；這裡拿不到就表示有兩份 inst13f 模組（__main__ vs gfd.inst13f），
+    # 產業會悄悄退回關鍵字分類——直接報錯，不產出錯的檔。selftest 用 keep["allow_keyword"] 明講才放行。
+    if I.CLASSIFIER is None and not (keep or {}).get("allow_keyword"):
+        raise RuntimeError("inst13f.CLASSIFIER 沒有建立（可能是 __main__ 與 gfd.inst13f 兩份模組）；拒絕用關鍵字分類產出機構檔案")
     K = know or {}
     kby = {x["key"]: x for x in K.get("institutions") or []}
     pend = K.get("pending") or []

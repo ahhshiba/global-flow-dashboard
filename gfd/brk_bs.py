@@ -728,4 +728,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from gfd import brk_bs as _self      # 交給模組本尊執行，避免 __main__ 與 gfd.brk_bs 兩份全域狀態（見 inst13f.py 檔尾說明）
+    sys.exit(_self.main())

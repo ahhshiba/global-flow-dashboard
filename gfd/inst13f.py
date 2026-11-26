@@ -1569,7 +1569,10 @@ def _selftest():
         finally:
             INSTITUTIONS = saved
             from . import inst13f_profiles as PR
-            PR.I.INSTITUTIONS = saved_pr if "saved_pr" in locals() else (saved if PR.I is sys.modules[__name__] else PR.I.INSTITUTIONS)
+            if PR.I is sys.modules[__name__]:       # 同一份模組（正常情形）：還原成真的清單
+                PR.I.INSTITUTIONS = saved
+            elif "saved_pr" in locals():
+                PR.I.INSTITUTIONS = saved_pr
     # 連網只准 SEC、被拒就停
     f = Fetcher(gap=0, opener=lambda req, timeout: (_ for _ in ()).throw(urllib.error.HTTPError(req.full_url, 403, "Forbidden", {}, None)))
     try:
@@ -1718,4 +1721,8 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # `python3 -m gfd.inst13f` 時，這個檔是 __main__，而 inst13f_profiles／sic／inst_alloc import 的是另一個模組物件 gfd.inst13f：
+    # CLASSIFIER 這類全域狀態只會設在其中一個（2026-11-26 稽核抓到：機構檔案的拆解、大跌卡、前 20 大產業因此全部退回關鍵字分類）。
+    # 一律交給模組本尊執行，全程只有一份狀態。
+    from gfd import inst13f as _self
+    sys.exit(_self.main())
