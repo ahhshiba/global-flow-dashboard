@@ -362,8 +362,10 @@ ETF 與期貨大多 1999–2000 年才有日線，所以 1980–1999 的事件�
 機構檔案與熱錢部位兩個分頁上的每一個數字，由獨立程式從原始檔重算、逐項比對網站用的 JSON（擁有者要拿去研究會議報告，要求「驗證每項數字」）。`gfd/audit_13f.py`（13F）、`audit_nport.py`（N-PORT）、`audit_shorts.py`（英德荷日空單；xlsx 與 BIFF8 xls 讀取器自己寫）、`audit_cot.py`（CFTC 兩種口徑）、`audit_cite.py`（知識檔數字對 quote；`--online` 抓網頁核對 quote）各自寫解析器，**不呼叫**被稽核模組的解析與計算函式，只共用設定常數（設定本身由 config 類另查：分割表格式與重複、SIC 對照表涵蓋率、focus key、CIK 公司名）。
 
 - 容許誤差事前寫死（`gfd/audit_core.py`）：整數與檔數完全相等；金額相對 1e-9（存整數美元的四捨五入後相同）；比重 |差| ≤ 0.005 個百分點，網站存的位數較粗時取半個顯示單位；13F 封面總值 ±0.5%（超過而 coverage 已註明的列「已揭露的差異」）。結果只有通過／不符／無法驗證，不符與無法驗證全部列在網頁與 CSV。
-- 輸出 `data/audit/site.json`（延後載入鍵 `audit`）、`data/audit/audit_checks.csv`（每一筆一列，公開版複製到 `docs/data/`）。網頁：兩個分頁最上面常駐橫條（不符 > 0 用警示色，點開看明細、下載 CSV），機構頁另有「數字稽核（這家機構）」。
-- `analyze` 時呼叫 `audit.build()`（放在 N-PORT 之後）：輸入指紋（原始檔、網站 JSON、知識檔、稽核程式）沒變就沿用，變了約 1.5 分鐘；失敗只記 `SOFT_FAILS`（`audit`）。
+- 第 2 輪（規格 J 之後）：`gfd/audit_alloc.py` 另查持股瀏覽器（`holdings_<機構>.json` 每期每一列、其他列、比重與產業合計、選擇權、出清、N-PORT 明細每一筆）、總資產配置卡與跨機構總表（分子分母各自對回 13F 原始申報、N-PORT、空單原始檔、`inst_scale.toml`、R 頁）、波克夏資產負債表（自己讀 10-K R 頁、對 companyfacts 與 `berkshire_profile.toml` 年報現金；口徑差異列「已揭露的差異」）。
+- 結果四種：通過／不符／待人工核對／無法驗證。知識檔敘述裡有原文摘錄沒有的數字＝待人工核對（可加 `derived = "2008 − 1975 = 33"`，稽核會算一遍、式中數字都要在原文摘錄）；連線核對時 PDF 先正規化（斷行連字號、千分位空白、頁首頁尾），字都在但順序不同＝待人工核對，抓到網頁但明確不在＝不符。
+- 輸出 `data/audit/site.json`（延後載入鍵 `audit`，只含非通過的明細）、`data/audit/audit_checks.csv`（每一筆一列，只在本機）、`audit_checks_public.csv`（不符／待人工核對／無法驗證全部明細＋各類通過筆數，公開版複製到 `docs/data/`）；連線抓到的網頁文字快取在 `data/audit/cite_cache/`。網頁：兩個分頁最上面常駐橫條（不符 > 0 用警示色，點開看明細、下載 CSV），機構頁另有「數字稽核（這家機構）」。
+- `analyze` 時呼叫 `audit.build()`（放在 N-PORT 之後）：輸入指紋（原始檔、網站 JSON、知識檔、稽核程式）沒變就沿用，變了約 2 分鐘；失敗只記 `SOFT_FAILS`（`audit`）。
 - 指令：`python3 -m gfd.audit`（有不符時 exit 2）／`--only 13f|nport|shorts|cot|cite|config`／`--online`（手動）／`--md`／`--selftest`。網頁測試 `python3 tests/test_audit_bar.py`。
 
 ## 央行政策與資金流（2026-11-12，`gfd/policyflow.py`）

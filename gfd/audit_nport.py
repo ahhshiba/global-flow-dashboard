@@ -167,9 +167,9 @@ def legs(p):
             fm = mk if mk != "other" else "fx"
             fwd = f"買 {d['pur_cur']}／賣 {d['sold_cur']} 遠期"
             if d["pur_cur"] != "USD":
-                rows.append(dict(market=fm, side="long", usd=pu, name=fwd, fx_cur=d["pur_cur"], cur=d["pur_cur"]))
+                rows.append(dict(market=fm, side="long", usd=pu, name=fwd, fx_cur=d["pur_cur"], cur=d["pur_cur"], country=x["country"], label=f"外匯遠期（買 {d['pur_cur']}／賣 {d['sold_cur']}）"))
             if d["sold_cur"] != "USD":
-                rows.append(dict(market=fm, side="short", usd=so, name=fwd, fx_cur=d["sold_cur"], cur=d["sold_cur"]))
+                rows.append(dict(market=fm, side="short", usd=so, name=fwd, fx_cur=d["sold_cur"], cur=d["sold_cur"], country=x["country"], label=f"外匯遠期（買 {d['pur_cur']}／賣 {d['sold_cur']}）"))
             continue
         if d and d["kind"] in ("OPT", "SWO", "WAR"):
             dl = d.get("delta")
@@ -179,7 +179,8 @@ def legs(p):
                 unconv += 1
                 continue
             bull = (d.get("put_call") == "call") == (d.get("written") != "written")
-            rows.append(dict(market=mk, side="long" if bull else "short", usd=usd, name=nm, fx_cur=_fx_name(d.get("ref")) if mk == "fx" else None, cur=x["cur"]))
+            rows.append(dict(market=mk, side="long" if bull else "short", usd=usd, name=nm, fx_cur=_fx_name(d.get("ref")) if mk == "fx" else None, cur=x["cur"], country=x["country"],
+                             label=f"{NP.DERIV_ZH.get(d['kind'], d['kind'])}（{'賣出' if d.get('written') == 'written' else '買進'}{'買權' if d.get('put_call') == 'call' else '賣權'}）"))
             continue
         if d and d.get("notional") is not None:
             usd = _usd(d["notional"], d.get("ncur"), tab)
@@ -201,10 +202,11 @@ def legs(p):
                 mk = "usdx"
             elif mk == "fx":
                 fxc = d.get("ncur") if d.get("ncur") not in (None, "", "USD") else _fx_name(text)
-            rows.append(dict(market=mk, side=side, usd=usd, name=nm, fx_cur=fxc, cur=x["cur"]))
+            rows.append(dict(market=mk, side=side, usd=usd, name=nm, fx_cur=fxc, cur=x["cur"], country=x["country"], label=NP.DERIV_ZH.get(d["kind"], d["kind"])))
             continue
         side = "short" if (x["payoff"].lower().startswith("short") or x["val"] < 0) else "long"
-        rows.append(dict(market=mk, side=side, usd=abs(x["val"]), name=nm, fx_cur=x["cur"] if x["cur"] not in (None, "", "USD") and not d else None, cur=x["cur"]))
+        rows.append(dict(market=mk, side=side, usd=abs(x["val"]), name=nm, fx_cur=x["cur"] if x["cur"] not in (None, "", "USD") and not d else None, cur=x["cur"], country=x["country"],
+                         label=(NP.DERIV_ZH.get(d["kind"], d["kind"]) + "（以市值計）") if d else NP.ASSET_ZH.get(x["cat"], x["cat"])))
     return rows, unconv
 
 
@@ -226,7 +228,7 @@ def summary(p):
         if c and c != "USD" and r["side"] in ("long", "short"):
             cur[c] += r["usd"] if r["side"] == "long" else -r["usd"]
     cs = sorted(cur.items(), key=lambda kv: -abs(kv[1]))[:NP.CUR_N]
-    return dict(nav=nav, n=len(p["holdings"]), mk=mk, unk=unk, unconv=unconv, top_long=lo, top_short=sh, cur=cs,
+    return dict(nav=nav, n=len(p["holdings"]), mk=mk, unk=unk, unconv=unconv, top_long=lo, top_short=sh, cur=cs, rows=rows, mv=sum(h["val"] for h in p["holdings"]),
                 gross=sum(v["long"] + v["short"] for k, v in mk.items() if k != "cash") / nav if nav else None)
 
 
@@ -262,6 +264,7 @@ def audit(book, raw, site, log=print):
     C = book.check
     index = json.loads((raw / "series_index.json").read_text(encoding="utf-8")) if (raw / "series_index.json").exists() else {}
     n0 = len(book.rows)
+    OUT = dict(fam={}, funds={})
     for inst in site["institutions"]:
         k = inst["key"]
         fam_mine = collections.defaultdict(list)
@@ -329,9 +332,11 @@ def audit(book, raw, site, log=print):
                     C(CAT, f"幣別淨曝險第 {i + 1} 名金額", c["net"], o[1], "usd0", subject=sub, period=q["q"], inst=k, source=src, note=c["cur"])
                     C(CAT, f"幣別淨曝險第 {i + 1} 名占淨資產", c["pct"], o[1] / nav if o[1] is not None and nav else None, "frac", nd=4, subject=sub,
                       period=q["q"], inst=k, source=src, note=c["cur"])
+                OUT["funds"][(k, f["name"], q["q"])] = dict(M=M, acc=acc)
                 fam_mine[q["q"]].append(dict(name=f["name"], nav=round(nav) if nav else None, mk={m: {sd: round(M["mk"][m][sd]) for sd in ("long", "short")}
                                                                                                   for m in M["mk"]},
                                              cur={c: round(v) for c, v in M["cur"]}))
+        OUT["fam"][k] = fam_mine
         for fq in inst.get("family") or []:
             sub = f"{inst['label']}｜家級加總"
             mine = [x for x in fam_mine.get(fq["q"], []) if x["nav"]]
@@ -352,3 +357,4 @@ def audit(book, raw, site, log=print):
                 C(CAT, f"家級：幣別淨曝險第 {i + 1} 名", c["cur"], o[0], subject=sub, period=fq["q"], inst=k)
                 C(CAT, f"家級：幣別淨曝險第 {i + 1} 名金額", c["net"], o[1], "usd0", subject=sub, period=fq["q"], inst=k, note=c["cur"])
     log(f"[audit nport] 完成：{len(book.rows) - n0} 筆")
+    return OUT

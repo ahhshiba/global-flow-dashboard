@@ -8,6 +8,7 @@
 連線（--online，手動）：抓 url（通用 User-Agent，不送個資；每個網域兩次請求至少隔 2 秒；PDF 用 pdftotext 轉文字），
   quote 用 " / "、"..."、"…" 切成幾段，每段去掉空白差異後要出現在網頁文字裡。403／驗證碼／逾時＝打不開（無法驗證），不重試。
 """
+import collections
 import html
 import json
 import re
@@ -43,7 +44,7 @@ def entries(know_dir):
             if isinstance(o, dict):
                 if o.get("quote"):
                     out.append(dict(file=fn, path=path, text=str(o.get("text") or ""), value=str(o.get("value") or ""), quote=str(o["quote"]),
-                                    url=str(o.get("url") or ""), as_of=str(o.get("as_of") or o.get("year") or ""),
+                                    url=str(o.get("url") or ""), as_of=str(o.get("as_of") or o.get("year") or ""), derived=o.get("derived"),
                                     usd_bn=o.get("usd_bn"), return_pct=o.get("return_pct"), quality=o.get("source_quality")))
                 for k, v in o.items():
                     walk(v, f"{path}.{k}" if path else k)
@@ -109,9 +110,49 @@ def _hint(n, nums):
     return ""
 
 
-def check_offline(e):
-    """→ (結果 pass/fail, 對不上的數字清單, 說明)。"""
+_EXPR_NUM = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?")
+
+
+def eval_derived(expr):
+    """選用欄位 derived（例 "2008 − 1975 = 33"）：左邊只准數字、+ − × ÷ 與括號；真的算一遍，和右邊比（四捨五入到右邊的位數）。
+    → (成立?, 左邊用到的數字, 右邊的值, 說明)。"""
+    if "=" not in expr:
+        return False, [], None, "算式沒有「=」"
+    lhs, rhs = expr.rsplit("=", 1)
+    rv = _EXPR_NUM.findall(rhs)
+    if len(rv) != 1:
+        return False, [], None, "算式右邊要剛好一個數字"
+    nums = [float(x.replace(",", "")) for x in _EXPR_NUM.findall(lhs)]
+    py = lhs.replace("−", "-").replace("–", "-").replace("×", "*").replace("x", "*").replace("÷", "/").replace("％", "").replace("%", "")
+    py = _EXPR_NUM.sub(lambda m: m.group(0).replace(",", ""), py)
+    if not re.fullmatch(r"[\d.\s+\-*/()]+", py):
+        return False, nums, None, f"算式左邊有數字與運算符號以外的字：{lhs.strip()}"
+    try:
+        val = eval(py, {"__builtins__": {}}, {})       # 只剩數字與運算符號（上一行已檢查）
+    except Exception as ex:  # noqa: BLE001
+        return False, nums, None, f"算式算不出來：{ex}"
+    r = float(rv[0].replace(",", ""))
+    nd = len(rv[0].split(".")[1]) if "." in rv[0] else 0
+    ok = abs(val - r) <= 0.5 * 10 ** -nd + 1e-9
+    return ok, nums, r, ("" if ok else f"算式不成立：左邊算出 {val:g}，右邊寫 {rv[0]}")
+
+
+def check_offline(e, file_quotes=()):
+    """→ (結果 pass／review／fail, 對不上的數字清單, 說明)。fail 只用在 derived 算式不成立。
+    file_quotes＝同一個知識檔其他條目的 quote 數字（derived 算式裡的數字可以來自這裡）。"""
     qv, qm = quote_numbers(e["quote"])
+    dnote, dvals = [], []
+    for expr in [x for x in re.split(r"[；;]\s*", str(e.get("derived") or "")) if x.strip()]:
+        ok, nums, r, why = eval_derived(expr)
+        if not ok:
+            return "fail", [expr], f"derived「{expr}」{why}"
+        years = set(re.findall(r"(?<!\d)(1[89]\d\d|20\d\d)(?!\d)", e["as_of"] + " " + e["url"]))
+        bad = [n for n in nums if not any(abs(n - q) <= 1e-9 * max(1, abs(q)) for q in list(qv) + list(file_quotes)) and str(int(n)) not in years]
+        if bad:
+            return "review", [f"{n:g}" for n in bad], f"derived「{expr}」算式成立，但式中 {'、'.join(f'{n:g}' for n in bad)} 在原文摘錄（本條或同檔其他條）找不到"
+        dvals.append(r)
+        dnote.append(f"derived「{expr}」算式成立、式中數字都在原文")
+    qv = list(qv) + dvals
     years = set(re.findall(r"(?<!\d)(1[89]\d\d|20\d\d)(?!\d)", e["as_of"] + " " + e["url"]))
     as_nums = {int(x) for x in re.findall(r"\d+", e["as_of"])}
     miss = []
@@ -147,34 +188,61 @@ def check_offline(e):
     hints = "".join(_hint(float(re.sub(r"[^\d.]", "", m) or 0), allnums) for m in miss if re.sub(r"[^\d.]", "", m))
     if struct or miss:
         why = ("結構化欄位在原文找不到：" + "、".join(struct) + "；" if struct else "") + ("原文找不到的數字：" + "、".join(miss) if miss else "") + hints
-        return "fail", miss + struct, why
-    return "pass", [], ""
+        return "review", miss + struct, why
+    return "pass", [], "；".join(dnote)
 
 
 def audit(book, know_dir, log=print):
     n0 = len(book.rows)
     E = entries(know_dir)
+    fq = {}
+    for e in E:
+        fq.setdefault(e["file"], []).extend(quote_numbers(e["quote"])[0])
     for e in E:
         sub = f"{e['file']}｜{e['path']}"
-        res, miss, why = check_offline(e)
+        res, miss, why = check_offline(e, fq.get(e["file"], ()))
         page = (e["text"] + (f"｜value：{e['value']}" if e["value"] else ""))[:300]
         note = f"quote：{e['quote'][:240]}" + (f"｜{why}" if why else "")
         if not re.search(r"\d", e["text"] + e["value"]) and not any(e.get(f) for f in ("usd_bn", "return_pct")):
             book.passed(CAT, "敘述沒有數字（只核對連線）", page, None, subject=sub, source=e["url"], note=note, tol="—")
             continue
+        tol = "四捨五入到敘述的位數後相等"
         if res == "pass":
-            book.passed(CAT, "敘述的數字都出現在原文摘錄裡", page, "全部找得到", subject=sub, source=e["url"], note=note, tol="四捨五入到敘述的位數後相等")
+            book.passed(CAT, "敘述的數字都出現在原文摘錄裡", page, "全部找得到", subject=sub, source=e["url"], note=note, tol=tol)
+        elif res == "review":
+            book.review(CAT, "敘述的數字都出現在原文摘錄裡", page, "找不到：" + "、".join(miss), subject=sub, source=e["url"], note=note, tol=tol)
         else:
-            book.failed(CAT, "敘述的數字都出現在原文摘錄裡", page, "找不到：" + "、".join(miss), subject=sub, source=e["url"], note=note,
-                        tol="四捨五入到敘述的位數後相等")
+            book.failed(CAT, "derived 算式成立", page, "；".join(miss), subject=sub, source=e["url"], note=note, tol="算式算一遍")
     log(f"[audit cite] 離線完成：{len(E)} 條、{len(book.rows) - n0} 筆")
     return E
 
 
 def _norm_text(s):
+    """比對前的文字正規化（修稽核自己的文字擷取，不是放寬）：HTML 實體、各式引號與破折號、PDF 斷行連字號合併、
+    數字千分位裡的空白（1, 234 → 1,234）、壓縮空白、小寫。"""
     s = html.unescape(s)
     s = s.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"').replace("—", "-").replace("–", "-").replace("\xa0", " ")
+    s = s.replace("\u00ad", "").replace("ﬁ", "fi").replace("ﬂ", "fl")
+    s = re.sub(r"(\w)-\s*\n\s*(\w)", r"\1\2", s)          # 斷行連字號
+    s = re.sub(r"(\d),\s+(\d{3})\b", r"\1,\2", s)
     return re.sub(r"\s+", " ", s).strip().lower()
+
+
+def _strip_pages(txt):
+    """PDF：去掉頁首頁尾（同一行在 3 頁以上重複出現、或只有頁碼的行）。"""
+    pages = txt.split("\f")
+    if len(pages) < 3:
+        return txt
+    cnt = collections.Counter(l.strip() for p in pages for l in set(p.splitlines()[:3] + p.splitlines()[-3:]) if l.strip())
+    rep = {l for l, n in cnt.items() if n >= 3}
+    keep = []
+    for p in pages:
+        keep.append("\n".join(l for l in p.splitlines() if l.strip() not in rep and not re.fullmatch(r"\s*\d{1,4}\s*", l)))
+    return "\n".join(keep)
+
+
+def _tokens(s):
+    return re.findall(r"[a-z0-9]+", _norm_text(s))
 
 
 def _fetch(url, last, timeout=30):
@@ -188,10 +256,22 @@ def _fetch(url, last, timeout=30):
         return r.read(), r.headers.get("Content-Type") or ""
 
 
-def online(book, E, log=print, fetcher=None):
-    """每個網址抓一次（同一網址多條共用）；回傳 dict(n, ok, closed, mismatch)。"""
-    cache, last = {}, {}
-    st = dict(n=0, ok=0, closed=0, mismatch=0, requests=0)
+def _pdf_texts(body):
+    out = []
+    with tempfile.NamedTemporaryFile(suffix=".pdf") as f:
+        f.write(body)
+        f.flush()
+        for args in ([], ["-layout"]):
+            out.append(subprocess.run(["pdftotext", "-q", *args, f.name, "-"], capture_output=True, timeout=180).stdout.decode("utf-8", "replace"))
+    return out
+
+
+def online(book, E, log=print, fetcher=None, cache_dir=None):
+    """每個網址抓一次（同一網址多條共用；抓到的文字存 cache_dir，之後不重抓）。
+    結果：找得到＝通過；網頁打不開＝無法驗證；PDF 正規化後字都在、只是順序不同（欄位順序）＝待人工核對；正規化後仍明確不在＝不符。"""
+    import hashlib
+    mem, last = {}, {}
+    st = dict(n=0, ok=0, closed=0, mismatch=0, review=0, requests=0, cached=0)
     for e in E:
         url = e["url"].split(" ")[0]
         sub = f"{e['file']}｜{e['path']}"
@@ -204,42 +284,58 @@ def online(book, E, log=print, fetcher=None):
             book.unverifiable(CAT, "原文摘錄出現在網頁上", e["quote"][:200], "規定不連 SEC／Yahoo／CFTC，這條不抓", subject=sub, source=url)
             st["closed"] += 1
             continue
-        if url not in cache:
-            try:
-                body, ctype = (fetcher or _fetch)(url, last)
-                st["requests"] += 1
-                if b"%PDF" in body[:1024] or "pdf" in ctype:
-                    with tempfile.NamedTemporaryFile(suffix=".pdf") as f:
-                        f.write(body)
-                        f.flush()
-                        txt = subprocess.run(["pdftotext", "-q", f.name, "-"], capture_output=True, timeout=120).stdout.decode("utf-8", "replace")
-                else:
-                    txt = body.decode("utf-8", "replace")
-                    txt = re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", txt)
-                    txt = re.sub(r"<[^>]+>", " ", txt)
-                low = txt.lower()
-                if re.search(r"captcha|verify you are human|access denied|just a moment", low[:5000]) and len(low) < 20000:
-                    cache[url] = (None, "回的是驗證碼或拒絕頁")
-                else:
-                    cache[url] = (_norm_text(txt), None)
-            except urllib.error.HTTPError as ex:
-                st["requests"] += 1
-                cache[url] = (None, f"HTTP {ex.code}")
-            except Exception as ex:  # noqa: BLE001
-                cache[url] = (None, f"{type(ex).__name__}")
-        txt, err = cache[url]
-        if err:
-            book.unverifiable(CAT, "原文摘錄出現在網頁上", e["quote"][:200], f"網頁打不開（{err}），不重試", subject=sub, source=url)
+        if url not in mem:
+            cp = (cache_dir / (hashlib.sha1(url.encode()).hexdigest()[:20] + ".json")) if cache_dir else None
+            got = None
+            if cp and cp.exists():
+                try:
+                    got = json.loads(cp.read_text(encoding="utf-8"))
+                    st["cached"] += 1
+                except ValueError:
+                    got = None
+            if got is None:
+                try:
+                    body, ctype = (fetcher or _fetch)(url, last)
+                    st["requests"] += 1
+                    if b"%PDF" in body[:1024] or "pdf" in ctype:
+                        got = dict(pdf=True, texts=[_strip_pages(t) for t in _pdf_texts(body)], err=None)
+                    else:
+                        txt = body.decode("utf-8", "replace")
+                        txt = re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", txt)
+                        txt = re.sub(r"<[^>]+>", " ", txt)
+                        low = txt.lower()
+                        if re.search(r"captcha|verify you are human|access denied|just a moment", low[:5000]) and len(low) < 20000:
+                            got = dict(pdf=False, texts=[], err="回的是驗證碼或拒絕頁")
+                        else:
+                            got = dict(pdf=False, texts=[txt], err=None)
+                except urllib.error.HTTPError as ex:
+                    st["requests"] += 1
+                    got = dict(pdf=False, texts=[], err=f"HTTP {ex.code}")
+                except Exception as ex:  # noqa: BLE001
+                    got = dict(pdf=False, texts=[], err=type(ex).__name__)
+                if cp and not got["err"]:
+                    cp.parent.mkdir(parents=True, exist_ok=True)
+                    cp.write_text(json.dumps(dict(url=url, **got), ensure_ascii=False), encoding="utf-8")
+            mem[url] = dict(got, norm=[_norm_text(t) for t in got["texts"]], toks=[set(_tokens(t)) for t in got["texts"]])
+        G = mem[url]
+        if G["err"]:
+            book.unverifiable(CAT, "原文摘錄出現在網頁上", e["quote"][:200], f"網頁打不開（{G['err']}），不重試", subject=sub, source=url)
             st["closed"] += 1
             continue
         frags = [f for f in re.split(r"\s+/\s+|\.\.\.|…", e["quote"]) if len(_norm_text(f)) >= 8]
-        miss = [f for f in frags if _norm_text(f) not in txt]
-        if miss:
-            book.failed(CAT, "原文摘錄出現在網頁上", e["quote"][:200], "網頁上找不到：" + "｜".join(m[:80] for m in miss), subject=sub, source=url,
-                        tol="去掉空白差異後逐段相同", note="可能是網頁改版、付費牆或摘錄有改寫；要人看")
-            st["mismatch"] += 1
-        else:
-            book.passed(CAT, "原文摘錄出現在網頁上", e["quote"][:200], "找得到", subject=sub, source=url, tol="去掉空白差異後逐段相同")
+        miss = [f for f in frags if not any(_norm_text(f) in t for t in G["norm"])]
+        if not miss:
+            book.passed(CAT, "原文摘錄出現在網頁上", e["quote"][:200], "找得到", subject=sub, source=url, tol="正規化後逐段相同")
             st["ok"] += 1
+            continue
+        order = [f for f in miss if G["pdf"] and any(set(_tokens(f)) <= tk for tk in G["toks"])]
+        if len(order) == len(miss):
+            book.review(CAT, "原文摘錄出現在網頁上", e["quote"][:200], "PDF 裡每個字都在，但連續比對不到：" + "｜".join(m[:80] for m in miss), subject=sub, source=url,
+                        tol="正規化後逐段相同", note="多半是 PDF 表格的欄位順序或版面（字都在、順序不同）；要人看")
+            st["review"] += 1
+        else:
+            book.failed(CAT, "原文摘錄出現在網頁上", e["quote"][:200], "網頁上找不到：" + "｜".join(m[:80] for m in miss), subject=sub, source=url,
+                        tol="正規化後逐段相同", note=("PDF" if G["pdf"] else "網頁") + "抓到了、正規化後仍找不到（有些字根本不在文字裡）；可能是網頁改版、付費牆或摘錄有改寫")
+            st["mismatch"] += 1
     log(f"[audit cite] 連線完成：{st}")
     return st

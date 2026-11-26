@@ -24,15 +24,15 @@ EXTRA = r"""
     var b = tab ? tab.querySelector(".aud-bar") : null, out = { bar: !!b };
     if (!b) return out;
     var line = b.querySelector(".aud-line"), t = line ? line.textContent.replace(/,/g, "") : "";
-    var m = t.match(/這一頁 (\d+) 個數字.*?通過 (\d+)、不符 (\d+)、無法驗證 (\d+)/);
-    out.nums = m ? [+m[1], +m[2], +m[3], +m[4]] : null;
+    var m = t.match(/這一頁 (\d+) 個數字.*?通過 (\d+)、不符 (\d+)、待人工核對 (\d+)、無法驗證 (\d+)/);
+    out.nums = m ? [+m[1], +m[2], +m[3], +m[4], +m[5]] : null;
     out.warn = b.classList.contains("aud-warn");
     out.inDetails = !!b.closest("details");
     out.visible = !!b.getClientRects().length;
     var first = tab.firstElementChild, idx = Array.prototype.indexOf.call(tab.children, b);
     out.top = idx >= 0 && idx <= 1;
     out.rows = b.querySelectorAll("table.aud-tbl tbody tr").length;
-    out.csv = !!b.querySelector('a[href$="audit_checks.csv"]');
+    out.csv = !!b.querySelector('a[href$="audit_checks.csv"], a[href$="audit_checks_public.csv"]');
     out.seen = !!(b.querySelector(".aud-seen") && /看到什麼/.test(b.querySelector(".aud-seen").textContent));
     var inst = tab.querySelector(".prof-extra[data-extra=audit] .aud-line");
     out.inst = inst ? inst.textContent.replace(/,/g, "") : null;
@@ -69,13 +69,14 @@ def make_judge(tab, A):
         if not a.get("bar"):
             f.append("沒有稽核橫條")
             return f
-        if a.get("nums") != [want["n"], want["pass_"], want["fail"], want["unverifiable"]]:
-            f.append(f"橫條數字 {a.get('nums')} ≠ JSON {[want['n'], want['pass_'], want['fail'], want['unverifiable']]}")
+        exp = [want["n"], want["pass_"], want["fail"], want.get("review", 0), want["unverifiable"]]
+        if a.get("nums") != exp:
+            f.append(f"橫條數字 {a.get('nums')} ≠ JSON {exp}")
         if a.get("warn") != (want["fail"] > 0):
             f.append(f"警示色 {a.get('warn')}（不符 {want['fail']}）")
         if a.get("inDetails") or not a.get("visible") or not a.get("top"):
             f.append("橫條不是常駐在分頁最上面")
-        if (want["fail"] + want["unverifiable"]) and not a.get("rows"):
+        if (want["fail"] + want.get("review", 0) + want["unverifiable"]) and not a.get("rows"):
             f.append("明細點開後沒有列")
         if not a.get("csv"):
             f.append("沒有 CSV 連結")
@@ -87,10 +88,10 @@ def make_judge(tab, A):
             if a.get("inst") is None:
                 f.append("機構頁沒有「數字稽核（這家機構）」")
             elif c:
-                m = re.search(r"：(\d+) 個數字.*?通過 (\d+)、不符 (\d+)、無法驗證 (\d+)", a["inst"])
-                if not m or [int(x) for x in m.groups()] != [c["n"], c["pass_"], c["fail"], c["unverifiable"]]:
+                m = re.search(r"：(\d+) 個數字.*?通過 (\d+)、不符 (\d+)、待人工核對 (\d+)、無法驗證 (\d+)", a["inst"])
+                if not m or [int(x) for x in m.groups()] != [c["n"], c["pass_"], c["fail"], c.get("review", 0), c["unverifiable"]]:
                     f.append(f"機構 {key} 的筆數 {m.groups() if m else a['inst'][:60]} ≠ JSON {c}")
-                if (c["fail"] + c["unverifiable"]) and not a.get("instRows"):
+                if (c["fail"] + c.get("review", 0) + c["unverifiable"]) and not a.get("instRows"):
                     f.append("機構的明細點開後沒有列")
         return f
     return judge

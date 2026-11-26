@@ -58,9 +58,9 @@ NPORT_SITE = ROOT / "data" / "nport" / "site.json"
 # 四大市場熱錢部位（gfd/cot.py，2026-11-21）：data/cot/site.json（延後載入鍵 cot；「熱錢部位」分頁，沒有就是 null）
 COT_SITE = ROOT / "data" / "cot" / "site.json"
 # 數字稽核（gfd/audit.py，2026-11-26）：data/audit/site.json（延後載入鍵 audit；機構檔案與熱錢部位分頁最上面的稽核橫條，沒有就是 null）；
-# 每一筆檢查的 CSV 公開版複製到 docs/data/audit_checks.csv
+# 公開版複製 docs/data/audit_checks_public.csv（通過的逐筆只留在本機 data/audit/audit_checks.csv）
 AUDIT_SITE = ROOT / "data" / "audit" / "site.json"
-AUDIT_CSV = ROOT / "data" / "audit" / "audit_checks.csv"
+AUDIT_CSV = ROOT / "data" / "audit" / "audit_checks_public.csv"     # 公開版只放不符／待人工核對／無法驗證的明細＋通過筆數彙總
 # 台股資金面（gfd/twmarket.py，2026-11-17）：data/twmarket/site.json（延後載入鍵 twmarket；「台股」分頁，沒有就是 null）
 TWMARKET_SITE = ROOT / "data" / "twmarket" / "site.json"
 # 事件研究（gfd/casestudy.py，2026-11-12）：data/casestudy/site.json＝事件清單＋全部研究表（延後載入鍵 casestudy；沒有就是 null）

@@ -12,8 +12,8 @@
 """
 import math
 
-PASS, FAIL, UNVER, DISC = "pass", "fail", "unverifiable", "disclosed"
-RESULT_ZH = {PASS: "通過", FAIL: "不符", UNVER: "無法驗證", DISC: "已揭露的差異"}
+PASS, FAIL, UNVER, DISC, REVIEW = "pass", "fail", "unverifiable", "disclosed", "review"
+RESULT_ZH = {PASS: "通過", FAIL: "不符", UNVER: "無法驗證", DISC: "已揭露的差異", REVIEW: "待人工核對"}
 PP = 0.005                       # 個百分點
 EPS = 1e-12
 
@@ -100,6 +100,11 @@ class Book:
         """沒有數值比較的判定（例：設定表格式正確）。"""
         self.rows.append(dict(id=self._id(cat), cat=cat, tab=tab, inst=inst, subject=subject, period=str(period), item=item, page=_j(page),
                               calc=_j(calc), diff=None, tol=tol, result=PASS, source=source, note=note))
+
+    def review(self, cat, item, page, calc, subject="", period="", source="", note="", tab="profiles", inst=None, tol="規則判定"):
+        """待人工核對：規則找不到證據、但也不能判定是錯（例：敘述裡有原文摘錄沒有的數字）。"""
+        self.rows.append(dict(id=self._id(cat), cat=cat, tab=tab, inst=inst, subject=subject, period=str(period), item=item, page=_j(page),
+                              calc=_j(calc), diff=None, tol=tol, result=REVIEW, source=source, note=note))
 
     def failed(self, cat, item, page, calc, subject="", period="", source="", note="", tab="profiles", inst=None, tol="規則判定"):
         self.rows.append(dict(id=self._id(cat), cat=cat, tab=tab, inst=inst, subject=subject, period=str(period), item=item, page=_j(page),

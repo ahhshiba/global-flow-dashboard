@@ -488,6 +488,7 @@ def audit(book, cache, site, log=print):
     mine = [r for r in rows if r["inst"]]
     segs = segments(mine, asof)
     rng = random.Random(20261126)          # 事前固定的種子：每家抽 24 個月
+    OUT = {}
     for I in site["institutions"]:
         k, lab = I["key"], I["label"]
         ri = [r for r in mine if r["inst"] == k]
@@ -504,6 +505,7 @@ def audit(book, cache, site, log=print):
         for n in I["names"]:
             C(CAT, f"申報主體筆數：{n['src']}｜{n['name']}", n["rows"], nm.get((n["src"], n["name"]), 0), subject=lab, inst=k)
         cur = sorted([e for e in si if e["state"] == "open"], key=lambda e: (-e["last"], e["issuer"]))
+        OUT[k] = dict(current_issuers=len({e["isin"] for e in cur}), n_current=len(cur))
         C(CAT, "現行清單筆數", len(I["current"]), len(cur), subject=lab, inst=k)
         C(CAT, "現行清單的發行公司數", I["current_issuers"], len({e["isin"] for e in cur}), subject=lab, inst=k)
         C(CAT, "過期段數", I["stale"], sum(1 for e in si if e["state"] == "stale"), subject=lab, inst=k)
@@ -534,3 +536,4 @@ def audit(book, cache, site, log=print):
                 pp = (I["monthly"].get(c) or {}).get("pct", [None] * len(months))[j]
                 C(CAT, f"每月揭露中比例合計：{c}", pp, mon[c]["pct"][j], "pct", nd=2, subject=lab, inst=k, period=months[j])
     log(f"[audit shorts] 完成：{len(book.rows) - n0} 筆")
+    return OUT

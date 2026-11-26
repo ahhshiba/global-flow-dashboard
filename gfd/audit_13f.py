@@ -757,7 +757,7 @@ def _top(dd, kind, key, n):
     return sorted((d for d in dd if d["kind"] == kind), key=lambda d: (key(d), d["key"]))[:n]
 
 
-def audit(book, raw, site, prof, log=print):
+def audit(book, raw, site, prof, log=print, holdings=None):
     """site＝data/inst13f/site.json、prof＝profiles.json（可為 None）。回傳 dict(R, S)（給設定類與選做的人工核對表用）。"""
     R = compute(raw, log=log)
     Y = R["years"]
@@ -942,7 +942,7 @@ def audit(book, raw, site, prof, log=print):
 
     # ── 最新兩季（機構檔案才有） ──
     by_pair = collections.defaultdict(list)
-    Q = {}
+    Q, QD = {}, {}
     for inst in (I.INSTITUTIONS if prof else []):
         k = inst["key"]
         got = R["quarters"].get(k)
@@ -997,6 +997,7 @@ def audit(book, raw, site, prof, log=print):
             C(CAT, "同一對季別的機構數（分割判斷用）", pq["n_groups"], len(by_pair[pair]), subject=sub, period=r["report"], inst=k, source=src)
             dd = diffs_of(prev, cb[k], plan.get(k, {}))
             pairs = recode(prev, cb[k])
+            QD[k] = dict(report=r["report"], prev_report=got[0][0]["report"], dd=dd, pairs=pairs)
             skip = {o for o, _ in pairs} | {n for _, n in pairs}
             dk = [x for x in dd if x["key"] not in skip]
             for kind in ("add", "cut", "new", "exit", "hold", "unsure"):
@@ -1010,6 +1011,10 @@ def audit(book, raw, site, prof, log=print):
         # 分類本身：最新一季前 30 大，產業是否等於 SIC 對照（或覆寫表）的結果；名稱對照列給人看
         top30 = sorted(st.items(), key=lambda kv: (-kv[1]["value"], kv[0]))[:30]
         pg = {t["cusip"]: t.get("sector") for t in pq["top"]}
+        HY = ((holdings or {}).get(k) or {}).get("years") or []
+        if HY and HY[-1]["report"] == r["report"]:       # 持股瀏覽器（每列都有產業）：前 30 大都有頁面值
+            for row in HY[-1]["rows"]:
+                pg.setdefault(row[7], row[3])
         for i, (kk, v) in enumerate(top30):
             sec, how, cik = S.classify(v["name"], v.get("cls", ""), v.get("cusip") or kk)
             sub2 = (S.subs.get(cik) or S.found.get(cik) or {}) if cik else {}
@@ -1028,7 +1033,7 @@ def audit(book, raw, site, prof, log=print):
                 else:
                     C(CAT, f"分類抽查：最新一季第 {i + 1} 名的產業＝SIC 對照", pg[v["cusip"]], expect, subject=sub, period=r["report"], inst=k, source=src, note=note)
             else:
-                book.unverifiable(CAT, f"分類抽查：最新一季第 {i + 1} 名的產業", None, "頁面只列前 20 大的逐檔產業（第 21～30 名只進產業加總）；"
+                book.unverifiable(CAT, f"分類抽查：最新一季第 {i + 1} 名的產業", None, "頁面（最新一季前 20 大與持股瀏覽器）沒有這一檔的逐檔產業；"
                                   f"獨立分類＝{sec}（{how}）；" + note, subject=sub, period=r["report"], inst=k, source=src, calc=sec)
     log(f"[audit 13f] 最新一季比完：{len(book.rows)} 筆")
 
@@ -1098,4 +1103,4 @@ def audit(book, raw, site, prof, log=print):
                 C(CAT, f"20 年總表 {cell['target']} 欄總市值", cell["total"], Y[(k, yy)]["total"], "money", subject=row["label"], period=yy, inst=k)
                 C(CAT, f"20 年總表 {cell['target']} 欄檔數", cell["n_pos"], Y[(k, yy)]["n_pos"], subject=row["label"], period=yy, inst=k)
     log(f"[audit 13f] 完成：{sum(1 for r in book.rows if r['cat'] == CAT)} 筆")
-    return dict(R=R, S=S)
+    return dict(R=R, S=S, diffs=mydiff, QD=QD, Q=Q)

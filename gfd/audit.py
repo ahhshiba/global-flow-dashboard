@@ -41,10 +41,12 @@ OUT = DATA / "audit"
 KNOW = ROOT / "settings" / "knowledge"
 VERSION = "audit-1"
 TPE = dt.timezone(dt.timedelta(hours=8))
-CATS = ("13f", "nport", "shorts", "cot", "cite", "config")
-CAT_ZH = {"13f": "13F 持股", "nport": "N-PORT 基金持股", "shorts": "具名空單", "cot": "熱錢部位（CFTC）", "cite": "知識檔出處", "config": "設定表"}
+CATS = ("13f", "nport", "shorts", "cot", "holdings", "bs", "alloc", "cite", "config")
+CAT_ZH = {"13f": "13F 持股", "nport": "N-PORT 基金持股", "shorts": "具名空單", "cot": "熱錢部位（CFTC）", "holdings": "持股瀏覽器與 N-PORT 明細",
+          "bs": "波克夏資產負債表", "alloc": "總資產配置與跨機構總表", "cite": "知識檔出處", "config": "設定表"}
 TAB_ZH = {"profiles": "機構檔案", "cot": "熱錢部位"}
 CSV_NAME = "audit_checks.csv"
+CSV_PUBLIC = "audit_checks_public.csv"
 ONLINE_NAME = "cite_online.json"
 COT_PREV = "cot_test_prev.json"
 SITE_FILES = {"inst13f": DATA / "inst13f" / "site.json", "profiles": DATA / "inst13f" / "profiles.json", "nport": DATA / "nport" / "site.json",
@@ -52,6 +54,7 @@ SITE_FILES = {"inst13f": DATA / "inst13f" / "site.json", "profiles": DATA / "ins
 METHOD = [
     "每個數字由獨立程式（gfd/audit_*.py）從原始檔重算：SEC 13F 與 N-PORT 原始申報、英德荷日主管機關的空單原始檔、CFTC 持倉報告壓縮檔；不呼叫產生網站數字的程式，只共用設定表（機構清單、分割表、SIC 對照表、標的代碼）。",
     "容許誤差事前寫死：整數與檔數完全相等；金額相對差 ≤ 1e-9（網站存整數美元的，四捨五入後相同）；比重 |差| ≤ 0.005 個百分點，網站存的位數較粗時取半個顯示單位；13F 封面總值對帳照原規則 ±0.5%。",
+    "待人工核對＝規則找不到證據、但也不能判定是錯（知識檔敘述裡有原文摘錄沒有的數字；PDF 表格字都在但順序不同），逐條列出找不到的是什麼；知識檔可以加 derived 欄位寫明算式（例 \"2008 − 1975 = 33\"），稽核會真的算一遍、式中每個數字都要在原文摘錄裡。",
     "無法驗證＝沒有獨立的東西可比，原因寫在每一筆（例：頁面只列前 20 大的逐檔產業、同期價格來自 Yahoo 快取、第一次執行沒有上一版可比）。",
     "危機段與平時的起訖日來自事件研究的價格分段，本稽核照網站給的日期重算部位，不重算分段本身。",
 ]
@@ -157,59 +160,108 @@ def audit_config(book, raw13, sic_dir, log=print):
 
 
 # ───────────────────────── 全部跑一次 ─────────────────────────
+def _holdings(data):
+    out = {}
+    for f in sorted((data / "inst13f").glob("holdings_*.json")):
+        j = _load(f)
+        if j:
+            out[j.get("key") or f.stem[9:]] = j
+    return out
+
+
+DEPS = {"holdings": ("13f", "nport"), "alloc": ("13f", "nport", "shorts", "bs"), "bs": ("13f",)}
+
+
 def run_all(only=None, log=print, data=DATA, know=KNOW, out=OUT):
+    """only＝只跑一類；那一類需要的前置類別（例：持股瀏覽器要先有 13F 與 N-PORT 的重算）另外跑，但不記進帳本。"""
     book = K.Book()
     t0 = time.monotonic()
     times = {}
-    sites = {k: _load(p) for k, p in SITE_FILES.items()} if data == DATA else {k: _load(data / p.relative_to(DATA)) for k, p in SITE_FILES.items()}
+    sites = {k: _load(data / p.relative_to(DATA)) for k, p in SITE_FILES.items()}
+    H = _holdings(data)
+    ctx = {}
     want = [only] if only else list(CATS)
-    for cat in want:
+    order = []
+    for c in want:
+        for d in DEPS.get(c, ()):
+            for dd in DEPS.get(d, ()):
+                if dd not in order:
+                    order.append(dd)
+            if d not in order:
+                order.append(d)
+        if c not in order:
+            order.append(c)
+    for cat in order:
         t = time.monotonic()
+        bk = book if cat in want else K.Book()
+        lg = log if cat in want else (lambda *a: None)
         try:
             if cat == "13f":
                 from . import audit_13f as A
                 if sites["inst13f"] is None:
-                    book.unverifiable("13f", "13F 網站資料", None, "data/inst13f/site.json 讀不到")
+                    bk.unverifiable("13f", "13F 網站資料", None, "data/inst13f/site.json 讀不到")
                 else:
-                    A.audit(book, data / "raw" / "inst13f", sites["inst13f"], sites["profiles"], log=log)
+                    ctx["13f"] = A.audit(bk, data / "raw" / "inst13f", sites["inst13f"], sites["profiles"], log=lg, holdings=H)
             elif cat == "nport":
                 from . import audit_nport as A
                 if sites["nport"] is None:
-                    book.unverifiable("nport", "N-PORT 網站資料", None, "data/nport/site.json 讀不到")
+                    bk.unverifiable("nport", "N-PORT 網站資料", None, "data/nport/site.json 讀不到")
                 else:
-                    A.audit(book, data / "raw" / "nport", sites["nport"], log=log)
+                    ctx["nport"] = A.audit(bk, data / "raw" / "nport", sites["nport"], log=lg)
             elif cat == "shorts":
                 from . import audit_shorts as A
                 if sites["shorts"] is None:
-                    book.unverifiable("shorts", "空單網站資料", None, "data/shorts/site.json 讀不到")
+                    bk.unverifiable("shorts", "空單網站資料", None, "data/shorts/site.json 讀不到")
                 else:
-                    A.audit(book, data / "raw" / "shorts", sites["shorts"], log=log)
+                    ctx["shorts"] = A.audit(bk, data / "raw" / "shorts", sites["shorts"], log=lg)
             elif cat == "cot":
                 from . import audit_cot as A
                 if sites["cot"] is None:
-                    book.unverifiable("cot", "熱錢部位網站資料", None, "data/cot/site.json 讀不到", tab="cot")
+                    bk.unverifiable("cot", "熱錢部位網站資料", None, "data/cot/site.json 讀不到", tab="cot")
                 else:
-                    A.audit(book, data / "raw" / "cot", sites["cot"], out / COT_PREV, log=log)
+                    A.audit(bk, data / "raw" / "cot", sites["cot"], out / COT_PREV, log=lg)
+            elif cat == "holdings":
+                from . import audit_alloc as A
+                if not H or "13f" not in ctx:
+                    bk.unverifiable("holdings", "持股瀏覽器", None, "沒有 data/inst13f/holdings_*.json 或 13F 重算失敗")
+                else:
+                    A.audit_holdings(bk, H, ctx["13f"], sites["profiles"], ctx.get("nport") or dict(fam={}, funds={}), log=lg)
+            elif cat == "bs":
+                from . import audit_alloc as A
+                brk = next((x for x in (sites["profiles"] or {}).get("institutions") or [] if x["key"] == "berkshire"), None)
+                if not brk or not brk.get("bs") or "13f" not in ctx:
+                    bk.unverifiable("bs", "波克夏資產負債表", None, "profiles.json 沒有 bs 或 13F 重算失敗")
+                    ctx["bs"] = {}
+                else:
+                    ctx["bs"] = A.audit_bs(bk, brk["bs"], data / "raw" / "berkshire_bs", data / "raw" / "sic" / "companyfacts_CIK0001067983.json", know, ctx["13f"], log=lg)
+            elif cat == "alloc":
+                from . import audit_alloc as A
+                if not sites["profiles"] or "13f" not in ctx:
+                    bk.unverifiable("alloc", "總資產配置", None, "profiles.json 讀不到或 13F 重算失敗")
+                else:
+                    A.audit_mix(bk, sites["profiles"], ctx["13f"], ctx.get("nport") or dict(fam={}, funds={}), ctx.get("shorts") or {}, ctx.get("bs") or {}, H, know,
+                                sites["nport"], log=lg)
             elif cat == "cite":
                 from . import audit_cite as A
-                A.audit(book, know, log=log)
+                A.audit(bk, know, log=lg)
                 on = _load(out / ONLINE_NAME)
                 if on and on.get("rows"):
                     for r in on["rows"]:
-                        book.rows.append(dict(r, id=book._id("cite"), note=(r.get("note") or "") + f"（連線核對 {on.get('at', '')[:10]}）"))
+                        bk.rows.append(dict(r, id=bk._id("cite"), note=(r.get("note") or "") + f"（連線核對 {on.get('at', '')[:10]}）"))
             elif cat == "config":
-                audit_config(book, data / "raw" / "inst13f", data / "raw" / "sic", log=log)
+                audit_config(bk, data / "raw" / "inst13f", data / "raw" / "sic", log=lg)
         except Exception as exc:  # noqa: BLE001
             import traceback
             log(f"[audit] {cat} 失敗：{exc!r}｜{traceback.format_exc().strip().splitlines()[-3:]}")
-            book.unverifiable(cat, "這一類稽核", None, f"稽核程式本身出錯：{type(exc).__name__}: {exc}", tab="cot" if cat == "cot" else "profiles")
-        times[cat] = round(time.monotonic() - t, 1)
+            bk.unverifiable(cat, "這一類稽核", None, f"稽核程式本身出錯：{type(exc).__name__}: {exc}", tab="cot" if cat == "cot" else "profiles")
+        if cat in want:
+            times[cat] = round(time.monotonic() - t, 1)
     return book, dict(seconds=round(time.monotonic() - t0, 1), per_cat=times)
 
 
 def _counts(rows):
     c = collections.Counter(r["result"] for r in rows)
-    return dict(n=len(rows), pass_=c[K.PASS] + c[K.DISC], fail=c[K.FAIL], unverifiable=c[K.UNVER], disclosed=c[K.DISC])
+    return dict(n=len(rows), pass_=c[K.PASS] + c[K.DISC], fail=c[K.FAIL], review=c[K.REVIEW], unverifiable=c[K.UNVER], disclosed=c[K.DISC])
 
 
 def site_payload(book, meta, today=None):
@@ -238,7 +290,7 @@ def site_payload(book, meta, today=None):
                 cat_zh=CAT_ZH, tab_zh=TAB_ZH, method=METHOD, total=_counts(rows), by_cat=by_cat, by_tab=by_tab, by_inst=by_inst,
                 fail_kinds=[dict(cat=c, item=i, n=n) for (c, i), n in fail_kinds.most_common(60)],
                 unver_kinds=[dict(cat=c, why=w, n=n) for (c, w), n in why.most_common(40)],
-                cols=cols, detail=detail, csv=f"data/{CSV_NAME}")
+                cols=cols, detail=detail, csv=f"data/{CSV_PUBLIC}", csv_local=f"data/audit/{CSV_NAME}")
 
 
 def write_outputs(book, meta, out=OUT):
@@ -250,7 +302,21 @@ def write_outputs(book, meta, out=OUT):
     for r in book.rows:
         w.writerow([r["id"], CAT_ZH.get(r["cat"], r["cat"]), TAB_ZH.get(r["tab"], r["tab"]), r.get("inst") or "", r["subject"], r["period"], r["item"],
                     r["page"], r["calc"], "" if r["diff"] is None else f"{r['diff']:.6g}", r["tol"], K.RESULT_ZH[r["result"]], r["source"], r["note"]])
-    for name, text in ((CSV_NAME, "﻿" + buf.getvalue()), ("site.json", json.dumps(site_payload(book, meta), ensure_ascii=False, separators=(",", ":")))):
+    # 公開版：只放不符、待人工核對、無法驗證、已揭露差異的全部明細＋每類別通過筆數彙總（通過的逐筆只留在本機 data/audit/audit_checks.csv）
+    pub = io.StringIO()
+    wp = csv.writer(pub)
+    wp.writerow(cols)
+    for cat in CATS:
+        rs = [r for r in book.rows if r["cat"] == cat]
+        if rs:
+            n = sum(1 for r in rs if r["result"] == K.PASS)
+            wp.writerow([f"{cat}-pass", CAT_ZH[cat], "", "", "（彙總）", "", f"通過 {n:,} 筆（逐筆在本機 data/audit/{CSV_NAME}）", "", "", "", "", "通過", "", ""])
+    for r in book.rows:
+        if r["result"] != K.PASS:
+            wp.writerow([r["id"], CAT_ZH.get(r["cat"], r["cat"]), TAB_ZH.get(r["tab"], r["tab"]), r.get("inst") or "", r["subject"], r["period"], r["item"],
+                         r["page"], r["calc"], "" if r["diff"] is None else f"{r['diff']:.6g}", r["tol"], K.RESULT_ZH[r["result"]], r["source"], r["note"]])
+    for name, text in ((CSV_NAME, "\ufeff" + buf.getvalue()), (CSV_PUBLIC, "\ufeff" + pub.getvalue()),
+                       ("site.json", json.dumps(site_payload(book, meta), ensure_ascii=False, separators=(",", ":")))):
         tmp = out / (name + ".tmp")
         tmp.write_text(text, encoding="utf-8")
         tmp.replace(out / name)
@@ -291,7 +357,7 @@ def build(log=print, force=False):
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "fingerprint").write_text(fingerprint() + "\n", encoding="utf-8")
     c = _counts(book.rows)
-    log(f"[audit] {c['n']:,} 筆：通過 {c['pass_']:,}、不符 {c['fail']:,}、無法驗證 {c['unverifiable']:,}（{meta['seconds']} 秒）→ {OUT / 'site.json'}")
+    log(f"[audit] {c['n']:,} 筆：通過 {c['pass_']:,}、不符 {c['fail']:,}、待人工核對 {c['review']:,}、無法驗證 {c['unverifiable']:,}（{meta['seconds']} 秒）→ {OUT / 'site.json'}")
     return c
 
 
@@ -299,16 +365,16 @@ def build(log=print, force=False):
 def markdown(S):
     L = [f"# 數字稽核（{S['built']}，{S['version']}，跑一次 {S['seconds']} 秒）", ""]
     t = S["total"]
-    L.append(f"全部 {t['n']:,} 筆：通過 {t['pass_']:,}（其中已揭露的差異 {t['disclosed']}）、不符 {t['fail']:,}、無法驗證 {t['unverifiable']:,}。")
-    L += ["", "| 類別 | 檢查 | 通過 | 不符 | 無法驗證 | 秒 |", "|---|---:|---:|---:|---:|---:|"]
+    L.append(f"全部 {t['n']:,} 筆：通過 {t['pass_']:,}（其中已揭露的差異 {t['disclosed']}）、不符 {t['fail']:,}、待人工核對 {t['review']:,}、無法驗證 {t['unverifiable']:,}。")
+    L += ["", "| 類別 | 檢查 | 通過 | 不符 | 待人工核對 | 無法驗證 | 秒 |", "|---|---:|---:|---:|---:|---:|---:|"]
     for c, v in S["by_cat"].items():
-        L.append(f"| {S['cat_zh'][c]} | {v['n']:,} | {v['pass_']:,} | {v['fail']:,} | {v['unverifiable']:,} | {(S.get('per_cat') or {}).get(c, '')} |")
-    L += ["", "分頁：" + "；".join(f"{S['tab_zh'][k]} {v['n']:,} 筆（通過 {v['pass_']:,}、不符 {v['fail']:,}、無法驗證 {v['unverifiable']:,}）" for k, v in S["by_tab"].items()), ""]
+        L.append(f"| {S['cat_zh'][c]} | {v['n']:,} | {v['pass_']:,} | {v['fail']:,} | {v['review']:,} | {v['unverifiable']:,} | {(S.get('per_cat') or {}).get(c, '')} |")
+    L += ["", "分頁：" + "；".join(f"{S['tab_zh'][k]} {v['n']:,} 筆（通過 {v['pass_']:,}、不符 {v['fail']:,}、待人工核對 {v['review']:,}、無法驗證 {v['unverifiable']:,}）" for k, v in S["by_tab"].items()), ""]
     L += ["## 做法與容許誤差", ""] + [f"- {x}" for x in S["method"]] + [""]
     L += ["## 不符的種類（前 60 種）", "", "| 類別 | 項目 | 筆數 |", "|---|---|---:|"] + [f"| {S['cat_zh'][x['cat']]} | {x['item']} | {x['n']} |" for x in S["fail_kinds"]]
     L += ["", "## 無法驗證的原因（前 40 種）", "", "| 類別 | 原因 | 筆數 |", "|---|---|---:|"] + [f"| {S['cat_zh'][x['cat']]} | {x['why']} | {x['n']} |" for x in S["unver_kinds"]]
     ix = {c: k for k, c in enumerate(S["cols"])}
-    for res, title in ((K.FAIL, "全部不符"), (K.UNVER, "全部無法驗證"), (K.DISC, "已揭露的差異")):
+    for res, title in ((K.FAIL, "全部不符"), (K.REVIEW, "全部待人工核對"), (K.UNVER, "全部無法驗證"), (K.DISC, "已揭露的差異")):
         rows = [r for r in S["detail"] if r[ix["result"]] == res]
         L += ["", f"## {title}（{len(rows):,} 筆）", "", "| id | 機構／標的 | 期間 | 項目 | 頁面值 | 重算值 | 來源 | 說明 |", "|---|---|---|---|---|---|---|---|"]
         for r in rows:
@@ -440,7 +506,36 @@ def selftest():
     ok(AC.check_offline(e)[0] == "pass", "1,450 億＝145 billion、2013 對 as_of")
     e2 = dict(e, text="2013 年全公司管理約 1,550 億美元", usd_bn=155.0)
     r = AC.check_offline(e2)
-    ok(r[0] == "fail" and "1,550 億" in r[1] and "usd_bn=155" in r[1], "改壞一個數字（1,550 億）→ 不符，並列出找不到的數字")
+    ok(r[0] == "review" and "1,550 億" in r[1] and "usd_bn=155" in r[1], "改壞一個數字（1,550 億）→ 待人工核對，並列出找不到的數字")
+    e3 = dict(e, text="比 2008 年雷曼倒閉早 33 年", quote="founded in 1975; Lehman collapsed in 2008", usd_bn=None, derived="2008 − 1975 = 33")
+    ok(AC.check_offline(e3)[0] == "pass", "derived「2008 − 1975 = 33」算式成立、式中數字都在原文 → 通過")
+    ok(AC.check_offline(dict(e3, derived="2008 − 1975 = 34"))[0] == "fail", "derived 算式算錯 → 不符")
+    ok(AC.check_offline(dict(e3, derived=None))[0] == "review", "敘述有原文沒有的數字（33）→ 待人工核對（不是不符）")
+    ok(AC._norm_text("assets of $1, 234 mil-\nlion") == "assets of $1,234 million", "PDF 正規化：千分位空白、斷行連字號")
+
+    print("[audit selftest] 波克夏 R 頁（假檔：合併段＋兩大塊）與持股瀏覽器")
+    from . import audit_alloc as AA
+    from . import brk_bs as BSm
+    page = BSm._fake_htm("Consolidated Balance Sheets - USD ($)", "$ in Millions", [
+        ("Cash and cash equivalents", 50), ("Total assets", 1000), ("Berkshire shareholders' equity", 600),
+        ("Insurance and Other", None), ("Cash and cash equivalents", 40), ("Short-term investments in U.S. Treasury Bills", 300),
+        ("Investments in equity securities", 250), ("Equity method investments", 20), ("Total investments", 570), ("Inventories", 90), ("Total assets", 700),
+        ("Railroad, Utilities and Energy", None), ("Cash and cash equivalents", 10), ("Property, plant and equipment", 290), ("Total assets", 300)])
+    M = AA.bs_sum(AA.read_r_page(page))
+    ok(M and M["assets"] == 1000e6 and M["sums"]["cash"] == 50e6 and M["sums"]["tbills"] == 300e6 and M["sums"]["equity"] == 250e6 and M["sums"]["eqm"] == 20e6
+       and M["seg_total"] == 1000e6 and M["se"] == 600e6, "合併總資產、各大塊相加（合併段不重複算、小計不加）、股東權益")
+
+    class _S:
+        def sector(self, v, k):
+            return "科技"
+
+        def classify(self, *a):
+            return ("科技", "", None)
+    st = {f"C{i:07d}": dict(name=f"N{i}", value=float(1000 - i), shares=10.0, cusip=f"C{i:07d}0", cls="") for i in range(200)}
+    Hp = AA.holdings_period(st, {}, None, [], _S(), False)
+    eq = sum(v["value"] for v in st.values())
+    ok(len(Hp["rows"]) + Hp["other"]["n"] == 200 and abs(sum(r[1] for r in Hp["rows"]) + Hp["other"]["value"] - eq) < 1e-6,
+       f"持股瀏覽器：列出 {len(Hp['rows'])} 列＋其他 {Hp['other']['n']} 檔＝全部、比重合計 100%")
     print(f"[audit selftest] {'通過' if not fails else f'{len(fails)} 項失敗'}")
     return 0 if not fails else 1
 
@@ -465,11 +560,11 @@ def main(argv=None):
         from . import audit_cite as AC
         book = K.Book()
         E = AC.entries(KNOW)
-        st = AC.online(book, E)
+        st = AC.online(book, E, cache_dir=OUT / "cite_cache")
         OUT.mkdir(parents=True, exist_ok=True)
         (OUT / ONLINE_NAME).write_text(json.dumps(dict(at=dt.datetime.now(TPE).isoformat(timespec="seconds"), stats=st, rows=book.rows), ensure_ascii=False),
                                        encoding="utf-8")
-        print(f"[audit] 連線核對 {st['n']} 條：找得到 {st['ok']}、打不開 {st['closed']}、不符 {st['mismatch']}；請求 {st['requests']} 次 → {OUT / ONLINE_NAME}")
+        print(f"[audit] 連線核對 {st['n']} 條：找得到 {st['ok']}、待人工核對 {st['review']}、打不開 {st['closed']}、不符 {st['mismatch']}；請求 {st['requests']} 次（快取 {st['cached']}） → {OUT / ONLINE_NAME}")
         print("[audit] 重跑離線稽核把結果併進網頁：python3 -m gfd.audit")
         return 0
     book, meta = run_all(only=a.only)
@@ -477,10 +572,10 @@ def main(argv=None):
     if not a.only:
         write_outputs(book, meta)
         (OUT / "fingerprint").write_text(fingerprint() + "\n", encoding="utf-8")
-    print(f"[audit] {c['n']:,} 筆：通過 {c['pass_']:,}（已揭露差異 {c['disclosed']}）、不符 {c['fail']:,}、無法驗證 {c['unverifiable']:,}；{meta}")
+    print(f"[audit] {c['n']:,} 筆：通過 {c['pass_']:,}（已揭露差異 {c['disclosed']}）、不符 {c['fail']:,}、待人工核對 {c['review']:,}、無法驗證 {c['unverifiable']:,}；{meta}")
     for cat, v in collections.OrderedDict((k, _counts([r for r in book.rows if r["cat"] == k])) for k in CATS).items():
         if v["n"]:
-            print(f"  {CAT_ZH[cat]}：{v['n']:,} 筆、通過 {v['pass_']:,}、不符 {v['fail']:,}、無法驗證 {v['unverifiable']:,}")
+            print(f"  {CAT_ZH[cat]}：{v['n']:,} 筆、通過 {v['pass_']:,}、不符 {v['fail']:,}、待人工核對 {v['review']:,}、無法驗證 {v['unverifiable']:,}")
     return 2 if c["fail"] else 0
 
 

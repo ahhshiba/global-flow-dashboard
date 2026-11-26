@@ -5,8 +5,8 @@
 (function () {
   if (typeof TAB_NEEDS === "undefined" || typeof TABS === "undefined") return;
   for (const k of ["profiles", "cot"]) if (TAB_NEEDS[k] && !TAB_NEEDS[k].includes("audit")) TAB_NEEDS[k].push("audit");
-  const RES = { fail: "不符", unverifiable: "無法驗證", disclosed: "已揭露的差異" };
-  const csvHref = () => (GFD.public ? "data/audit_checks.csv" : "data/audit/audit_checks.csv");
+  const RES = { fail: "不符", review: "待人工核對", unverifiable: "無法驗證", disclosed: "已揭露的差異" };
+  const csvHref = () => (GFD.public ? "data/audit_checks_public.csv" : "data/audit/audit_checks.csv");
   const num = (v) => (fin(v) ? v.toLocaleString("en-US") : "—");
 
   function rowsOf(A, pred) {
@@ -37,7 +37,7 @@
     };
     host.append(h("div", { class: "aud-filters" },
       sel("類別", [["", "全部"], ...cats.map((c) => [c, A.cat_zh[c] || c])], (v) => { cat = v; }),
-      sel("結果", [["", "全部"], ["fail", "不符"], ["unverifiable", "無法驗證"], ["disclosed", "已揭露的差異"]], (v) => { res = v; })), body);
+      sel("結果", [["", "全部"], ["fail", "不符"], ["review", "待人工核對"], ["unverifiable", "無法驗證"], ["disclosed", "已揭露的差異"]], (v) => { res = v; })), body);
     draw();
     return host;
   }
@@ -46,11 +46,11 @@
   function seen(A, rows) {
     const cnt = (key) => { const m = new Map(); rows.forEach((r) => { const k = key(r); m.set(k, (m.get(k) || 0) + 1); }); return [...m.entries()].sort((a, b) => b[1] - a[1]); };
     const f = cnt((r) => (r.result === "fail" ? `${A.cat_zh[r.cat] || r.cat}：${String(r.item).replace(/\d+/g, "#").replace(/[：:].*$/, "")}` : null)).filter(([k]) => k);
-    const u = cnt((r) => (r.result === "unverifiable" ? `${A.cat_zh[r.cat] || r.cat}：${String(r.note || "").slice(0, 30)}` : null)).filter(([k]) => k);
+    const u = cnt((r) => (r.result === "unverifiable" || r.result === "review" ? `${A.cat_zh[r.cat] || r.cat}：${String(r.note || "").slice(0, 30)}` : null)).filter(([k]) => k);
     const parts = [];
     if (f.length) parts.push(`不符最多的是「${f[0][0]}」（${num(f[0][1])} 筆）` + (f.length > 1 ? `，其次「${f[1][0]}」（${num(f[1][1])} 筆）` : ""));
     else parts.push("沒有不符");
-    if (u.length) parts.push(`無法驗證最多的原因是「${u[0][0]}…」（${num(u[0][1])} 筆）`);
+    if (u.length) parts.push(`待人工核對或無法驗證最多的原因是「${u[0][0]}…」（${num(u[0][1])} 筆）`);
     return "看到什麼：" + parts.join("；") + "。";
   }
 
@@ -61,21 +61,21 @@
       el.append(h("b", {}, "數字稽核："), " 還沒有稽核結果（python3 -m gfd.audit）。");
       return el;
     }
-    const c = A.by_tab[tab] || { n: 0, pass_: 0, fail: 0, unverifiable: 0, disclosed: 0 };
+    const c = A.by_tab[tab] || { n: 0, pass_: 0, fail: 0, review: 0, unverifiable: 0, disclosed: 0 };
     el.classList.toggle("aud-warn", c.fail > 0);
     const rows = rowsOf(A, (r, ix) => r[ix.tab] === tab);
     const cats = Object.entries(A.by_cat).filter(([k]) => (k === "cot") === (tab === "cot"));
     el.append(h("p", { class: "aud-line" }, h("b", {}, "數字稽核："),
       ` 這一頁 ${num(c.n)} 個數字由獨立程式從原始申報重算：通過 ${num(c.pass_)}、`, h("b", { class: c.fail ? "aud-bad" : "" }, `不符 ${num(c.fail)}`),
-      `、無法驗證 ${num(c.unverifiable)}（稽核日期 ${A.built}）。` + (c.disclosed ? `通過裡有 ${c.disclosed} 筆是已揭露的差異（封面總值對帳超過 ±0.5%，網站已註明）。` : "")),
+      `、待人工核對 ${num(c.review || 0)}、無法驗證 ${num(c.unverifiable)}（稽核日期 ${A.built}）。` + (c.disclosed ? `通過裡有 ${c.disclosed} 筆是已揭露的差異（封面總值對帳超過 ±0.5%，網站已註明）。` : "")),
       h("p", { class: "aud-seen" }, seen(A, rows)));
-    const more = moreBox("看不符與無法驗證的明細、做法與容許誤差",
+    const more = moreBox("看不符、待人工核對與無法驗證的明細、做法與容許誤差",
       h("div", { class: "tbl-wrap" }, h("table", { class: "data aud-cats" },
-        h("thead", {}, h("tr", {}, ["類別", "檢查", "通過", "不符", "無法驗證"].map((t) => h("th", {}, t)))),
+        h("thead", {}, h("tr", {}, ["類別", "檢查", "通過", "不符", "待人工核對", "無法驗證"].map((t) => h("th", {}, t)))),
         h("tbody", {}, cats.map(([k, v]) => h("tr", {}, h("td", {}, A.cat_zh[k] || k), h("td", { class: "n" }, num(v.n)), h("td", { class: "n" }, num(v.pass_)),
-          h("td", { class: "n" }, num(v.fail)), h("td", { class: "n" }, num(v.unverifiable))))))),
+          h("td", { class: "n" }, num(v.fail)), h("td", { class: "n" }, num(v.review || 0)), h("td", { class: "n" }, num(v.unverifiable))))))),
       h("ul", { class: "aud-method" }, A.method.map((t) => h("li", {}, t))),
-      h("p", {}, h("a", { href: csvHref(), download: "" }, "下載全部檢查（CSV，每一筆一列）")),
+      h("p", {}, h("a", { href: csvHref(), download: "" }, GFD.public ? "下載不符、待人工核對、無法驗證的明細與各類通過筆數（CSV）" : "下載全部檢查（CSV，每一筆一列）")),
       detailTable(A, rows));
     el.append(more);
     return el;
@@ -106,7 +106,7 @@
     if (!c) { host.append(h("p", { class: "muted" }, "這家機構沒有逐筆的稽核紀錄。")); return; }
     const rows = rowsOf(A, (r, ix) => r[ix.inst] === ctx.key);
     host.append(h("p", { class: "aud-line" + (c.fail ? " aud-warn-t" : "") }, `${ctx.label}：${num(c.n)} 個數字（13F、N-PORT、具名空單、設定表）由獨立程式重算：通過 ${num(c.pass_)}、`,
-      h("b", { class: c.fail ? "aud-bad" : "" }, `不符 ${num(c.fail)}`), `、無法驗證 ${num(c.unverifiable)}。`),
+      h("b", { class: c.fail ? "aud-bad" : "" }, `不符 ${num(c.fail)}`), `、待人工核對 ${num(c.review || 0)}、無法驗證 ${num(c.unverifiable)}。`),
       h("p", { class: "aud-seen" }, seen(A, rows)),
       moreBox(`這家機構的不符與無法驗證（${num(rows.length)} 筆）`, detailTable(A, rows)));
   } });

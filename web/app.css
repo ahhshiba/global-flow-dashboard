@@ -1688,3 +1688,4 @@ table.data td .sub { overflow-wrap: anywhere; }
 .aud-tbl td.aud-note { min-width: 14em; color: var(--ink-2); }
 .aud-tbl tr.aud-fail td:first-child { color: var(--up); font-weight: 600; }
 .aud-cats td, .aud-cats th { font-size: 13px; }
+.aud-tbl tr.aud-review td:first-child { color: var(--warn-ink); font-weight: 600; }
