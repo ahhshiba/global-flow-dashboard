@@ -139,7 +139,8 @@ def holdings_period(st, opts, diffs, pairs, top=H_TOP, min_w=H_MIN_W):
     w_oth = v_oth / eq if eq else None
     recon = dict(equity=round(eq), n_pos=len(st), n_rows=len(rows), n_other=oth["n"], w_rows=w_rows, w_other=w_oth,
                  w_sum=(w_rows or 0) + (w_oth or 0), sector_sum=sum(secw.values()) / eq if eq else None,
-                 sectors={k: round(v / eq, 6) for k, v in sorted(secw.items())} if eq else {})
+                 sectors={k: round(v / eq, 6) for k, v in sorted(secw.items())} if eq else {},
+                 prn_value=round(sum(v["value"] for k, v in st.items() if k.endswith(":PRN"))))       # 全部部位（含併進「其他」的）的可轉債／債券市值
     return dict(rows=rows, other=oth, exits=exits, n_exit=n_exit, exit_value=round(exit_v), opts=O, counts=dict(sorted(counts.items())), recon=recon)
 
 
@@ -498,7 +499,7 @@ def build_all(insts, site, keep, Qfull, raw, focus, log=print):
         if F["years"]:
             Ly = F["years"][-1]
             eq = Ly["recon"]["equity"]
-            x["_prn"] = (sum(r[1] for r in Ly["rows"] if r[6]) / eq) if eq else 0.0
+            x["_prn"] = (Ly["recon"]["prn_value"] / eq) if eq else 0.0     # 用全部部位算（2026-11-26 稽核：只加列出來的幾列會低估）
         x["_qcik"] = next((s["cik"] for s in Iby[k]["years"] if x.get("quarter") and s["acc"] == x["quarter"].get("acc")), None) or (Iby[k]["years"][-1]["cik"] if Iby[k]["years"] else None)
         x["mix"] = view(x, scale, sby.get(k), npby.get(k), shby.get(k) if shsite else None, shsite, B if k == "berkshire" else None)
         x["holdings_meta"] = dict(years=[[Y["year"], Y["report"], Y["latest"]] for Y in F["years"]], bytes=F["bytes"], trimmed=F["trimmed_years"],
