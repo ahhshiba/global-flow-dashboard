@@ -73,8 +73,8 @@ def judge(res):
         bad = []
         if x["pressed"] != "true":
             bad.append("按鈕沒有變成選中")
-        # 其他掛件（空單 order 10、N-PORT order 20）若已合併，會出現在探針掛件（order 5）和公開大事之間；只比對固定卡片的相對順序
-        if [t for t in x["titles"] if t in ORDER] != ORDER or x["titles"][-1] != ORDER[-1] or x["titles"].index("探針掛件") != ORDER.index("探針掛件"):
+        # 其他掛件（規模 order 1、大跌 order 2、空單 order 10、N-PORT order 20）若已合併，會出現在「最新一季持股」和公開大事之間；只比對固定卡片的相對順序
+        if [t for t in x["titles"] if t in ORDER] != ORDER or x["titles"][-1] != ORDER[-1] or x["titles"].index("探針掛件") <= x["titles"].index(ORDER[ORDER.index("探針掛件") - 1]):
             bad.append(f"卡片順序 {x['titles']}")
         if x["lab"] not in x["one"] or x["habits"] < 6 or x["minis"] != 5 or x["regs"] < 5 or x["top"] < 10 or x["ev"] < 1:
             bad.append(f"內容不足（一句話「{x['one'][:20]}」、習性 {x['habits']}、小圖 {x['minis']}、常客 {x['regs']}、前 20 大 {x['top']}、大事 {x['ev']}）")

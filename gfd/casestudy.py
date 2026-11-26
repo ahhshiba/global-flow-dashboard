@@ -26,6 +26,7 @@ python3 -m gfd.casestudy --leakcheck lehman      真實資料的偷看檢查（�
 python3 -m gfd.casestudy --checkbase <訊號> --event <事件>   基準率手算對照（直接從月狀態矩陣數）
 python3 -m gfd.casestudy --mechanism lehman08 --md   雷曼／次貸機制鏈＋超額報酬拆解清單（gfd/csknow.py，settings/knowledge/mechanisms/）
 python3 -m gfd.casestudy --institutions --md         10 家機構 20 年策略檔案（gfd/csknow.py，settings/knowledge/institutions.toml）
+python3 -m gfd.casestudy --scale --md                11 家規模排名＋橋水輪廓＋波克夏逐年＋四次大跌紀錄（gfd/csknow.py，settings/knowledge/inst_scale.toml 等四份）
 """
 import argparse
 import bisect
@@ -1504,11 +1505,24 @@ def main(argv=None):
     ap.add_argument("--add-impacts", metavar="FILE", help="把補查的外部數字併進 impacts.json（只新增、不改舊；先留 .bak）")
     ap.add_argument("--mechanism", metavar="EVENT", help="機制鏈（gfd/csknow.py；例 lehman08）：配 --md 印 Markdown（含超額報酬拆解清單），否則印 JSON")
     ap.add_argument("--institutions", action="store_true", help="10 家機構 20 年策略檔案（gfd/csknow.py）：配 --md 印 Markdown，否則印 JSON")
+    ap.add_argument("--scale", action="store_true", help="11 家規模排名、橋水輪廓、波克夏逐年、大跌紀錄（gfd/csknow.py）：配 --md 印 Markdown，否則印 JSON")
     a = ap.parse_args(argv)
     if a.selftest:
         rc = _selftest()
         from . import csknow as CK
         return max(rc, CK._selftest())
+    if a.scale:
+        from . import csknow as CK
+        try:
+            S = CK.load_scale_all()
+        except CK.KnowledgeError as e:
+            print(f"知識檔格式錯：{e}", file=sys.stderr)
+            return 1
+        if S is None:
+            print("沒有規模檔（settings/knowledge/inst_scale.toml 等四份）", file=sys.stderr)
+            return 1
+        print(CK.markdown_scale(S) if a.md else json.dumps(S, ensure_ascii=False, indent=1), end="" if a.md else "\n")
+        return 0
     if a.mechanism or a.institutions:
         from . import csknow as CK
         try:

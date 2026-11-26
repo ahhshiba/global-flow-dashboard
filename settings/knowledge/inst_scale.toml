@@ -1,0 +1,1393 @@
+# 11 家機構（10 家對沖基金＋波克夏）的規模、成立年、策略一句話、四大市場、整體輪廓公開程度（2026-11-26 擁有者會議）。
+# 讀這份的程式：gfd/csknow.py（load_scale；python3 -m gfd.casestudy --scale --md 印 Markdown）。網頁：機構檔案分頁每家一段「規模、策略與整體輪廓」。
+# 研究方式：2026-11-26 研究代理實際打開頁面摘錄原文；不連 sec.gov／data.sec.gov／Yahoo／CFTC（所以 Form ADV 的監理口徑只能引第三方轉錄，標 low）。
+#
+# 規則（格式錯 → KnowledgeError，不會靜默略過）：
+#   - key 只能是下面 11 家、順序固定（前 10 家同 gfd/inst13f.py INSTITUTIONS，最後 berkshire）。
+#   - 每個數字：text、as_of（YYYY／YYYY-MM／YYYY-MM-DD）、url（https）、source_quality（high／medium／low）、quote（原文摘錄）。
+#   - [inst.founded] 查不到可寫 year = 0、source_quality = "unverified"、url = ""。
+#   - [[inst.aum]] 至少 2 筆；usd_bn＝十億美元；basis：net＝基金淨資產／客戶資產、raum＝監理口徑（Form ADV，含槓桿，常比 net 大好幾倍）、
+#     group＝集團總額（含承諾資本）、book＝公司資產負債表（只用在波克夏：歸屬股東權益，不是管理資產）、unknown＝出處沒講口徑。
+#     排名用「最新一筆不是 raum 的數字」；raum 另列一欄；book 不排名。
+#   - [inst.markets.<fx|bonds|equities|commodities>] 同 institutions.toml：main／traded／none／unverified（minor 也接受）。
+#   - [[inst.visibility]]：channel＝13f／nport／eu_shorts／annual_report／letters 五個各一筆；level＝full／partial／none／unverified；url 可空（推論時 source_quality＝unverified）。
+#   - 查不到的寫 [[pending]]（inst＋text）。
+
+title = "11 家機構的規模、策略與整體輪廓（公開資料）"
+checked = "2026-11-26"
+note = "規模數字口徑不一：有的是基金淨資產、有的是集團總額（含承諾資本）、有的出處沒講；監理口徑（Form ADV，含槓桿）常比淨資產大好幾倍，另列一欄、不拿來排名。波克夏是公司，數字是歸屬股東權益，不是管理資產，不排名。報酬與規模多半是媒體引知情人士，不是基金正式文件。"
+meeting_claims = ["會議說「橋水是雷曼之後成立的」：官網寫 1975 年成立，比 2008 年雷曼倒閉早 33 年——不成立。", "會議說「橋水、千禧都是 700 多億（美元）」：橋水 2024 年底約 921 億、2026-10 約 1,020 億；千禧 2025-11 約 790 億、2026-09 約 970 億、官網現寫 950 億以上——兩家現在都不是 700 多億；千禧在 2025 年前後的數字比較接近這個說法（出處見各家規模時點）。"]
+
+[[inst]]
+key = "bridgewater"
+label = "Bridgewater"
+style = "全球總經（global macro）：Pure Alpha 主動押方向＋ All Weather 風險平衡（被動配置）"
+style_url = "https://www.bridgewater.com/"
+style_quality = "high"
+style_quote = "Bridgewater Associates is a global macro investment firm, founded in 1975"
+visibility_summary = "私人合夥、不出年報；外界只看得到 13F 美股多頭、歐洲大額空單揭露、ALLW ETF 的持倉，以及媒體轉述的年報酬與客戶信；總經部位（債、匯、商品期貨）大部分看不到"
+
+[inst.founded]
+year = 1975
+text = "官網寫 1975 年成立，比 2008 年雷曼倒閉早 33 年；「雷曼之後成立」的說法不對"
+as_of = "1975"
+url = "https://www.bridgewater.com/"
+source_quality = "high"
+quote = "Bridgewater Associates is a global macro investment firm, founded in 1975"
+
+[[inst.aum]]
+usd_bn = 145.0
+basis = "unknown"
+basis_note = "出處寫 'manages $145 billion overall'（全公司），另說避險基金資產 2008 初 360 億→850 億"
+text = "2013 年全公司管理約 1,450 億美元"
+as_of = "2013-09"
+url = "https://www.institutionalinvestor.com/index%2ephp/article/2bsu6zgxx8hrj5koy3uo0/portfolio/culture-and-anticipation-helped-ray-dalio-survive-the-financial-crisis"
+source_quality = "medium"
+quote = "The firm manages $145 billion overall."
+
+[[inst.aum]]
+usd_bn = 160.0
+basis = "unknown"
+basis_note = "出處寫 'has $160 billion under management'"
+text = "2018 年初約 1,600 億美元（維基另引 2019-09 約 1,620 億，屬低品質來源，未列）；這一段大約是歷史高點區"
+as_of = "2018-02"
+url = "https://www.cnbc.com/2018/02/15/hedge-fund-bridgewater-makes-22-bln-bet-against-european-firms.html"
+source_quality = "medium"
+quote = "has $160 billion under management"
+
+[[inst.aum]]
+usd_bn = 150.0
+basis = "unknown"
+basis_note = "出處寫 '$150 billion in assets'（Dalio 交出控制權時）"
+text = "2022 年 10 月 Dalio 交棒時約 1,500 億美元"
+as_of = "2022-10"
+url = "https://fortune.com/2022/10/04/ray-dalio-gives-up-control-bridgewater-capital/"
+source_quality = "medium"
+quote = "entrusting its future and $150 billion in assets to a younger generation of leaders with their own ideas about investing."
+
+[[inst.aum]]
+usd_bn = 102.0
+basis = "unknown"
+basis_note = "出處寫 'oversees about $102bn in assets'；2024 年底與 2025-09 媒體數字是 921 億／920 億（見 [[year]] 2024、2025）"
+text = "最新約 1,020 億美元（2026 年 10 月報導）；「700 多億」的說法找不到出處，2024～2026 的報導都在 920 億～1,020 億之間"
+as_of = "2026-10"
+url = "https://hedgeweek.com/news/bridgewaters-pure-alpha-up-18-4-ytd-as-macro-strategy-rebounds"
+source_quality = "medium"
+quote = "oversees about $102bn in assets"
+
+[inst.markets.fx]
+level = "traded"
+note = "交易 150 個以上市場，含貨幣（沒有比重）；2020 年媒體提到押日圓對美元"
+url = "https://www.institutionalinvestor.com/article/b1jsw5lw26ncfq/In-Disappointing-Year-Bridgewater-s-Flagship-Fund-Returns-0-5"
+source_quality = "medium"
+
+[inst.markets.bonds]
+level = "traded"
+note = "All Weather 對抗通膨債券加槓桿（官網）；ALLW ETF 2026-11-24 名目債曝險 71.31%、抗通膨債 42.06%（以衍生品名目計，合計超過 100%）——這是唯一有數字的公開輪廓，且只代表 ALLW 這檔"
+url = "https://www.ssga.com/us/en/intermediary/etfs/spdr-bridgewater-all-weather-etf-allw"
+source_quality = "high"
+
+[inst.markets.equities]
+level = "traded"
+note = "交易 150 個以上市場，含股票；ALLW ETF 2026-11-24 全球股票曝險 43.48%；13F 只看到美股多頭"
+url = "https://www.ssga.com/us/en/intermediary/etfs/spdr-bridgewater-all-weather-etf-allw"
+source_quality = "high"
+
+[inst.markets.commodities]
+level = "traded"
+note = "交易 150 個以上市場，含商品；ALLW ETF 2026-11-24 商品曝險 32.31%"
+url = "https://www.ssga.com/us/en/intermediary/etfs/spdr-bridgewater-all-weather-etf-allw"
+source_quality = "high"
+
+[[inst.visibility]]
+channel = "13f"
+level = "partial"
+text = "只看得到美股與美國上市 ETF 多頭（例如 2020 Q2 加碼黃金 ETF），看不到債券、匯率、期貨與空單"
+url = "https://kz.kursiv.media/en/2020-08-18/worlds-largest-hedge-fund-ramps-investments-gold/"
+source_quality = "low"
+
+[[inst.visibility]]
+channel = "nport"
+level = "partial"
+text = "橋水自己沒有美國註冊公募基金；ALLW 是 State Street 旗下（SSGA Active Trust）的 ETF，橋水只每天提供模型組合，所以 ALLW 的持倉會出現在 State Street 的申報裡，只代表 All Weather 這一種做法"
+url = "https://www.ssga.com/us/en/intermediary/etfs/spdr-bridgewater-all-weather-etf-allw"
+source_quality = "high"
+
+[[inst.visibility]]
+channel = "eu_shorts"
+level = "partial"
+text = "歐洲規定空單超過門檻要公開，所以 2018（約 220 億美元）、2022（約 105 億美元）的歐股空單被看到；只限個股淨空單，期貨與指數空單看不到"
+url = "https://www.cnbc.com/2018/02/15/hedge-fund-bridgewater-makes-22-bln-bet-against-european-firms.html"
+source_quality = "medium"
+
+[[inst.visibility]]
+channel = "annual_report"
+level = "none"
+text = "私人合夥，不公開年報；年報酬都是媒體引知情人士"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "letters"
+level = "partial"
+text = "有 Daily Observations 研究刊物與給客戶的信，但只有部分被媒體轉述（例如 2007 年批評瘋狂放貸、2025 年 Dalio 出清股權的客戶信）"
+url = "https://www.institutionalinvestor.com/index%2ephp/article/2bsu6zgxx8hrj5koy3uo0/portfolio/culture-and-anticipation-helped-ray-dalio-survive-the-financial-crisis"
+source_quality = "medium"
+
+[[inst]]
+key = "millennium"
+label = "Millennium"
+style = "多經理人平台：370 個以上投資團隊各自操作，總部配資金與風控"
+style_url = "https://www.mlp.com/"
+style_quality = "high"
+style_quote = "Millennium is a global, diversified alternative investment firm"
+visibility_summary = "私人合夥、沒有公開年報；看得到的只有 13F 美股多頭、零星的歐洲空單揭露，以及媒體轉述的規模與報酬"
+
+[inst.founded]
+year = 1989
+text = "官網寫「自 1989 年起」；業界媒體也寫 1989 年成立"
+as_of = "1989"
+url = "https://www.mlp.com/"
+source_quality = "high"
+quote = "Defined by evolution, innovation and focus since 1989."
+
+[[inst.aum]]
+usd_bn = 7.8
+basis = "unknown"
+basis_note = "'assets'（出處沒講是不是淨資產）；2008 年唯一虧損年之後、開放贖回後的低點"
+text = "2009 年底：開放贖回後流出約 30 億美元，剩約 78 億美元資產"
+as_of = "2009-12"
+url = "https://www.institutionalinvestor.com/index%2ephp/article/2btg49edbk5weyzc18f7k/premium/millennium-suffers-3-billion-in-redemptions"
+source_quality = "medium"
+quote = "with roughly $7.8 billion in assets."
+
+[[inst.aum]]
+usd_bn = 34.0
+basis = "unknown"
+basis_note = "只寫 '$34 billion Millennium Management'，沒講口徑（同期 II Hedge Fund 100 寫 '2016 Capital: $34 billion'）"
+text = "2016 年初約 340 億美元"
+as_of = "2016-02"
+url = "https://fortune.com/2016/02/24/hedge-funds-hiring/"
+source_quality = "medium"
+quote = "That list includes $34 billion Millennium Management,"
+
+[[inst.aum]]
+usd_bn = 79.0
+basis = "unknown"
+basis_note = "'the $79bn multi-strategy hedge fund'（沒講口徑）"
+text = "2025-11：賣 15% 管理公司股權時，媒體稱它是 790 億美元的多策略基金"
+as_of = "2025-11"
+url = "https://www.hedgeweek.com/millennium-sells-2bn-minority-stake-to-diversify-ownership/"
+source_quality = "medium"
+quote = "Millennium Management, the $79bn multi-strategy hedge fund led by Izzy Englander, has sold a 15% minority stake"
+
+[[inst.aum]]
+usd_bn = 97.0
+basis = "net"
+basis_note = "'manages approximately $97bn'；轉述 Bloomberg（其圖表口徑是對沖基金 AUM，不是集團總額）；另有 220 億美元承諾 10-01 才入帳，不含"
+text = "2026-09：約 970 億美元，是六年前的兩倍多"
+as_of = "2026-09"
+url = "https://www.hedgeweek.com/millennium-closes-in-on-100bn-aum/"
+source_quality = "medium"
+quote = "the firm now manages approximately $97bn, more than twice the assets it oversaw six years ago."
+
+[[inst.aum]]
+usd_bn = 95.0
+basis = "net"
+basis_note = "官網首頁數字欄標 'AUM'，寫 '$95BN+'，沒有標日期（2026-11-26 查詢時的頁面）"
+text = "官網：AUM 950 億美元以上（頁面沒標日期，以查詢日記）"
+as_of = "2026-11"
+url = "https://www.mlp.com/"
+source_quality = "high"
+quote = "$95BN+"
+
+[[inst.aum]]
+usd_bn = 721.0
+basis = "raum"
+basis_note = "Form ADV Item 5.F regulatory AUM（含槓桿的毛額），第三方網站轉錄；filed 2026-08-25"
+text = "監理口徑（含槓桿）約 7,210 億美元——跟淨資產差 7 倍多，不能跟其他家的淨資產直接比"
+as_of = "2026-08-25"
+url = "https://formds.com/investment-advisers/millennium-management-llc"
+source_quality = "low"
+quote = "$721B"
+
+[inst.markets.fx]
+level = "unverified"
+note = "官網策略清單沒有寫外匯"
+url = ""
+source_quality = "unverified"
+
+[inst.markets.bonds]
+level = "traded"
+note = "官網策略：固定收益、信用（沒有比重）"
+url = "https://www.mlp.com/approach/"
+source_quality = "high"
+
+[inst.markets.equities]
+level = "traded"
+note = "官網策略：基本面股票、股票套利、量化（沒有比重）"
+url = "https://www.mlp.com/approach/"
+source_quality = "high"
+
+[inst.markets.commodities]
+level = "traded"
+note = "官網策略：商品（沒有比重）"
+url = "https://www.mlp.com/approach/"
+source_quality = "high"
+
+[[inst.visibility]]
+channel = "13f"
+level = "partial"
+text = "13F 只看得到美股與股票選擇權多頭；股票套利的空單那一腳、固定收益、商品、期貨與交換都看不到（推論，未開 sec.gov）"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "nport"
+level = "unverified"
+text = "沒找到旗下有美國註冊公開基金的媒體或官網說法；N-PORT 只能在 sec.gov 查，依規定沒連"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "eu_shorts"
+level = "partial"
+text = "歐洲淨空單達 0.5% 門檻會被公開點名：2020-05 FT 報導 Millennium 在義法西等國解除禁空後放空、加碼 Ence 空單（轉載版）"
+url = "https://businessday.ng/?p=417247"
+source_quality = "low"
+
+[[inst.visibility]]
+channel = "annual_report"
+level = "none"
+text = "私人合夥，沒有公開年報（推論：官網與媒體都沒有提到公開財報）"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "letters"
+level = "unverified"
+text = "沒有公開的投資人信；報酬多是媒體引知情人士"
+url = ""
+source_quality = "unverified"
+
+[[inst]]
+key = "citadel"
+label = "Citadel"
+style = "多策略（對沖基金本體 Citadel；造市商 Citadel Securities 是另一家公司，不算在下面任何數字裡）"
+style_url = "https://www.hedgeweek.com/citadel-posts-strong-july-gains-following-acquisition-of-situational-awareness-equity-portfolio/"
+style_quality = "medium"
+style_quote = "The multi-strategy manager, which oversees more than $71 billion in assets"
+visibility_summary = "官網這次全被擋（403）；規模與報酬幾乎只能靠媒體引知情人士，加上 13F 美股多頭與歐洲空單揭露"
+
+[inst.founded]
+year = 1990
+text = "Ken Griffin 22 歲在芝加哥以 460 萬美元創立（2008 年報導）"
+as_of = "1990"
+url = "https://www.institutionalinvestor.com/article/2btfkcz8afbod141r89a8/premium/kenneth-griffin"
+source_quality = "medium"
+quote = "founded Chicago-based Citadel in 1990 at the age of 22 with $4.6 million from"
+
+[[inst.aum]]
+usd_bn = 24.0
+basis = "unknown"
+basis_note = "'under management'；引業界刊物 Alpha"
+text = "2014-10：約 240 億美元（2014 年初 161 億）"
+as_of = "2014-10"
+url = "https://www.cnbc.com/id/102063068"
+source_quality = "medium"
+quote = "Chicago-based Citadel now has $24 billion under management"
+
+[[inst.aum]]
+usd_bn = 35.0
+basis = "net"
+basis_note = "'Overall assets for the hedge funds'（只算對沖基金；Bloomberg 計算）"
+text = "2020-11：對沖基金總資產約 350 億美元，其中約 60 億是 Griffin 自己的錢"
+as_of = "2020-11"
+url = "https://www.ai-cio.com/news/ken-griffin-20-year/"
+source_quality = "medium"
+quote = "Overall assets for the hedge funds expanded to $35 billion."
+
+[[inst.aum]]
+usd_bn = 67.0
+basis = "net"
+basis_note = "'assets under management'；年底退還約 50 億美元獲利後"
+text = "2025 年底：退還約 50 億美元獲利給投資人後，AUM 降到約 670 億美元"
+as_of = "2025-12"
+url = "https://www.hedgeweek.com/citadel-to-return-5bn-of-profits-to-investors/"
+source_quality = "medium"
+quote = "reducing assets under management to around $67bn"
+
+[[inst.aum]]
+usd_bn = 71.0
+basis = "net"
+basis_note = "'oversees more than $71 billion in assets'（2026-07-01 時點；媒體報導）"
+text = "2026-07：管理資產 710 億美元以上（收購 Situational Awareness 股票部位那個月）"
+as_of = "2026-07-01"
+url = "https://www.hedgeweek.com/citadel-posts-strong-july-gains-following-acquisition-of-situational-awareness-equity-portfolio/"
+source_quality = "medium"
+quote = "The multi-strategy manager, which oversees more than $71 billion in assets"
+
+[[inst.aum]]
+usd_bn = 571.0
+basis = "raum"
+basis_note = "Citadel Advisors LLC 的 Form ADV Item 5.F regulatory AUM（含槓桿），第三方轉錄；filed 2026-06-11；不含 Citadel Securities"
+text = "監理口徑（含槓桿）約 5,710 億美元"
+as_of = "2026-06-11"
+url = "https://formds.com/investment-advisers/citadel-advisors-llc"
+source_quality = "low"
+quote = "$571B"
+
+[inst.markets.fx]
+level = "unverified"
+note = "官網固定收益與總經頁沒有打開（HTTP 403）"
+url = ""
+source_quality = "unverified"
+
+[inst.markets.bonds]
+level = "unverified"
+note = "官網固定收益與總經頁沒有打開（HTTP 403）"
+url = ""
+source_quality = "unverified"
+
+[inst.markets.equities]
+level = "unverified"
+note = "官網股票頁沒有打開（HTTP 403）"
+url = ""
+source_quality = "unverified"
+
+[inst.markets.commodities]
+level = "unverified"
+note = "官網商品頁沒有打開（HTTP 403）"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "13f"
+level = "partial"
+text = "13F 只看得到美股與選擇權多頭；市場中性空單、固定收益與總經、商品、信用與交換看不到（推論，未開 sec.gov）"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "nport"
+level = "unverified"
+text = "沒找到旗下有美國註冊公開基金的說法；依規定沒連 sec.gov"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "eu_shorts"
+level = "partial"
+text = "2020-05 FT 報導：Citadel 加碼放空 Saipem、Valeo（歐洲 0.5% 揭露，轉載版）"
+url = "https://businessday.ng/?p=417247"
+source_quality = "low"
+
+[[inst.visibility]]
+channel = "annual_report"
+level = "none"
+text = "對沖基金本體沒有公開年報（推論）；Citadel Securities 的資料不代表對沖基金"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "letters"
+level = "unverified"
+text = "沒有公開投資人信；Wellington 月報酬多是 Reuters／Bloomberg 引知情人士"
+url = ""
+source_quality = "unverified"
+
+[[inst]]
+key = "renaissance"
+label = "Renaissance"
+style = "量化：用數學與統計方法交易；Medallion 只給員工（約 90～100 億美元上限），對外基金 RIEF、RIDA 是另一套策略"
+style_url = "https://www.rentec.com/"
+style_quality = "high"
+style_quote = "Renaissance Technologies is an investment management firm that employs mathematical and statistical methods"
+visibility_summary = "官網幾乎沒有資訊；Medallion 完全不對外，13F 只反映對外基金的美股多頭，規模靠媒體與 Form ADV 轉錄"
+
+[inst.founded]
+year = 1982
+text = "Jim Simons 1982 年創立（2016 年報導）"
+as_of = "1982"
+url = "https://www.businessday.co.za/bd/companies/financial-services/2016-12-05-inside-the-worlds-greatest-money-making-machine/"
+source_quality = "medium"
+quote = "the 78-year-old mathematician who founded Renaissance in 1982"
+
+[[inst.aum]]
+usd_bn = 35.4
+basis = "unknown"
+basis_note = "全公司 'assets'（2007-09-28）；同文 RIEF 256 億、Medallion 約 60 億（2007-07-01）；Bloomberg 原文的課程網站轉載"
+text = "2007-09：全公司約 354 億美元，一年內翻倍；其中對外的 RIEF 約 256 億"
+as_of = "2007-09-28"
+url = "https://web.stanford.edu/class/archive/cs/cs224n/cs224n.1114/renaissance.html"
+source_quality = "low"
+quote = "accumulating assets, which totaled $35.4 billion as of Sept. 28."
+
+[[inst.aum]]
+usd_bn = 5.1
+basis = "net"
+basis_note = "只有 RIEF 一檔（曾號稱可管 1,000 億的對外基金）；只在標題出現"
+text = "2009-08：RIEF 縮到 51 億美元（2007 年 256 億）"
+as_of = "2009-08"
+url = "https://www.institutionalinvestor.com/index%2ephp/article/2btg17z1tl0p4vxazuku8/premium/renaissance-100-billion-fund-falls-to-5-1-billion"
+source_quality = "medium"
+quote = "fund falls to $5.1 billion"
+
+[[inst.aum]]
+usd_bn = 26.0
+basis = "net"
+basis_note = "三檔對外基金合計 'together oversee about $26 billion'；不含 Medallion（同文：上限 90～100 億美元）"
+text = "2016-12：對外三檔約 260 億美元＋員工基金 Medallion 90～100 億 → 合計約 350～360 億"
+as_of = "2016-12"
+url = "https://www.businessday.co.za/bd/companies/financial-services/2016-12-05-inside-the-worlds-greatest-money-making-machine/"
+source_quality = "medium"
+quote = "The company also operates three hedge funds, open to outside investors, that together oversee about $26 billion"
+
+[[inst.aum]]
+usd_bn = 96.4
+basis = "raum"
+basis_note = "Form ADV Item 5.F regulatory AUM（含槓桿），第三方轉錄（filed 2026-07-01）；同頁私募基金毛資產：Medallion Holdings 612 億、RIEF Trading 218 億、GF Trading（RIDA 等的 master）42 億——都是毛額不是淨值"
+text = "監理口徑約 964 億美元；Medallion 毛資產 612 億（淨資產未公開）"
+as_of = "2026-07-01"
+url = "https://formds.com/investment-advisers/renaissance-technologies-llc?filing=2069000"
+source_quality = "low"
+quote = "$96.4B"
+
+[inst.markets.fx]
+level = "unverified"
+note = "打開的出處沒有寫"
+url = ""
+source_quality = "unverified"
+
+[inst.markets.bonds]
+level = "unverified"
+note = "打開的出處沒有寫"
+url = ""
+source_quality = "unverified"
+
+[inst.markets.equities]
+level = "main"
+note = "2016 年報導：Medallion 早期幾乎全是期貨，現在大部分獲利來自股票（用衍生品、4～5 倍槓桿）"
+url = "https://www.businessday.co.za/bd/companies/financial-services/2016-12-05-inside-the-worlds-greatest-money-making-machine/"
+source_quality = "medium"
+
+[inst.markets.commodities]
+level = "unverified"
+note = "早期以期貨為主，但出處沒有分商品或金融期貨"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "13f"
+level = "partial"
+text = "13F 只反映對外基金（RIEF、RIDA 等）的美股多頭；Medallion 的期貨、空單、交換、籃子選擇權都看不到（推論，未開 sec.gov）"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "nport"
+level = "unverified"
+text = "沒找到美國註冊公開基金的說法；對外基金看來都是私募，但依規定沒連 sec.gov 確認"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "eu_shorts"
+level = "unverified"
+text = "這次沒找到點名 Renaissance 歐洲空單揭露的報導"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "annual_report"
+level = "none"
+text = "沒有公開年報（推論；官網只有一段簡介）"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "letters"
+level = "unverified"
+text = "投資人信不公開；搜尋結果顯示 Bloomberg 曾引用對外基金的信（2020 年 RIEF −19%），但原文沒打開"
+url = ""
+source_quality = "unverified"
+
+[[inst]]
+key = "twosigma"
+label = "Two Sigma"
+style = "系統化量化投資與交易（2001 年成立）；有股票量化、總經、多策略基金"
+style_url = "https://www.twosigma.com/"
+style_quality = "high"
+style_quote = "a quantitative investment and trading firm that applies rigorous scientific inquiry to uncover value others can’t."
+visibility_summary = "官網有 AUM 概數；13F 美股多頭、FT 報導過歐洲空單揭露數；基金報酬靠媒體"
+
+[inst.founded]
+year = 2001
+text = "共同創辦人 David Siegel、John Overdeck 於 2001 年創立"
+as_of = "2001"
+url = "https://www.twosigma.com/about-us/"
+source_quality = "high"
+quote = "In 2001, he co-founded Two Sigma on the belief that innovative technology and data science could help discover value"
+
+[[inst.aum]]
+usd_bn = 5.0
+basis = "unknown"
+basis_note = "'managed just $5 billion during the financial crisis'（沒講口徑、時點只說金融危機期間）"
+text = "金融危機期間（約 2008）只管約 50 億美元；2016 年底已到 370 億"
+as_of = "2008"
+url = "https://www.businessday.co.za/bd/companies/financial-services/2016-12-05-inside-the-worlds-greatest-money-making-machine/"
+source_quality = "medium"
+quote = "managed just $5 billion during the financial crisis and has seen assets jump to $37 billion."
+
+[[inst.aum]]
+usd_bn = 37.0
+basis = "unknown"
+basis_note = "同一句；沒講口徑（II Hedge Fund 100 的 2016 Capital 寫 305.5 億美元，口徑不同）"
+text = "2016-12：約 370 億美元"
+as_of = "2016-12"
+url = "https://www.businessday.co.za/bd/companies/financial-services/2016-12-05-inside-the-worlds-greatest-money-making-machine/"
+source_quality = "medium"
+quote = "managed just $5 billion during the financial crisis and has seen assets jump to $37 billion."
+
+[[inst.aum]]
+usd_bn = 60.0
+basis = "net"
+basis_note = "官網公告 'manages around $60 billion in assets'"
+text = "2024-08：官方公告約 600 億美元"
+as_of = "2024-08-28"
+url = "https://www.twosigma.com/articles/two-sigma-announces-leadership-changes"
+source_quality = "high"
+quote = "Today, the firm manages around $60 billion in assets."
+
+[[inst.aum]]
+usd_bn = 70.0
+basis = "net"
+basis_note = "'Assets under management have reportedly risen'（轉述 Bloomberg）"
+text = "2025-12：創新高 700 億美元以上（年初約 600 億）"
+as_of = "2025-12"
+url = "https://www.hedgeweek.com/two-sigma-raises-1-1bn-across-new-funds-as-assets-hit-record-70bn/"
+source_quality = "medium"
+quote = "Assets under management have reportedly risen to a record level of more than $70bn, up from about $60bn in January."
+
+[[inst.aum]]
+usd_bn = 80.0
+basis = "net"
+basis_note = "官網首頁 '$80B+' 'in assets under management'，沒標日期（2026-11-26 查詢）"
+text = "官網：AUM 800 億美元以上（頁面沒標日期，以查詢日記）"
+as_of = "2026-11"
+url = "https://www.twosigma.com/"
+source_quality = "high"
+quote = "$80B+"
+
+[[inst.aum]]
+usd_bn = 233.0
+basis = "raum"
+basis_note = "Two Sigma Investments LP 的 Form ADV regulatory AUM（含槓桿），第三方轉錄；filed 2026-03-31"
+text = "監理口徑約 2,330 億美元"
+as_of = "2026-03-31"
+url = "https://formds.com/investment-advisers/two-sigma-investments-lp"
+source_quality = "low"
+quote = "$233B regulatory AUM (Form ADV)"
+
+[inst.markets.fx]
+level = "unverified"
+note = "有總經基金（Compass），但出處沒有分外匯、債券、商品"
+url = ""
+source_quality = "unverified"
+
+[inst.markets.bonds]
+level = "unverified"
+note = "有總經基金（Compass），但出處沒有分外匯、債券、商品"
+url = ""
+source_quality = "unverified"
+
+[inst.markets.equities]
+level = "traded"
+note = "股票量化基金 Spectrum（沒有比重）"
+url = "https://www.hedgeweek.com/two-sigma-records-16-loss-for-compass-enhanced-fund/"
+source_quality = "medium"
+
+[inst.markets.commodities]
+level = "unverified"
+note = "有總經基金（Compass），但出處沒有分外匯、債券、商品"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "13f"
+level = "partial"
+text = "13F 只看得到美股與選擇權多頭；股票量化空單、總經期貨與外匯、交換看不到（推論，未開 sec.gov）"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "nport"
+level = "unverified"
+text = "搜尋摘要顯示 Two Sigma Advisers 是 Blackstone 某檔註冊多策略基金的子顧問（只管一部分），但該文件在 sec.gov、依規定沒打開；自己沒有找到旗下公開基金"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "eu_shorts"
+level = "unverified"
+text = "搜尋摘要稱 FT 引 Breakout Point：Two Sigma 揭露的歐洲空單數從 3 檔跳到 85 檔，但原文沒打開"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "annual_report"
+level = "none"
+text = "私人合夥，沒有公開年報（推論）"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "letters"
+level = "unverified"
+text = "沒有公開投資人信；各基金報酬靠媒體轉述"
+url = ""
+source_quality = "unverified"
+
+[[inst]]
+key = "deshaw"
+label = "D. E. Shaw"
+style = "多策略：系統化（量化）＋主觀判斷兩種都做（1988 年以系統化投資起家）"
+style_url = "https://deshaw.com/what-we-do/investment-approach"
+style_quality = "high"
+style_quote = "Our systematic strategies run on quantitative and computational techniques"
+visibility_summary = "官網定期更新『投資與承諾資本』總額（有日期），其他跟同業一樣只有 13F 多頭與媒體轉述"
+
+[inst.founded]
+year = 1988
+text = "1988 年成立，以系統化投資起家"
+as_of = "1988"
+url = "https://deshaw.com/what-we-do/investment-approach"
+source_quality = "high"
+quote = "We launched in 1988 as a pioneer in systematic investing"
+
+[[inst.aum]]
+usd_bn = 30.0
+basis = "unknown"
+basis_note = "'assets'（沒講口徑）；2008 年 300 億以上，2010 年降到 210 億"
+text = "2008 年 300 億美元以上"
+as_of = "2008"
+url = "https://www.institutionalinvestor.com/index%2ephp/article/2btggevfgxo9ak4t5uxvk/portfolio/hard-times-for-d-e-shaw"
+source_quality = "medium"
+quote = "D. E. Shaw’s assets have fallen from more than $30 billion in 2008 to $21 billion today."
+
+[[inst.aum]]
+usd_bn = 33.1
+basis = "unknown"
+basis_note = "Institutional Investor Hedge Fund 100 的 '2016 Capital'"
+text = "2016 年排名用的資本 331 億美元"
+as_of = "2016"
+url = "https://www.institutionalinvestor.com/index%2Ephp/article/2bsv4pej0x46ujd77n8xs/premium/d-e-shaw-co"
+source_quality = "medium"
+quote = "2016 Capital: $33.1 billion"
+
+[[inst.aum]]
+usd_bn = 55.0
+basis = "unknown"
+basis_note = "'AUM'；同文另寫另類投資策略 350 億以上"
+text = "2020-12-01：AUM 550 億美元以上"
+as_of = "2020-12-01"
+url = "https://www.hedgeweek.com/de-shaw-delivers-strong-returns-2020/"
+source_quality = "medium"
+quote = "DE Shaw’s AUM was more than USD55 billion as of 1 December 2020."
+
+[[inst.aum]]
+usd_bn = 115.0
+basis = "group"
+basis_note = "官網 'investment and committed capital'（含已承諾未投入資本，集團總額）"
+text = "2026-09-01：集團投資與承諾資本 1,150 億美元以上"
+as_of = "2026-09-01"
+url = "https://deshaw.com/what-we-do/investment-approach"
+source_quality = "high"
+quote = "As of September 1, 2026, the D. E. Shaw group had more than $115 billion in investment and committed capital."
+
+[[inst.aum]]
+usd_bn = 213.0
+basis = "raum"
+basis_note = "D. E. Shaw & Co., L.P. 的 Form ADV regulatory AUM（含槓桿），第三方轉錄；filed 2026-08-14"
+text = "監理口徑約 2,130 億美元"
+as_of = "2026-08-14"
+url = "https://formds.com/investment-advisers/d-e-shaw-co-l-p"
+source_quality = "low"
+quote = "$213B regulatory AUM (Form ADV)"
+
+[inst.markets.fx]
+level = "unverified"
+note = "有主觀總經部門（2004 年成立），但出處沒有分資產"
+url = ""
+source_quality = "unverified"
+
+[inst.markets.bonds]
+level = "traded"
+note = "官網部門：可轉債、私募信用（信用為主，沒有比重）"
+url = "https://www.deshaw.com/who-we-are"
+source_quality = "high"
+
+[inst.markets.equities]
+level = "traded"
+note = "官網部門：基本面股票、選擇權（沒有比重）"
+url = "https://www.deshaw.com/who-we-are"
+source_quality = "high"
+
+[inst.markets.commodities]
+level = "unverified"
+note = "有系統化期貨部門，但出處沒有分商品或金融期貨"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "13f"
+level = "partial"
+text = "13F 只看得到美股與選擇權多頭；系統化期貨、總經、信用、賣出選擇權、空單與非美股看不到（推論，未開 sec.gov）"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "nport"
+level = "unverified"
+text = "沒找到 D. E. Shaw 旗下或擔任子顧問的美國註冊公開基金；依規定沒連 sec.gov"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "eu_shorts"
+level = "unverified"
+text = "搜尋摘要稱 Citadel 與 DE Shaw 加碼放空英國 Ibstock，但原文沒打開"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "annual_report"
+level = "none"
+text = "沒有公開年報；官網只公布總資本一個數字（推論）"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "letters"
+level = "unverified"
+text = "沒有公開投資人信；Composite、Oculus 報酬靠媒體引知情人士"
+url = ""
+source_quality = "unverified"
+
+[[inst]]
+key = "aqr"
+label = "AQR"
+style = "系統化量化：因子投資（價值、動能等），涵蓋股票、總經、套利、多策略，也有傳統只做多的產品"
+style_url = "https://www.aqr.com/About-Us/OurFirm"
+style_quality = "high"
+style_quote = "AQR is a quantitative investment management firm dedicated to delivering results for our clients."
+visibility_summary = "私人公司、不公布財報；看得到的是 13F 美股多頭、旗下美國共同基金的 N-PORT 持股，以及英國／歐洲大額空單揭露。整體規模只能靠媒體報導"
+
+[inst.founded]
+year = 1998
+text = "1998 年由 Cliff Asness、David Kabiller、Robert Krail、John Liew 創立"
+as_of = "1998"
+url = "https://www.aqr.com/About-Us/OurFirm"
+source_quality = "high"
+quote = "AQR—Applied Quantitative Research—was founded in 1998 by Cliff Asness, David Kabiller, Robert Krail, and John Liew."
+
+[[inst.aum]]
+usd_bn = 226.0
+basis = "net"
+basis_note = "媒體寫 'assets under management'，2018 年是高點"
+text = "2018 年資產管理規模達到高點 2,260 億美元"
+as_of = "2018"
+url = "https://www.ai-cio.com/news/quant-hedge-fund-icon-aqr-cuts-back-as-investors-exit/"
+source_quality = "medium"
+quote = "AQR’s assets under management (AUM) topped out at $226 billion in 2018 and now sit at $137 billion, an almost 40% slide."
+
+[[inst.aum]]
+usd_bn = 137.0
+basis = "net"
+basis_note = "媒體寫 'assets under management'（2021-11-15 報導當時）"
+text = "2021 年 11 月降到 1,370 億美元，比 2018 年高點少了將近四成（價值因子回撤期間資金流出）"
+as_of = "2021-11"
+url = "https://www.ai-cio.com/news/quant-hedge-fund-icon-aqr-cuts-back-as-investors-exit/"
+source_quality = "medium"
+quote = "AQR’s assets under management (AUM) topped out at $226 billion in 2018 and now sit at $137 billion, an almost 40% slide."
+
+[[inst.aum]]
+usd_bn = 114.0
+basis = "unknown"
+basis_note = "媒體只寫資產（assets），沒說口徑"
+text = "2024 年底約 1,140 億美元（2022 年低點 950 億、2023 年底 990 億）"
+as_of = "2024-12-31"
+url = "https://www.institutionalinvestor.com/index%2ephp/article/aqrs-big-year-funds-climb-stock-picks-and-macro-moves"
+source_quality = "medium"
+quote = "to $114 billion at the close of 2024"
+
+[[inst.aum]]
+usd_bn = 166.0
+basis = "unknown"
+basis_note = "媒體只寫資產（assets），沒說口徑；2025-10-06 報導"
+text = "2025 年 9 月底回升到 1,660 億美元"
+as_of = "2025-09-30"
+url = "https://www.institutionalinvestor.com/index%2ephp/article/aqrs-big-year-funds-climb-stock-picks-and-macro-moves"
+source_quality = "medium"
+quote = "to $166 billion as of the end of September"
+
+[inst.markets.fx]
+level = "traded"
+note = "管理期貨基金多空交易全球貨幣（沒有比重）"
+url = "https://funds.aqr.com/funds/alternatives/aqr-managed-futures-strategy-fund/aqmix"
+source_quality = "high"
+
+[inst.markets.bonds]
+level = "traded"
+note = "管理期貨基金多空交易全球固定收益（沒有比重）"
+url = "https://funds.aqr.com/funds/alternatives/aqr-managed-futures-strategy-fund/aqmix"
+source_quality = "high"
+
+[inst.markets.equities]
+level = "traded"
+note = "官網：只做多與另類策略涵蓋股票、總經、套利、多策略；共同基金清單多數是股票型（大型股、小型股、國際、新興市場），但全公司比重沒有公布"
+url = "https://www.aqr.com/About-Us/OurFirm"
+source_quality = "high"
+
+[inst.markets.commodities]
+level = "traded"
+note = "管理期貨基金交易全球商品；另有一檔商品策略共同基金（Risk-Balanced Commodities Strategy Fund）（沒有比重）"
+url = "https://funds.aqr.com/funds/alternatives/aqr-managed-futures-strategy-fund/aqmix"
+source_quality = "high"
+
+[[inst.visibility]]
+channel = "13f"
+level = "partial"
+text = "13F 只看得到美股多頭；看不到期貨、外匯遠期、交換、空單與非美國股票"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "nport"
+level = "partial"
+text = "有一整排美國共同基金（官網列出：Large Cap Defensive Style、Managed Futures Strategy、Style Premia Alternative、Diversified Arbitrage、Fusion 系列等約 20 檔），這些會申報 N-PORT，能看到基金層級的完整持股，但只是全公司的一部分"
+url = "https://funds.aqr.com/"
+source_quality = "high"
+
+[[inst.visibility]]
+channel = "eu_shorts"
+level = "partial"
+text = "英國金融行為監理總署（FCA）舊制個別空單檔（到 2026-07-10）裡，AQR Capital Management, LLC 以空單持有人身分出現約 4,000 筆；2026-07-13 英國新制起改成匿名加總，之後看不到個別機構"
+url = "https://www.fca.org.uk/publication/data/short-positions-daily-update.xlsx"
+source_quality = "high"
+
+[[inst.visibility]]
+channel = "annual_report"
+level = "none"
+text = "私人公司，不公布財報（推論：查不到公開年報）"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "letters"
+level = "partial"
+text = "官網公開很多研究與創辦人評論文章（例：Asness 2020 年談價值因子大回撤），但不是投組報告"
+url = "https://www.aqr.com/Insights/Perspectives/The-Valuesburg-Address"
+source_quality = "high"
+
+[[inst]]
+key = "elliott"
+label = "Elliott"
+style = "多策略、事件驅動：股東行動主義、不良債權（含主權債）、私募股權與信用、商品交易，整個資本結構都做"
+style_url = "https://www.elliottmgmt.com/what-we-do/"
+style_quality = "high"
+style_quote = "equity-oriented, private equity and private credit, distressed securities, non-distressed debt, hedge/arbitrage"
+visibility_summary = "私人公司；官網公布總規模，行動主義案件會公開信件與持股，但債權、主權債、交換部位多半看不到"
+
+[inst.founded]
+year = 1977
+text = "1977 年成立（創辦人 Paul Singer）"
+as_of = "1977"
+url = "https://www.elliottmgmt.com/about-elliott/"
+source_quality = "high"
+quote = "Founded in 1977"
+
+[[inst.aum]]
+usd_bn = 39.0
+basis = "unknown"
+basis_note = "媒體寫 'assets'，沒說口徑"
+text = "2017 年底資產約 390 億美元（報導說幾年內接近翻倍，含當年 5 月 23 小時內募到 50 億）"
+as_of = "2017-12"
+url = "https://fortune.com/2017/12/07/elliott-management-hedge-fund-paul-singer/"
+source_quality = "medium"
+quote = "Elliott's assets have nearly doubled to roughly $39 billion"
+
+[[inst.aum]]
+usd_bn = 38.0
+basis = "unknown"
+basis_note = "Elliott 致 AT&T 公開信的自我介紹：'manages approximately $38 billion of capital'"
+text = "2019 年 9 月約管理 380 億美元資本"
+as_of = "2019-09"
+url = "https://www.cnbc.com/2019/09/09/att-shares-jump-after-activist-elliot-management-takes-stake-sees-shares-nearly-doubling.html"
+source_quality = "medium"
+quote = "Elliott is an investment firm founded in 1977 that today manages approximately $38 billion of capital"
+
+[[inst.aum]]
+usd_bn = 80.3
+basis = "unknown"
+basis_note = "官網寫 'manages approximately $80.3 billion in assets'，沒定義口徑"
+text = "官網：2026 年 6 月底約管理 803 億美元資產"
+as_of = "2026-06-30"
+url = "https://www.elliottmgmt.com/about-elliott/"
+source_quality = "high"
+quote = "As of June 30, 2026, Elliott manages approximately $80.3 billion in assets."
+
+[inst.markets.fx]
+level = "unverified"
+note = "官網策略清單（寫明不限於此）沒有提到外匯"
+url = ""
+source_quality = "unverified"
+
+[inst.markets.bonds]
+level = "traded"
+note = "官網：不良證券、非不良債、私募信用（沒有比重）"
+url = "https://www.elliottmgmt.com/what-we-do/"
+source_quality = "high"
+
+[inst.markets.equities]
+level = "traded"
+note = "官網：股票導向策略（含行動主義）與私募股權（沒有比重）"
+url = "https://www.elliottmgmt.com/what-we-do/"
+source_quality = "high"
+
+[inst.markets.commodities]
+level = "traded"
+note = "官網：商品交易（沒有比重）"
+url = "https://www.elliottmgmt.com/what-we-do/"
+source_quality = "high"
+
+[[inst.visibility]]
+channel = "13f"
+level = "partial"
+text = "13F 只看得到美股多頭；看不到不良債與主權債、用交換持有的經濟上等同部位、非美國持股、商品"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "nport"
+level = "none"
+text = "沒有找到 Elliott 旗下的美國註冊公開基金（推論）"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "eu_shorts"
+level = "partial"
+text = "FCA 舊制個別空單檔（到 2026-07-10）裡，Elliott Investment Management, L.P 與 ELLIOTT MANAGEMENT CORPORATION 以持有人身分出現約 240 筆；2026-07-13 英國新制起改為匿名加總"
+url = "https://www.fca.org.uk/publication/data/short-positions-daily-update.xlsx"
+source_quality = "high"
+
+[[inst.visibility]]
+channel = "annual_report"
+level = "none"
+text = "私人公司，不公布財報（推論）"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "letters"
+level = "partial"
+text = "行動主義案件會公開致董事會信（例：2019 年 AT&T 信，揭露 32 億美元普通股與經濟上等同部位）；給投資人的季信不公開，只見媒體轉述"
+url = "https://www.cnbc.com/2019/09/09/att-shares-jump-after-activist-elliot-management-takes-stake-sees-shares-nearly-doubling.html"
+source_quality = "medium"
+
+[[inst]]
+key = "man"
+label = "Man Group"
+style = "上市的主動式資產管理公司：系統化（Man AHL 趨勢追蹤等量化）＋主觀（基本面研究），涵蓋公開與私募市場"
+style_url = "https://www.man.com/about-us"
+style_quality = "high"
+style_quote = "We are an active investment management firm focused on delivering attractive performance and client portfolio solutions"
+visibility_summary = "倫敦上市公司，每季公布管理資產與流入流出、每年出年報，是這幾家裡規模最透明的；但個別部位仍只看得到 13F 美股多頭與歐洲空單"
+
+[inst.founded]
+year = 1783
+text = "1783 年 James Man 在倫敦創立，最早是糖桶製造與經紀；旗下 AHL 是 1987 年成立的 CTA"
+as_of = "1783"
+url = "https://www.man.com/about-us"
+source_quality = "high"
+quote = "James Man founds the company as a sugar cooperage and brokerage in the City of London"
+
+[[inst.aum]]
+usd_bn = 74.6
+basis = "net"
+basis_note = "funds under management（FUM），當時會計年度到 3 月底"
+text = "2008 年 3 月底管理資產 746 億美元；金融海嘯後 2008 年底跌到 533 億、2009 年 3 月約 477 億"
+as_of = "2008-03-31"
+url = "https://www.hedgeweek.com/man-group-reports-decline-funds-under-management/"
+source_quality = "medium"
+quote = "down from USD74.6bn in March 2008 and USD53.3bn at 31 December 2008"
+
+[[inst.aum]]
+usd_bn = 78.7
+basis = "net"
+basis_note = "funds under management（FUM）"
+text = "2015 年底管理資產 787 億美元，全年成長 8%"
+as_of = "2015-12-31"
+url = "https://www.hedgeweek.com/man-group-reports-continued-progress-2015/"
+source_quality = "medium"
+quote = "Against a challenging market backdrop, FUM at Man Group grew 8 per cent in 2015 to USD78.7 billion"
+
+[[inst.aum]]
+usd_bn = 123.6
+basis = "net"
+basis_note = "funds under management（FUM），官方季報的比較數"
+text = "2020 年底管理資產 1,236 億美元"
+as_of = "2020-12-31"
+url = "https://www.man.com/news-centre/trading-statement-for-the-quarter-ended-31-march-2021"
+source_quality = "high"
+quote = "Funds under management (FUM) of $127.0 billion at 31 March 2021 (31 December 2020: $123.6 billion)"
+
+[[inst.aum]]
+usd_bn = 270.9
+basis = "net"
+basis_note = "官網 'combined funds under management'；2025 年報口徑為 AUM，不含不收費的承諾資本（2025 年底 49 億）"
+text = "2026 年 9 月底管理資產 2,709 億美元（2025 年底 2,276 億、2024 年底 1,686 億）"
+as_of = "2026-09-30"
+url = "https://www.man.com/shareholder-relations"
+source_quality = "high"
+quote = "have combined funds under management of US$ 270.9bn"
+
+[inst.markets.fx]
+level = "traded"
+note = "AHL Diversified 交易 150 個以上市場，含貨幣（沒有比重）"
+url = "https://www.hedgeweek.com/man-announces-launch-managed-futures-product/"
+source_quality = "medium"
+
+[inst.markets.bonds]
+level = "traded"
+note = "同上，含債券；集團另有信用與可轉債產品（沒有比重）"
+url = "https://www.hedgeweek.com/man-announces-launch-managed-futures-product/"
+source_quality = "medium"
+
+[inst.markets.equities]
+level = "traded"
+note = "同上，含股票指數期貨；集團另有大量只做多股票與股票多空產品（沒有全公司比重）"
+url = "https://www.hedgeweek.com/man-announces-launch-managed-futures-product/"
+source_quality = "medium"
+
+[inst.markets.commodities]
+level = "traded"
+note = "同上，含商品；2008 年能源（先做多、後做空原油）貢獻最大"
+url = "https://www.opalesque.com/OFI158/Tim_Wong_Chief_Executive_of_Man58.html"
+source_quality = "medium"
+
+[[inst.visibility]]
+channel = "13f"
+level = "partial"
+text = "13F 只有集團的美股多頭；AHL 的期貨與外匯遠期看不到"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "nport"
+level = "partial"
+text = "Man 自己的基金多在愛爾蘭／英國註冊；美國公開基金是 American Beacon 掛名、Man AHL 擔任次顧問（AHL Multi-Alternatives Fund、AHL Trend ETF 代號 AHLT），N-PORT 由 American Beacon 申報"
+url = "https://www.citybiz.co/article/461688/american-beacon-advisors-partners-with-man-ahl-to-launch-firms-first-etf/"
+source_quality = "medium"
+
+[[inst.visibility]]
+channel = "eu_shorts"
+level = "partial"
+text = "FCA 舊制個別空單檔（到 2026-07-10）裡，旗下 GLG Partners LP 以持有人身分出現約 8,800 筆，另有 AHL Partners LLP、Numeric Investors LLC；2026-07-13 英國新制起改為匿名加總"
+url = "https://www.fca.org.uk/publication/data/short-positions-daily-update.xlsx"
+source_quality = "high"
+
+[[inst.visibility]]
+channel = "annual_report"
+level = "partial"
+text = "上市公司，年報與季報公布管理資產、產品類別、流入流出與績效費；但不公布個別部位"
+url = "https://www.man.com/document?doc-type=pre&locale=en&display-name=Results+for+the+financial+year+ended+31+December+2025"
+source_quality = "high"
+
+[[inst.visibility]]
+channel = "letters"
+level = "unverified"
+text = "沒有像波克夏那樣的年度股東信；官網有研究文章，未確認是否算投組說明"
+url = ""
+source_quality = "unverified"
+
+[[inst]]
+key = "point72"
+label = "Point72（前 SAC）"
+style = "多經理人平台，以基本面股票多空為主，另有總經、系統化（Cubist）、私募信用與創投"
+style_url = "https://point72.com/what-we-do/"
+style_quality = "high"
+style_quote = "Our fundamental equities strategy is our largest by headcount and asset allocation."
+visibility_summary = "私人公司；官網年表公布幾個規模里程碑，13F 對它相對有代表性（股票是最大策略），其他都看不到"
+
+[inst.founded]
+year = 1992
+text = "前身 SAC Capital 1992 年以 2,000 萬美元成立；2013 年認罪後轉為家族辦公室，2014 年改名 Point72，2018 年 2 月起重新收外部資金"
+as_of = "1992"
+url = "https://point72.com/what-we-do/"
+source_quality = "high"
+quote = "Steve Cohen founds SAC Capital with $20 million of AUM, based in New York."
+
+[[inst.aum]]
+usd_bn = 11.0
+basis = "unknown"
+basis_note = "媒體寫 'manages $11 billion'；當時全是 Cohen 本人與員工的錢（家族辦公室時期）"
+text = "2016 年家族辦公室時期管理 110 億美元，全部是 Cohen 或員工的錢"
+as_of = "2016-10"
+url = "https://fortune.com/steve-cohen-billionaire-point72-hedge-fund"
+source_quality = "medium"
+quote = "It manages $11 billion, all of it either Cohen's or his employees'."
+
+[[inst.aum]]
+usd_bn = 25.0
+basis = "unknown"
+basis_note = "官網年表寫 'AUM'，沒定義口徑"
+text = "2022 年 7 月管理資產超過 250 億美元（2018 年起收外部資金，當年募 57.6 億）"
+as_of = "2022-07"
+url = "https://point72.com/what-we-do/"
+source_quality = "high"
+quote = "Point72 surpasses $25 billion in AUM"
+
+[[inst.aum]]
+usd_bn = 50.0
+basis = "unknown"
+basis_note = "官網年表寫 'AUM'，沒定義口徑"
+text = "2026 年 4 月管理資產超過 500 億美元"
+as_of = "2026-04"
+url = "https://point72.com/what-we-do/"
+source_quality = "high"
+quote = "Point72 surpasses $50 billion in AUM"
+
+[inst.markets.fx]
+level = "traded"
+note = "總經策略交易外匯；股票是最大策略（官網），所以外匯相對較小（沒有比重）"
+url = "https://point72.com/what-we-do/"
+source_quality = "high"
+
+[inst.markets.bonds]
+level = "traded"
+note = "總經策略交易固定收益、流動信用；另有私募信用（沒有比重）"
+url = "https://point72.com/what-we-do/"
+source_quality = "high"
+
+[inst.markets.equities]
+level = "main"
+note = "官網：基本面股票是人數與資產配置最大的策略"
+url = "https://point72.com/what-we-do/"
+source_quality = "high"
+
+[inst.markets.commodities]
+level = "traded"
+note = "總經策略交易商品；股票是最大策略（官網）（沒有比重）"
+url = "https://point72.com/what-we-do/"
+source_quality = "high"
+
+[[inst.visibility]]
+channel = "13f"
+level = "partial"
+text = "13F 看得到美股多頭（股票是最大策略，所以相對有代表性）；看不到空單、總經的利率／外匯／商品、Cubist 的期貨、非美國股票"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "nport"
+level = "none"
+text = "沒有找到 Point72 旗下的美國註冊公開基金（推論）"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "eu_shorts"
+level = "partial"
+text = "FCA 舊制個別空單檔（到 2026-07-10）裡，Point72 Europe (London) LLP、Point72 Asset Management, L.P. 共約 600 筆，Cubist Systematic Strategies 18 筆；2026-07-13 英國新制起改為匿名加總"
+url = "https://www.fca.org.uk/publication/data/short-positions-daily-update.xlsx"
+source_quality = "high"
+
+[[inst.visibility]]
+channel = "annual_report"
+level = "none"
+text = "私人公司，不公布財報（推論）"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "letters"
+level = "none"
+text = "沒有找到公開的投資人信（推論）"
+url = ""
+source_quality = "unverified"
+
+[[inst]]
+key = "berkshire"
+label = "Berkshire Hathaway"
+style = "價值投資控股公司：用保險浮存金買整家公司與上市股票，股票為主（多為美股），其餘大量放在短期美國國庫券"
+style_url = "https://www.berkshirehathaway.com/2024ar/2024ar.pdf"
+style_quality = "high"
+style_quote = "the great majority of your money remains in equities. That preference won’t change."
+visibility_summary = "上市公司、完整年報與資產負債表、每年股東信；是 11 家裡最透明的，但它不是基金，規模要看帳面數字而不是管理資產"
+
+[inst.founded]
+year = 1965
+text = "現任經營團隊（巴菲特）1965 年取得 Berkshire 控制權（公司本身更早就存在）"
+as_of = "1965"
+url = "https://www.berkshirehathaway.com/2024ar/2024ar.pdf"
+source_quality = "high"
+quote = "Sixty years ago, present management took control of Berkshire."
+
+[[inst.aum]]
+usd_bn = 109.3
+basis = "book"
+basis_note = "合併資產負債表的股東權益（當年少數股權另列，'Total shareholders’ equity' 即歸屬波克夏股東）；單位百萬美元"
+text = "2008 年底股東權益 1,093 億美元（2007 年底 1,207 億）"
+as_of = "2008-12-31"
+url = "https://www.berkshirehathaway.com/2008ar/2008ar.pdf"
+source_quality = "high"
+quote = "Total shareholders’ equity 109,267 120,733"
+
+[[inst.aum]]
+usd_bn = 255.6
+basis = "book"
+basis_note = "'Berkshire Hathaway shareholders’ equity'（不含非控制權益）；單位百萬美元"
+text = "2015 年底歸屬波克夏股東權益 2,556 億美元"
+as_of = "2015-12-31"
+url = "https://www.berkshirehathaway.com/2015ar/2015ar.pdf"
+source_quality = "high"
+quote = "Berkshire Hathaway shareholders’ equity 255,550 240,170"
+
+[[inst.aum]]
+usd_bn = 443.2
+basis = "book"
+basis_note = "'Berkshire Hathaway shareholders’ equity'（不含非控制權益）；單位百萬美元"
+text = "2020 年底歸屬波克夏股東權益 4,432 億美元"
+as_of = "2020-12-31"
+url = "https://www.berkshirehathaway.com/2020ar/2020ar.pdf"
+source_quality = "high"
+quote = "Berkshire Hathaway shareholders’ equity 443,164 424,791"
+
+[[inst.aum]]
+usd_bn = 717.4
+basis = "book"
+basis_note = "'Berkshire shareholders’ equity'（不含非控制權益）；單位百萬美元。同一表 2024 年底 6,494 億"
+text = "2025 年底歸屬波克夏股東權益 7,174 億美元（2024 年底 6,494 億）"
+as_of = "2025-12-31"
+url = "https://www.berkshirehathaway.com/2025ar/2025ar.pdf"
+source_quality = "high"
+quote = "Berkshire shareholders’ equity 717,419 649,368"
+
+[inst.markets.fx]
+level = "traded"
+note = "不做外匯方向押注：發行日圓債來平衡日本五大商社持股，追求接近貨幣中性；2025 年底日圓計價債 149 億美元"
+url = "https://www.berkshirehathaway.com/2024ar/2024ar.pdf"
+source_quality = "high"
+
+[inst.markets.bonds]
+level = "traded"
+note = "持有大量短期美國國庫券（2025 年底保險及其他部門 3,214 億美元，比上市股票還多），屬現金管理；一般固定收益證券只有 178 億"
+url = "https://www.berkshirehathaway.com/2025ar/2025ar.pdf"
+source_quality = "high"
+
+[inst.markets.equities]
+level = "main"
+note = "股東信：絕大部分資金在股票、多為美股；2025 年底上市股票投資 2,978 億美元（保險及其他部門），另有未上市的全資子公司"
+url = "https://www.berkshirehathaway.com/2024ar/2024ar.pdf"
+source_quality = "high"
+
+[inst.markets.commodities]
+level = "none"
+note = "資產負債表沒有商品投資；年報說子公司大致不用衍生品管理商品價格風險"
+url = "https://www.berkshirehathaway.com/2025ar/2025ar.pdf"
+source_quality = "high"
+
+[[inst.visibility]]
+channel = "13f"
+level = "partial"
+text = "13F 看得到美股上市持股；看不到日本五大商社等非美國持股、國庫券、全資子公司（推論；未連 sec.gov 核對）"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "nport"
+level = "none"
+text = "不是註冊投資公司，不申報 N-PORT（推論）"
+url = ""
+source_quality = "unverified"
+
+[[inst.visibility]]
+channel = "eu_shorts"
+level = "none"
+text = "FCA 舊制個別空單檔裡沒有 Berkshire 的名字；它基本上不放空"
+url = "https://www.fca.org.uk/publication/data/short-positions-daily-update.xlsx"
+source_quality = "high"
+
+[[inst.visibility]]
+channel = "annual_report"
+level = "full"
+text = "完整年報（10-K）：合併資產負債表列出現金、國庫券、股票、固定收益與各幣別負債"
+url = "https://www.berkshirehathaway.com/2025ar/2025ar.pdf"
+source_quality = "high"
+
+[[inst.visibility]]
+channel = "letters"
+level = "full"
+text = "每年股東信，說明資產配置想法（例：股票為主、日圓借款求貨幣中性），附在年報前面"
+url = "https://www.berkshirehathaway.com/2024ar/2024ar.pdf"
+source_quality = "high"
+
+[[pending]]
+inst = "millennium"
+text = "「千禧 700 多億」核對：淨資產口徑 2025-11 約 790 億（Hedgeweek），2025 年間約 760→790 億（只有低品質轉述）；最新 2026-09 約 970 億、官網現寫 950 億以上（沒標日期）。若會中指的是 Form ADV 監理口徑，那是約 7,210 億（不是 700 多億，可能是 billion／億換算錯）。所以「700 多億」大約是 2025 年的舊數字，現在已偏低。"
+
+[[pending]]
+inst = "millennium"
+text = "約 2020 年的 AUM 沒找到可開的出處（只有維基鏡像『近 500 億』）；II 報導『2025-12-01 investment capital 850 億以上』與 Reuters『官網寫 920 億以上』只看到搜尋摘要，沒打開原文。"
+
+[[pending]]
+inst = "citadel"
+text = "2008 年規模：II 2008-04 原文在付費牆截斷成『rose to $20』，CNN/Fortune 2008-12『manages $15 billion』兩次 503，都不算數。官網（citadel.com）全站 403，成立年、策略、四大市場只能用媒體或維持 unverified。AlphaMaven 稱 2026-10 『manages $77bn』只看到摘要。"
+
+[[pending]]
+inst = "renaissance"
+text = "約 2020 年的總規模沒找到；只知 2020 年 RIEF −19%、RIDA 約 −31%，2020-12～2021-04 對外基金淨贖回約 101 億（Bloomberg 摘要，未開原文）。Medallion 現在的淨資產沒有出處（ADV 轉錄的 612 億是毛資產）。"
+
+[[pending]]
+inst = "twosigma"
+text = "約 2020 年規模沒找到可開出處（維基：2019-05 約 600 億）。"
+
+[[pending]]
+text = "N-PORT：五家都只能在 sec.gov 查有沒有註冊基金，依規定沒連，全部 unverified。歐洲空單：FCA 頁面摘要顯示英國新制 2026-07-13 起只公布各股匯總空單比例、不再點名個別機構（原頁沒打開，未確認）——若屬實，eu_shorts 這個管道在英國之後會變成 none。"
+
+[[pending]]
+inst = "aqr"
+text = "約 2008 年資產（常見說法 2007 年 390 億→2008 年底 170 億）只在搜尋摘要；CFA Institute 部落格原頁 404，Institutional Investor 的 AQR 檔案頁（bsporigin 子網域）被權限系統擋下，沒有繞過"
+
+[[pending]]
+inst = "aqr"
+text = "約 2015 年資產：維基表格寫 230 億但與 2016 年 1,720 億矛盾（可能只算避險基金），不採用"
+
+[[pending]]
+inst = "aqr"
+text = "2020 年底 1,403 億美元（含關係企業）只見於 SEC 公開說明書的搜尋摘要，sec.gov 禁連；2025 年底 Bloomberg 1,790 億、Forbes 1,870 億在付費牆後，沒打開原文"
+
+[[pending]]
+inst = "elliott"
+text = "約 2008 年規模：羅德島州財政部公開的 Cliffwater 盡職調查報告（2010 年底）有一張表 2008 行為 5,388／7,938／13,326，但欄位標題抽不出來（疑似兩檔基金與合計、單位百萬美元），口徑無法確認所以不寫"
+
+[[pending]]
+inst = "elliott"
+text = "2015 年「超過 270 億」只見維基摘要；2020 年 Form ADV 約 735 億（監理口徑）只見第三方轉述，都沒寫成事實"
+
+[[pending]]
+inst = "point72"
+text = "SAC 高峰 160 億美元：Fortune 原文沒寫年份，Bloomberg 說是 2008 年初但在付費牆後；2020 年約 170 億只見維基摘要"
+
+[[pending]]
+inst = "man"
+text = "2016 年與 2014 年業績公告頁（man.com）404；2015 年數字改用 Hedgeweek 報導。官網 1783 年引文出自年表，句子本身不含年份"
+
+[[pending]]
+inst = "berkshire"
+text = "13F 涵蓋範圍沒有實際對照申報（sec.gov 禁連），只是推論"
+
+[[pending]]
+text = "英國 FCA 2026-07-13 起新制：個別空單匿名、只公布加總；本檔的 eu_shorts 筆數來自舊制封存檔（Historic Disclosures 10.07.2026），歐盟各國登記處未查"

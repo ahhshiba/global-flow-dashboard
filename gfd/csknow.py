@@ -13,6 +13,8 @@ analysis.run 呼叫 build() 時失敗只記進 SOFT_FAILS（網頁沿用上一�
 產出：data/casestudy/knowledge.json（gfd/build.py 併進延後載入鍵 casestudy 的 knowledge 欄；沒有這個檔就沒有這三段）。
 python3 -m gfd.casestudy --mechanism lehman08 --md   機制鏈 Markdown（含超額報酬拆解清單）
 python3 -m gfd.casestudy --institutions --md         10 家機構策略檔案 Markdown
+python3 -m gfd.casestudy --scale --md                11 家規模排名＋橋水整體輪廓＋波克夏逐年＋四次大跌紀錄 Markdown（2026-11-26；
+     settings/knowledge/inst_scale.toml、bridgewater_profile.toml、berkshire_profile.toml、crash_playbook.toml，併進 knowledge.json 的 scale 鍵）
 python3 -m gfd.csknow --selftest                      封閉自我測試（合成日線、暫存目錄、不連網、不寫正式 data/）
 """
 import argparse
@@ -223,6 +225,243 @@ def load_checklist(path=CHECK_FILE):
     return dict(title=_s(d, "title", name), lead=_s(d, "lead", name), baseline=_s(d, "baseline", name), items=items, file=f"settings/knowledge/{name}")
 
 
+# ───────────────────────── 規模、橋水輪廓、波克夏逐年、大跌紀錄（2026-11-26） ─────────────────────────
+
+SCALE_KEYS = ("bridgewater", "millennium", "citadel", "renaissance", "twosigma", "deshaw", "aqr", "elliott", "man", "point72", "berkshire")
+BASIS = {"net": "基金淨資產／客戶資產", "group": "集團總額（含承諾資本）", "unknown": "出處沒講口徑",
+         "raum": "監理口徑 RAUM（Form ADV，含槓桿）", "book": "公司股東權益（不是管理資產）"}
+CHANNELS = {"13f": "13F（美股多頭）", "nport": "N-PORT（美國註冊公開基金完整持股）", "eu_shorts": "歐洲／英國具名空單",
+            "annual_report": "公司年報／資產負債表", "letters": "公開信／研究刊物"}
+VIS_LEVELS = {"full": "看得到整體", "partial": "只看得到一部分", "none": "沒有", "unverified": "UNVERIFIED"}
+BW_TOPICS = {"official": "橋水自己的文件", "robbins": "30/40/15/7.5/7.5 的來源", "allw": "ALLW ETF 官網"}
+BW_FUNDS = ("Pure Alpha", "All Weather", "部位", "公司")
+CRASH_IDS = ("dotcom", "gfc", "covid", "y2022")
+ASOF_RE = re.compile(r"^\d{4}(-\d{2}(-\d{2})?)?$")
+STALE_YEARS = 2          # 排名用的數字比查詢年早 2 年以上 → 標「舊」
+
+
+def _f(x, where):
+    """通用事實欄：text、as_of、url、source_quality、quote（不能 unverified）。"""
+    a = _s(x, "as_of", where)
+    if not ASOF_RE.match(a):
+        raise KnowledgeError(f"{where}：as_of 要是 YYYY／YYYY-MM／YYYY-MM-DD（現在是 {a!r}）")
+    return dict(text=_s(x, "text", where), as_of=a, quote=_s(x, "quote", where), **_src(x, where))
+
+
+def _yr(x, where, lo=2000, hi=2026):
+    y = _s(x, "year", where)
+    if not re.fullmatch(r"\d{4}", y) or not lo <= int(y) <= hi:
+        raise KnowledgeError(f"{where}：year 要是 {lo}～{hi} 的 \"YYYY\"（現在是 {y!r}）")
+    return y
+
+
+def _num(x, key, where, need=True):
+    v = x.get(key)
+    if v is None and not need:
+        return None
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+        raise KnowledgeError(f"{where}：{key} 要是數字（現在是 {v!r}）")
+    return float(v)
+
+
+def _rank(insts, today):
+    """依「最新一筆不是 raum 的規模」排序；book（波克夏）不排名；raum 另列。"""
+    rows = []
+    for x in insts:
+        cand = [a for a in x["aum"] if a["basis"] != "raum"]
+        raum = [a for a in x["aum"] if a["basis"] == "raum"]
+        last = max(cand, key=lambda a: a["as_of"]) if cand else None
+        rr = max(raum, key=lambda a: a["as_of"]) if raum else None
+        rows.append(dict(key=x["key"], label=x["label"], usd_bn=last["usd_bn"] if last else None, basis=last["basis"] if last else None,
+                         as_of=last["as_of"] if last else None, source_quality=last["source_quality"] if last else "unverified",
+                         stale=bool(last) and int(today[:4]) - int(last["as_of"][:4]) >= STALE_YEARS,
+                         raum_bn=rr["usd_bn"] if rr else None, raum_as_of=rr["as_of"] if rr else None, ranked=bool(last) and last["basis"] != "book"))
+    ranked = sorted((r for r in rows if r["ranked"]), key=lambda r: (-r["usd_bn"], r["key"]))
+    for k, r in enumerate(ranked):
+        r["rank"] = k + 1
+    return ranked + [dict(r, rank=None) for r in rows if not r["ranked"]]
+
+
+def load_scale(path):
+    path = pathlib.Path(path)
+    name = path.name
+    d = _read(path)
+    today = _s(d, "checked", name)
+    if not DATE_RE.match(today):
+        raise KnowledgeError(f"{name}：checked（查證日）要是 YYYY-MM-DD（現在是 {today!r}）")
+    insts = _list(d, "inst", name)
+    keys = [_s(x, "key", f"{name} 第 {k + 1} 家") for k, x in enumerate(insts)]
+    if tuple(keys) != SCALE_KEYS:
+        raise KnowledgeError(f"{name}：機構 key 要剛好是 {'、'.join(SCALE_KEYS)}（照這個順序；現在是 {'、'.join(keys)}）")
+    out = []
+    for x in insts:
+        w = f"{name} {x['key']}"
+        fd = x.get("founded")
+        if not isinstance(fd, dict):
+            raise KnowledgeError(f"{w}：缺少 [inst.founded]")
+        yr = fd.get("year")
+        if isinstance(yr, bool) or not isinstance(yr, int):
+            raise KnowledgeError(f"{w} founded：year 要是整數（查不到寫 0）")
+        src = _src(fd, w + " founded", allow_unverified=True)
+        if (yr == 0) != (src["source_quality"] == "unverified"):
+            raise KnowledgeError(f"{w} founded：year = 0（查不到）時出處要是 unverified，反之亦然")
+        founded = dict(year=yr, text=_s(fd, "text", w + " founded", empty=True), as_of=fd.get("as_of", ""),
+                       quote=_s(fd, "quote", w + " founded", empty=src["source_quality"] == "unverified"), **src)
+        aum = []
+        for j, a in enumerate(_list(x, "aum", w)):
+            wa = f"{w} 第 {j + 1} 個規模"
+            b = _s(a, "basis", wa)
+            if b not in BASIS:
+                raise KnowledgeError(f"{wa}：basis 只能是 {'／'.join(BASIS)}（現在是 {b!r}）")
+            if b == "book" and x["key"] != "berkshire":
+                raise KnowledgeError(f"{wa}：basis = book 只用在波克夏")
+            v = _num(a, "usd_bn", wa)
+            if v <= 0:
+                raise KnowledgeError(f"{wa}：usd_bn 要大於 0")
+            aum.append(dict(usd_bn=v, basis=b, basis_note=_s(a, "basis_note", wa), **_f(a, wa)))
+        if len(aum) < 2:
+            raise KnowledgeError(f"{w}：[[inst.aum]] 至少要 2 個時點（現在 {len(aum)} 個）")
+        aum.sort(key=lambda a: a["as_of"])
+        mk = x.get("markets")
+        if not isinstance(mk, dict) or set(mk) != {m for m, _ in MARKETS}:
+            raise KnowledgeError(f"{w}：[inst.markets] 要剛好有 fx／bonds／equities／commodities 四格")
+        markets = {}
+        for m, _lab in MARKETS:
+            wm = f"{w} markets.{m}"
+            lv = _s(mk[m], "level", wm)
+            if lv not in LEVELS:
+                raise KnowledgeError(f"{wm}：level 只能是 {'／'.join(LEVELS)}（現在是 {lv!r}）")
+            s2 = _src(mk[m], wm, allow_unverified=True)
+            if (lv == "unverified") != (s2["source_quality"] == "unverified"):
+                raise KnowledgeError(f"{wm}：level 是 unverified 時出處也要是 unverified（反之亦然）")
+            markets[m] = dict(level=lv, note=_s(mk[m], "note", wm), **s2)
+        vis = {}
+        for j, v in enumerate(_list(x, "visibility", w)):
+            wv = f"{w} 第 {j + 1} 個 visibility"
+            ch, lv = _s(v, "channel", wv), _s(v, "level", wv)
+            if ch not in CHANNELS:
+                raise KnowledgeError(f"{wv}：channel 只能是 {'／'.join(CHANNELS)}（現在是 {ch!r}）")
+            if ch in vis:
+                raise KnowledgeError(f"{wv}：channel {ch!r} 重複")
+            if lv not in VIS_LEVELS:
+                raise KnowledgeError(f"{wv}：level 只能是 {'／'.join(VIS_LEVELS)}（現在是 {lv!r}）")
+            vis[ch] = dict(level=lv, text=_s(v, "text", wv), **_src(v, wv, allow_unverified=True))
+        if set(vis) != set(CHANNELS):
+            raise KnowledgeError(f"{w}：visibility 要 {'／'.join(CHANNELS)} 五個管道各一筆（缺 {sorted(set(CHANNELS) - set(vis))}）")
+        style = dict(text=_s(x, "style", w), quote=_s(x, "style_quote", w))
+        style.update(_src(x, w + " style", url_key="style_url", q_key="style_quality"))
+        out.append(dict(key=x["key"], label=_s(x, "label", w), style=style, visibility_summary=_s(x, "visibility_summary", w),
+                        founded=founded, aum=aum, markets=markets, visibility=vis))
+    pend = _pending(d, name)
+    for p in pend:
+        if "inst" in p and p["inst"] not in SCALE_KEYS:
+            raise KnowledgeError(f"{name} [[pending]]：inst {p['inst']!r} 不是 11 家的 key")
+    claims = d.get("meeting_claims", [])
+    if not isinstance(claims, list) or not all(isinstance(c, str) and c.strip() for c in claims):
+        raise KnowledgeError(f"{name}：meeting_claims 要是文字清單")
+    return dict(title=_s(d, "title", name), checked=today, note=_s(d, "note", name), meeting_claims=claims, institutions=out, ranking=_rank(out, today),
+                pending=pend, file=f"settings/knowledge/{name}")
+
+
+def load_bridgewater(path):
+    path = pathlib.Path(path)
+    name = path.name
+    d = _read(path)
+    strat = []
+    for k, s in enumerate(_list(d, "strategy", name)):
+        w = f"{name} 第 {k + 1} 個 [[strategy]]"
+        v = _num(s, "usd_bn", w, need=False)
+        strat.append(dict(name=_s(s, "name", w), usd_bn=v if v else None, **_f(s, w)))
+    aw = []
+    for k, s in enumerate(_list(d, "all_weather", name)):
+        w = f"{name} 第 {k + 1} 個 [[all_weather]]"
+        t = _s(s, "topic", w)
+        if t not in BW_TOPICS:
+            raise KnowledgeError(f"{w}：topic 只能是 {'／'.join(BW_TOPICS)}（現在是 {t!r}）")
+        aw.append(dict(topic=t, **_f(s, w)))
+    if {a["topic"] for a in aw} != set(BW_TOPICS):
+        raise KnowledgeError(f"{name}：[[all_weather]] 三個 topic（{'／'.join(BW_TOPICS)}）都要至少一條")
+    years = []
+    for k, s in enumerate(_list(d, "year", name)):
+        w = f"{name} 第 {k + 1} 個 [[year]]"
+        fund = _s(s, "fund", w)
+        if fund not in BW_FUNDS:
+            raise KnowledgeError(f"{w}：fund 只能是 {'／'.join(BW_FUNDS)}（現在是 {fund!r}）")
+        years.append(dict(year=_yr(s, w), fund=fund, return_pct=_num(s, "return_pct", w, need=False), **_f(s, w)))
+    years.sort(key=lambda y: (y["year"], BW_FUNDS.index(y["fund"])))
+    concl = _s(d, "conclusion", name)
+    if "整理者判斷" not in concl:
+        raise KnowledgeError(f"{name}：conclusion 要標明「整理者判斷」")
+    return dict(title=_s(d, "title", name), lead=_s(d, "lead", name), caveat=_s(d, "caveat", name), conclusion=concl,
+                strategies=strat, all_weather=aw, topics=BW_TOPICS, years=years, pending=_pending(d, name), file=f"settings/knowledge/{name}")
+
+
+def load_berkshire(path):
+    path = pathlib.Path(path)
+    name = path.name
+    d = _read(path)
+    years = sorted((dict(year=_yr(s, f"{name} 第 {k + 1} 個 [[year]]"), **_f(s, f"{name} 第 {k + 1} 個 [[year]]"))
+                    for k, s in enumerate(_list(d, "year", name))), key=lambda y: (y["year"], y["as_of"]))
+    cash = []
+    for k, s in enumerate(_list(d, "cash", name, need=False)):
+        w = f"{name} 第 {k + 1} 個 [[cash]]"
+        cash.append(dict(year=_yr(s, w), usd_bn=_num(s, "usd_bn", w), basis_note=_s(s, "basis_note", w), **_f(s, w)))
+    if len({c["year"] for c in cash}) != len(cash):
+        raise KnowledgeError(f"{name}：[[cash]] 同一年不能有兩筆")
+    cash.sort(key=lambda c: c["year"])
+    bg = [_f(s, f"{name} 第 {k + 1} 個 [[background]]") for k, s in enumerate(_list(d, "background", name, need=False))]
+    return dict(title=_s(d, "title", name), lead=_s(d, "lead", name), caveat=_s(d, "caveat", name), years=years, cash=cash, background=bg,
+                pending=_pending(d, name), file=f"settings/knowledge/{name}")
+
+
+def load_crash(path):
+    path = pathlib.Path(path)
+    name = path.name
+    d = _read(path)
+    crashes = []
+    for k, c in enumerate(_list(d, "crash", name)):
+        w = f"{name} 第 {k + 1} 段"
+        cid = _s(c, "id", w)
+        if cid not in CRASH_IDS:
+            raise KnowledgeError(f"{w}：id 只能是 {'／'.join(CRASH_IDS)}（現在是 {cid!r}）")
+        ents = []
+        for j, e in enumerate(_list(c, "entry", w, need=False)):
+            we = f"{w} 第 {j + 1} 條紀錄"
+            inst = _s(e, "inst", we)
+            if inst not in SCALE_KEYS:
+                raise KnowledgeError(f"{we}：inst {inst!r} 不是 11 家的 key")
+            ents.append(dict(inst=inst, **_f(e, we)))
+        crashes.append(dict(id=cid, label=_s(c, "label", w), period=_s(c, "period", w),
+                            market=[_f(m, f"{w} 第 {j + 1} 條市場") for j, m in enumerate(_list(c, "market", w))], entries=ents))
+    if [c["id"] for c in crashes] != list(CRASH_IDS):
+        raise KnowledgeError(f"{name}：要剛好四段、照順序 {'／'.join(CRASH_IDS)}")
+    hyps = [_s(x, "text", f"{name} 第 {k + 1} 個 [[hypothesis]]") for k, x in enumerate(_list(d, "hypothesis", name))]
+    if not 3 <= len(hyps) <= 5 or not all(h.startswith("假說") for h in hyps):
+        raise KnowledgeError(f"{name}：[[hypothesis]] 要 3～5 條、每條以「假說」開頭（現在 {len(hyps)} 條）")
+    pend = _pending(d, name)
+    for p in pend:
+        if "inst" in p and p["inst"] not in SCALE_KEYS:
+            raise KnowledgeError(f"{name} [[pending]]：inst {p['inst']!r} 不是 11 家的 key")
+    return dict(title=_s(d, "title", name), lead=_s(d, "lead", name), caveat=_s(d, "caveat", name), crashes=crashes, hypotheses=hyps,
+                pending=pend, file=f"settings/knowledge/{name}")
+
+
+def load_scale_all(know_dir=KNOW):
+    """四份檔（inst_scale／bridgewater_profile／berkshire_profile／crash_playbook）都在才回傳；一份都沒有 → None（既有產出不變）。"""
+    know_dir = pathlib.Path(know_dir)
+    files = ("inst_scale.toml", "bridgewater_profile.toml", "berkshire_profile.toml", "crash_playbook.toml")
+    have = [f for f in files if (know_dir / f).exists()]
+    if not have:
+        return None
+    if len(have) != len(files):
+        raise KnowledgeError(f"規模檔要四份一起：缺 {'、'.join(f for f in files if f not in have)}")
+    S = load_scale(know_dir / files[0])
+    S.update(bridgewater=load_bridgewater(know_dir / files[1]), berkshire=load_berkshire(know_dir / files[2]), crash=load_crash(know_dir / files[3]),
+             basis=BASIS, channels=CHANNELS, vis_levels=VIS_LEVELS, levels=LEVELS, markets=[dict(id=m, label=lab) for m, lab in MARKETS],
+             quality_label=QUALITY_LABEL)
+    return S
+
+
 # ───────────────────────── 市場訊號（既有日線，只描述） ─────────────────────────
 
 def _r(v, nd=2):
@@ -309,7 +548,11 @@ def payload(daily, know_dir=KNOW):
         m["signal_note"] = SIGNAL_NOTE
         m["quality_label"] = QUALITY_LABEL
         mech[m["event"]] = m
-    return dict(mech=mech, institutions=load_institutions(know_dir / "institutions.toml"), checklist=load_checklist(know_dir / "excess_checklist.toml"))
+    P = dict(mech=mech, institutions=load_institutions(know_dir / "institutions.toml"), checklist=load_checklist(know_dir / "excess_checklist.toml"))
+    S = load_scale_all(know_dir)                      # 2026-11-26：規模／橋水輪廓／波克夏逐年／大跌紀錄（新鍵 scale；沒有這些檔就不加）
+    if S is not None:
+        P["scale"] = S
+    return P
 
 
 def build(log=print, raw_dir=RAW, out_dir=OUT_DIR, know_dir=KNOW):
@@ -326,7 +569,9 @@ def build(log=print, raw_dir=RAW, out_dir=OUT_DIR, know_dir=KNOW):
         tmp.replace(out)
     I = P["institutions"]
     log(f"[csknow] 機制鏈 {len(P['mech'])} 份、機構 {len(I['institutions'])} 家（大事 {sum(len(x['events']) for x in I['institutions'])} 條、"
-        f"待查 {len(I['pending'])} 條）、拆解清單 {len(P['checklist']['items'])} 項 → {out}")
+        f"待查 {len(I['pending'])} 條）、拆解清單 {len(P['checklist']['items'])} 項"
+        + (f"、規模 {len(P['scale']['institutions'])} 家（大跌紀錄 {sum(len(c['entries']) for c in P['scale']['crash']['crashes'])} 條）" if "scale" in P else "")
+        + f" → {out}")
     return P
 
 
@@ -429,6 +674,103 @@ def markdown_institutions(I):
         if pend:
             L += ["", "待查：" + "；".join(pend)]
     L += ["", f"（來源檔：{I['file']}；格式說明在檔頭）"]
+    return "\n".join(L).rstrip() + "\n"
+
+
+def _bn(v):
+    if v is None:
+        return "—"
+    return f"{v * 10:,.0f} 億美元" + (f"（約 {v / 1000:.1f} 兆）" if v >= 1000 else "")
+
+
+def _src_md(x):
+    if not x.get("url"):
+        return "（UNVERIFIED）"
+    return f"（{x['as_of'] + '；' if x.get('as_of') else ''}出處等級 {x['source_quality']}；原文：\"{x['quote']}\" <{x['url']}>）" if x.get("quote") \
+        else f"（出處等級 {x['source_quality']} <{x['url']}>）"
+
+
+def _pct(v):
+    return "" if v is None else f"{v:+.1f}%"
+
+
+def markdown_scale(S):
+    B, Bk, C = S["bridgewater"], S["berkshire"], S["crash"]
+    lab = {x["key"]: x["label"] for x in S["institutions"]}
+    L = [f"# {S['title']}", "", f"查證日 {S['checked']}。", "", f"> 限制：{S['note']}", "",
+         "出處等級：high＝官方／監理／公司文件；medium＝主要媒體；low＝維基、轉載、第三方轉錄。UNVERIFIED＝查不到。每個數字後面附原文摘錄與網址，方便回去核對。", ""]
+    L += ["## 會議說法查證", ""] + [f"- {c}" for c in S["meeting_claims"]] + [""]
+    L += ["## 規模排名（最新一筆，不含監理口徑）", "",
+          "| 名次 | 機構 | 最新規模 | 口徑 | 時點 | 出處等級 | 監理口徑 RAUM（含槓桿，參考） |", "|---|---|---|---|---|---|---|"]
+    for r in S["ranking"]:
+        L.append(f"| {r['rank'] or '不排名'} | {r['label']} | {_bn(r['usd_bn'])} | {S['basis'].get(r['basis'], '—')} | {r['as_of'] or '—'}"
+                 f"{'（舊，' + str(STALE_YEARS) + ' 年以上）' if r['stale'] else ''} | {_q(r['source_quality'])} | "
+                 f"{_bn(r['raum_bn']) + '（' + r['raum_as_of'] + '）' if r['raum_bn'] else '—'} |")
+    L += ["", "口徑不同的數字放在同一張表只為了排順序，差距小的名次不可靠；監理口徑是第三方轉錄（low），不連 sec.gov 核對。", ""]
+    L += ["## 一眼看完：四大市場與整體輪廓公開程度", "",
+          "| 機構 | 成立 | 策略一句話 | " + " | ".join(m["label"] for m in S["markets"]) + " | " + " | ".join(S["channels"][c].split("（")[0] for c in S["channels"]) + " |",
+          "|---|---|---|" + "---|" * (len(S["markets"]) + len(S["channels"]))]
+    for x in S["institutions"]:
+        L.append(f"| {x['label']} | {x['founded']['year'] or 'UNVERIFIED'} | {_cell(x['style']['text'])} | "
+                 + " | ".join(S["levels"][x["markets"][m["id"]]["level"]] for m in S["markets"]) + " | "
+                 + " | ".join(S["vis_levels"][x["visibility"][c]["level"]] for c in S["channels"]) + " |")
+    for x in S["institutions"]:
+        f = x["founded"]
+        L += ["", f"## {x['label']}", "", f"**策略**：{x['style']['text']}{_src_md(dict(x['style'], as_of=''))}", "",
+              f"**成立**：{f['year'] or 'UNVERIFIED'}——{f['text']}{_src_md(dict(f, as_of=''))}", "", "**規模時點**：", ""]
+        for a in x["aum"]:
+            L.append(f"- {a['as_of']}：**{_bn(a['usd_bn'])}**（{S['basis'][a['basis']]}；{a['basis_note']}）——{a['text']}  ")
+            L.append(f"  出處等級 {a['source_quality']}；原文：\"{a['quote']}\" <{a['url']}>")
+        L += ["", "**四大市場**：", ""]
+        for m in S["markets"]:
+            c = x["markets"][m["id"]]
+            L.append(f"- {m['label']}：**{S['levels'][c['level']]}**——{c['note']}" + (f"（{c['source_quality']}，<{c['url']}>）" if c["url"] else "（UNVERIFIED）"))
+        L += ["", f"**整體輪廓公開程度**：{x['visibility_summary']}", ""]
+        for ch, chl in S["channels"].items():
+            v = x["visibility"][ch]
+            L.append(f"- {chl}：**{S['vis_levels'][v['level']]}**——{v['text']}" + (f"（{v['source_quality']}，<{v['url']}>）" if v["url"] else "（推論或查不到，無出處）"))
+        pend = [p["text"] for p in S["pending"] if p.get("inst") == x["key"]]
+        if pend:
+            L += ["", "待查：" + "；".join(pend)]
+    # 橋水
+    L += ["", f"## {B['title']}", "", B["lead"], "", f"> 限制：{B['caveat']}", "", f"**{B['conclusion']}**", "", "### 旗下策略", ""]
+    for s in B["strategies"]:
+        L.append(f"- **{s['name']}**{'（約 ' + _bn(s['usd_bn']) + '）' if s['usd_bn'] else ''}：{s['text']}{_src_md(s)}")
+    L += ["", "### All Weather：資產類別怎麼配", ""]
+    for t, tl in B["topics"].items():
+        L += [f"**{tl}**", ""] + [f"- {a['text']}{_src_md(a)}" for a in B["all_weather"] if a["topic"] == t] + [""]
+    L += ["### 逐年（有紀錄的年份）", "", "| 年 | 類別 | 年報酬 | 內容 | 出處等級 | 出處 |", "|---|---|---|---|---|---|"]
+    for y in B["years"]:
+        L.append(f"| {y['year']} | {y['fund']} | {_pct(y['return_pct'])} | {_cell(y['text'])} | {y['source_quality']} | <{y['url']}> |")
+    if B["pending"]:
+        L += ["", "待查：", ""] + [f"- {p['text']}" for p in B["pending"]]
+    # 波克夏
+    L += ["", f"## {Bk['title']}", "", Bk["lead"], "", f"> 限制：{Bk['caveat']}", "", "### 背景", ""]
+    L += [f"- {b['text']}{_src_md(b)}" for b in Bk["background"]]
+    L += ["", "### 逐年大動作", "", "| 年 | 內容 | 出處等級 | 原文 | 出處 |", "|---|---|---|---|---|"]
+    for y in Bk["years"]:
+        L.append(f"| {y['year']} | {_cell(y['text'])} | {y['source_quality']} | {_cell(y['quote'])} | <{y['url']}> |")
+    L += ["", "### 年底現金（口徑見各列）", "", "| 年底 | 現金 | 口徑 | 出處等級 | 出處 |", "|---|---|---|---|---|"]
+    for c in Bk["cash"]:
+        L.append(f"| {c['year']} | {_bn(c['usd_bn'])} | {_cell(c['basis_note'])} | {c['source_quality']} | <{c['url']}> |")
+    if Bk["pending"]:
+        L += ["", "待查：", ""] + [f"- {p['text']}" for p in Bk["pending"]]
+    # 大跌
+    L += ["", f"## {C['title']}", "", C["lead"], "", f"> 限制：{C['caveat']}", ""]
+    for c in C["crashes"]:
+        L += [f"### {c['period']} {c['label']}", "", "**當時市場**：", ""] + [f"- {m['text']}{_src_md(m)}" for m in c["market"]] + ["", "**各機構（有出處的才列）**：", ""]
+        have = []
+        for k in SCALE_KEYS:
+            es = [e for e in c["entries"] if e["inst"] == k]
+            if es:
+                have.append(k)
+                L += [f"- **{lab[k]}**：" + "；".join(f"{e['text']}（{e['as_of']}，{e['source_quality']}，<{e['url']}>）" for e in es)]
+        miss = [lab[k] for k in SCALE_KEYS if k not in have]
+        L += ["", f"沒有公開紀錄（{len(miss)} 家）：{'、'.join(miss) or '無'}", ""]
+    L += ["### 研究假說（不是事實，要另外檢驗）", ""] + [f"- {h}" for h in C["hypotheses"]]
+    if C["pending"]:
+        L += ["", "待查：", ""] + [f"- {(lab.get(p.get('inst'), '') + '：') if p.get('inst') else ''}{p['text']}" for p in C["pending"]]
+    L += ["", "（來源檔：" + "、".join([S["file"], B["file"], Bk["file"], C["file"]]) + "；格式說明在各檔檔頭）"]
     return "\n".join(L).rstrip() + "\n"
 
 
@@ -554,6 +896,68 @@ def _selftest():
         except KnowledgeError:
             ok((out / OUT_NAME).read_bytes() == t1, "格式錯時 build 丟例外、上一次的 knowledge.json 原封不動")
         mp.write_text(good_m, encoding="utf-8")
+        ok("scale" not in payload(daily, kd), "沒有規模檔時 payload 沒有 scale 鍵（既有產出不變）")
+
+        # ── 規模／橋水輪廓／波克夏逐年／大跌紀錄（2026-11-26） ──
+        sfiles = ("inst_scale.toml", "bridgewater_profile.toml", "berkshire_profile.toml", "crash_playbook.toml")
+        for f in sfiles:
+            shutil.copyfile(KNOW / f, kd / f)
+        P = payload(daily, kd)
+        S = P.get("scale")
+        ok(S is not None and [x["key"] for x in S["institutions"]] == list(SCALE_KEYS), "規模檔 11 家、key 與順序固定（前 10 家同 13F 段落＋berkshire）")
+        if want is not None:
+            ok(list(SCALE_KEYS[:10]) == want, "規模檔前 10 家 key 和 gfd/inst13f.py INSTITUTIONS 相同")
+        R = S["ranking"]
+        rk = [r for r in R if r["rank"]]
+        ok([r["rank"] for r in rk] == list(range(1, len(rk) + 1)) and all(rk[k]["usd_bn"] >= rk[k + 1]["usd_bn"] for k in range(len(rk) - 1)),
+           "排名依最新規模由大到小、名次連號")
+        ok(all(r["basis"] != "raum" for r in R), "排名不用監理口徑（raum 另列）")
+        bk = next(r for r in R if r["key"] == "berkshire")
+        ok(bk["rank"] is None and bk["basis"] == "book", "波克夏（公司股東權益）不排名")
+        ok(all(a["url"].startswith("https://") and a["source_quality"] in QUALITY and a["quote"] for x in S["institutions"] for a in x["aum"]),
+           "每個規模數字都有 https 出處、等級、原文")
+        ok(all(set(x["visibility"]) == set(CHANNELS) for x in S["institutions"]), "每家五個公開管道都有")
+        ok("整理者判斷" in S["bridgewater"]["conclusion"] and {a["topic"] for a in S["bridgewater"]["all_weather"]} == set(BW_TOPICS),
+           "橋水結論標整理者判斷、All Weather 三種出處都有")
+        ok(all("2000" <= y["year"] <= "2026" for y in S["berkshire"]["years"]) and S["berkshire"]["cash"], "波克夏逐年在 2000～2026、有年底現金")
+        ok([c["id"] for c in S["crash"]["crashes"]] == list(CRASH_IDS) and 3 <= len(S["crash"]["hypotheses"]) <= 5, "大跌紀錄四段照順序、假說 3～5 條")
+        # 合成排名：口徑與時點規則
+        fake = [dict(key="a", label="A", aum=[dict(usd_bn=50.0, basis="net", as_of="2020", source_quality="high"), dict(usd_bn=900.0, basis="raum", as_of="2026", source_quality="low")]),
+                dict(key="b", label="B", aum=[dict(usd_bn=60.0, basis="unknown", as_of="2026-01", source_quality="medium")]),
+                dict(key="c", label="C", aum=[dict(usd_bn=999.0, basis="book", as_of="2025", source_quality="high")])]
+        fr = {r["key"]: r for r in _rank(fake, "2026-11-26")}
+        ok(fr["b"]["rank"] == 1 and fr["a"]["rank"] == 2 and fr["a"]["raum_bn"] == 900.0 and fr["a"]["stale"] and not fr["b"]["stale"] and fr["c"]["rank"] is None,
+           "合成排名：raum 不參與排名但另列、舊數字標舊、book 不排名")
+        ms = markdown_scale(S)
+        ok(ms.startswith("# ") and "## 規模排名" in ms and "## 會議說法查證" in ms and ms.count("\n## ") >= 15 and "研究假說" in ms and "整理者判斷" in ms,
+           "--scale --md 有會議查證、排名表、11 家各一節、橋水、波克夏、大跌紀錄與假說")
+        build(log=lambda *_: None, raw_dir=rd, out_dir=out, know_dir=kd)
+        t2 = json.loads((out / OUT_NAME).read_text(encoding="utf-8"))
+        ok({k: v for k, v in t2.items() if k != "scale"} == json.loads(t1) and "scale" in t2, "knowledge.json 只多了 scale 鍵，其他內容不變")
+        sp = {f: kd / f for f in sfiles}
+        sg = {f: p.read_text(encoding="utf-8") for f, p in sp.items()}
+        bs = lambda f, old, new, frag, msg: broken(sp[f], sg[f], old, new, frag, msg)
+        bs("inst_scale.toml", 'basis = "net"', 'basis = "nett"', "basis 只能是", "規模口徑寫錯 → 報錯")
+        bs("inst_scale.toml", 'key = "aqr"', 'key = "aqrx"', "機構 key 要剛好是", "規模檔 key 不對 → 報錯")
+        bs("inst_scale.toml", 'channel = "letters"', 'channel = "13f"', "重複", "公開管道重複 → 報錯")
+        bs("inst_scale.toml", 'source_quality = "medium"', 'source_quality = "meh"', "source_quality 只能是", "規模檔出處等級寫錯 → 報錯")
+        bs("inst_scale.toml", 'as_of = "2013-09"', 'as_of = "2013/09"', "as_of", "規模時點格式錯 → 報錯")
+        bs("inst_scale.toml", 'checked = "2026-11-26"', 'checked = "today"', "checked", "查證日格式錯 → 報錯")
+        bs("inst_scale.toml", 'basis = "book"', 'basis = "bookx"', "basis 只能是", "波克夏口徑寫錯 → 報錯")
+        bs("bridgewater_profile.toml", 'topic = "robbins"', 'topic = "tony"', "topic 只能是", "All Weather 出處類別寫錯 → 報錯")
+        bs("bridgewater_profile.toml", "整理者判斷", "結論", "整理者判斷", "橋水結論沒標整理者判斷 → 報錯")
+        bs("bridgewater_profile.toml", 'fund = "公司"', 'fund = "company"', "fund 只能是", "橋水逐年類別寫錯 → 報錯")
+        bs("berkshire_profile.toml", 'year = "2008"', 'year = "1999"', "2000～2026", "波克夏年份超出範圍 → 報錯")
+        bs("berkshire_profile.toml", 'url = "https://www.berkshirehathaway.com', 'url = "http://www.berkshirehathaway.com', "https://", "波克夏網址不是 https → 報錯")
+        bs("crash_playbook.toml", 'id = "covid"', 'id = "covid20"', "id 只能是", "大跌段代碼寫錯 → 報錯")
+        bs("crash_playbook.toml", 'inst = "aqr"', 'inst = "aqrr"', "11 家", "大跌紀錄指到不存在的機構 → 報錯")
+        bs("crash_playbook.toml", 'text = "假說', 'text = "猜想', "假說", "假說沒標「假說」→ 報錯")
+        sp["inst_scale.toml"].write_text(sg["inst_scale.toml"].replace("\n[[inst.aum]]\n", "\n[[inst.aumx]]\n", len(S["institutions"][0]["aum"]) - 1), encoding="utf-8")
+        raises(lambda: payload(daily, kd), "至少", "規模時點少於 2 個 → 報錯")
+        sp["inst_scale.toml"].write_text(sg["inst_scale.toml"], encoding="utf-8")
+        sp["crash_playbook.toml"].unlink()
+        raises(lambda: payload(daily, kd), "四份一起", "四份規模檔缺一份 → 報錯")
+        sp["crash_playbook.toml"].write_text(sg["crash_playbook.toml"], encoding="utf-8")
     print("CSKNOW SELFTEST " + ("PASSED" if not fails else f"FAILED（{len(fails)}）"))
     return 0 if not fails else 1
 

@@ -1,0 +1,643 @@
+# 波克夏（Berkshire Hathaway）2000～2026 逐年大動作、年底現金、背景（2026-11-26）。
+# 讀這份的程式：gfd/csknow.py（load_berkshire）。網頁：機構檔案分頁 → 波克夏 →「規模、策略與整體輪廓」段（另一個代理加 berkshire 這個 key 之後才看得到）。
+# 出處以 berkshirehathaway.com 的股東信、年報、新聞稿為主（high）；PDF 引文是 pdftotext 抽出的原文，只把版面點線與多餘空白壓成一個空白。
+# 欄位：
+#   [[year]]        year（2000～2026）＋事實欄（text、as_of、url、source_quality、quote）
+#   [[cash]]        year、usd_bn（十億美元）、basis_note（出處的口徑）＋事實欄——口徑前後不一（2019 起含短期國庫券），不能直接畫成一條線比較
+#   [[background]]  事實欄
+#   [[pending]]     查不到的
+
+title = "波克夏逐年大事（2000～2026）"
+lead = "每年 1～3 條有出處的大動作，以股東信、年報與官網新聞稿為主。"
+caveat = "年底現金的口徑前後不一：2000～2015 年報是「不含金融業務的現金＋約當現金」（不含國庫券）、2019 起是「現金＋約當現金＋短期國庫券」（2024、2025 再扣未交割應付款）；不同口徑的年份不能直接比。媒體常說的「現金創新高」是另一種算法。"
+
+[[year]]
+year = "2000"
+text = "2000 年網路泡沫頂點，巴菲特在股東信說無法估價的新產業投資只能算投機（只看下一個人肯出多少錢），並接著說這不是他與蒙格想玩的遊戲；他沒有逐字寫「不買科技股」。"
+as_of = "2000"
+url = "https://www.berkshirehathaway.com/letters/2000pdf.pdf"
+source_quality = "high"
+quote = "Now, speculation — in which the focus is not on what an asset will produce but rather on what the next fellow will pay for it — is neither illegal, immoral nor un-American."
+
+[[year]]
+year = "2000"
+text = "2000 年底同意以約 18 億美元買下 Johns Manville（同年還買了 Benjamin Moore、Shaw 地毯等實體公司）。"
+as_of = "2000"
+url = "https://www.berkshirehathaway.com/letters/2000pdf.pdf"
+source_quality = "high"
+quote = "Finally, in late December, we agreed to buy Johns Manville Corp. for about $1.8 billion."
+
+[[year]]
+year = "2001"
+text = "2001 年完成 Shaw、Johns Manville 收購，再買 MiTek、XTRA，並簽約買 Larson-Juhl 與 Fruit of the Loom；911 讓通用再保險（General Re）出現大額損失，巴菲特自認是他的錯。"
+as_of = "2001"
+url = "https://www.berkshirehathaway.com/letters/2001pdf.pdf"
+source_quality = "high"
+quote = "First, we completed the purchases of two businesses that we had agreed to buy in 2000 – Shaw and Johns Manville. Then we acquired two others, MiTek and XTRA,"
+
+[[year]]
+year = "2002"
+text = "2002 年趁信用市場低迷大買垃圾債與貸款，部位增為六倍到 83 億美元。"
+as_of = "2002"
+url = "https://www.berkshirehathaway.com/letters/2002pdf.pdf"
+source_quality = "high"
+quote = "Last year we were, however, able to make sensible investments in a few “junk” bonds and loans. Overall, our commitments in this sector sextupled, reaching $8.3 billion by yearend."
+
+[[year]]
+year = "2002"
+text = "2002 年股東信把衍生性商品稱為「金融大規模毀滅性武器」。"
+as_of = "2002"
+url = "https://www.berkshirehathaway.com/letters/2002pdf.pdf"
+source_quality = "high"
+quote = "In our view, however, derivatives are financial weapons of mass destruction, carrying dangers that, while now latent, are potentially lethal."
+
+[[year]]
+year = "2003"
+text = "2002～2003 年以 4.88 億美元買進中石油（PetroChina）1.3% 股權（H 股），2007 年出清（見 2007 年條目）。"
+as_of = "2003"
+url = "https://www.berkshirehathaway.com/letters/2007ltr.pdf"
+source_quality = "high"
+quote = "In 2002 and 2003 Berkshire bought 1.3% of PetroChina for $488 million, a price that valued the entire business at about $37 billion."
+
+[[year]]
+year = "2003"
+text = "2002 年首次進場外匯市場，2003 年加碼，因為越來越看空美元。"
+as_of = "2003"
+url = "https://www.berkshirehathaway.com/letters/2003ltr.pdf"
+source_quality = "high"
+quote = "During 2002 we entered the foreign currency market for the first time in my life, and in 2003 we enlarged our position, as I became increasingly bearish on the dollar."
+
+[[year]]
+year = "2003"
+text = "2003 年收購 Clayton Homes（組合屋）。"
+as_of = "2003"
+url = "https://www.berkshirehathaway.com/letters/2003ltr.pdf"
+source_quality = "high"
+quote = "None, however, had a more unusual genesis than our purchase last year of Clayton Homes."
+
+[[year]]
+year = "2004"
+text = "2004 年想做數筆數十億美元的收購但「揮棒落空」，也幾乎找不到可買的股票，年底抱著 430 億美元約當現金。"
+as_of = "2004"
+url = "https://www.berkshirehathaway.com/letters/2004ltr.pdf"
+source_quality = "high"
+quote = "But I struck out. Additionally, I found very few attractive securities to buy. Berkshire therefore ended the year with $43 billion of cash equivalents, not a happy position."
+
+[[year]]
+year = "2005"
+text = "2005 年旗下 MidAmerican Energy 同意收購西部電力公司 PacifiCorp。"
+as_of = "2005"
+url = "https://www.berkshirehathaway.com/letters/2005ltr.pdf"
+source_quality = "high"
+quote = "Last spring, MidAmerican Energy, our 80.5% owned subsidiary, agreed to buy PacifiCorp, a major electric utility serving six Western states."
+
+[[year]]
+year = "2006"
+text = "2006 年 7 月買下以色列刀具公司 ISCAR 大部分股權，是波克夏第一筆大型海外收購。"
+as_of = "2006"
+url = "https://www.berkshirehathaway.com/letters/2006ltr.pdf"
+source_quality = "high"
+quote = "The highlight of the year, however, was our July 5th acquisition of most of ISCAR, an Israeli company, and our new association with its chairman, Eitan Wertheimer, and CEO, Jacob Harpaz."
+
+[[year]]
+year = "2007"
+text = "2007 年下半年中石油市值漲到約 2,750 億美元、接近他們估的合理價，波克夏以 40 億美元出清持股（成本 4.88 億美元）。"
+as_of = "2007"
+url = "https://www.berkshirehathaway.com/letters/2007ltr.pdf"
+source_quality = "high"
+quote = "about what we thought it was worth compared to other giant oil companies. So we sold our holdings for $4 billion."
+
+[[year]]
+year = "2008"
+text = "2008 年金融海嘯中買進 Wrigley、高盛、奇異（GE）的高殖利率固定收益證券（含特別股）共 145 億美元。"
+as_of = "2008"
+url = "https://www.berkshirehathaway.com/letters/2008ltr.pdf"
+source_quality = "high"
+quote = "On the plus side last year, we made purchases totaling $14.5 billion in fixed-income securities issued by Wrigley, Goldman Sachs and General Electric."
+
+[[year]]
+year = "2008"
+text = "2008 年持有中國電動車／電池公司比亞迪（BYD）10% 股權。"
+as_of = "2008"
+url = "https://www.berkshirehathaway.com/letters/2008ltr.pdf"
+source_quality = "high"
+quote = "The future will be represented by a new plug-in electric car developed by BYD, an amazing Chinese company in which we have a 10% interest."
+
+[[year]]
+year = "2008"
+text = "巴菲特自認 2008 年在油價接近高點時大買 ConocoPhillips 是重大失誤。"
+as_of = "2008"
+url = "https://www.berkshirehathaway.com/letters/2008ltr.pdf"
+source_quality = "high"
+quote = "Without urging from Charlie or anyone else, I bought a large amount of ConocoPhillips stock when oil and gas prices were near their peak."
+
+[[year]]
+year = "2009"
+text = "2009 年賣出部分持股籌錢買陶氏化學（Dow）、瑞士再保（Swiss Re）證券，年底再為收購 BNSF 鐵路預作準備而賣股；年底現金降到 306 億美元（其中 80 億預留給 BNSF）。"
+as_of = "2009"
+url = "https://www.berkshirehathaway.com/letters/2009ltr.pdf"
+source_quality = "high"
+quote = "We made some sales early in 2009 to raise cash for our Dow and Swiss Re purchases and late in the year made other sales in anticipation of our BNSF purchase."
+
+[[year]]
+year = "2010"
+text = "2010 年完成收購 BNSF：股數增加 6%、動用 220 億美元現金，現金很快就補回來。"
+as_of = "2010"
+url = "https://www.berkshirehathaway.com/letters/2010ltr.pdf"
+source_quality = "high"
+quote = "Making this purchase increased our share count by 6% and used $22 billion of cash. Since we’ve quickly replenished the cash, the economics of this transaction have turned out very well."
+
+[[year]]
+year = "2011"
+text = "2011 年兩筆大型證券投資：美國銀行 50 億美元 6% 特別股（附 7 億股認股權證，每股 7.14 美元），以及花 109 億美元買 6,390 萬股 IBM；同年 9 月收購 Lubrizol。"
+as_of = "2011"
+url = "https://www.berkshirehathaway.com/letters/2011ltr.pdf"
+source_quality = "high"
+quote = "(1) a $5 billion 6% preferred stock of Bank of America that came with warrants allowing us to buy 700 million common shares at $7.14 per share any time before September 2, 2021;"
+
+[[year]]
+year = "2012"
+text = "2012 年起 15 個月內買了 28 家日報，共 3.44 億美元。"
+as_of = "2012"
+url = "https://www.berkshirehathaway.com/letters/2012ltr.pdf"
+source_quality = "high"
+quote = "During the past fifteen months, we acquired 28 daily newspapers at a cost of $344 million."
+
+[[year]]
+year = "2013"
+text = "2013 年完成兩筆大收購：全資買下 NV Energy、與 3G（Jorge Paulo Lemann）合買亨氏（H. J. Heinz），合計近 180 億美元。"
+as_of = "2013"
+url = "https://www.berkshirehathaway.com/letters/2013ltr.pdf"
+source_quality = "high"
+quote = "We completed two large acquisitions, spending almost $18 billion to purchase all of NV Energy and a major interest in H. J. Heinz."
+
+[[year]]
+year = "2014"
+text = "2014 年簽約收購金頂電池 Duracell（隔年下半年才完成）與 78 家車行組成的 Van Tuyl Automotive。"
+as_of = "2014"
+url = "https://www.berkshirehathaway.com/letters/2014ltr.pdf"
+source_quality = "high"
+quote = "In October, we contracted to buy Van Tuyl Automotive, a group of 78 automobile dealerships that is exceptionally well-run."
+
+[[year]]
+year = "2015"
+text = "2015 年亨氏與卡夫合併為卡夫亨氏，波克夏持有約 27%（3.254 億股、成本 98 億美元）。"
+as_of = "2015"
+url = "https://www.berkshirehathaway.com/letters/2015ltr.pdf"
+source_quality = "high"
+quote = "Now we own 325.4 million shares of Kraft Heinz (about 27%) that cost us $9.8 billion."
+
+[[year]]
+year = "2015"
+text = "以超過 320 億美元現金收購 Precision Castparts（PCC）（2015 年談成，2016 年初完成；股東信寫於 2016 年 2 月，稱「一個月前」買下）。"
+as_of = "2015"
+url = "https://www.berkshirehathaway.com/letters/2015ltr.pdf"
+source_quality = "high"
+quote = "The newcomer will be Precision Castparts Corp. (“PCC”), a business that we purchased a month ago for more than $32 billion of cash."
+
+[[year]]
+year = "2016"
+text = "2016 年底開始買進 Apple，到 2018 年 7 月初持有略多於 10 億股（分割調整後）。"
+as_of = "2016"
+url = "https://www.berkshirehathaway.com/letters/2020ltr.pdf"
+source_quality = "high"
+quote = "We began buying Apple stock late in 2016 and by early July 2018, owned slightly more than one billion Apple shares (split-adjusted)."
+
+[[year]]
+year = "2017"
+text = "2017 年買下 Pilot Flying J 38.6% 合夥權益；年底現金與國庫券 1,160 億美元，比 2016 年底的 864 億美元還多。"
+as_of = "2017"
+url = "https://www.berkshirehathaway.com/letters/2017ltr.pdf"
+source_quality = "high"
+quote = "We were able to make one sensible stand-alone purchase last year, a 38.6% partnership interest in Pilot Flying J (“PFJ”)."
+
+[[year]]
+year = "2018"
+text = "到 2018 年 7 月初 Apple 持股略多於 10 億股（分割調整後）；2020 年底 Apple 持股 5.4%，與 BNSF 並列第二、三大資產。"
+as_of = "2018"
+url = "https://www.berkshirehathaway.com/letters/2020ltr.pdf"
+source_quality = "high"
+quote = "and our 5.4% ownership of Apple. And in the fourth spot is our 91% ownership of Berkshire Hathaway Energy (“BHE”)."
+
+[[year]]
+year = "2019"
+text = "2019 年 8 月投資西方石油（Occidental）100 億美元特別股，附 8,000 萬股認股權證（履約價 62.5 美元），支援其收購 Anadarko。"
+as_of = "2019"
+url = "https://www.berkshirehathaway.com/2019ar/2019ar.pdf"
+source_quality = "high"
+quote = "Berkshire’s investments in Occidental include newly issued Occidental Cumulative Perpetual Preferred Stock with an aggregate liquidation value of $10 billion,"
+
+[[year]]
+year = "2019"
+text = "2019 年 7 月首次買進日本五大商社（伊藤忠、丸紅、三菱、三井、住友）。"
+as_of = "2019"
+url = "https://www.berkshirehathaway.com/letters/2024ltr.pdf"
+source_quality = "high"
+quote = "Berkshire made its first purchases involving the five in July 2019. We simply looked at their financial records and were amazed at the low prices of their stocks."
+
+[[year]]
+year = "2020"
+text = "2020 年 5 月股東會上巴菲特說已出清全部美國航空股（聯合、美國、西南、達美），去年 12 月時價值超過 40 億美元。"
+as_of = "2020"
+url = "https://www.cnbc.com/2020/05/02/warren-buffett-says-berkshire-sold-its-entire-position-in-airlines-because-of-the-coronavirus.html"
+source_quality = "medium"
+quote = "The prior stake, worth north of $4 billion in December, included positions in United, American, Southwest"
+
+[[year]]
+year = "2020"
+text = "2020 年 8 月 31 日宣布已取得日本五大商社各略多於 5% 股權（約 12 個月在東證陸續買進），意在長期持有，最高可加到 9.9%。"
+as_of = "2020"
+url = "https://www.berkshirehathaway.com/news/aug3020.pdf"
+source_quality = "high"
+quote = "slightly more than 5% of the outstanding shares in five of the leading Japanese trading companies. The companies, listed alphabetically, are Itochu, Marubeni, Mitsubishi, Mitsui and Sumitomo."
+
+[[year]]
+year = "2021"
+text = "2021 年花 271 億美元買回自家股票（A、B 股）。"
+as_of = "2021"
+url = "https://www.berkshirehathaway.com/2021ar/2021ar.pdf"
+source_quality = "high"
+quote = "Berkshire paid $27.1 billion in 2021 to repurchase shares of its Class A and B common stock."
+
+[[year]]
+year = "2022"
+text = "2022 年收購保險公司 Alleghany，浮存金（float）從 1,470 億美元增到 1,640 億美元。"
+as_of = "2022"
+url = "https://www.berkshirehathaway.com/letters/2022ltr.pdf"
+source_quality = "high"
+quote = "Aided by Alleghany, our insurance float increased during 2022 from $147 billion to $164 billion."
+
+[[year]]
+year = "2022"
+text = "2022 年大買能源股：年底是雪佛龍（Chevron）與西方石油的最大股東之一；年報寫持有西方石油普通股 21.4%。"
+as_of = "2022"
+url = "https://www.berkshirehathaway.com/2022ar/2022ar.pdf"
+source_quality = "high"
+quote = "At yearend 2022, Berkshire was the largest owner of eight of these giants: American Express, Bank of America, Chevron, Coca-Cola, HP Inc., Moody’s, Occidental Petroleum and Paramount Global."
+
+[[year]]
+year = "2023"
+text = "2023 年繼續加碼西方石油，年底持有其普通股 27.8%，另有認股權證。"
+as_of = "2023"
+url = "https://www.berkshirehathaway.com/letters/2023ltr.pdf"
+source_quality = "high"
+quote = "At yearend, Berkshire owned 27.8% of Occidental Petroleum’s common shares and also owned warrants that, for more than five years, give us the option to materially increase our ownership"
+
+[[year]]
+year = "2023"
+text = "巴菲特與 Greg Abel 2023 年訪東京後加碼日本五大商社，各持約 9%。"
+as_of = "2023"
+url = "https://www.berkshirehathaway.com/letters/2023ltr.pdf"
+source_quality = "high"
+quote = "We increased our holdings in all five last year after Greg Abel and I made a trip to Tokyo to talk with their managements. Berkshire now owns about 9% of each of the five."
+
+[[year]]
+year = "2024"
+text = "2024 年第二季賣掉將近一半 Apple 持股（季末市值 842 億美元），當季淨賣股超過 750 億美元，現金創紀錄 2,770 億美元。"
+as_of = "2024"
+url = "https://nbcnews.com/business/business-news/warren-buffetts-berkshire-hathaway-sold-nearly-half-stake-apple-rcna165013"
+source_quality = "medium"
+quote = "Warren Buffett's Berkshire Hathaway dumped nearly half of its gigantic Apple stake last quarter,"
+
+[[year]]
+year = "2024"
+text = "2024 年把能源公司（BHE）持股從約 92% 增到 100%，成本約 39 億美元；股東信說 94 歲的他不久將由 Greg Abel 接任 CEO。"
+as_of = "2024"
+url = "https://www.berkshirehathaway.com/letters/2024ltr.pdf"
+source_quality = "high"
+quote = "Late in the year we increased our ownership of the utility operation from about 92% to 100% at a cost of roughly $3.9 billion,"
+
+[[year]]
+year = "2025"
+text = "2025 年 5 月 3 日股東會上巴菲特宣布將建議由 Greg Abel 接任 CEO；董事會 5 月 4 日一致通過，2026 年 1 月 1 日生效，巴菲特續任董事長。"
+as_of = "2025"
+url = "https://www.berkshirehathaway.com/news/may0525.pdf"
+source_quality = "high"
+quote = "On May 4, 2025, Berkshire’s Board of Directors voted unanimously to appoint Greg Abel to become Berkshire’s President and CEO effective on January 1, 2026."
+
+[[year]]
+year = "2025"
+text = "2025 年宣布收購 OxyChem（西方石油的化工部門）與 Bell Laboratories；2025 年全年沒有買回庫藏股（2025 年報）。Apple 持股比例到 2025 年底剩 1.6%（2020 年底是 5.4%），可見 2023～25 年大幅減碼。"
+as_of = "2025"
+url = "https://www.berkshirehathaway.com/letters/2025ltr.pdf"
+source_quality = "high"
+quote = "In 2025, our approach resulted in Berkshire announcing the acquisition of two very different businesses: OxyChem and Bell Laboratories."
+
+[[year]]
+year = "2025"
+text = "2025 年底 Apple 持股比例 1.6%（對照 2020 年股東信的 5.4%）。"
+as_of = "2025"
+url = "https://www.berkshirehathaway.com/letters/2025ltr.pdf"
+source_quality = "high"
+quote = "Company Apple Inc. American Express Company The Coca-Cola Company Moody’s Corporation December 31, 2025 Percentage of Company Owned 1.6% 22.1% 9.3% 13.9%"
+
+[[year]]
+year = "2026"
+text = "2026 年 1 月 2 日（Abel 上任第二天）完成以 97 億美元向西方石油收購 OxyChem。"
+as_of = "2026"
+url = "https://www.berkshirehathaway.com/news/jan0226.pdf"
+source_quality = "high"
+quote = "Berkshire Hathaway today announced it has completed the acquisition of OxyChem from Occidental for $9.7 billion, subject to customary post-closing purchase price adjustments."
+
+[[year]]
+year = "2026"
+text = "2026 年 5 月 31 日宣布以每股 72.5 美元現金收購建商 Taylor Morrison（企業價值約 85 億美元），7 月 24 日完成。"
+as_of = "2026"
+url = "https://www.berkshirehathaway.com/news/may3126.pdf"
+source_quality = "high"
+quote = "jointly announced today that they have reached a definitive agreement for Berkshire Hathaway to acquire Taylor Morrison for $72.50 per common share in cash,"
+
+[[year]]
+year = "2026"
+text = "2026 年 9 月 18 日巴菲特改任榮譽董事長（仍是董事），由兒子 Howard G. Buffett 接任董事長；Abel 是 CEO。另 2026 年第三季重啟買回庫藏股約 96 億美元、前九個月約 144 億美元（11 月 7 日財報）。"
+as_of = "2026"
+url = "https://www.berkshirehathaway.com/news/sep1826.pdf"
+source_quality = "high"
+quote = "Consistent with the company’s long-standing succession plan, the Board has elected Howard G. Buffett, a Berkshire director since 1993, as Chairman of the Board."
+
+[[year]]
+year = "2026"
+text = "2026 年第三季買回約 96 億美元庫藏股，前九個月約 144 億美元（2025 年全年是 0）。"
+as_of = "2026"
+url = "https://www.berkshirehathaway.com/news/nov0726.pdf"
+source_quality = "high"
+quote = "Berkshire acquired approximately $9.6 billion in treasury shares during the third quarter of 2026, bringing the nine-month total to about $14.4 billion."
+
+[[cash]]
+year = "2000"
+usd_bn = 5.3
+basis_note = "保險及其他（不含金融業務）的現金與約當現金；年報說 2000、2001 年底各約 53 億美元"
+text = "2000 年底約 53 億美元（保險及其他（不含金融業務）的現金與約當現金；年報說 2000、2001 年底各約 53 億美元）"
+as_of = "2000-12-31"
+url = "https://www.berkshirehathaway.com/2001ar/2001ar.pdf"
+source_quality = "high"
+quote = "including approximately $5.3 billion in cash and cash equivalents at the end of each year."
+
+[[cash]]
+year = "2001"
+usd_bn = 5.3
+basis_note = "同上（不含金融業務的現金與約當現金）"
+text = "2001 年底約 53 億美元（同上（不含金融業務的現金與約當現金））"
+as_of = "2001-12-31"
+url = "https://www.berkshirehathaway.com/2001ar/2001ar.pdf"
+source_quality = "high"
+quote = "including approximately $5.3 billion in cash and cash equivalents at the end of each year."
+
+[[cash]]
+year = "2003"
+usd_bn = 31.3
+basis_note = "cash and cash equivalents，不含金融業務"
+text = "2003 年底約 313 億美元（cash and cash equivalents，不含金融業務）"
+as_of = "2003-12-31"
+url = "https://www.berkshirehathaway.com/2003ar/2003ar.pdf"
+source_quality = "high"
+quote = "totaled approximately $95.6 billion at December 31, 2003, (including $31.3 billion in cash and cash equivalents)"
+
+[[cash]]
+year = "2004"
+usd_bn = 40.0
+basis_note = "cash and cash equivalents，不含金融業務（股東信另說 cash equivalents 430 億美元，口徑不同）"
+text = "2004 年底約 400 億美元（cash and cash equivalents，不含金融業務（股東信另說 cash equivalents 430 億美元，口徑不同））"
+as_of = "2004-12-31"
+url = "https://www.berkshirehathaway.com/2005ar/2005ar.pdf"
+source_quality = "high"
+quote = "$102.9 billion at December 31, 2004 (including $40.0 billion in cash and cash equivalents)."
+
+[[cash]]
+year = "2005"
+usd_bn = 40.5
+basis_note = "cash and cash equivalents，不含金融業務"
+text = "2005 年底約 405 億美元（cash and cash equivalents，不含金融業務）"
+as_of = "2005-12-31"
+url = "https://www.berkshirehathaway.com/2005ar/2005ar.pdf"
+source_quality = "high"
+quote = "totaled approximately $115.6 billion at December 31, 2005 (including cash and cash equivalents of $40.5 billion)"
+
+[[cash]]
+year = "2006"
+usd_bn = 38.3
+basis_note = "cash and cash equivalents，不含金融業務"
+text = "2006 年底約 383 億美元（cash and cash equivalents，不含金融業務）"
+as_of = "2006-12-31"
+url = "https://www.berkshirehathaway.com/2007ar/2007ar.pdf"
+source_quality = "high"
+quote = "$125.2 billion at December 31, 2006 (including cash and cash equivalents of $38.3 billion)."
+
+[[cash]]
+year = "2007"
+usd_bn = 38.9
+basis_note = "cash and cash equivalents，不含金融業務（2009 年股東信說 2008 年初有 443 億美元 cash-equivalents，口徑較寬）"
+text = "2007 年底約 389 億美元（cash and cash equivalents，不含金融業務（2009 年股東信說 2008 年初有 443 億美元 cash-equivalents，口徑較寬））"
+as_of = "2007-12-31"
+url = "https://www.berkshirehathaway.com/2007ar/2007ar.pdf"
+source_quality = "high"
+quote = "was approximately $142.4 billion at December 31, 2007 (including cash and cash equivalents of $38.9 billion)"
+
+[[cash]]
+year = "2008"
+usd_bn = 24.3
+basis_note = "cash and cash equivalents，不含公用事業與金融業務"
+text = "2008 年底約 243 億美元（cash and cash equivalents，不含公用事業與金融業務）"
+as_of = "2008-12-31"
+url = "https://www.berkshirehathaway.com/2009ar/2009ar.pdf"
+source_quality = "high"
+quote = "$118.9 billion at December 31, 2008 (including cash and cash equivalents of $24.3 billion)"
+
+[[cash]]
+year = "2009"
+usd_bn = 27.9
+basis_note = "cash and cash equivalents，不含公用事業與金融業務（股東信說全公司現金 306 億美元，其中 80 億預留給 BNSF）"
+text = "2009 年底約 279 億美元（cash and cash equivalents，不含公用事業與金融業務（股東信說全公司現金 306 億美元，其中 80 億預留給 BNSF））"
+as_of = "2009-12-31"
+url = "https://www.berkshirehathaway.com/2009ar/2009ar.pdf"
+source_quality = "high"
+quote = "was approximately $146.0 billion at December 31, 2009 (including cash and cash equivalents of $27.9 billion)"
+
+[[cash]]
+year = "2011"
+usd_bn = 33.5
+basis_note = "保險及其他業務的 cash and cash equivalents"
+text = "2011 年底約 335 億美元（保險及其他業務的 cash and cash equivalents）"
+as_of = "2011-12-31"
+url = "https://www.berkshirehathaway.com/2011ar/2011ar.pdf"
+source_quality = "high"
+quote = "approximated $153.9 billion at December 31, 2011, including cash and cash equivalents of $33.5 billion."
+
+[[cash]]
+year = "2013"
+usd_bn = 42.6
+basis_note = "保險及其他業務的 cash and cash equivalents"
+text = "2013 年底約 426 億美元（保險及其他業務的 cash and cash equivalents）"
+as_of = "2013-12-31"
+url = "https://www.berkshirehathaway.com/2013ar/2013ar.pdf"
+source_quality = "high"
+quote = "at December 31, 2013, including cash and cash equivalents of $42.6 billion."
+
+[[cash]]
+year = "2014"
+usd_bn = 60.0
+basis_note = "股東信概數「600 億美元現金」，口徑未細說"
+text = "2014 年底約 600 億美元（股東信概數「600 億美元現金」，口徑未細說）"
+as_of = "2014-12-31"
+url = "https://www.berkshirehathaway.com/letters/2014ltr.pdf"
+source_quality = "high"
+quote = "I think some desirable acquisition opportunities will come and that Berkshire’s $60 billion in cash will constructively decrease."
+
+[[cash]]
+year = "2015"
+usd_bn = 61.2
+basis_note = "保險及其他業務的 cash and cash equivalents"
+text = "2015 年底約 612 億美元（保險及其他業務的 cash and cash equivalents）"
+as_of = "2015-12-31"
+url = "https://www.berkshirehathaway.com/2015ar/2015ar.pdf"
+source_quality = "high"
+quote = "At December 31, 2015, insurance and other businesses held cash and cash equivalents of $61.2 billion,"
+
+[[cash]]
+year = "2016"
+usd_bn = 86.4
+basis_note = "股東信口徑：cash and U.S. Treasury Bills（全公司）"
+text = "2016 年底約 864 億美元（股東信口徑：cash and U.S. Treasury Bills（全公司））"
+as_of = "2016-12-31"
+url = "https://www.berkshirehathaway.com/letters/2017ltr.pdf"
+source_quality = "high"
+quote = "At yearend Berkshire held $116.0 billion in cash and U.S. Treasury Bills (whose average maturity was 88 days), up from $86.4 billion at yearend 2016."
+
+[[cash]]
+year = "2017"
+usd_bn = 116.0
+basis_note = "股東信口徑：cash and U.S. Treasury Bills（全公司）；年報另寫保險及其他業務為 1,040 億美元"
+text = "2017 年底約 1,160 億美元（股東信口徑：cash and U.S. Treasury Bills（全公司）；年報另寫保險及其他業務為 1,040 億美元）"
+as_of = "2017-12-31"
+url = "https://www.berkshirehathaway.com/letters/2017ltr.pdf"
+source_quality = "high"
+quote = "At yearend Berkshire held $116.0 billion in cash and U.S. Treasury Bills (whose average maturity was 88 days),"
+
+[[cash]]
+year = "2018"
+usd_bn = 112.0
+basis_note = "股東信口徑：U.S. Treasury bills and other cash equivalents（另有 200 億其他固定收益）"
+text = "2018 年底約 1,120 億美元（股東信口徑：U.S. Treasury bills and other cash equivalents（另有 200 億其他固定收益））"
+as_of = "2018-12-31"
+url = "https://www.berkshirehathaway.com/letters/2018ltr.pdf"
+source_quality = "high"
+quote = "Berkshire held $112 billion at yearend in U.S. Treasury bills and other cash equivalents, and another $20 billion in miscellaneous fixed-income instruments."
+
+[[cash]]
+year = "2019"
+usd_bn = 125.0
+basis_note = "保險及其他業務的 cash, cash equivalents and U.S. Treasury Bills"
+text = "2019 年底約 1,250 億美元（保險及其他業務的 cash, cash equivalents and U.S. Treasury Bills）"
+as_of = "2019-12-31"
+url = "https://www.berkshirehathaway.com/2019ar/2019ar.pdf"
+source_quality = "high"
+quote = "At December 31, 2019, our insurance and other businesses held cash, cash equivalents and U.S. Treasury Bills of $125.0 billion,"
+
+[[cash]]
+year = "2020"
+usd_bn = 135.0
+basis_note = "保險及其他業務的 cash, cash equivalents and U.S. Treasury Bills"
+text = "2020 年底約 1,350 億美元（保險及其他業務的 cash, cash equivalents and U.S. Treasury Bills）"
+as_of = "2020-12-31"
+url = "https://www.berkshirehathaway.com/2020ar/2020ar.pdf"
+source_quality = "high"
+quote = "At December 31, 2020, our insurance and other businesses held cash, cash equivalents and U.S. Treasury Bills of $135.0 billion,"
+
+[[cash]]
+year = "2021"
+usd_bn = 143.9
+basis_note = "保險及其他業務的 cash, cash equivalents and U.S. Treasury Bills（股東信說 1,440 億，不含 BNSF、BHE）"
+text = "2021 年底約 1,439 億美元（保險及其他業務的 cash, cash equivalents and U.S. Treasury Bills（股東信說 1,440 億，不含 BNSF、BHE））"
+as_of = "2021-12-31"
+url = "https://www.berkshirehathaway.com/2021ar/2021ar.pdf"
+source_quality = "high"
+quote = "At December 31, 2021, our insurance and other businesses held cash, cash equivalents and U.S. Treasury Bills of $143.9 billion,"
+
+[[cash]]
+year = "2022"
+usd_bn = 125.0
+basis_note = "保險及其他業務的 cash, cash equivalents and U.S. Treasury Bills"
+text = "2022 年底約 1,250 億美元（保險及其他業務的 cash, cash equivalents and U.S. Treasury Bills）"
+as_of = "2022-12-31"
+url = "https://www.berkshirehathaway.com/2022ar/2022ar.pdf"
+source_quality = "high"
+quote = "At December 31, 2022, our insurance and other businesses held cash, cash equivalents and U.S. Treasury Bills of $125.0 billion,"
+
+[[cash]]
+year = "2023"
+usd_bn = 163.3
+basis_note = "保險及其他業務的 cash, cash equivalents and U.S. Treasury Bills"
+text = "2023 年底約 1,633 億美元（保險及其他業務的 cash, cash equivalents and U.S. Treasury Bills）"
+as_of = "2023-12-31"
+url = "https://www.berkshirehathaway.com/2023ar/2023ar.pdf"
+source_quality = "high"
+quote = "At December 31, 2023, our insurance and other businesses held cash, cash equivalents and U.S. Treasury Bills of $163.3 billion,"
+
+[[cash]]
+year = "2024"
+usd_bn = 318.0
+basis_note = "保險及其他業務的 cash, cash equivalents and U.S. Treasury Bills，扣除未交割買入應付款（net of payables）"
+text = "2024 年底約 3,180 億美元（保險及其他業務的 cash, cash equivalents and U.S. Treasury Bills，扣除未交割買入應付款（net of payables））"
+as_of = "2024-12-31"
+url = "https://www.berkshirehathaway.com/2024ar/2024ar.pdf"
+source_quality = "high"
+quote = "held cash, cash equivalents and U.S. Treasury Bills (net of payables for unsettled purchases) of $318.0 billion."
+
+[[cash]]
+year = "2025"
+usd_bn = 369.0
+basis_note = "保險及其他業務的 cash, cash equivalents and U.S. Treasury Bills，扣除未交割應付款；Abel 2025 年股東信（2026-02-28）說現金與美國公債「超過 3,700 億美元」"
+text = "2025 年底約 3,690 億美元（保險及其他業務的 cash, cash equivalents and U.S. Treasury Bills，扣除未交割應付款；Abel 2025 年股東信（2026-02-28）說現金與美國公債「超過 3,700 億美元」）"
+as_of = "2025-12-31"
+url = "https://www.berkshirehathaway.com/2025ar/2025ar.pdf"
+source_quality = "high"
+quote = "for unsettled purchases) of $369.0 billion."
+
+[[background]]
+text = "會議說「巴菲特家人是國會議員」不精確：是父親 Howard Homan Buffett（官方拼法 Homan），內布拉斯加州共和黨籍聯邦眾議員，1943–1949、1951–1953 兩段任期，早已卸任（1964 年過世）。眾議院史料頁本身沒寫他是巴菲特的父親，親屬關係見下一條巴菲特自己的信。"
+as_of = "1943"
+url = "https://history.house.gov/People/Detail/10115"
+source_quality = "high"
+quote = "elected as a Republican to the Seventy-eighth, Seventy-ninth, and Eightieth Congresses (January 3, 1943-January 3, 1949)"
+
+[[background]]
+text = "巴菲特 2025 年感恩節信親口說：少年時在華府住了幾年，因為「我爸當時在國會」；1942 年父親擊敗四屆現任者當選。"
+as_of = "2025-11-10"
+url = "https://www.berkshirehathaway.com/news/nov1025.pdf"
+source_quality = "high"
+quote = "I lived a few teenage years in Washington, DC (when my dad was in Congress) and in 1954 I took what I thought would be a permanent job in Manhattan."
+
+[[background]]
+text = "另一位同名的家人：兒子 Howard G. Buffett（1993 年起任波克夏董事）2026 年 9 月起任波克夏董事長；他不是國會議員，別與祖父混淆。"
+as_of = "2026-09-18"
+url = "https://www.berkshirehathaway.com/news/sep1826.pdf"
+source_quality = "high"
+quote = "the Board has elected Howard G. Buffett, a Berkshire director since 1993, as Chairman of the Board."
+
+[[pending]]
+inst = "berkshire"
+text = "2010、2012 年底現金：沒下載偶數年年報（請求數限制），2011、2013 年報只寫當年數字，所以這兩年留空。"
+
+[[pending]]
+inst = "berkshire"
+text = "2002 年底現金：2003 年報只給 2002 年『現金加投資資產 805 億美元』總額，沒拆出現金，不列。"
+
+[[pending]]
+inst = "berkshire"
+text = "現金口徑前後不一：2000–2015 多為『不含金融（及公用事業）業務的現金與約當現金』，不含短期國庫券；2017 年起國庫券單列，2019 年起用『保險及其他業務的現金＋約當現金＋國庫券』；2016–2018 用股東信口徑。媒體常報的『現金創新高』（如 2024 年中 2,770 億）是另一種含全部子公司的算法，不能和本表直接比。"
+
+[[pending]]
+inst = "berkshire"
+text = "1999–2000 不買科技股：2000 年股東信只有『投機不是我們想玩的遊戲』的原則性說法，找不到逐字寫『不買科技股』的句子；year 條目據此改寫為原則，未直接宣稱。"
+
+[[pending]]
+inst = "berkshire"
+text = "2016 年 Apple 首次買進的媒體報導（例 2016 年 5 月 CNBC）沒有打開，改用 2020 年股東信巴菲特自述『2016 年底開始買』。"
+
+[[pending]]
+inst = "berkshire"
+text = "2020 年 CNBC 航空股報導與 2024 年 NBC News Apple 報導是透過 WebFetch 摘要工具讀取，引文是工具回傳的原文片段（可能被截在句中），建議主代理抽查。"
+
+[[pending]]
+inst = "berkshire"
+text = "bioguide.congress.gov 回 403，改用眾議院官方史料站 history.house.gov 的同一份傳記。"

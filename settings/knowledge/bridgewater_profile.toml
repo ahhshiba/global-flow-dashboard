@@ -1,0 +1,480 @@
+# 橋水（Bridgewater）整體輪廓：旗下策略與規模、All Weather 的資產類別說法與常見誤解、2007～2026 有紀錄的年報酬與公開部位（2026-11-26）。
+# 讀這份的程式：gfd/csknow.py（load_bridgewater）。網頁：機構檔案分頁 → 橋水 →「規模、策略與整體輪廓」段。
+# 欄位：
+#   [[strategy]]     name、usd_bn（有出處的規模，十億美元；0＝沒有規模數字）＋事實欄（text、as_of、url、source_quality、quote）
+#   [[all_weather]]  topic＝official（橋水自己的文件）／robbins（30/40/15/7.5/7.5 的來源）／allw（ALLW ETF 官網）＋事實欄
+#   [[year]]         year（2000～2026）、fund＝Pure Alpha／All Weather／部位／公司、return_pct（年報酬 %，可省略）＋事實欄
+#   [[pending]]      查不到的
+# 年報酬幾乎都是媒體引知情人士（medium）；同一年不同版本（Pure Alpha 12%／18% 目標波動、II）數字不同，text 有寫版本的照寫。
+
+title = "橋水的整體輪廓：股票以外的配置"
+lead = "橋水是私人合夥，不出年報。能拼出的輪廓：官網對 All Weather 的原則說明、ALLW ETF 每天公開的名目曝險（只代表 All Weather 的做法）、媒體轉述的年報酬與幾次大方向部位（2008 做多日圓與黃金、2018 與 2022 歐股空單、2020 年初空債多股）。"
+caveat = "Pure Alpha 的債券、外匯、商品部位沒有任何公開比重；ALLW 的數字是期貨與交換的名目曝險（加起來超過 100%＝有槓桿），不是 Pure Alpha 的部位，也不等於 All Weather 基金本身。"
+conclusion = "整理者判斷：橋水不是「看得到整體輪廓」的一家——股票以外只看得到 ALLW ETF 的名目曝險與媒體偶爾報的方向，Pure Alpha 完全沒有比重。10 家對沖基金裡整體輪廓最完整的是 AQR 與 Man（旗下美國註冊公開基金每季 N-PORT 有完整多空持股，但只是公司資產的一部分）；若不限對沖基金，波克夏最完整（每年完整資產負債表與股東信）。"
+
+[[strategy]]
+name = "Pure Alpha"
+text = "旗艦主動總經基金；2024 年刻意縮到約 610 億美元，內部目標 500～600 億，並限制新資金流入"
+as_of = "2024-12"
+url = "https://hedgeweek.com/news/bridgewater-aum-down-by-18-as-firm-shrinks-flagship-fund"
+source_quality = "medium"
+quote = "The fund was deliberately cut to $61bn, aligning with Bridgewater's internal target of $50bn to $60 bn."
+usd_bn = 61.0
+
+[[strategy]]
+name = "All Weather"
+text = "1996 年推出，最早是為 Dalio 自己的信託資產設計；官網沒給目前規模"
+as_of = "1996"
+url = "https://www.bridgewater.com/research-and-insights/the-all-weather-story"
+source_quality = "high"
+quote = "Launched in 1996, All Weather was originally created for Ray's trust assets."
+usd_bn = 0
+
+[[strategy]]
+name = "Pure Alpha Major Markets"
+text = "Pure Alpha 的變體，只做主要市場；2011 年以既有客戶 24 億美元成立（只有維基的說法）"
+as_of = "2011"
+url = "https://en.wikipedia.org/wiki/Bridgewater_Associates"
+source_quality = "low"
+quote = "the firm created the Pure Alpha Major Markets in 2011 with $2.4 billion from existing clients"
+usd_bn = 2.4
+
+[[strategy]]
+name = "Optimal Portfolio"
+text = "把 alpha 與 beta 一起設計的組合，2015 年 2 月 1 日開始交易，目標 10% 波動、8.5% 報酬；一半資金是從 All Weather 轉來；2015-04-30 約 100 億美元（轉述 P&I）"
+as_of = "2015-04-30"
+url = "https://www.valuewalk.com/bridgewaters-optimal-portfolio/"
+source_quality = "low"
+quote = "The fund has $10 billion of assets under management (AUM) as of April 30"
+usd_bn = 10.0
+
+[[strategy]]
+name = "中國在岸（All Weather Plus 等）"
+text = "第一檔中國基金 2018 年 10 月推出；2024 年初在岸規模約 400 億人民幣（約 55.6 億美元），是在中國最大的外資私募；All Weather Plus 2023 淨報酬 10.3%"
+as_of = "2024-01"
+url = "https://www.investing.com/news/economy/bridgewater-draws-more-investors-in-china-nearly-doubles-assets-3277953"
+source_quality = "medium"
+quote = "is set to grow to about 40 billion yuan ($5.56 billion)"
+usd_bn = 5.56
+
+[[strategy]]
+name = "中國在岸（2024 年底後）"
+text = "All Weather Plus 2024 年報酬超過 35%，在岸規模增約 40% 到 550 億人民幣以上；另說上海基金已超過 600 億人民幣（未給美元）"
+as_of = "2025-09"
+url = "https://hedgeweek.com/news/bridgewater-funds-sees-surging-demand-in-china"
+source_quality = "medium"
+quote = "posted returns exceeding 35% in 2024, boosting assets under management in China by around 40% to over RMB55bn."
+usd_bn = 0
+
+[[strategy]]
+name = "AIA Labs（AI 基金，AIA Macro）"
+text = "2024 年 7 月由 Greg Jensen 領軍推出、以機器學習為主要決策依據的基金，開張約 20 億美元、來自 6 家以上客戶"
+as_of = "2024-07"
+url = "https://hedgeweek.com/news/bridgewater-launches-2bn-machine-learning-driven-fund"
+source_quality = "medium"
+quote = "debuted with nearly $2bn in capital from more than half a dozen clients"
+usd_bn = 2.0
+
+[[strategy]]
+name = "AIA Macro（2026 規模）"
+text = "2026 年 10 月報導 AIA Macro 管理超過 45 億美元"
+as_of = "2026-10"
+url = "https://hedgeweek.com/news/bridgewaters-pure-alpha-up-18-4-ytd-as-macro-strategy-rebounds"
+source_quality = "medium"
+quote = "manages more than $4.5bn"
+usd_bn = 4.5
+
+[[strategy]]
+name = "ALLW ETF（SPDR Bridgewater All Weather ETF）"
+text = "2025-03-05 上市，State Street 管理、橋水每天提供模型組合；2026-11-24 規模約 17.2 億美元"
+as_of = "2026-11-24"
+url = "https://www.ssga.com/us/en/intermediary/etfs/spdr-bridgewater-all-weather-etf-allw"
+source_quality = "high"
+quote = "Bridgewater provides a daily model portfolio to SSGA Funds Management Inc. (SSGA FM)"
+usd_bn = 1.72
+
+[[all_weather]]
+topic = "official"
+text = "官網：把經濟分成四種情境——通膨上升、通膨下降、成長上升、成長下降（都是相對於預期）"
+as_of = "1996"
+url = "https://www.bridgewater.com/research-and-insights/the-all-weather-story"
+source_quality = "high"
+quote = "when (1) inflation rises, (2) inflation falls, (3) growth rises, and (4) growth falls relative to expectations"
+
+[[all_weather]]
+topic = "official"
+text = "官網：關鍵是每個情境放「相同的風險」（不是相同的錢），等於四個風險相同的子組合"
+as_of = "1996"
+url = "https://www.bridgewater.com/research-and-insights/the-all-weather-story"
+source_quality = "high"
+quote = "The key was to put equal risk on each scenario to achieve balance."
+
+[[all_weather]]
+topic = "official"
+text = "官網：抗通膨債券很重要——通膨上升時它表現好，股票與名目公債則否；1970 年代型環境商品比股債好"
+as_of = "1996"
+url = "https://www.bridgewater.com/research-and-insights/the-all-weather-story"
+source_quality = "high"
+quote = "Inflation-linked bonds do well in environments of rising inflation, whereas stocks and nominal government bonds do not."
+
+[[all_weather]]
+topic = "official"
+text = "官網：槓桿是執行工具，用來讓各資產類別的影響力相近；官網文字沒有公布各資產百分比（配置只在圖裡、且沒有 25% 這種數字）"
+as_of = "1996"
+url = "https://www.bridgewater.com/research-and-insights/the-all-weather-story"
+source_quality = "high"
+quote = "Leverage helps make the impact of the asset classes similar."
+
+[[all_weather]]
+topic = "robbins"
+text = "30/40/15/7.5/7.5 出自 Tony Robbins 自己的網站：叫 All Seasons，是 Robbins 說服 Dalio 給一般人「不加槓桿」的簡化版——不是橋水 All Weather 基金的實際配置"
+as_of = "2014"
+url = "https://www.tonyrobbins.com/blog/the-end-of-the-bull-market"
+source_quality = "high"
+quote = "Therefore, Robbins convinced Dalio to share a simplified version of his All Weather strategy."
+
+[[all_weather]]
+topic = "robbins"
+text = "同頁：「不加槓桿」與名稱 All Seasons；配置是股票 30%、中期公債 15%、長期公債 40%、黃金 7.5%、商品 7.5%"
+as_of = "2014"
+url = "https://www.tonyrobbins.com/blog/the-end-of-the-bull-market"
+source_quality = "high"
+quote = "Finally, Dalio rounded out the portfolio with 7.5% in gold and 7.5% in commodities."
+
+[[all_weather]]
+topic = "robbins"
+text = "出處書名：《Money: Master the Game》；書評網站也說 All Seasons 是「以 All Weather 為基礎」而不是同一個東西"
+as_of = "2015-07-06"
+url = "https://canadiancouchpotato.com/2015/07/06/raining-on-the-all-seasons-portfolio/"
+source_quality = "low"
+quote = "the so-called All Seasons portfolio, whose virtues are trumpeted in the massive bestseller Money: Master the Game"
+
+[[all_weather]]
+topic = "robbins"
+text = "Portfolio Charts：機構版 All Weather 有大量主動管理與一般人買不到的工具，All Seasons 是給個人的簡化版"
+as_of = "2026"
+url = "https://portfoliocharts.com/portfolio/all-seasons-portfolio/"
+source_quality = "low"
+quote = "includes a lot of active management and a number of investments not available to everyday investors"
+
+[[all_weather]]
+topic = "allw"
+text = "ALLW 官網：投資國內外股票、名目與抗通膨債券、商品"
+as_of = "2026-11-24"
+url = "https://www.ssga.com/us/en/intermediary/etfs/spdr-bridgewater-all-weather-etf-allw"
+source_quality = "high"
+quote = "ALLW may invest across a range of global asset classes, such as domestic and international equities,"
+
+[[all_weather]]
+topic = "allw"
+text = "ALLW 官網：風險平均分給不同的成長／通膨環境；官網沒寫數字型目標波動"
+as_of = "2026-11-24"
+url = "https://www.ssga.com/us/en/intermediary/etfs/spdr-bridgewater-all-weather-etf-allw"
+source_quality = "high"
+quote = "which means risk is allocated equally to different growth and inflation environments."
+
+[[all_weather]]
+topic = "allw"
+text = "ALLW 2026-11-24 名目曝險：全球名目債 71.31%、全球股票 43.48%、抗通膨債 42.06%、商品 32.31%，合計 189.16%（以期貨與交換的名目計，等於有槓桿）；和 Robbins 的 30/55/15 完全不同"
+as_of = "2026-11-24"
+url = "https://www.ssga.com/us/en/intermediary/etfs/spdr-bridgewater-all-weather-etf-allw"
+source_quality = "high"
+quote = "the fund's notional exposure to asset classes from derivatives such as futures and swaps"
+
+[[year]]
+year = "2007"
+fund = "部位"
+text = "次貸危機前：研究刊物 Daily Observations 批評瘋狂放貸與加槓桿；Dalio 說 2006 年底就看得出是泡沫"
+as_of = "2007"
+url = "https://www.institutionalinvestor.com/index%2ephp/article/2bsu6zgxx8hrj5koy3uo0/portfolio/culture-and-anticipation-helped-ray-dalio-survive-the-financial-crisis"
+source_quality = "medium"
+quote = "It was very apparent in late 2006 that we were in a bubble, which swelled to an unsustainable level in 2007."
+
+[[year]]
+year = "2008"
+fund = "部位"
+text = "2008 年部位：做多安全資產、放空風險資產——沒有信用風險的公債、做多日圓、做多黃金"
+as_of = "2008"
+url = "https://www.institutionalinvestor.com/index%2ephp/article/2bsu6zgxx8hrj5koy3uo0/portfolio/culture-and-anticipation-helped-ray-dalio-survive-the-financial-crisis"
+source_quality = "medium"
+quote = "we were long the yen, long gold"
+
+[[year]]
+year = "2008"
+fund = "Pure Alpha"
+return_pct = 9.4
+text = "Pure Alpha +9.4%，同年 S&P 500 −37%（另一篇 II 寫扣費後 +8.7%，版本不同）"
+as_of = "2008"
+url = "https://www.institutionalinvestor.com/article/b1jsw5lw26ncfq/In-Disappointing-Year-Bridgewater-s-Flagship-Fund-Returns-0-5"
+source_quality = "medium"
+quote = "when it gained 9.4 percent in a year that the S&P 500 lost 37 percent"
+
+[[year]]
+year = "2010"
+fund = "Pure Alpha"
+return_pct = 44.8
+text = "Pure Alpha +44.8%（版本未註明；Hedgeweek 另有 Pure Alpha II 39% 的說法）"
+as_of = "2010"
+url = "https://www.institutionalinvestor.com/index%2ephp/article/2bsz7qw7e6yc5605osdmo/home/hedge-fund-100-big-firms-strive-to-earn-trust-and-dollars-of-institutional-investors"
+source_quality = "medium"
+quote = "The firm’s Pure Alpha hedge fund returned 44.8 percent"
+
+[[year]]
+year = "2010"
+fund = "All Weather"
+return_pct = 21.16
+text = "All Weather +21.16%"
+as_of = "2010"
+url = "https://www.institutionalinvestor.com/index%2ephp/article/2bsz7qw7e6yc5605osdmo/home/hedge-fund-100-big-firms-strive-to-earn-trust-and-dollars-of-institutional-investors"
+source_quality = "medium"
+quote = "its All Weather non–hedge fund beta product was up 21.16 percent"
+
+[[year]]
+year = "2011"
+fund = "Pure Alpha"
+return_pct = 36.4
+text = "Pure Alpha 全年 +36.4%（出處沒講是費前或費後）"
+as_of = "2011"
+url = "https://www.opalesque.com/640893/flagship_up_in_2011_ranks089.html"
+source_quality = "medium"
+quote = "returned 0.9% (gross of fees) in the fourth quarter (Q4) of 2011, bringing the performance for the year to 36.4%"
+
+[[year]]
+year = "2018"
+fund = "Pure Alpha"
+return_pct = 14.6
+text = "Pure Alpha +14.6%"
+as_of = "2018"
+url = "https://www.institutionalinvestor.com/article/b1jsw5lw26ncfq/In-Disappointing-Year-Bridgewater-s-Flagship-Fund-Returns-0-5"
+source_quality = "medium"
+quote = "In 2018 the Pure Alpha Strategy gained 14.6 percent"
+
+[[year]]
+year = "2018"
+fund = "All Weather"
+return_pct = -5.1
+text = "All Weather −5.1%"
+as_of = "2018"
+url = "https://www.institutionalinvestor.com/article/b1jsw5lw26ncfq/In-Disappointing-Year-Bridgewater-s-Flagship-Fund-Returns-0-5"
+source_quality = "medium"
+quote = "All Weather lost 5.1 percent in 2018."
+
+[[year]]
+year = "2018"
+fund = "部位"
+text = "2018 年 2 月歐洲空單揭露：對歐洲大型公司（Unilever、Total、Deutsche Bank、Siemens、Intesa 等）放空約 220 億美元"
+as_of = "2018-02-15"
+url = "https://www.cnbc.com/2018/02/15/hedge-fund-bridgewater-makes-22-bln-bet-against-european-firms.html"
+source_quality = "medium"
+quote = "Bridgewater has shown its hand in Europe with a $22 billion bet against some of the continent's biggest companies"
+
+[[year]]
+year = "2019"
+fund = "Pure Alpha"
+return_pct = 0.5
+text = "旗艦約持平；低槓桿版 Pure Alpha 12% +0.5%（18% 版另說 −0.5%）"
+as_of = "2019"
+url = "https://www.institutionalinvestor.com/article/b1jsw5lw26ncfq/In-Disappointing-Year-Bridgewater-s-Flagship-Fund-Returns-0-5"
+source_quality = "medium"
+quote = "Pure Alpha 12 percent, gained 0.5 percent for the year"
+
+[[year]]
+year = "2019"
+fund = "All Weather"
+return_pct = 16.0
+text = "All Weather +16%"
+as_of = "2019"
+url = "https://www.institutionalinvestor.com/article/b1jsw5lw26ncfq/In-Disappointing-Year-Bridgewater-s-Flagship-Fund-Returns-0-5"
+source_quality = "medium"
+quote = "Bridgewater’s All Weather fund gained 16 percent for the year"
+
+[[year]]
+year = "2020"
+fund = "部位"
+text = "2020 年 3 月崩盤前：Pure Alpha II 與 Major Markets 是空債券＋多股票，兩邊都輸；到 3/6 Pure Alpha II 年初至今 −10.6%，All Weather +2.5%"
+as_of = "2020-03-06"
+url = "https://www.cnbc.com/2020/03/13/bridgewater-hedge-funds-post-mixed-results-amid-market-turmoil.html"
+source_quality = "medium"
+quote = "generally came into the market correction short bonds and long equities, twin losing bets"
+
+[[year]]
+year = "2020"
+fund = "Pure Alpha"
+return_pct = -12.6
+text = "Pure Alpha II 全年 −12.6%（8 月底一度 −18.6%）；3 月減碼後回補太慢"
+as_of = "2020"
+url = "https://fortune.com/2022/07/06/how-ray-dalio-flagship-hedge-fund-beat-bear-market-in-first-half-2022/"
+source_quality = "medium"
+quote = "In 2020 alone, the Pure Alpha II fund sank 12.6%, and last year, it only managed an 8% return"
+
+[[year]]
+year = "2020"
+fund = "部位"
+text = "2020 Q2 依 13F：加碼 SPDR Gold Shares 與 iShares Gold Trust，Reuters 估約 17 萬盎司、3.4 億美元；同季也加碼阿里巴巴與中國 ETF（13F 只看得到美國上市部分）"
+as_of = "2020-06"
+url = "https://kz.kursiv.media/en/2020-08-18/worlds-largest-hedge-fund-ramps-investments-gold/"
+source_quality = "low"
+quote = "According to Reuters estimates, the shares acquired by the fund are equivalent to 170,000 ounces of gold for $340 million."
+
+[[year]]
+year = "2021"
+fund = "Pure Alpha"
+return_pct = 8.0
+text = "Pure Alpha II 約 +8%，同年 S&P 500 約 +27%"
+as_of = "2021"
+url = "https://fortune.com/2022/07/06/how-ray-dalio-flagship-hedge-fund-beat-bear-market-in-first-half-2022/"
+source_quality = "medium"
+quote = "In 2020 alone, the Pure Alpha II fund sank 12.6%, and last year, it only managed an 8% return"
+
+[[year]]
+year = "2022"
+fund = "Pure Alpha"
+return_pct = 9.4
+text = "Pure Alpha II 上半年一度 +32%（Reuters 寫 18% 版 +32.2%，靠聯準會升息的利率部位），10～11 月回吐後全年 +9.4%"
+as_of = "2022"
+url = "https://www.fa-mag.com/news/bridgewater-s-flagship-macro-fund-lost-7-6--last-year-75988.html?print"
+source_quality = "medium"
+quote = "It ended that year up 9.4%."
+
+[[year]]
+year = "2022"
+fund = "All Weather"
+return_pct = -22.0
+text = "All Weather 10% 波動版 −22%（股債同跌，風險平價最難的一年）"
+as_of = "2022"
+url = "https://fortune.com/2024/04/23/lackluster-returns-ray-dalio-investing-strategy-investors-pull-billions/"
+source_quality = "medium"
+quote = "All Weather’s most popular iteration, which targets 10% volatility, lost 22% in 2022, the slides show, lagging most peers."
+
+[[year]]
+year = "2022"
+fund = "部位"
+text = "2022 年 6 月歐股空單加到約 105 億美元、共 28 檔 Euro Stoxx 50 成分股；另據 Reuters 上半年獲利來自升息相關部位、虧在抗通膨債與新興市場貨幣"
+as_of = "2022-06"
+url = "https://fortune.com/2022/07/06/how-ray-dalio-flagship-hedge-fund-beat-bear-market-in-first-half-2022/"
+source_quality = "medium"
+quote = "In June, Dalio and company revealed they had ramped up their bets against European stocks to a sizeable $10.5 billion"
+
+[[year]]
+year = "2022"
+fund = "公司"
+text = "Dalio 2022-09-30 把全部投票權交給董事會，並卸下三位共同投資長之一（交棒程序 2010 年開始）"
+as_of = "2022-09-30"
+url = "https://fortune.com/2022/10/04/ray-dalio-gives-up-control-bridgewater-capital/"
+source_quality = "medium"
+quote = "On Sept. 30, he transferred all of his voting rights to the board of directors."
+
+[[year]]
+year = "2023"
+fund = "Pure Alpha"
+return_pct = -7.6
+text = "Pure Alpha II −7.6%，全部虧在最後兩個月（10 月底前 +7.5%）"
+as_of = "2023"
+url = "https://www.fa-mag.com/news/bridgewater-s-flagship-macro-fund-lost-7-6--last-year-75988.html?print"
+source_quality = "medium"
+quote = "lost 7.6% last year, with all of the drop coming in the last two months of 2023"
+
+[[year]]
+year = "2023"
+fund = "All Weather"
+return_pct = 10.6
+text = "All Weather +10.6%"
+as_of = "2023"
+url = "https://www.fa-mag.com/news/bridgewater-s-flagship-macro-fund-lost-7-6--last-year-75988.html?print"
+source_quality = "medium"
+quote = "The firm’s long-only All Weather fund returned 10.6% last year, one of the people said."
+
+[[year]]
+year = "2023"
+fund = "公司"
+text = "Nir Bar Dea 成為單一執行長、Bertolini 轉任董事；裁約 100 人（員工約 1,300），加碼 AI／機器學習；當時公司約 1,380 億美元"
+as_of = "2023-03-01"
+url = "https://fortune.com/2023/03/01/ray-dalio-bridgewater-new-ceo-nir-bar-dea-new-vision-cutting-jobs-invest-ai-sustainability"
+source_quality = "medium"
+quote = "eliminating about 100 jobs in a workforce of roughly 1,300."
+
+[[year]]
+year = "2024"
+fund = "Pure Alpha"
+return_pct = 11.3
+text = "Pure Alpha +11.3%"
+as_of = "2024"
+url = "https://www.institutionalinvestor.com/article/bridgewater-extends-strong-run-gains-across-flagship-and-china-funds"
+source_quality = "medium"
+quote = "In 2024, Pure Alpha climbed 11.3 percent"
+
+[[year]]
+year = "2024"
+fund = "公司"
+text = "依監理申報（Reuters 轉述），全公司 2024 年減 18.1% 到 921 億美元；主動縮小 Pure Alpha、退錢給客戶"
+as_of = "2024-12"
+url = "https://hedgeweek.com/news/bridgewater-aum-down-by-18-as-firm-shrinks-flagship-fund"
+source_quality = "medium"
+quote = "decline by 18.1% in 2024, falling to $92.1bn"
+
+[[year]]
+year = "2025"
+fund = "Pure Alpha"
+return_pct = 33.0
+text = "Pure Alpha +33%（II 另寫 18% 版 +34%），債券與匯率波動大；中國總報酬 +34.2%、亞洲總報酬 +36.9%、AIA Macro +11.9%"
+as_of = "2025"
+url = "https://www.hedgeweek.com/bridgewaters-pure-alpha-outpaces-peers-with-33-2025-gain/"
+source_quality = "medium"
+quote = "Bridgewater Associates’ flagship Pure Alpha fund posted a standout 33% gain in 2025"
+
+[[year]]
+year = "2025"
+fund = "All Weather"
+return_pct = 20.4
+text = "All Weather +20.4%"
+as_of = "2025"
+url = "https://www.hedgeweek.com/bridgewaters-pure-alpha-outpaces-peers-with-33-2025-gain/"
+source_quality = "medium"
+quote = "Its All Weather fund gained 20.4% in 2025"
+
+[[year]]
+year = "2025"
+fund = "公司"
+text = "2025 年 3 月與 State Street 推出 ALLW ETF（費用 0.85%）；同年 7～8 月 Dalio 出清剩餘股權並退出董事會，汶萊投資局買進少數股權；2025-09 底公司約 920 億美元"
+as_of = "2025-08-01"
+url = "https://hedgeweek.com/news/bridgewater-founder-dalio-fully-exits-hedge-fund-giant"
+source_quality = "medium"
+quote = "Bridgewater recently repurchased the last remaining ownership shares held by Dalio-related entities"
+
+[[year]]
+year = "2026"
+fund = "Pure Alpha"
+return_pct = 18.4
+text = "2026 前 9 個月 Pure Alpha +18.4%（不是全年）；7 月 AI 股急跌曾拖累；AIA Macro 到 9/29 +16.4%"
+as_of = "2026-09"
+url = "https://hedgeweek.com/news/bridgewaters-pure-alpha-up-18-4-ytd-as-macro-strategy-rebounds"
+source_quality = "medium"
+quote = "Bridgewater Associates’ flagship Pure Alpha macro fund gained 18.4% during the first nine months of 2026."
+
+[[pending]]
+inst = "bridgewater"
+text = "2020 全年 All Weather 報酬：只找到 3 月初 +2.5%、3 月中約 −14%（Dalio 備忘錄 documentcloud 403、II 年終文付費牆），全年數字找不到可開的頁面"
+
+[[pending]]
+inst = "bridgewater"
+text = "2020 Q1 Pure Alpha 約 −20%、2020 年 3 月歐股空單約 140 億美元：只有 Bloomberg 標題（未開啟，可能付費牆）與 BNN 舊網址（已失效），未寫成事實"
+
+[[pending]]
+inst = "bridgewater"
+text = "2021 All Weather 全年報酬、2024 All Weather 全年報酬：搜尋只看到月度或沒有，找不到全年"
+
+[[pending]]
+inst = "bridgewater"
+text = "2007 年以前與 2008 年的全公司 AUM：只有維基（2007 約 500 億、2000 約 330 億，低品質）與 II 的「避險基金資產 2008 初 360 億」，沒有 2008 年全公司總額的可靠頁面"
+
+[[pending]]
+inst = "bridgewater"
+text = "2025 年底 Form ADV 的 1,024 億客戶資產／約 1,500 億 RAUM：只在搜尋摘要看到（指向 sec.gov 與第三方轉檔），依規定不連 sec.gov，未採用"
+
+[[pending]]
+inst = "bridgewater"
+text = "All Weather 目前規模：維基寫 2011 年超過 460 億美元（低品質），官網沒給數字，未填 usd_bn"
+
+[[pending]]
+inst = "bridgewater"
+text = "2011～2017、2009 年的年報酬（2009 年押錯復甦只見於維基）；2012 年報酬 Fortune 有文章但未開"
