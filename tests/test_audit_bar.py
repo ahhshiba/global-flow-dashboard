@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""網頁測試（2026-11-26，規格 K）：數字稽核橫條（web/js/76-audit.js）。
+機構檔案（#profiles）與熱錢部位（#cot）兩個分頁，在 file／http、390／1280、亮／暗下：沒有 JS 錯誤、橫條常駐在分頁最上面（不在點開裡）、
+橫條上的筆數（N、通過、不符、無法驗證）＝ data/audit/site.json 的 by_tab、不符 > 0 時用警示色、明細點得開而且有列、有 CSV 連結、
+機構檔案每家有「數字稽核（這家機構）」一段且筆數＝by_inst、沒有橫向捲動、文字對比足夠。探針與判讀沿用 tests/test_news_tab.py。
+
+用法：python3 tests/test_audit_bar.py [--root 專案根目錄]（先 python3 -m gfd.audit && python3 gfd.py build && python3 gfd.py build --public）
+結束碼：0 通過、1 失敗、2 沒有瀏覽器／沒有建好的頁面（沒有測）。
+"""
+import argparse
+import json
+import pathlib
+import re
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import test_news_tab as T     # noqa: E402
+
+TABS = ("profiles", "cot")
+_ORIG_JUDGE = T.judge
+EXTRA = r"""
+  function audOpen(tab) { var d = tab ? tab.querySelectorAll(".aud-bar details, .prof-extra[data-extra=audit] details") : []; for (var i = 0; i < d.length; i++) d[i].open = true; }
+  function audInfo(tab) {
+    var b = tab ? tab.querySelector(".aud-bar") : null, out = { bar: !!b };
+    if (!b) return out;
+    var line = b.querySelector(".aud-line"), t = line ? line.textContent.replace(/,/g, "") : "";
+    var m = t.match(/這一頁 (\d+) 個數字.*?通過 (\d+)、不符 (\d+)、無法驗證 (\d+)/);
+    out.nums = m ? [+m[1], +m[2], +m[3], +m[4]] : null;
+    out.warn = b.classList.contains("aud-warn");
+    out.inDetails = !!b.closest("details");
+    out.visible = !!b.getClientRects().length;
+    var first = tab.firstElementChild, idx = Array.prototype.indexOf.call(tab.children, b);
+    out.top = idx >= 0 && idx <= 1;
+    out.rows = b.querySelectorAll("table.aud-tbl tbody tr").length;
+    out.csv = !!b.querySelector('a[href$="audit_checks.csv"]');
+    out.seen = !!(b.querySelector(".aud-seen") && /看到什麼/.test(b.querySelector(".aud-seen").textContent));
+    var inst = tab.querySelector(".prof-extra[data-extra=audit] .aud-line");
+    out.inst = inst ? inst.textContent.replace(/,/g, "") : null;
+    out.instRows = tab.querySelectorAll(".prof-extra[data-extra=audit] table.aud-tbl tbody tr").length;
+    out.key = (function () { try { return JSON.parse(localStorage.getItem("gfd:prof:inst")); } catch (e) { return null; } })();
+    return out;
+  }
+"""
+
+
+def make_probe(tab):
+    p = T._BASE_PROBE.replace('"#news"', f'"#{tab}"').replace('document.getElementById("tab-news")', f'document.getElementById("tab-{tab}")')
+    p = p.replace('  function lum(c) {', EXTRA + '  function lum(c) {', 1)
+    old_ready = f'    var ready = tab && !tab.hidden && (tab.querySelector(".ne-event") || tab.querySelector(".ne-notes") || tab.querySelector(".empty:not(.loading)"));'
+    if old_ready not in p:
+        raise SystemExit("探針替換失敗（test_news_tab.py 的探針改過了？）")
+    p = p.replace(old_ready, '    var ready = tab && !tab.hidden && tab.querySelector(".aud-bar") && !tab.querySelector(".loading");')
+    p = p.replace('  function finish() {\n    var tab = document.getElementById("tab-' + tab + '");',
+                  '  function finish() {\n    var tab = document.getElementById("tab-' + tab + '");\n    audOpen(tab);', 1)
+    p = p.replace("tables: tab ? tab.querySelectorAll(\"table\").length : 0,", "tables: tab ? tab.querySelectorAll(\"table\").length : 0, aud: audInfo(tab),")
+    if "aud: audInfo(tab)" not in p or "audOpen(tab);" not in p:
+        raise SystemExit("探針替換失敗（finish）")
+    return p
+
+
+def make_judge(tab, A):
+    want = A["by_tab"][tab]
+
+    def judge(res):
+        f = [x for x in _ORIG_JUDGE(dict(res, notes=True, text=max(res.get("text", 0), 200)))
+             if "時事分頁內容" not in x]
+        f = [x.replace("時事分頁沒有顯示（#news 沒有打開）", f"#{tab} 分頁沒有顯示") for x in f]
+        a = res.get("aud") or {}
+        if not a.get("bar"):
+            f.append("沒有稽核橫條")
+            return f
+        if a.get("nums") != [want["n"], want["pass_"], want["fail"], want["unverifiable"]]:
+            f.append(f"橫條數字 {a.get('nums')} ≠ JSON {[want['n'], want['pass_'], want['fail'], want['unverifiable']]}")
+        if a.get("warn") != (want["fail"] > 0):
+            f.append(f"警示色 {a.get('warn')}（不符 {want['fail']}）")
+        if a.get("inDetails") or not a.get("visible") or not a.get("top"):
+            f.append("橫條不是常駐在分頁最上面")
+        if (want["fail"] + want["unverifiable"]) and not a.get("rows"):
+            f.append("明細點開後沒有列")
+        if not a.get("csv"):
+            f.append("沒有 CSV 連結")
+        if not a.get("seen"):
+            f.append("沒有規則產生的「看到什麼」")
+        if tab == "profiles":
+            key = a.get("key")
+            c = A["by_inst"].get(key) if key else None
+            if a.get("inst") is None:
+                f.append("機構頁沒有「數字稽核（這家機構）」")
+            elif c:
+                m = re.search(r"：(\d+) 個數字.*?通過 (\d+)、不符 (\d+)、無法驗證 (\d+)", a["inst"])
+                if not m or [int(x) for x in m.groups()] != [c["n"], c["pass_"], c["fail"], c["unverifiable"]]:
+                    f.append(f"機構 {key} 的筆數 {m.groups() if m else a['inst'][:60]} ≠ JSON {c}")
+                if (c["fail"] + c["unverifiable"]) and not a.get("instRows"):
+                    f.append("機構的明細點開後沒有列")
+        return f
+    return judge
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--root", default=str(T.ROOT))
+    a = ap.parse_args()
+    root = pathlib.Path(a.root).resolve()
+    sp = root / "data" / "audit" / "site.json"
+    if not (root / "dashboard.html").exists() or not (root / "docs" / "index.html").exists() or not sp.exists():
+        print(f"SKIP：{root} 沒有建好的 dashboard.html／docs/index.html 或 data/audit/site.json")
+        return 2
+    A = json.loads(sp.read_text(encoding="utf-8"))
+    rc = 0
+    for tab in TABS:
+        T.PROBE = make_probe(tab)
+        T.judge = make_judge(tab, A)
+        sys.argv = [sys.argv[0], "--root", str(root)]
+        print(f"== #{tab}")
+        r = T.main()
+        rc = max(rc, r)
+    print("AUDIT BAR WEB TEST", "PASSED" if rc == 0 else ("SKIPPED" if rc == 2 else "FAILED"))
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())

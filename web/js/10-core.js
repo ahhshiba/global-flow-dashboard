@@ -37,6 +37,7 @@ function applyLazy(key, v) {
   else if (key === "profiles") GFD.profiles = v;         // 「機構檔案」分頁（24-profiles.js）
   else if (key === "shorts") GFD.shorts = v;             // 機構具名空單（74-shorts.js，「機構檔案」分頁的一段）
   else if (key === "nport") GFD.nport = v;               // 「機構檔案」分頁的 N-PORT 那一段（81-nport.js）
+  else if (key === "audit") GFD.audit = v;               // 數字稽核橫條（76-audit.js，機構檔案與熱錢部位分頁最上面）
   else if (key === "detail") {
     Object.assign(DETAIL, v);                        // DETAIL 和 GFD.detail 是同一個物件：尾巴換成完整日線
     for (const k of Object.keys(INSTR_CACHE)) delete INSTR_CACHE[k];

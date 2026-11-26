@@ -48,7 +48,7 @@ XSECTION_CSVS = ("xsection.csv", "xsection_ranks.csv", "xsection_stats.csv")
 # 避險掃描與前向帳本（gfd/hedge_deep.py，2026-11-10）的三份 CSV：公開版原樣複製到 docs/data/
 HEDGE_CSVS = ("hedge_scan.csv", "hedge_weekly.csv", "hedge_events.csv")
 LAZY_KEYS = ("cascade", "playbook", "scenario", "detail", "daily_latest", "daily", "news_events", "news_history", "casestudy", "inst13f", "policyflow",
-             "twmarket", "cot", "profiles", "shorts", "nport")
+             "twmarket", "cot", "profiles", "shorts", "nport", "audit")
 # 機構檔案（gfd/inst13f_profiles.py，2026-11-23）：data/inst13f/profiles.json（延後載入鍵 profiles；「機構檔案」分頁，沒有就是 null）
 PROFILES_SITE = ROOT / "data" / "inst13f" / "profiles.json"
 # 機構具名空單（gfd/shorts.py，2026-11-23）：data/shorts/site.json（延後載入鍵 shorts；「機構檔案」分頁的一段，沒有就是 null）
@@ -57,6 +57,10 @@ SHORTS_SITE = ROOT / "data" / "shorts" / "site.json"
 NPORT_SITE = ROOT / "data" / "nport" / "site.json"
 # 四大市場熱錢部位（gfd/cot.py，2026-11-21）：data/cot/site.json（延後載入鍵 cot；「熱錢部位」分頁，沒有就是 null）
 COT_SITE = ROOT / "data" / "cot" / "site.json"
+# 數字稽核（gfd/audit.py，2026-11-26）：data/audit/site.json（延後載入鍵 audit；機構檔案與熱錢部位分頁最上面的稽核橫條，沒有就是 null）；
+# 每一筆檢查的 CSV 公開版複製到 docs/data/audit_checks.csv
+AUDIT_SITE = ROOT / "data" / "audit" / "site.json"
+AUDIT_CSV = ROOT / "data" / "audit" / "audit_checks.csv"
 # 台股資金面（gfd/twmarket.py，2026-11-17）：data/twmarket/site.json（延後載入鍵 twmarket；「台股」分頁，沒有就是 null）
 TWMARKET_SITE = ROOT / "data" / "twmarket" / "site.json"
 # 事件研究（gfd/casestudy.py，2026-11-12）：data/casestudy/site.json＝事件清單＋全部研究表（延後載入鍵 casestudy；沒有就是 null）
@@ -199,6 +203,12 @@ def run(log=print, public=False, run_status=None):
         if hold_text:
             prof_site = dict(prof_site, holdings_src={k: (f"data/holdings_{k}.json?v={hashlib.sha256(t.encode('utf-8')).hexdigest()[:10]}" if public
                                                           else f"#gfd-hold-{k}") for k, t in hold_text.items()})
+    audit_site = None
+    try:
+        if AUDIT_SITE.exists():
+            audit_site = json.loads(AUDIT_SITE.read_text(encoding="utf-8"))
+    except (ValueError, OSError, UnicodeDecodeError) as e:      # 只讓稽核橫條顯示「還沒有稽核結果」
+        log(f"[build] 警告：data/audit/site.json 讀不到，數字稽核橫條這次沒有資料：{e}")
     case_tables = {}
     if public and case_site and case_site.get("tables"):
         # 公開版：事件研究的研究表每個事件一個檔（docs/data/casestudy_<事件>.json，點到才下載；放在 docs/data/ 第一層，deploy_pages.sh 才會一起推）；
@@ -210,7 +220,7 @@ def run(log=print, public=False, run_status=None):
                                     for k, t in case_tables.items()})
     lazy = dict(cascade=analysis.get("cascade"), playbook=analysis.get("playbook"), scenario=analysis.get("scenario"), detail=detail_items,
                 daily_latest=daily[0] if daily else None, daily=daily, news_events=news_site, news_history=news_hist, casestudy=case_site, inst13f=inst13f,
-                policyflow=policy_site, twmarket=tw_site, cot=cot_site, profiles=prof_site, shorts=shorts_site, nport=nport_site)
+                policyflow=policy_site, twmarket=tw_site, cot=cot_site, profiles=prof_site, shorts=shorts_site, nport=nport_site, audit=audit_site)
     lazy_text = {k: _json(v) for k, v in lazy.items()}
     if public:
         # 公開版：大塊資料各自一個檔，網址帶內容雜湊，內容沒變就沿用瀏覽器快取
@@ -232,7 +242,7 @@ def run(log=print, public=False, run_status=None):
         per_batch = sorted(p for p in scen_dir.iterdir() if SCENARIO_BATCH_RE.match(p.name)) if scen_dir.exists() else []
         for src in ([ROOT / "data" / "forecast" / n for n in FORECAST_CSVS] + [scen_dir / n for n in SCENARIO_CSVS + SCENARIO_SIMPLE]
                     + per_batch + weekly + [NEWS_DIR / n for n in NEWS_CSVS] + [ROOT / "data" / "xsection" / n for n in XSECTION_CSVS]
-                    + [ROOT / "data" / "hedge_ledger" / n for n in HEDGE_CSVS] + [INST13F_DIR / n for n in INST13F_CSVS]):
+                    + [ROOT / "data" / "hedge_ledger" / n for n in HEDGE_CSVS] + [INST13F_DIR / n for n in INST13F_CSVS] + [AUDIT_CSV]):
             if src.exists():
                 dest = OUT_PUBLIC_DATA / src.name
                 tmp = dest.with_name(dest.name + ".tmp")

@@ -861,6 +861,14 @@ def run(log=print):
         tb = " ⏎ ".join(x for x in traceback.format_exc().strip().splitlines()[-6:] if x.strip())
         log(f"[profiles] 警告：機構檔案失敗，這次略過（其他分析不受影響）：{exc!r}｜{tb}")
         SOFT_FAILS.append(("profiles", exc))
+    # 數字稽核（2026-11-26，gfd/audit.py）：機構檔案與熱錢部位的每個數字由獨立程式從原始檔重算比對（放在 13F／N-PORT／空單／熱錢部位之後）。
+    # 輸入指紋（原始檔、網站資料、知識檔、稽核程式）沒變就沿用；寫 data/audit/（不進 analysis.json）。失敗只記 SOFT_FAILS（網頁沿用上一次的檔）
+    try:
+        from . import audit as AUD
+        AUD.build(log=log)
+    except Exception as exc:  # noqa: BLE001
+        log(f"[audit] 警告：數字稽核失敗，這次略過（其他分析不受影響）：{exc!r}")
+        SOFT_FAILS.append(("audit", exc))
     out = dict(
         generated_at=dt.datetime.now(TPE).isoformat(timespec="seconds"),
         fetched_at=sraw.get("fetched_at"),

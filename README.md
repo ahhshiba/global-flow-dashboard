@@ -357,6 +357,15 @@ ETF 與期貨大多 1999–2000 年才有日線，所以 1980–1999 的事件�
 - 連線規則同 13F（`inst13f.user_agent()`，聯絡方式只從 `GFD_SEC_CONTACT` 或 `data/inst13f/contact.txt` 讀，沒有就停下）；只連 www.sec.gov 與 data.sec.gov，每秒 ≤ 4 次；原始回應快取在 `data/raw/nport/`。analyze 只讀快取，失敗記 SOFT_FAILS。
 - 指令：`python3 -m gfd.nport --refresh`（手動、不在排程）／`--plan`（不連網，預估請求數）／`--md`／`--selftest`。網頁測試 `python3 tests/test_nport_section.py`。
 
+## 數字稽核（2026-11-26，`gfd/audit.py`、`web/js/76-audit.js`）
+
+機構檔案與熱錢部位兩個分頁上的每一個數字，由獨立程式從原始檔重算、逐項比對網站用的 JSON（擁有者要拿去研究會議報告，要求「驗證每項數字」）。`gfd/audit_13f.py`（13F）、`audit_nport.py`（N-PORT）、`audit_shorts.py`（英德荷日空單；xlsx 與 BIFF8 xls 讀取器自己寫）、`audit_cot.py`（CFTC 兩種口徑）、`audit_cite.py`（知識檔數字對 quote；`--online` 抓網頁核對 quote）各自寫解析器，**不呼叫**被稽核模組的解析與計算函式，只共用設定常數（設定本身由 config 類另查：分割表格式與重複、SIC 對照表涵蓋率、focus key、CIK 公司名）。
+
+- 容許誤差事前寫死（`gfd/audit_core.py`）：整數與檔數完全相等；金額相對 1e-9（存整數美元的四捨五入後相同）；比重 |差| ≤ 0.005 個百分點，網站存的位數較粗時取半個顯示單位；13F 封面總值 ±0.5%（超過而 coverage 已註明的列「已揭露的差異」）。結果只有通過／不符／無法驗證，不符與無法驗證全部列在網頁與 CSV。
+- 輸出 `data/audit/site.json`（延後載入鍵 `audit`）、`data/audit/audit_checks.csv`（每一筆一列，公開版複製到 `docs/data/`）。網頁：兩個分頁最上面常駐橫條（不符 > 0 用警示色，點開看明細、下載 CSV），機構頁另有「數字稽核（這家機構）」。
+- `analyze` 時呼叫 `audit.build()`（放在 N-PORT 之後）：輸入指紋（原始檔、網站 JSON、知識檔、稽核程式）沒變就沿用，變了約 1.5 分鐘；失敗只記 `SOFT_FAILS`（`audit`）。
+- 指令：`python3 -m gfd.audit`（有不符時 exit 2）／`--only 13f|nport|shorts|cot|cite|config`／`--online`（手動）／`--md`／`--selftest`。網頁測試 `python3 tests/test_audit_bar.py`。
+
 ## 央行政策與資金流（2026-11-12，`gfd/policyflow.py`）
 
 事件研究檢視（`#casestudy`）裡的一段（`web/js/71-policyflow.js`，掛點 `CS_EXTRA_SECTIONS`，scope `page`）：聯準會／歐洲央行／人行每一次升降息之後，各資產比平常多漲或多跌多少。常駐一句「這是政策之後發生了什麼，不是政策造成了什麼」。

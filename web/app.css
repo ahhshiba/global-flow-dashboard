@@ -1669,3 +1669,22 @@ table.data td .sub { overflow-wrap: anywhere; }
 .mix-ctl .i13-pick { min-width: 0; max-width: 100%; }
 .mix-ctl .i13-sel { min-width: 0; max-width: 100%; text-overflow: ellipsis; }
 @media (max-width: 520px) { .mix-ctl .i13-pick { flex: 1 1 100%; } .mix-ctl .i13-sel { flex: 1 1 auto; width: 0; } }
+
+/* 數字稽核橫條（2026-11-26，76-audit.js）：常駐在機構檔案與熱錢部位分頁最上面；有不符時用警示色 */
+.aud-bar { margin: 0 0 14px; padding: 9px 13px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--ink);
+  font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; min-width: 0; }
+.aud-bar.aud-warn { background: var(--warn-soft); color: var(--warn-ink); border-color: var(--warn); }
+.aud-line, .aud-seen { margin: 0; }
+.aud-seen { margin-top: 2px; font-size: 13px; }
+.aud-bad { color: var(--up); }
+.aud-bar.aud-warn .aud-bad { color: var(--warn-ink); text-decoration: underline; }
+.aud-warn-t .aud-bad { color: var(--up); }
+.aud-bar .more { margin-top: 6px; color: var(--ink); }
+.aud-method { margin: 6px 0; padding-left: 1.2em; font-size: 13px; }
+.aud-filters { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 8px 0; }
+.aud-f { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; }
+.aud-count { margin: 4px 0; font-size: 13px; color: var(--ink-2); }
+.aud-tbl td { vertical-align: top; font-size: 12.5px; overflow-wrap: anywhere; }
+.aud-tbl td.aud-note { min-width: 14em; color: var(--ink-2); }
+.aud-tbl tr.aud-fail td:first-child { color: var(--up); font-weight: 600; }
+.aud-cats td, .aud-cats th { font-size: 13px; }
