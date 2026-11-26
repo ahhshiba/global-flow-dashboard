@@ -512,6 +512,9 @@ def selftest():
     ok(AC.check_offline(dict(e3, derived="2008 − 1975 = 34"))[0] == "fail", "derived 算式算錯 → 不符")
     ok(AC.check_offline(dict(e3, derived=None))[0] == "review", "敘述有原文沒有的數字（33）→ 待人工核對（不是不符）")
     ok(AC._norm_text("assets of $1, 234 mil-\nlion") == "assets of $1,234 million", "PDF 正規化：千分位空白、斷行連字號")
+    e4 = dict(e3, text="利率 6.5%（另一出處 7.0%）", quote="rose 6 percent, then another 50 basis points", derived="6 + 50 / 100 = 6.5", more=[dict(url="", quote="up 7.0%", source_quality="high")])
+    ok(AC.check_offline(e4)[0] == "pass", "more 的 quote 數字算數；derived 運算元的換算常數 100 不必在原文、50 要在")
+    ok(AC.check_offline(dict(e4, derived="6 + 40 / 100 = 6.4", text="利率 6.4%"))[0] == "review", "derived 運算元 40 在 quote／more 都找不到 → 待人工核對")
 
     print("[audit selftest] 波克夏 R 頁（假檔：合併段＋兩大塊）與持股瀏覽器")
     from . import audit_alloc as AA

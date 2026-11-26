@@ -45,7 +45,9 @@ def entries(know_dir):
                 if o.get("quote"):
                     out.append(dict(file=fn, path=path, text=str(o.get("text") or ""), value=str(o.get("value") or ""), quote=str(o["quote"]),
                                     url=str(o.get("url") or ""), as_of=str(o.get("as_of") or o.get("year") or ""), derived=o.get("derived"),
-                                    usd_bn=o.get("usd_bn"), return_pct=o.get("return_pct"), quality=o.get("source_quality")))
+                                    usd_bn=o.get("usd_bn"), return_pct=o.get("return_pct"), quality=o.get("source_quality"),
+                                    more=[dict(url=str(m.get("url") or ""), quote=str(m.get("quote") or ""), source_quality=m.get("source_quality"))
+                                          for m in (o.get("more") or []) if isinstance(m, dict)]))
                 for k, v in o.items():
                     walk(v, f"{path}.{k}" if path else k)
             elif isinstance(o, list):
@@ -137,21 +139,28 @@ def eval_derived(expr):
     return ok, nums, r, ("" if ok else f"算式不成立：左邊算出 {val:g}，右邊寫 {rv[0]}")
 
 
+CONST = (1.0, 100.0, 1000.0)      # 換算常數（百分比、千分位、基點）：derived 運算元裡出現時不必在原文找到
+
+
 def check_offline(e, file_quotes=()):
     """→ (結果 pass／review／fail, 對不上的數字清單, 說明)。fail 只用在 derived 算式不成立。
-    file_quotes＝同一個知識檔其他條目的 quote 數字（derived 算式裡的數字可以來自這裡）。"""
+    敘述的每個數字要在 quote ∪ more[].quote ∪ derived 的運算元與結果裡；derived 由這裡獨立再算一遍，運算元要在 quote／more 找得到
+    （換算常數 1、100、1000 除外）；derived 的結果可以和敘述差一個單位級距（10³／10⁶／10⁹／10¹²，算式用出處的單位，例 billion）。"""
     qv, qm = quote_numbers(e["quote"])
+    for m in e.get("more") or []:
+        a, b = quote_numbers(m["quote"])
+        qv = list(qv) + list(a)
+        qm = set(qm) | set(b)
     dnote, dvals = [], []
     for expr in [x for x in re.split(r"[；;]\s*", str(e.get("derived") or "")) if x.strip()]:
         ok, nums, r, why = eval_derived(expr)
         if not ok:
             return "fail", [expr], f"derived「{expr}」{why}"
-        years = set(re.findall(r"(?<!\d)(1[89]\d\d|20\d\d)(?!\d)", e["as_of"] + " " + e["url"]))
-        bad = [n for n in nums if not any(abs(n - q) <= 1e-9 * max(1, abs(q)) for q in list(qv) + list(file_quotes)) and str(int(n)) not in years]
+        bad = [n for n in nums if n not in CONST and not any(abs(n - q) <= 1e-9 * max(1, abs(q)) for q in qv)]
         if bad:
-            return "review", [f"{n:g}" for n in bad], f"derived「{expr}」算式成立，但式中 {'、'.join(f'{n:g}' for n in bad)} 在原文摘錄（本條或同檔其他條）找不到"
-        dvals.append(r)
-        dnote.append(f"derived「{expr}」算式成立、式中數字都在原文")
+            return "review", [f"{n:g}" for n in bad], f"derived「{expr}」算式成立，但式中 {'、'.join(f'{n:g}' for n in bad)} 在 quote／more 找不到"
+        dvals += [r * 10 ** k for k in (0, 3, 6, 9, 12)] + list(nums)
+        dnote.append(f"derived「{expr}」獨立驗算成立、運算元都在原文")
     qv = list(qv) + dvals
     years = set(re.findall(r"(?<!\d)(1[89]\d\d|20\d\d)(?!\d)", e["as_of"] + " " + e["url"]))
     as_nums = {int(x) for x in re.findall(r"\d+", e["as_of"])}
@@ -200,7 +209,7 @@ def audit(book, know_dir, log=print):
         fq.setdefault(e["file"], []).extend(quote_numbers(e["quote"])[0])
     for e in E:
         sub = f"{e['file']}｜{e['path']}"
-        res, miss, why = check_offline(e, fq.get(e["file"], ()))
+        res, miss, why = check_offline(e)
         page = (e["text"] + (f"｜value：{e['value']}" if e["value"] else ""))[:300]
         note = f"quote：{e['quote'][:240]}" + (f"｜{why}" if why else "")
         if not re.search(r"\d", e["text"] + e["value"]) and not any(e.get(f) for f in ("usd_bn", "return_pct")):
@@ -253,7 +262,14 @@ def _fetch(url, last, timeout=30):
     last[host] = time.monotonic()
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "text/html,application/pdf,*/*"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read(), r.headers.get("Content-Type") or ""
+        body, enc = r.read(), (r.headers.get("Content-Encoding") or "").lower()
+        if body[:2] == b"\x1f\x8b" or "gzip" in enc:          # 有些伺服器沒被要求也回 gzip（kursiv、realclearmarkets）
+            import gzip
+            try:
+                body = gzip.decompress(body)
+            except OSError:
+                pass
+        return body, r.headers.get("Content-Type") or ""
 
 
 def _pdf_texts(body):
@@ -272,9 +288,15 @@ def online(book, E, log=print, fetcher=None, cache_dir=None):
     import hashlib
     mem, last = {}, {}
     st = dict(n=0, ok=0, closed=0, mismatch=0, review=0, requests=0, cached=0)
+    items = []
     for e in E:
-        url = e["url"].split(" ")[0]
-        sub = f"{e['file']}｜{e['path']}"
+        items.append((e, e["url"], e["quote"], ""))
+        for j, m in enumerate(e.get("more") or []):
+            items.append((e, m["url"], m["quote"], f"｜more[{j}]"))
+    for e, url0, quote, tag in items:
+        e = dict(e, quote=quote)
+        url = url0.split(" ")[0]
+        sub = f"{e['file']}｜{e['path']}{tag}"
         st["n"] += 1
         if not url.startswith("http"):
             book.unverifiable(CAT, "原文摘錄出現在網頁上", e["quote"][:200], "沒有網址", subject=sub)
@@ -290,7 +312,11 @@ def online(book, E, log=print, fetcher=None, cache_dir=None):
             if cp and cp.exists():
                 try:
                     got = json.loads(cp.read_text(encoding="utf-8"))
-                    st["cached"] += 1
+                    t0 = "".join(got.get("texts") or [])[:20000]
+                    if t0 and t0.count("\ufffd") > 0.01 * len(t0):     # 舊快取是沒解壓的 gzip（亂碼）：重抓
+                        got = None
+                    else:
+                        st["cached"] += 1
                 except ValueError:
                     got = None
             if got is None:
@@ -316,7 +342,8 @@ def online(book, E, log=print, fetcher=None, cache_dir=None):
                 if cp and not got["err"]:
                     cp.parent.mkdir(parents=True, exist_ok=True)
                     cp.write_text(json.dumps(dict(url=url, **got), ensure_ascii=False), encoding="utf-8")
-            mem[url] = dict(got, norm=[_norm_text(t) for t in got["texts"]], toks=[set(_tokens(t)) for t in got["texts"]])
+            mem[url] = dict(got, norm=[_norm_text(t) for t in got["texts"]], toks=[set(_tokens(t)) for t in got["texts"]],
+                            letters=[re.sub(r"[^a-z]", "", _norm_text(t)) for t in got["texts"]] if got.get("pdf") else [])
         G = mem[url]
         if G["err"]:
             book.unverifiable(CAT, "原文摘錄出現在網頁上", e["quote"][:200], f"網頁打不開（{G['err']}），不重試", subject=sub, source=url)
@@ -327,6 +354,14 @@ def online(book, E, log=print, fetcher=None, cache_dir=None):
         if not miss:
             book.passed(CAT, "原文摘錄出現在網頁上", e["quote"][:200], "找得到", subject=sub, source=url, tol="正規化後逐段相同")
             st["ok"] += 1
+            continue
+        lett = [f for f in miss if G["pdf"] and len(re.sub(r"[^a-z]", "", _norm_text(f))) >= 12
+                and any(re.sub(r"[^a-z]", "", _norm_text(f)) in L for L in G["letters"])]
+        if G["pdf"] and len(lett) == len(miss):
+            book.passed(CAT, "原文摘錄出現在網頁上", e["quote"][:200], "字母序列相符（PDF 數字字型抽不出）", subject=sub, source=url,
+                        tol="正規化後逐段相同；PDF 抽不出數字時只比字母序列", note="字母序列相符（PDF 數字字型抽不出）：數字本身沒有在 PDF 文字裡核對到")
+            st["ok"] += 1
+            st["letters"] = st.get("letters", 0) + 1
             continue
         order = [f for f in miss if G["pdf"] and any(set(_tokens(f)) <= tk for tk in G["toks"])]
         if len(order) == len(miss):
