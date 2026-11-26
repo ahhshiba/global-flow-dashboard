@@ -1207,9 +1207,9 @@ def _selftest():
         ok(any("derived" in e for x in P2["institutions"]["institutions"] for e in x["events"]) and any("more" in x["leverage"] for x in P2["institutions"]["institutions"])
            and any("derived" in f for s in P2["mech"]["lehman"]["steps"] for f in s["facts"]),
            "機構檔案與機制鏈也有 derived／more")
-        anchor = 'derived = "2008 - 1975 = 33"'
-        bs("inst_scale.toml", anchor, 'derived = "2008 - 1975 = 34"', "不符", "知識檔 derived 算錯 → 報錯")
-        bs("inst_scale.toml", anchor, "derived = 33", "derived 要是文字", "知識檔 derived 不是文字 → 報錯")
+        anchor = '\nderived = "2008 - 1975 = 33"'           # 行首那一條（檔頭註解裡也有同一個例子）
+        bs("inst_scale.toml", anchor, '\nderived = "2008 - 1975 = 34"', "不符", "知識檔 derived 算錯 → 報錯")
+        bs("inst_scale.toml", anchor, "\nderived = 33", "derived 要是文字", "知識檔 derived 不是文字 → 報錯")
         mline = next(l for l in sg["inst_scale.toml"].splitlines() if l.startswith("more = [") and "jbulow" in l)
         bs("inst_scale.toml", mline, 'more = [{ url = "http://x.example/", source_quality = "high", quote = "q" }]', "https://", "more 的網址不是 https → 報錯")
         bs("inst_scale.toml", mline, 'more = [{ url = "https://x.example/", source_quality = "great", quote = "q" }]', "source_quality 只能是", "more 的等級寫錯 → 報錯")
