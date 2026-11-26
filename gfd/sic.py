@@ -190,7 +190,6 @@ OVERRIDES = {
     "MMM": ("工業", "3M 的 SIC 3841（醫療器材）；營收多數是工業與消費品，GICS 歸工業"),
     "ECL": ("原物料", "Ecolab 的 SIC 2840（清潔用品）；GICS 歸原物料（化學）"),
     "PCAR": ("工業", "PACCAR 的 SIC 3711（汽車）；做的是重型卡車，GICS 歸工業"),
-    "EA": ("通訊與網路媒體", "Electronic Arts 的 SIC 7372（軟體）；GICS 歸通訊服務（互動娛樂）"),
     "TTWO": ("通訊與網路媒體", "Take-Two 的 SIC 7372；GICS 歸通訊服務（互動娛樂）"),
     "MCO": ("金融", "Moody's 的 SIC 7320（信用調查）；GICS 歸金融（資本市場）"),
     "SPGI": ("金融", "S&P Global 的 SIC 屬信用調查／出版；GICS 歸金融（資本市場）"),
