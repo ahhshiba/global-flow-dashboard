@@ -362,15 +362,17 @@ function profAlloc(P, x) {
     sub: "波克夏是少數整體輪廓公開的機構：10-K 年報的資產負債表。橫軸年、縱軸占「現金＋國庫券、債券、股票」三者合計。" });
   if (!A || !A.years.length) { c.body.append(h("p", { class: "empty" }, "還沒抓 SEC XBRL companyfacts（python3 -m gfd.sic --refresh，1 次請求）。")); return c.el; }
   const Y = A.years.filter((a) => fin(a.cash_pct));
-  const ser = [{ key: "cash", label: "現金＋國庫券", color: "var(--s4)", pts: Y.map((a) => ({ x: a.year, v: a.cash_pct })) },
+  const CL = A.cash_label || "現金＋國庫券";
+  const ser = [{ key: "cash", label: CL, color: "var(--s4)", pts: Y.map((a) => ({ x: a.year, v: a.cash_pct })) },
     { key: "bond", label: "債券", color: "var(--s10)", pts: Y.map((a) => ({ x: a.year, v: a.bond_pct })) },
     { key: "stock", label: "股票", color: "var(--s1)", pts: Y.map((a) => ({ x: a.year, v: a.stock_pct })) }];
   let see = "沒有同時有現金與股票的年份。";
   if (Y.length >= 2) {
     const hi = Y.reduce((m, a) => (a.cash_pct > m.cash_pct ? a : m)), f = Y[0], l = Y[Y.length - 1];
-    see = `現金＋國庫券從 ${f.year} 年 ${profPct(f.cash_pct)} 到 ${l.year} 年 ${profPct(l.cash_pct)}（最高 ${hi.year} 年 ${profPct(hi.cash_pct)}）；股票 ${profPct(f.stock_pct)} → ${profPct(l.stock_pct)}。`;
+    see = `${CL}從 ${f.year} 年 ${profPct(f.cash_pct)} 到 ${l.year} 年 ${profPct(l.cash_pct)}（最高 ${hi.year} 年 ${profPct(hi.cash_pct)}）；股票 ${profPct(f.stock_pct)} → ${profPct(l.stock_pct)}。`;
   }
-  c.body.append(h("p", { class: "prof-see-line" }, h("b", {}, "看到什麼："), ...emNums(see)), profLines(null, ser, { label: "波克夏整體資產配置" }),
+  c.body.append(A.warn ? h("p", { class: "cs-warn prof-persist" }, h("b", {}, "會改變結論的缺口："), A.warn.replace(/\*\*/g, "")) : null,
+    h("p", { class: "prof-see-line" }, h("b", {}, "看到什麼："), ...emNums(see)), profLines(null, ser, { label: "波克夏整體資產配置" }),
     h("p", { class: "cs-warn prof-persist" }, A.note),
     h("ul", { class: "hg-list" }, Object.keys(A.used).map((b) => h("li", {}, `${A.labels[b]}：${A.used[b].length ? A.used[b].join("、") : "找不到對應概念"}（${A.have[b].length ? `${A.have[b][0]}～${A.have[b][A.have[b].length - 1]}，${A.have[b].length} 年` : "沒有"}）`))),
     A.missing.length ? h("p", { class: "cs-warn prof-persist" }, `沒有對應概念的類別：${A.missing.map((b) => A.labels[b]).join("、")}；那一類算 0，比重會偏。`) : null);
@@ -398,7 +400,7 @@ function profCrash(P) {
           h("td", {}, r.label, focus.includes(r.key) ? h("span", { class: "tag" }, "focus") : null,
             h("span", { class: "sub" }, [`${r.y0}→${r.y1} 年底`, r.small ? "持股太少，不算進統計" : "", r.late ? `從 ${r.y0} 年底才有資料，錯過前一段跌幅` : "",
               r.missing.length ? `缺 ${r.missing.join("、")}` : "", r.unc1 >= 0.1 ? `未分類 ${profPct(r.unc1)}` : "",
-              r.cash && r.cash.length ? `整體配置的現金＋國庫券 ${r.cash.map((q) => `${q.year} ${profPct(q.pct)}`).join(" → ")}` : ""].filter(Boolean).join("；"))),
+              r.cash && r.cash.length ? `整體配置的${r.cash_label || "現金＋國庫券"} ${r.cash.map((q) => `${q.year} ${profPct(q.pct)}`).join(" → ")}` : "", r.cash_note || ""].filter(Boolean).join("；"))),
           h("td", { class: "n" }, `${profPct(r.tech0)} → ${profPct(r.tech1)}`), h("td", { class: "n" }, r.full ? profPP(r.tech_active) : "拆不出"),
           h("td", { class: "n" }, r.full ? profPP(r.tech_price) : "—"),
           h("td", {}, r.buys.length ? r.buys.map((b) => `${b.sector} ${profPP(b.active)}`).join("、") : "—"),

@@ -55,7 +55,8 @@ ABBR = {
     "ELEC": "ELECTRIC", "MTRS": "MOTORS", "MTR": "MOTOR", "HLTH": "HEALTH", "GEN": "GENERAL", "MGMT": "MANAGEMENT", "INVT": "INVESTMENT",
     "SEMICONDUCTORS": "SEMICONDUCTOR", "SEMICONDUCTR": "SEMICONDUCTOR", "MACHS": "MACHINES", "INSTRS": "INSTRUMENTS", "MATLS": "MATERIALS",
     "PETE": "PETROLEUM", "CMNTY": "COMMUNITY", "ASSN": "ASSOCIATION", "BK": "BANK", "SOLUTIONS": "SOLUTION", "SOLTNS": "SOLUTION",
-    "MED": "MEDICAL", "ENERGIES": "ENERGY", "RESTAURANTS": "RESTAURANT", "STS": "STATES", "UTD": "UNITED", "HLDS": "HOLDINGS",
+    "STL": "STEEL", "PWR": "POWER", "ELECTRS": "ELECTRONICS", "MTG": "MORTGAGE", "INS": "INSURANCE", "TR": "TRUST", "SVGS": "SAVINGS",
+    "ENTPRS": "ENTERPRISES", "DEV": "DEVELOPMENT", "EQUIP": "EQUIPMENT", "INSTR": "INSTRUMENTS", "NORTHN": "NORTHERN", "SOUTHN": "SOUTHERN", "WESTN": "WESTERN", "EASTN": "EASTERN", "PAC": "PACIFIC", "MED": "MEDICAL", "ENERGIES": "ENERGY", "RESTAURANTS": "RESTAURANT", "STS": "STATES", "UTD": "UNITED", "HLDS": "HOLDINGS",
 }
 DROP = {"INC", "CORP", "CORPORATION", "CO", "COMPANY", "COS", "LTD", "LIMITED", "PLC", "HLDGS", "HOLDINGS", "HLDG", "HOLDING", "NEW", "DEL",
         "THE", "OF", "AND", "COM", "CL", "CLASS", "A", "B", "C", "ADR", "ADS", "SPONSORED", "SPON", "SPONS", "SHS", "ORD", "LP", "LLC", "NV", "N", "V",
@@ -63,10 +64,33 @@ DROP = {"INC", "CORP", "CORPORATION", "CO", "COMPANY", "COS", "LTD", "LIMITED", 
         "REDH", "NPV", "DE", "MD", "PA", "NY", "NJ", "TX", "OH", "CT", "MASS", "VA", "NC", "WIS", "MINN", "IND_", "CALIF", "NEV", "PFD"}
 
 
+DEBT_WORDS = {"NOTE", "NOTES", "NT", "NTS", "DEB", "DEBS", "DBCV", "SDCV", "SR", "SUB", "SUBORD", "CONV", "CV", "BD", "BOND", "BONDS", "FRNT"}
+
+
+def _join_singles(toks):
+    out, run = [], []
+    for t in toks + [""]:
+        if len(t) == 1 and t.isalpha():
+            run.append(t)
+            continue
+        if len(run) >= 2:
+            out.append("".join(run))
+        else:
+            out += run
+        run = []
+        if t:
+            out.append(t)
+    return out
+
+
 def norm(name):
     """發行人名稱 → 比對用的鍵（大寫、& 換 AND、去標點、固定縮寫展開、去掉公司型態字與股別、併成一串）。"""
     s = (name or "").upper().replace("&", " AND ").replace("'", "")
+    s = re.sub(r"\s*/\s*[A-Z]{0,4}\s*/?\s*$", "", s)       # SEC 公司名尾巴的州別／註記（WELLS FARGO & COMPANY/MN、PROGRESSIVE CORP/OH/、VERTEX … / MA）
     toks = re.sub(r"[^A-Z0-9 ]", " ", s).split()
+    cut = next((i for i, t in enumerate(toks) if i > 0 and t in DEBT_WORDS), None)   # 債券列：「E M C CORP MASS NOTE 1.750% 12」→ 只看發行人名稱
+    toks = toks[:cut] if cut else toks
+    toks = _join_singles(toks)               # 連續單一字母併成一個字（E M C → EMC、A H BELO → AH BELO），免得被當成股別去掉
     out = [ABBR.get(t, t) for t in toks if t not in DROP]
     return "".join(t for t in out if t not in DROP)
 
@@ -245,7 +269,7 @@ def groups_from_stock(stocks):
     return g
 
 
-def match_groups(groups, idx, former=None):
+def match_groups(groups, idx, former=None, search=None):
     """每組 CUSIP6：組內每個名稱的鍵各自精確比對（名稱鍵對到兩家以上的不用）；全組只對到一家 → 那家。
     回傳 ({c6: dict(cik, how, name)}, {c6: [cik...]}（對到兩家以上，不用）)。former＝舊名稱鍵 → {CIK}（第二輪才給）。"""
     hit, amb = {}, {}
@@ -255,7 +279,7 @@ def match_groups(groups, idx, former=None):
             k = norm(nm)
             if not k:
                 continue
-            for src, ix in (("名稱", idx), ("舊名稱", former or {})):
+            for src, ix in (("名稱", idx), ("舊名稱", former or {}), ("公司搜尋", search or {})):
                 s = ix.get(k)
                 if s and len(s) == 1:
                     c = next(iter(s))
@@ -279,6 +303,108 @@ def former_index(subs):
     return ix
 
 
+# ── 第二輪（2026-11-26 主對話要求）：下市／被併購的公司不在 company_tickers 裡 → EDGAR 公司搜尋（atom），只接受正規化後精確相同的名稱 ──
+SEARCH_URL = "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&company={}&type=10-K&dateb=&owner=include&count=40&output=atom"
+SEARCH_MAX = 3000
+SEARCH_FROM = 2005                 # 依 2005 年以後各年的 13F 市值排優先順序
+
+
+def search_query(name):
+    """13F 名稱 → 公司搜尋的查詢字（縮寫展開後、去掉公司型態字的前 2 個字；EDGAR 公司搜尋是「名稱開頭」比對）。"""
+    toks = re.sub(r"[^A-Z0-9 ]", " ", (name or "").upper().replace("&", " AND ").replace("'", "")).split()
+    toks = [ABBR.get(t, t) for t in toks if t not in DROP]
+    return " ".join([t for t in toks if t not in DROP][:2])
+
+
+def _search_path(raw, q):
+    import hashlib
+    return pathlib.Path(raw) / "search" / (hashlib.sha1(q.encode()).hexdigest()[:16] + ".json")
+
+
+def parse_atom(body):
+    """公司搜尋的 atom 回應 → [dict(cik, name, sic, formerly=[名稱])]（單一公司頁或多家清單都收）。"""
+    import html as H
+    t = body.decode("utf-8", "replace") if isinstance(body, bytes) else body
+    out = []
+    for blk in re.findall(r"(?is)<company-info>(.*?)</company-info>", t):
+        g = lambda tag: (re.search(rf"(?is)<{tag}>\s*(.*?)\s*</{tag}>", blk) or [None, ""])[1]   # noqa: E731
+        cik = re.sub(r"\D", "", g("cik"))
+        nm = H.unescape(g("conformed-name") or g("name"))
+        fm = re.search(r"(?is)<formerly-names>(.*?)</formerly-names>", blk)
+        former = [H.unescape(x.strip()) for x in re.findall(r"(?is)<name>(.*?)</name>", fm.group(1))] if fm else []
+        sic = re.sub(r"\D", "", g("assigned-sic") or g("sic"))
+        if cik and nm:
+            out.append(dict(cik=str(int(cik)), name=nm, sic=sic, formerly=former))
+    return out
+
+
+def load_search(raw=RAW):
+    """已快取的公司搜尋結果 → {CIK: dict(name, sic, formerly)}。"""
+    d = pathlib.Path(raw) / "search"
+    out = {}
+    for f in sorted(d.glob("*.json")) if d.exists() else []:
+        try:
+            x = json.loads(f.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        for r in x.get("results") or []:
+            out.setdefault(r["cik"], r)
+    return out
+
+
+def search_index(found):
+    """名稱鍵（現名＋formerly）→ {CIK}；同一名稱鍵對到不同 SIC 的整個不用（主對話規則：多筆同名不同 SIC 就不採用），
+    同名同 SIC 的取 CIK 最小的那家（產業一樣，結果不變）。沒有 SIC 的不收。"""
+    by = {}
+    for cik, r in found.items():
+        if not r.get("sic"):
+            continue
+        for nm in [r["name"]] + list(r.get("formerly") or []):
+            k = norm(nm)
+            if k:
+                by.setdefault(k, {})[cik] = r["sic"]
+    return {k: {min(v, key=int)} for k, v in by.items() if len(set(v.values())) == 1}
+
+
+def search_queue(groups_recent, cl, raw=RAW, limit=SEARCH_MAX):
+    """還是未分類（名稱比不到、關鍵字也分不出）的發行人，依 2005 年以後的 13F 市值由大到小 → 要查的查詢字（去重；已快取的跳過）。"""
+    qs, seen = [], set()
+    for c6, x in sorted(groups_recent.items(), key=lambda kv: (-kv[1]["value"], kv[0])):
+        if c6 in cl.hit or not x["names"]:
+            continue
+        nm = max(x["names"], key=lambda n: (x["names"][n], n))
+        if cl.source(nm, "", c6 + "000")[1] != "none":
+            continue
+        q = search_query(nm)
+        if q and q not in seen:
+            seen.add(q)
+            qs.append(q)
+    ranked = qs[:limit]
+    return [q for q in ranked if not _search_path(raw, q).exists()], ranked
+
+
+def refresh_search(groups_recent, raw=RAW, fetcher=None, log=print, limit=SEARCH_MAX, groups=None):
+    import urllib.parse
+    raw = pathlib.Path(raw)
+    if fetcher is None:
+        if not I.contact():
+            raise RuntimeError(f"沒有聯絡方式（環境變數 {I.CONTACT_ENV} 或 data/inst13f/contact.txt）：依規定停下，不抓")
+        fetcher = I.Fetcher(gap=GAP, log=log)
+    cl = Classifier(groups if groups is not None else groups_recent, raw)
+    todo, ranked = search_queue(groups_recent, cl, raw, limit)
+    log(f"[sic] 第二輪公司搜尋：{len(ranked):,} 個查詢字（上限 {limit:,}），還要查 {len(todo):,} 個")
+    t0, n0 = time.monotonic(), fetcher.n
+    for k, q in enumerate(todo, 1):
+        b = fetcher.get(SEARCH_URL.format(urllib.parse.quote(q)))
+        res = parse_atom(b) if b else []
+        I._atomic(_search_path(raw, q), json.dumps(dict(q=q, results=res), ensure_ascii=False, sort_keys=True))
+        if k % 200 == 0:
+            log(f"[sic] 公司搜尋 {k}/{len(todo)}")
+    st = dict(search_requests=fetcher.n - n0, queries=len(todo), seconds=round(time.monotonic() - t0, 1))
+    log(f"[sic] 第二輪完成：{st}")
+    return st
+
+
 class Classifier:
     """產業分類器：sector(name, cls, cusip) → 產業；source(...) → (產業, 來源 etf/override/sic/keyword/none, 細節)。
     groups＝13F 發行人分組（CUSIP6 → 名稱）；沒有 SIC 快取時只剩 ETF 關鍵字＋舊關鍵字（和原本相同的分法、改用新的產業名）。"""
@@ -287,7 +413,9 @@ class Classifier:
         self.idx, self.info = load_tickers(raw)
         self.subs = load_subs(raw)
         self.former = former_index(self.subs)
-        self.hit, self.amb = match_groups(groups or {}, self.idx, self.former) if self.idx else ({}, {})
+        self.found = load_search(raw)                   # 第二輪：公司搜尋找到的（多半已下市）公司
+        self.search = search_index(self.found)
+        self.hit, self.amb = match_groups(groups or {}, self.idx, self.former, self.search) if (self.idx or self.search) else ({}, {})
         self._cache = {}
         self.has_sic = bool(self.subs)
 
@@ -298,7 +426,7 @@ class Classifier:
         if c6 in self.amb:
             return None
         k = norm(name)
-        for ix in (self.idx, self.former):
+        for ix in (self.idx, self.former, self.search):
             s = ix.get(k)
             if s and len(s) == 1:
                 return next(iter(s))
@@ -313,14 +441,14 @@ class Classifier:
             r = ("ETF／基金", "etf", None)
         else:
             r = None
-            cik = self.cik_of(name, cusip) if self.idx else None
+            cik = self.cik_of(name, cusip) if (self.idx or self.search) else None
             if cik is not None:
                 tick = (self.subs.get(cik) or {}).get("tickers") or (self.info.get(cik) or {}).get("tickers") or []
                 ov = next((OVERRIDES[t] for t in tick if t in OVERRIDES), None)
                 if ov:
                     r = (ov[0], "override", cik)
                 else:
-                    sub = self.subs.get(cik)
+                    sub = self.subs.get(cik) or self.found.get(cik)
                     s, _ = sic_sector(sub.get("sic")) if sub else (None, None)
                     if s:
                         r = (s, "sic", cik)
@@ -337,9 +465,9 @@ class Classifier:
 def stats(cl, groups):
     vals = sum(x["value"] for x in groups.values()) or 1.0
     matched = sum(groups[c]["value"] for c in cl.hit)
-    with_sic = sum(groups[c]["value"] for c, h in cl.hit.items() if h["cik"] in cl.subs)
+    with_sic = sum(groups[c]["value"] for c, h in cl.hit.items() if h["cik"] in cl.subs or (cl.found.get(h["cik"]) or {}).get("sic"))
     return dict(groups=len(groups), matched=len(cl.hit), ambiguous=len(cl.amb), matched_value=matched / vals, sic_value=with_sic / vals,
-                n_subs=len(cl.subs), has_tickers=bool(cl.idx))
+                n_subs=len(cl.subs), has_tickers=bool(cl.idx), n_search=len(cl.found), search_hits=sum(1 for h in cl.hit.values() if h["how"] == "公司搜尋"))
 
 
 # ── 抓取 ──
@@ -347,15 +475,15 @@ def fetch_queue(cl, groups, raw=RAW, limit=MAX_FETCH):
     """要抓 submissions 的 CIK：比得到名稱的公司依 13F 合計市值由大到小，最多 limit 家；已有的跳過。"""
     by = collections.Counter()
     for c6, h in cl.hit.items():
-        by[h["cik"]] += groups[c6]["value"]
+        if h["how"] != "公司搜尋":          # 公司搜尋的結果已經帶 SIC，不另抓 submissions
+            by[h["cik"]] += groups[c6]["value"]
     ranked = [c for c, _ in sorted(by.items(), key=lambda kv: (-kv[1], kv[0]))][:limit]
     return [c for c in ranked if not _sub_path(raw, c).exists()], ranked
 
 
 def plan(groups, raw=RAW, log=print):
     cl = Classifier(groups, raw)
-    n_t = 0 if (pathlib.Path(raw) / "company_tickers.json").exists() else 1
-    n_f = 0 if (pathlib.Path(raw) / f"companyfacts_CIK{BRK_CIK}.json").exists() else 1
+    n_t = n_f = 1           # --refresh 每次都重抓 company_tickers 與 companyfacts
     tot = sum(x["value"] for x in groups.values()) or 1.0
     if cl.idx:
         todo, ranked = fetch_queue(cl, groups, raw)
@@ -413,7 +541,7 @@ def refresh(groups, raw=RAW, fetcher=None, log=print, limit=MAX_FETCH):
 BRK_CONCEPTS = {
     "cash": ["CashAndCashEquivalentsAtCarryingValue", "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents", "Cash"],
     "tbills": ["ShortTermInvestments", "OtherShortTermInvestments"],
-    "bonds": ["AvailableForSaleSecuritiesDebtSecurities", "DebtSecuritiesAvailableForSaleExcludingAccruedInterest", "HeldToMaturitySecurities"],
+    "bonds": ["AvailableForSaleSecuritiesDebtSecurities", "MarketableSecuritiesFixedMaturities", "DebtSecuritiesAvailableForSaleExcludingAccruedInterest", "HeldToMaturitySecurities"],
     "stocks": ["EquitySecuritiesFvNi", "MarketableSecuritiesEquitySecurities", "AvailableForSaleSecuritiesEquitySecurities"],
     "assets": ["Assets"],
 }
@@ -423,12 +551,13 @@ BRK_LABELS = dict(cash="現金及約當現金", tbills="短期美國國庫券（
 def reduce_facts(body):
     d = json.loads(body)
     g = (d.get("facts") or {}).get("us-gaap") or {}
-    want = {c for cs in BRK_CONCEPTS.values() for c in cs}
+    # 2026-11-26 實檔：只留候選概念會讓之後改候選要重抓 → 改成所有概念都留「年底、10-K、USD」的值（檔案仍小）
     keep = {}
-    for c in sorted(want & set(g)):
+    for c in sorted(g):
         rows = [dict(end=x.get("end"), val=x.get("val"), form=x.get("form"), fy=x.get("fy"), fp=x.get("fp"), filed=x.get("filed"))
-                for x in ((g[c].get("units") or {}).get("USD") or [])]
-        keep[c] = rows
+                for x in ((g[c].get("units") or {}).get("USD") or []) if str(x.get("end") or "").endswith("-12-31") and str(x.get("form") or "").startswith("10-K")]
+        if rows:
+            keep[c] = rows
     return dict(cik=str(int(d.get("cik") or 0)), entityName=d.get("entityName") or "", concepts_all=sorted(g), facts=keep)
 
 
@@ -472,8 +601,12 @@ def brk_alloc(raw=RAW):
         out.append(r)
     used = {b: sorted({r["used"][b] for r in out if b in r["used"]}) for b in BRK_CONCEPTS}
     have = {b: [r["year"] for r in out if r[b] is not None] for b in BRK_CONCEPTS}
+    no_tb = not used["tbills"]
     return dict(entity=d.get("entityName"), years=out, used=used, have=have, labels=BRK_LABELS, candidates=BRK_CONCEPTS,
-                missing=[b for b in BRK_CONCEPTS if not used[b]],
+                missing=[b for b in BRK_CONCEPTS if not used[b]], no_tbills=no_tb,
+                cash_label="現金（不含國庫券）" if no_tb else "現金＋國庫券",
+                warn=("國庫券沒有標準 us-gaap 概念：波克夏在 10-K 用自訂概念列「Short-term investments in U.S. Treasury Bills」，SEC 的 companyfacts 不收自訂概念，"
+                      "所以這裡的現金比重**不含國庫券、會嚴重低估**（近年波克夏的國庫券遠大於現金）；要補只能讀 10-K 原文，這版沒做。") if no_tb else "",
                 note="資料：SEC XBRL companyfacts（只有標準 us-gaap 概念；公司自訂的概念與分部門的數字不在裡面）。每年取年底、10-K、最早申報的那一份。"
                      "現金＋國庫券／債券／股票三者合計當分母；三者不含子公司（鐵路、能源）的營運資產，也不含權益法投資（例 Kraft Heinz、Occidental）。")
 
@@ -516,7 +649,9 @@ def selftest(check=None):
     check(norm("INTL BUSINESS MACHS") == norm("International Business Machines Corp") and norm("TEXAS INSTRS INC") == norm("Texas Instruments Inc")
           and norm("BANK AMER CORP") == norm("Bank of America Corp") and norm("PROCTER & GAMBLE CO") == norm("Procter and Gamble Co")
           and norm("ALPHABET INC CL A") == norm("Alphabet Inc.") and norm("BERKSHIRE HATHAWAY INC DEL") == norm("Berkshire Hathaway Inc")
-          and norm("TAIWAN SEMICONDUCTOR MFG LTD SPONSORED ADR") == norm("Taiwan Semiconductor Manufacturing Co Ltd"),
+          and norm("TAIWAN SEMICONDUCTOR MFG LTD SPONSORED ADR") == norm("Taiwan Semiconductor Manufacturing Co Ltd")
+          and norm("WELLS FARGO & CO NEW") == norm("WELLS FARGO & COMPANY/MN") and norm("E M C CORP MASS NOTE 1.750% 12") == norm("EMC CORP")
+          and norm("UNITED STATES STL CORP NEW") == norm("United States Steel Corp") and norm("PROGRESSIVE CORP OHIO") != "" and norm("VERTEX PHARMACEUTICALS INC") == norm("VERTEX PHARMACEUTICALS INC / MA"),
           "名稱正規化：CUSIP 標準縮寫（INTL／MACHS／INSTRS／AMER／MFG）、& 與 AND、股別、DEL、ADR")
     check(norm("APPLE INC") != norm("APPLIED MATLS INC") and norm("META PLATFORMS INC") != norm("META MATERIALS INC"), "正規化不會把不同公司併成一個（不做模糊比對）")
     check(sic_sector("3674")[0] == "科技" and sic_sector(3571)[0] == "科技" and sic_sector("7372")[0] == "科技" and sic_sector("6324")[0] == "醫療"
@@ -591,6 +726,53 @@ def selftest(check=None):
               "companyfacts：年底 10-K、候選概念依序、同年取最早申報（不用重編的比較數）、缺的類別標明")
         check(y[2020]["used"]["stocks"] == "EquitySecuritiesFvNi" and y[2016]["used"]["stocks"] == "AvailableForSaleSecuritiesEquitySecurities" and 2008 not in y,
               "2018 年會計準則換概念（AFS 權益證券 → FV-NI）：兩個都接得上；只有季報的年份不收")
+        # 第二輪：EDGAR 公司搜尋（假 atom）
+        atom = lambda *cs: ("<?xml version='1.0'?><feed xmlns='http://www.w3.org/2005/Atom'>" + "".join(   # noqa: E731
+            f"<entry><content type='text/xml'><company-info><cik>{c}</cik><conformed-name>{n}</conformed-name><assigned-sic>{sc}</assigned-sic>"
+            + (f"<formerly-names>{''.join(f'<names><name>{x}</name></names>' for x in fm)}</formerly-names>" if fm else "") + "</company-info></content></entry>"
+            for c, n, sc, fm in cs) + "</feed>").encode()
+        A = {"BURLINGTON NORTHERN": atom(("0000934612", "BURLINGTON NORTHERN SANTA FE CORP", "4011", []), ("0000934613", "BURLINGTON NORTHERN SANTA FE, LLC", "4011", [])),
+             "ACME WIDGETS": atom(("0000000011", "ACME WIDGETS INC", "3490", []), ("0000000012", "ACME WIDGETS CORP", "5961", [])),
+             "FIRST UNION": atom(("0000036995", "WACHOVIA CORP", "6021", ["FIRST UNION CORP"]))}
+        sq = []
+
+        class FakeS:
+            n = 0
+
+            def get(self, url):
+                import urllib.parse
+                FakeS.n += 1
+                self.n = FakeS.n
+                q = urllib.parse.unquote(re.search(r"company=([^&]*)", url).group(1))
+                sq.append(url)
+                return A.get(q, b"<feed></feed>")
+        g2 = groups_from_stock([{"12189T10": S("BURLINGTON NORTHN SANTA FE CORP", 500.0), "00000110": S("ACME WIDGETS CO", 400.0),
+                                 "33735810": S("FIRST UNION CORP", 300.0), "77777710": S("ZZZ DEFUNCT CO", 4.0), "46428799": S("ISHARES TR", 900.0)}])
+        cl0 = Classifier(g2, raw)
+        todo, ranked = search_queue(g2, cl0, raw)
+        check(ranked == ["BURLINGTON NORTHERN", "ACME WIDGETS", "FIRST UNION", "ZZZ DEFUNCT"], f"第二輪查詢：只查還是未分類的、依市值排序、縮寫展開（NORTHN→NORTHERN）、ETF 不查 {ranked}")
+        st2 = refresh_search(g2, raw, fetcher=FakeS(), log=lambda *a: None)
+        check(st2["search_requests"] == 4 and all(u.startswith("https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&company=") for u in sq), "第二輪只連 SEC 公司搜尋")
+        cl2 = Classifier(g2, raw)
+        check(cl2.sector("BURLINGTON NORTHN SANTA FE CORP", "", "12189T104") == "工業" and cl2.hit["12189T"]["how"] == "公司搜尋",
+              "下市公司（Burlington Northern）：公司搜尋名稱精確相同（同名同 SIC 兩筆照收）→ SIC 4011 → 工業")
+        check(cl2.sector("ACME WIDGETS CO", "", "000001101") == "未分類", "同名不同 SIC：不採用")
+        check(cl2.sector("FIRST UNION CORP", "", "337358105") == "金融", "formerly 名稱也算（Wachovia 舊名 First Union → 6021 → 金融）")
+        n1 = FakeS.n
+        refresh_search(g2, raw, fetcher=FakeS(), log=lambda *a: None)
+        check(FakeS.n == n1, f"已查過的查詢字不重查（第二次 {FakeS.n - n1} 次）")
+
+        class Ref:
+            n = 0
+
+            def get(self, url):
+                raise I.Refused("SEC 回 403")
+        try:
+            refresh_search(groups_from_stock([{"99999910": S("NEW DEFUNCT CO", 1.0)}]), raw, fetcher=Ref(), log=lambda *a: None)
+            check(False, "公司搜尋被拒要停下")
+        except I.Refused:
+            check(True, "公司搜尋 403／429 → Refused（整個停下）")
+        check(parse_atom(A["FIRST UNION"]) == [dict(cik="36995", name="WACHOVIA CORP", sic="6021", formerly=["FIRST UNION CORP"])], "atom 解析：CIK、conformed-name、assigned-sic、formerly")
     if check is chk:
         print("selftest:", "OK" if ok[0] else "FAILED")
     return 0 if ok[0] else 1
@@ -614,7 +796,9 @@ def main(argv=None):
     ap.add_argument("--plan", action="store_true", help="事前估請求數（不連網）")
     ap.add_argument("--refresh", action="store_true", help="連 SEC 抓 company_tickers、submissions（SIC）、波克夏 companyfacts")
     ap.add_argument("--report", action="store_true", help="各機構各年未分類比例（不連網）")
-    ap.add_argument("--limit", type=int, default=MAX_FETCH)
+    ap.add_argument("--limit", type=int, default=None)
+    ap.add_argument("--facts", action="store_true", help="配 --refresh：只重抓波克夏 companyfacts（1 次請求）")
+    ap.add_argument("--delisted", action="store_true", help="第二輪：名稱比不到的（多半已下市）發行人用 EDGAR 公司搜尋找 SIC（配 --plan 或 --refresh）")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args(argv)
     if a.selftest:
@@ -625,11 +809,29 @@ def main(argv=None):
     keep = {}
     I.analyze(write=False, log=lambda *x: None, keep=keep)
     groups = groups_from_stock(keep["stock"].values())
+    recent = groups_from_stock(v for (k, y), v in sorted(keep["stock"].items()) if y >= SEARCH_FROM)
+    if a.delisted and (a.plan or not a.refresh):
+        cl = Classifier(groups)
+        todo, ranked = search_queue(recent, cl, limit=a.limit or SEARCH_MAX)
+        print(f"[sic] 第二輪預估：還是未分類、名稱比不到的發行人 → {len(ranked):,} 個查詢字（上限 {a.limit or SEARCH_MAX:,}，依 {SEARCH_FROM} 年以後 13F 市值排序），"
+              f"已快取 {len(ranked) - len(todo):,}、要查 {len(todo):,} 次；每 {GAP} 秒 1 次約 {len(todo) * GAP / 60:.1f} 分鐘以上")
+        return 0
     if a.plan or not a.refresh:
         plan(groups)
         return 0
     try:
-        refresh(groups, limit=a.limit)
+        if a.facts:
+            if not I.contact():
+                raise RuntimeError(f"沒有聯絡方式（環境變數 {I.CONTACT_ENV} 或 data/inst13f/contact.txt）：依規定停下，不抓")
+            b = I.Fetcher(gap=GAP).get(FACTS_URL)
+            if b is None:
+                raise RuntimeError("companyfacts 回 404")
+            I._atomic(RAW / f"companyfacts_CIK{BRK_CIK}.json", json.dumps(reduce_facts(b), ensure_ascii=False, sort_keys=True))
+            print("[sic] companyfacts 已更新（1 次請求）")
+        elif a.delisted:
+            refresh_search(recent, limit=a.limit or SEARCH_MAX, groups=groups)
+        else:
+            refresh(groups, limit=a.limit or MAX_FETCH)
     except I.Refused as e:
         print(f"[sic] 停下：{e}")
         I._atomic(RAW / "fetch_status.json", I.scrub(json.dumps(dict(at=time.strftime("%Y-%m-%dT%H:%M:%S"), ok=False, refused=str(e)), ensure_ascii=False)))

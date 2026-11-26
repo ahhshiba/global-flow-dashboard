@@ -366,7 +366,7 @@ CRASHES = [
     dict(id="y2022", label="2022 年科技股修正", years=[2021, 2022], peak="2021-11-19", trough="2022-12-28",
          note="比 2021 年底 vs 2022 年底的申報；那斯達克 100 在 2021-11-19 見頂。"),
 ]
-CRASH_MIN_POS = 20         # 持股不到 20 檔的機構年不算進跨機構統計（例：D. E. Shaw 2000～2002 只有 1 檔）
+CRASH_MIN_POS = 10         # 持股不到 10 檔的機構年不算進跨機構統計（例：D. E. Shaw 2000～2002 只有 1 檔；波克夏集中持股約 15～40 檔，要算進來）
 CRASH_TOP = 3
 DECOMP_RULE = ("比重變化＝主動買賣＋股價漲跌（兩塊加總剛好等於比重變化）。股價漲跌＝假設一整年都沒有買賣、去年底的持股放到今年底的價格時的比重變化"
                "（出清的股票假設股價不變）；主動買賣＝實際比重 − 沒買賣時的比重，所有產業的主動買賣加總為 0。"
@@ -431,6 +431,9 @@ def crash_rows(profiles, alloc=None):
             if P["key"] == "berkshire" and alloc:
                 ay = {a["year"]: a for a in alloc["years"]}
                 row["cash"] = [dict(year=y, pct=ay[y]["cash_pct"]) for y in C["years"] if y in ay and ay[y].get("cash_pct") is not None]
+                row["cash_label"] = alloc.get("cash_label")
+                if not row["cash"]:
+                    row["cash_note"] = f"整體資產配置（XBRL）{alloc['years'][0]['year'] if alloc['years'] else '—'} 年起才有，這一段沒有"
             rows.append(row)
         ok = [r for r in rows if not r["small"] and r["full"]]
         cnt = collections.Counter(b["sector"] for r in ok for b in r["buys"])
@@ -456,7 +459,7 @@ def crash_text(C):
             t += f"（中間缺 {'、'.join(map(str, r['missing'])) or '相鄰年份的比較'}，拆不出主動／漲跌）"
         t += f"；13F 股票部位 {I._fmt_usd(r['eq0'])} → {I._fmt_usd(r['eq1'])}；ETF {100 * r['etf0']:.0f}% → {100 * r['etf1']:.0f}%"
         if r.get("cash"):
-            t += "；整體資產配置的現金＋國庫券比重 " + " → ".join(f"{c['year']} 年 {100 * c['pct']:.0f}%" for c in r["cash"])
+            t += f"；整體資產配置的{r.get('cash_label') or '現金＋國庫券'}比重 " + " → ".join(f"{c['year']} 年 {100 * c['pct']:.0f}%" for c in r["cash"])
         flags = [x for x in ("持股太少，不算進跨機構統計" if r["small"] else "", f"資料從 {r['y0']} 年底才有，錯過前一段跌幅" if r["late"] else "",
                              f"未分類 {100 * r['unc1']:.0f}%" if r["unc1"] >= 0.10 else "") if x]
         out.append(t + ("（" + "；".join(flags) + "）" if flags else "") + "。")
@@ -736,7 +739,8 @@ def md_crash(P):
                            f"{_usd(r['eq0'])} → {_usd(r['eq1'])}（{100 * (r['eq_chg'] or 0):+.0f}%）", f"{100 * r['etf0']:.0f}% → {100 * r['etf1']:.0f}%",
                            "；".join(x for x in ("持股太少，不算" if r["small"] else "", f"從 {r['y0']} 才有" if r["late"] else "", f"缺 {'、'.join(map(str, r['missing']))}" if r["missing"] else "",
                                                  f"未分類 {100 * r['unc1']:.0f}%" if r["unc1"] >= 0.10 else "",
-                                                 ("現金＋國庫券 " + " → ".join(f"{c['year']} {100 * c['pct']:.0f}%" for c in r["cash"])) if r.get("cash") else "") if x)]
+                                                 ((r.get("cash_label") or "現金＋國庫券") + " " + " → ".join(f"{c['year']} {100 * c['pct']:.0f}%" for c in r["cash"])) if r.get("cash") else "",
+                                                 r.get("cash_note") or "") if x)]
                           for r in C["rows"]])
         if C["buy_counts"]:
             L += ["", "主動買進前 3 名的產業出現次數：" + "、".join(f"{b['sector']} {b['n']} 家" for b in C["buy_counts"])]
@@ -774,8 +778,10 @@ def md_inst_sectors(x):
             L.append("（還沒抓 companyfacts：python3 -m gfd.sic --refresh。）")
         else:
             L.append(A["note"])
+            if A.get("warn"):
+                L.append("**" + A["warn"].replace("**", "") + "**")
             L.append("用到的概念：" + "；".join(f"{A['labels'][b]}＝{'、'.join(A['used'][b]) or '找不到'}（{len(A['have'][b])} 年）" for b in A["used"]))
-            L += [""] + I._md_table(["年", "現金＋國庫券", "債券", "股票", "三者合計", "占總資產", "缺"],
+            L += [""] + I._md_table(["年", A.get("cash_label") or "現金＋國庫券", "債券", "股票", "三者合計", "占總資產", "缺"],
                                     [[a["year"], _pct(a["cash_pct"]), _pct(a["bond_pct"]), _pct(a["stock_pct"]), _usd(a["total3"]), _pct(a["cover"]),
                                       "、".join(A["labels"][b] for b in a["partial"])] for a in A["years"]])
     return L

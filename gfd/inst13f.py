@@ -289,7 +289,61 @@ def picks_for(inst, raw):
     return out, names
 
 
-def refresh(raw=RAW, log=print, fetcher=None, only=None):
+# ── 機密另報的後補修正（2026-11-26，波克夏）：年底原申報封面註明「Confidential Information has been omitted … filed separately」時，
+# 機密期滿後會再申報 13F-HR/A。只併「新增持股」型（adds new holdings／amendmentType NEW HOLDINGS）的修正，每份各自對自己的封面總值；
+# 「重編」型（restatement）不併（只取原申報＋新增持股）；看不出類型的也不併。後補的申報日常比年底晚好幾個月到一年，網頁與 coverage 寫明。
+CONF_RE = re.compile(r"(?is)confidential\s+(?:information|treatment)|<isConfidentialOmitted>\s*true")
+
+
+def amend_kind(text):
+    if re.search(r"(?is)<amendmentType>\s*NEW\s+HOLDINGS", text) or re.search(r"(?is)\[\s*X\s*\]\s*adds\s+new\s+holdings", text):
+        return "new"
+    if re.search(r"(?is)<amendmentType>\s*RESTATEMENT", text) or re.search(r"(?is)\[\s*X\s*\]\s*is\s+a\s+restatement", text):
+        return "restate"
+    return "unknown"
+
+
+def amendments_for(inst, raw, report, cached_only=True):
+    out = []
+    for cik, _ in inst["ciks"]:
+        _, fl = load_filings(raw, cik)
+        out += [r for r in fl if r["form"] == "13F-HR/A" and r["report"] == report and (not cached_only or _filing_path(raw, r["cik"], r["acc"]).exists())]
+    return sorted(out, key=lambda r: (r["filed"], r["acc"]))
+
+
+def merge_amendments(parsed, inst, raw, r, known=frozenset()):
+    """把快取裡同一申報期間的「新增持股」型 13F-HR/A 併進 parsed（就地）。回傳 [dict(acc, filed, kind, used, why, n_rows, value)]。"""
+    got = []
+    for a in amendments_for(inst, raw, r["report"]):
+        t = gzip.decompress(_filing_path(raw, a["cik"], a["acc"]).read_bytes()).decode("utf-8", "replace")
+        k = amend_kind(t)
+        try:
+            pa = parse_filing(t, a["filed"], known)
+        except ET.ParseError as e:
+            got.append(dict(acc=a["acc"], filed=a["filed"], kind=k, used=False, why=f"XML 解析失敗：{e}", n_rows=0, value=0.0))
+            continue
+        use = k == "new" and pa["ok"] and pa["rows"]
+        why = "" if use else ("重編型，不併" if k == "restate" else "看不出修正類型，不併" if k == "unknown" else pa["why"] or "沒有持股列")
+        if use:
+            parsed["rows"] = parsed["rows"] + pa["rows"]
+            parsed["n_rows"] += pa["n_rows"]
+            parsed["sum_total"] += pa["sum_total"]
+            if parsed["declared_total"] is not None and pa["declared_total"] is not None:
+                parsed["declared_total"] += pa["declared_total"]
+        got.append(dict(acc=a["acc"], filed=a["filed"], kind=k, used=bool(use), why=why, n_rows=pa["n_rows"], value=pa["sum_total"] if use else 0.0))
+    return got
+
+
+def amend_note(amd):
+    if not amd:
+        return ""
+    u = [a for a in amd if a["used"]]
+    t = f"已併入 {len(u)} 份機密期滿後補的 13F-HR/A（新增持股，申報日 {'、'.join(a['filed'] for a in u)}）" if u else ""
+    n = [a for a in amd if not a["used"]]
+    return t + ("；" if t and n else "") + (f"另有 {len(n)} 份修正沒併（" + "、".join(f"{a['filed']} {a['why']}" for a in n) + "）" if n else "")
+
+
+def refresh(raw=RAW, log=print, fetcher=None, only=None, amend=False):
     """連 SEC 抓新申報。回傳統計 dict。被拒（Refused）直接往上丟。"""
     f = fetcher or Fetcher(log=log)
     t0 = time.monotonic()
@@ -309,6 +363,17 @@ def refresh(raw=RAW, log=print, fetcher=None, only=None):
         for r in latest_two(inst, raw, cached_only=False):
             if r["acc"] not in have and not _filing_path(raw, r["cik"], r["acc"]).exists():
                 todo.append((inst, r["report"], r))
+    if amend:     # 年底原申報註明機密另報的，把同期的 13F-HR/A 也抓進快取（不必等原申報先抓好：已在快取的才看得出要不要）
+        have = {t[2]["acc"] for t in todo}
+        for inst in insts:
+            picks, _ = picks_for(inst, raw)
+            for y, r in sorted(picks.items()):
+                p = _filing_path(raw, r["cik"], r["acc"])
+                if p.exists() and CONF_RE.search(gzip.decompress(p.read_bytes()).decode("utf-8", "replace")):
+                    for a in amendments_for(inst, raw, r["report"], cached_only=False):
+                        if a["acc"] not in have and not _filing_path(raw, a["cik"], a["acc"]).exists():
+                            todo.append((inst, y, a))
+                            have.add(a["acc"])
     log(f"[inst13f] submissions 已抓（{f.n} 次請求）；還要抓 {len(todo)} 份申報（預估再 {len(todo)} 次請求、約 {len(todo) * GAP / 60:.1f} 分鐘以上）")
     missing = []
     for k, (inst, y, r) in enumerate(todo, 1):
@@ -434,12 +499,24 @@ def _zero_stripped_doc(body):
     return bool(toks) and sum(cusip_ok("0" + t) for t in toks) >= 0.8 * len(toks)
 
 
-def _scan(body, loose, known=frozenset()):
+_CARRY_RE = re.compile(r"^\s{15,}\$?(\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s+(\d{1,3}(?:,\d{3})+|\d+)\s")
+
+
+def _scan(body, loose, known=frozenset(), carry=False):
+    """carry（2026-11-26，波克夏 1998～2011 的格式）：同一檔股票分很多列（不同子公司經理人），只有第一列有名稱與 CUSIP，
+    後面的列只有市值、股數 → 接續上一個 CUSIP；名稱跨好幾行時把 CUSIP 那行之前的純文字行接回名稱。只在嚴格與寬鬆模式都對不上封面時才試。"""
     rows = []
     pad8 = loose and _zero_stripped_doc(body)
+    last, pend = None, []
     for line in body.splitlines():
         up = line.upper()
         hit = None
+        if carry:
+            m = _CARRY_RE.match(line)
+            if m and last is not None and not _CUSIP_RE.search(up):
+                rows.append(dict(last, value=_num(m.group(1)), shares=_num(m.group(2))))
+                pend = []
+                continue
         for cm in _CUSIP_RE.finditer(up):
             c = "".join(cm.groups())
             if cusip_ok(c) and not (c.isdigit() and len(set(c)) == 1):
@@ -468,6 +545,12 @@ def _scan(body, loose, known=frozenset()):
             if first and 5 <= len(first.group(0)) <= 8 and cusip_ok(first.group(0).zfill(9)):
                 hit = (first.group(0).zfill(9), first.start(), first.end())
         if hit is None:
+            if carry:
+                t = line.strip()
+                if "<S>" in t or "---" in t or re.search(r"(?i)column|name of|issuer|title of|discretion|authority|total|investment\s*$", t):
+                    pend = []                    # 表頭（欄名、分隔線）：前面累積的不是名稱
+                elif t and re.fullmatch(r"[A-Za-z&.,'()/\- ]+", t) and re.search(r"[A-Za-z]{2,}", t):
+                    pend = (pend + [t])[-3:]
             continue
         c, a, b = hit
         rest = up[b:]
@@ -483,7 +566,12 @@ def _scan(body, loose, known=frozenset()):
                 continue
             nums = [float(v0[:-len(tail)]), float(tail)] + nums[1:]
         pre = re.sub(r"\s{2,}", " ", line[:a]).strip(" |")
+        if carry:
+            pre = re.sub(r"\.{2,}", " ", " ".join(pend + [pre])).strip()
+            pre = re.sub(r"\s{2,}", " ", pre)
         rows.append(dict(name=pre[:80], cls="", cusip=c, value=nums[0], shares=nums[1], kind=_kind(rest)))
+        if carry:
+            last, pend = dict(name=pre[:80], cls="", cusip=c, kind=_kind(rest)), []
     return rows
 
 
@@ -500,6 +588,10 @@ def _parse_text(docs, known=frozenset()):
         lr = _scan(body, True, known)
         if abs(sum(r["value"] for r in lr) / total - 1) < abs(sum(r["value"] for r in rows) / total - 1):
             rows, mode = lr, "loose"
+    if total and abs(sum(r["value"] for r in rows) / total - 1) > VALUE_TOL:
+        cr = _scan(body, False, known, carry=True)      # 2026-11-26：只有對上封面才採用（不然維持原本的結果與略過原因）
+        if cr and abs(sum(r["value"] for r in cr) / total - 1) <= VALUE_TOL:
+            rows, mode = cr, "carry"
     return rows, total, entries, mode
 
 
@@ -513,7 +605,7 @@ def parse_filing(text, filed, known=frozenset()):
         fmt = "xml"
     else:
         rows, total, entries, mode = _parse_text(docs, known)
-        fmt = "text" if mode == "strict" else "text-loose"
+        fmt = {"strict": "text", "loose": "text-loose", "carry": "text-multi"}[mode]
     mult = 1.0 if filed >= DOLLAR_UNIT_FROM else 1000.0
     res = dict(fmt=fmt, n_rows=len(rows), entries=entries, unit="美元" if mult == 1 else "千美元", unit_fixed=False, ok=True, why="")
     raw_sum = sum(r["value"] for r in rows)
@@ -1000,11 +1092,16 @@ def analyze(raw=RAW, out=OUT, log=print, write=True, keep=None):
             if not parsed["ok"]:
                 cov.append(dict(year=y, status="略過", why=parsed["why"], acc=r["acc"], fmt=parsed["fmt"]))
                 continue
+            amd = merge_amendments(parsed, inst, raw, r, known) if parsed.get("confidential") else []
             s = year_summary(parsed, meta, sectors=False)
+            if amd:
+                s["amend"] = amd
             years.append(s)
             stock[(inst["key"], y)] = split_alias(_stock(positions(parsed["rows"])))
             note = "；".join(x for x in ("不是第 4 季（取當年最後一份）" if r.get("not_q4") else "", "單位依每股市值修正" if parsed["unit_fixed"] else "", "部分持股以機密方式另報，公開表不完整" if parsed.get("confidential") else "",
                                          "寬鬆模式解析（8 碼、選擇權或缺前導 0 的 CUSIP）" if parsed["fmt"] == "text-loose" else "",
+                                         "多列接續模式解析（同一檔股票分很多列、只有第一列有 CUSIP）" if parsed["fmt"] == "text-multi" else "",
+                                         amend_note(amd),
                                          f"和封面總值差 {100 * s['check']:+.2f}%" if s["check"] is not None and abs(s["check"]) > 0.005 else "") if x)
             cov.append(dict(year=y, status="有", why=note, acc=r["acc"], fmt=parsed["fmt"]))
         per_inst[inst["key"]] = dict(years=years, coverage=cov, names=names)
@@ -1514,6 +1611,41 @@ def _selftest():
     check("| A |" in md and "〔2009〕" in md and "減碼多於加碼" in md and LIMITS[0] in md, "--summary --md")
     from . import inst13f_profiles as PR
     PR.selftest(check)
+    # 2026-11-26：波克夏 1998～2011 的多列接續格式、機密另報的後補 13F-HR/A
+    bk = ("<DOCUMENT>\n<TYPE>13F-HR\n<TEXT>\nForm 13F Information Table Entry Total: 5\nForm 13F Information Table Value Total: $3,600\n"
+          "Confidential Information has been omitted from the public Form 13F and filed separately with the Commission.\n"
+          "    Column 1    Title of     CUSIP     Value (In   Principal\n Name of Issuer   Class     Number     Thousands)   Amount $\n"
+          "- --------------- -------- ------------ ----------- -----------\n<S>             <C>      <C>          <C>         <C>\n"
+          "American\n   Express Co.     Com    025816 10 9     1,000  10,000         X            4, 2, 5, 17           10,000\n"
+          "                                          500   5,000         X            4, 13, 17              5,000\n"
+          "                                          300   3,000         X            4, 17                  3,000\n"
+          "Burlington\n   Northern\n   Santa Fe        Com    12189T 10 4   1,500  20,000         X            4, 14, 17             20,000\n"
+          "                                          300   4,000         X            4                      4,000\n"
+          "GRAND TOTAL                           $3,600\n</TEXT>\n</DOCUMENT>\n")
+    p = parse_filing(bk, "2009-02-14")
+    pos = _stock(positions(p["rows"]))
+    check(p["ok"] and p["fmt"] == "text-multi" and p["n_rows"] == 5 and p["sum_total"] == 3_600_000 and pos["02581610"]["shares"] == 18_000
+          and pos["12189T10"]["value"] == 1_800_000 and pos["12189T10"]["name"].startswith("Burlington Northern Santa Fe") and pos["02581610"]["name"].startswith("American Express"),
+          f"多列接續（波克夏舊格式）：只有第一列有 CUSIP 的後續列併回同一檔、跨行名稱接回、對上封面總值 {p['sum_total']} {p['why']}")
+    check(parse_filing(bk.replace("$3,600", "$9,999"), "2009-02-14")["ok"] is False, "多列接續模式也要對上封面總值，對不上照樣略過")
+    check(amend_kind("This Amendment (Check only one.): [ ] is a restatement.  [X] adds new holdings entries.") == "new"
+          and amend_kind("[X] is a restatement. [ ] adds new holdings entries.") == "restate" and amend_kind("<amendmentType>NEW HOLDINGS</amendmentType>") == "new"
+          and amend_kind("Amendment Number: 1") == "unknown", "修正申報類型：新增持股／重編／看不出")
+    with tempfile.TemporaryDirectory() as td:
+        raw = pathlib.Path(td)
+        _atomic(raw / "submissions" / "CIK0000000009.json", _fake_sub("9", "BRK", [("13F-HR", "2008-12-31", "2009-02-14", "0000000009-09-000001"),
+                                                                              ("13F-HR/A", "2008-12-31", "2009-08-14", "0000000009-09-000002"),
+                                                                              ("13F-HR/A", "2008-12-31", "2009-11-14", "0000000009-09-000003")]))
+        _atomic(_filing_path(raw, "9", "0000000009-09-000001"), gzip.compress(bk.encode()))
+        newh = _fake_text([("WELLS FARGO CO", "949746101", 2000, 30000)], 2000).replace("<TEXT>\n", "<TEXT>\n[X] adds new holdings entries.\n")
+        _atomic(_filing_path(raw, "9", "0000000009-09-000002"), gzip.compress(newh.encode()))
+        rest = _fake_text([("WELLS FARGO CO", "949746101", 2000, 30000)], 2000).replace("<TEXT>\n", "<TEXT>\n[X] is a restatement.\n")
+        _atomic(_filing_path(raw, "9", "0000000009-09-000003"), gzip.compress(rest.encode()))
+        ins = dict(key="brk", label="BRK", ciks=[("9", "BRK")], style="")
+        p = parse_filing(bk, "2009-02-14")
+        amd = merge_amendments(p, ins, raw, dict(report="2008-12-31"))
+        check([a["used"] for a in amd] == [True, False] and p["sum_total"] == 5_600_000 and p["declared_total"] == 5_600_000 and "已併入 1 份" in amend_note(amd) and "重編型，不併" in amend_note(amd),
+              f"機密另報：後補的新增持股 13F-HR/A 併入（各自對封面）、重編型不併 {amend_note(amd)}")
     from . import sic as SIC                          # 2026-11-26：SIC 分類與波克夏 companyfacts（假回應）
     SIC.selftest(check)
     print("selftest:", "OK" if ok else "FAILED")
@@ -1524,6 +1656,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="大型對沖基金 13F 年度整理")
     ap.add_argument("--refresh", action="store_true", help="連 SEC 抓新申報（每季一次就夠，不在排程裡）")
     ap.add_argument("--only", help="只抓這些機構（逗號分隔 key）")
+    ap.add_argument("--amend", action="store_true", help="配 --refresh：年底原申報註明機密另報的，另抓同期的 13F-HR/A（後補的新增持股）")
     ap.add_argument("--check-ciks", action="store_true", help="核對快取的 submissions 名稱和常數")
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--summary", action="store_true", help="20 年總表（配 --md 印 Markdown；只讀快取，不寫檔）")
@@ -1547,7 +1680,7 @@ def main(argv=None):
     if a.refresh:
         f = Fetcher()
         try:
-            st = refresh(only=set(a.only.split(",")) if a.only else None, fetcher=f)
+            st = refresh(only=set(a.only.split(",")) if a.only else None, fetcher=f, amend=a.amend)
             _status(RAW, ok=True, requests=st["requests"], missing=len(st["missing"]))
         except Refused as e:
             print(f"[inst13f] 停下：{e}")
