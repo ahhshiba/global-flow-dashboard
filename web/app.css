@@ -1646,3 +1646,24 @@ table.data.np-funds td { white-space: normal; }
 
 /* 知識檔的文字若含很長的網址或英文單字，手機上要能斷行（2026-11-26） */
 .ck-ev li, .ck-ev li > span, .hg-list li, .hg-list li > span { overflow-wrap: anywhere; min-width: 0; }
+/* 2026-11-26（規格 J，25-alloc.js）：總資產配置卡、持股明細、跨機構總表 */
+.mix-premise ul { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 2px; }
+.mix-prov { cursor: help; border-bottom: 1px dotted var(--line-strong); }
+.mix-prov:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.mix-prov-t { display: block; font: 11.5px/1.5 var(--f-sans, inherit); color: var(--ink-2); white-space: normal; overflow-wrap: anywhere; text-align: left; max-width: 28em; }
+.mix-barc { min-width: 80px; width: 18%; }
+.mix-subrow td { font-size: 12.5px; color: var(--ink-2); }
+.mix-sec { font-size: 12.5px; }
+.mix-ctl { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 0 0 6px; }
+.mix-q { font: inherit; font-size: 13px; padding: 3px 8px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface); color: var(--ink); min-width: 0; width: 14em; max-width: 100%; }
+.mix-secs, .mix-mk { margin: 0 0 6px; }
+.mix-tw { max-height: 640px; overflow-y: auto; }
+.mix-oth td { font-style: italic; color: var(--ink-2); }
+.mix-vis { display: inline-flex; flex-wrap: wrap; gap: 3px; }
+.mix-off { color: var(--muted); }
+.mix-dates { white-space: normal; }
+table.data td .sub { overflow-wrap: anywhere; }
+@media (max-width: 520px) { .mix-barh, .mix-barc { display: none; } .mix-q { width: 100%; } }
+.mix-ctl .i13-pick { min-width: 0; max-width: 100%; }
+.mix-ctl .i13-sel { min-width: 0; max-width: 100%; text-overflow: ellipsis; }
+@media (max-width: 520px) { .mix-ctl .i13-pick { flex: 1 1 100%; } .mix-ctl .i13-sel { flex: 1 1 auto; width: 0; } }

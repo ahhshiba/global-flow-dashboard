@@ -27,7 +27,7 @@ import statistics
 
 from . import inst13f as I
 
-VERSION = "prof-2"
+VERSION = "prof-3"
 KNOW = I.ROOT / "data" / "casestudy" / "knowledge.json"
 OUT_NAME = "profiles.json"
 TOP_N, LONG_N, Q_TOP, Q_CHG, OPT_N = 10, 10, 20, 8, 10
@@ -496,8 +496,9 @@ def _parse_stock(raw, r, known):
     return I.positions(p["rows"]), p
 
 
-def quarters(raw, known, log=print):
-    """每家機構最新兩季：{key: dict(...)}（前 20 大、PUT／CALL 前 10、季對季變化）。"""
+def quarters(raw, known, log=print, full=None):
+    """每家機構最新兩季：{key: dict(...)}（前 20 大、PUT／CALL 前 10、季對季變化）。
+    full：給 dict 就放進每家最新一季的完整股票部位、選擇權、逐檔變化與換代碼配對（持股瀏覽器用；不影響輸出）。"""
     got = {}
     for inst in I.INSTITUTIONS:
         two = latest_two(inst, raw)
@@ -525,6 +526,8 @@ def quarters(raw, known, log=print):
         top = sorted(st.items(), key=lambda kv: (-kv[1]["value"], kv[0]))[:Q_TOP]
         opts = {kind: sorted(((kk, v) for kk, v in pos.items() if kk[1] == kind and v["value"] > 0), key=lambda kv: (-kv[1]["value"], kv[0]))
                 for kind in ("PUT", "CALL")}
+        if full is not None:
+            full[k] = dict(report=two[-1]["report"], st=st, opts={kk: v for kk, v in pos.items() if kk[1] in ("PUT", "CALL") and v["value"] > 0})
         q = dict(report=two[-1]["report"], filed=two[-1]["filed"], acc=two[-1]["acc"], total=p["sum_total"], equity=eq, n_pos=len(st),
                  top=[dict(name=v["name"], cusip=v["cusip"], value=v["value"], weight=v["value"] / eq if eq else None, sector=I.sector_of(v["name"], v["cls"], v["cusip"] or kk[:8]),
                            prn=kk.endswith(":PRN")) for kk, v in top],
@@ -537,6 +540,8 @@ def quarters(raw, known, log=print):
             pairs = recode_pairs(prev, st)
             skip = {x["old"] for x in pairs} | {x["new"] for x in pairs}
             d = [x for x in diffs if x["key"] not in skip]
+            if full is not None:
+                full[k].update(prev_report=two[0]["report"], diffs=diffs, pairs=pairs, prev=prev)
             pick = lambda kind, key: [I._brief(x) for x in sorted((x for x in d if x["kind"] == kind), key=lambda x: (key(x), x["key"]))[:Q_CHG]]  # noqa: E731
             q.update(prev_report=two[0]["report"], prev_filed=two[0]["filed"], prev_acc=two[0]["acc"], gap=_qgap(two[0]["report"], two[1]["report"]),
                      n_groups=len(groups[(two[0]["report"], two[1]["report"])]),
@@ -563,8 +568,10 @@ def payload(site, keep, raw=I.RAW, know=None, log=print):
     K = know or {}
     kby = {x["key"]: x for x in K.get("institutions") or []}
     pend = K.get("pending") or []
-    Q = quarters(raw, keep["known"], log=log)
+    Qfull = {}
+    Q = quarters(raw, keep["known"], log=log, full=Qfull)
     from . import sic as SIC
+    from . import inst_alloc as AL
     alloc = SIC.brk_alloc(pathlib.Path(raw).parent / "sic")
     insts = []
     for Isite in site["institutions"]:
@@ -580,6 +587,13 @@ def payload(site, keep, raw=I.RAW, know=None, log=print):
             P["alloc"] = alloc
         P["coverage"] = dict(have=sum(c["status"] == "有" for c in Isite["coverage"]), skipped=[dict(year=c["year"], why=c["why"]) for c in Isite["coverage"] if c["status"] != "有"])
         insts.append(P)
+    # 2026-11-26（規格 J）：每家「總資產配置（公開看得到的部分）」、持股明細檔、波克夏資產負債表、跨機構總表
+    focus = site.get("focus") or I.load_focus()
+    H, alloc_site = AL.build_all(insts, site, keep, Qfull, pathlib.Path(raw), focus, log=log)
+    bsx = next((x.get("bs") for x in insts if x["key"] == "berkshire"), None)
+    crash_alloc = alloc
+    if bsx and bsx["years"]:       # 大跌卡的波克夏現金改用資產負債表的「現金＋國庫券占總資產」
+        crash_alloc = dict(years=[dict(year=b["year"], cash_pct=b["pct"]["cashtb"]) for b in bsx["years"]], cash_label="現金＋國庫券（占總資產）")
     return dict(version=VERSION, built=dt.date.today().isoformat(), limits=LIMITS, rules=HABIT_RULES, i13_limits=I.LIMITS,
                 recode_rule=f"同期一出一進：名稱正規化後相同且股數比 {NAME_TOL[0]}～{NAME_TOL[1]}，或 CUSIP 前 6 碼（發行人）相同且股數比 {ISSUER_TOL[0]}～{ISSUER_TOL[1]}；"
                             "該名稱（或發行人碼）在前後兩期都只有這一檔才配（ETF 信託多檔共用名稱，不配）。",
@@ -588,8 +602,8 @@ def payload(site, keep, raw=I.RAW, know=None, log=print):
                 # 2026-11-26：產業依據（SIC）、focus 清單、科技股大跌兩段（跨機構）
                 sector_basis=site.get("sector_basis") or dict(text=SIC.BASIS), sic_rules=[dict(lo=a, hi=b, sector=c, why=d) for a, b, c, d in SIC.SIC_RULES],
                 overrides=[dict(ticker=t, sector=v[0], why=v[1]) for t, v in SIC.OVERRIDES.items()],
-                focus=site.get("focus") or I.load_focus(), crash=crash_rows(insts, alloc), crash_index=_index_moves(_daily(raw)),
-                crash_limit=CRASH_LIMIT, crash_min_pos=CRASH_MIN_POS, decomp_rule=DECOMP_RULE)
+                focus=focus, crash=crash_rows(insts, crash_alloc), crash_index=_index_moves(_daily(raw)),
+                crash_limit=CRASH_LIMIT, crash_min_pos=CRASH_MIN_POS, decomp_rule=DECOMP_RULE, alloc_site=alloc_site, _holdings=H)
 
 
 def _daily(raw):
@@ -608,8 +622,14 @@ def compute(raw=I.RAW, know_path=KNOW, log=print):
 
 
 def write(P, out=I.OUT):
+    """profiles.json＋每家持股明細 holdings_<key>.json（P 的 _holdings 鍵不寫進 profiles.json）。"""
+    from . import inst_alloc as AL
+    out = pathlib.Path(out)
     out.mkdir(parents=True, exist_ok=True)
-    I._atomic(out / OUT_NAME, json.dumps(P, ensure_ascii=False, separators=(",", ":")))
+    H = P.get("_holdings")
+    I._atomic(out / OUT_NAME, json.dumps({k: v for k, v in P.items() if k != "_holdings"}, ensure_ascii=False, separators=(",", ":")))
+    if H is not None:
+        AL.write_holdings(H, out)
 
 
 def fingerprint(raw=I.RAW, know_path=KNOW):
@@ -630,6 +650,9 @@ def fingerprint(raw=I.RAW, know_path=KNOW):
             st = f.stat()
             h.update(f"sic/{f.relative_to(sd)}|{st.st_size}|{st.st_mtime_ns}\n".encode())
     h.update(json.dumps(I.load_focus()).encode())
+    from . import inst_alloc as AL          # 2026-11-26（規格 J）：規模知識、N-PORT／空單網站檔、資產負債表快取、兩支程式
+    for part in AL.fingerprint_parts(raw):
+        h.update(part.encode("utf-8", "replace"))
     h.update(json.dumps(_index_moves(_daily(raw)), sort_keys=True).encode())
     for src in (pathlib.Path(I.__file__), pathlib.Path(__file__), pathlib.Path(SIC.__file__)):
         h.update(src.read_bytes())
@@ -640,7 +663,8 @@ def build(log=print, raw=I.RAW, out=I.OUT, know_path=KNOW, force=False):
     """analysis.run 呼叫：輸入沒變就不重算（約 40 秒）；失敗由呼叫端記 SOFT_FAILS（網頁沿用上一次的檔）。"""
     fp = fingerprint(raw, know_path)
     stamp = pathlib.Path(out) / "profiles.fingerprint"
-    if not force and stamp.exists() and (pathlib.Path(out) / OUT_NAME).exists() and stamp.read_text().strip() == fp:
+    if (not force and stamp.exists() and (pathlib.Path(out) / OUT_NAME).exists() and stamp.read_text().strip() == fp
+            and any(pathlib.Path(out).glob("holdings_*.json"))):
         log("[profiles] 輸入沒變（快取申報、知識檔、程式），沿用 data/inst13f/profiles.json")
         return None
     P, _ = compute(raw, know_path, log=log)
@@ -663,7 +687,8 @@ def markdown(P):
     L = [f"# 機構檔案：{len(P['institutions'])} 家機構的投資習性與標的（13F 美股多頭部位；10 家對沖基金＋波克夏對照）", "",
          f"資料版本 {P['version']}、產出 {P['built']}。", "", "## 先看限制", ""]
     L += [f"- {t}" for t in P["limits"]]
-    L += md_sector_basis(P) + md_crash(P)
+    from . import inst_alloc as AL
+    L += md_sector_basis(P) + md_crash(P) + AL.md(P, P.get("_holdings") or {})
     L += ["", "## 習性摘要（每家一列）", ""]
     L += I._md_table(["機構", "年份", "持股檔數（中位數）", "前 10 大", "檔數換手", "市值換手", "持有年數中位數", "選擇權占比", "產業重心", "備註"],
                      [[x["label"], f"{x['first']}～{x['last']}（年底 {x['med']['n_years']} 年）", f"{x['med']['npos']:,.0f}" if x["med"]["npos"] is not None else "—",

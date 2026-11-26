@@ -257,17 +257,18 @@ function profLines(host, series, opts = {}) {
     if (!all.length) { plot.replaceChildren(h("p", { class: "muted" }, "沒有資料")); return; }
     const W = Math.max(280, plot.clientWidth || 600), H = opts.height || 220, ml = 40, mr = 10, mt = 10, mb = 24, pw = W - ml - mr, ph = H - mt - mb;
     const xs = all.map((p) => p.x), x0 = Math.min(...xs), x1 = Math.max(...xs);
-    const top = Math.max(0.05, ...vis.flatMap((s) => s.pts).filter((p) => fin(p.v)).map((p) => p.v));
-    const t = linTicks(0, Math.min(1, top), 4);
+    const top = Math.max(opts.cap === null ? 0 : 0.05, ...vis.flatMap((s) => s.pts).filter((p) => fin(p.v)).map((p) => p.v));
+    const t = linTicks(0, opts.cap === null ? (top || 1) : Math.min(opts.cap || 1, top), 4);   // cap：縱軸上限（預設 100%；null＝不設限，例：名目可超過 100%、金額）
+    const yfmt = opts.yfmt || ((v) => `${Math.round(100 * v)}%`), stp = opts.step || 1;
     const X = (x) => ml + ((x - x0) / ((x1 - x0) || 1)) * pw, Y = (v) => mt + (1 - v / (t.max || 1)) * ph;
     const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", class: "prof-lines",
       "aria-label": `${opts.label || "折線"}：${x0}～${x1}；顯示 ${vis.map((s) => s.label).join("、") || "（全部關掉）"}` });
-    for (const v of t.ticks) svg.append(sv("line", { x1: ml, x2: ml + pw, y1: Y(v), y2: Y(v), class: "prof-grid" }), sv("text", { x: ml - 5, y: Y(v) + 3.5, "text-anchor": "end" }, `${Math.round(100 * v)}%`));
+    for (const v of t.ticks) svg.append(sv("line", { x1: ml, x2: ml + pw, y1: Y(v), y2: Y(v), class: "prof-grid" }), sv("text", { x: ml - 5, y: Y(v) + 3.5, "text-anchor": "end" }, yfmt(v)));
     const step = Math.max(1, Math.ceil((x1 - x0) / Math.max(2, Math.floor(pw / 56))));
-    for (let x = x0; x <= x1; x += step) svg.append(sv("text", { x: X(x), y: H - 6, "text-anchor": "middle" }, String(x)));
+    for (let x = Math.ceil(x0 - 1e-9); x <= x1 + 1e-9; x += step) svg.append(sv("text", { x: X(x), y: H - 6, "text-anchor": "middle" }, String(x)));
     for (const s of vis) {
       let d = "", prev = null;
-      for (const p of s.pts) { if (!fin(p.v)) { prev = null; continue; } d += `${prev != null && p.x === prev + 1 ? "L" : "M"}${X(p.x).toFixed(1)},${Y(p.v).toFixed(1)}`; prev = p.x; }
+      for (const p of s.pts) { if (!fin(p.v)) { prev = null; continue; } d += `${prev != null && Math.abs(p.x - prev - stp) < 1e-6 ? "L" : "M"}${X(p.x).toFixed(1)},${Y(p.v).toFixed(1)}`; prev = p.x; }
       svg.append(sv("path", { d, class: "prof-lc-line", style: `stroke:${s.color}${s.dash ? ";stroke-dasharray:" + s.dash : ""}`, "data-key": s.key }));
       for (const p of s.pts) if (fin(p.v)) svg.append(sv("circle", { cx: X(p.x), cy: Y(p.v), r: 2.2, style: `fill:${s.color}` }));
     }
@@ -414,10 +415,13 @@ function profPage(P, x) {
   if (!x.years.length) {
     const c = card({ title: "13F 資料", span: 12 });
     c.body.append(h("p", { class: "empty prof-nodata" }, `${x.label} 還沒有 13F 資料（快取裡沒有它的申報；主對話跑 python3 -m gfd.inst13f --refresh --only ${x.key} 之後重算）。`));
-    return [profBrief(P, x), c.el, ...(x.key === "berkshire" ? [profAlloc(P, x)] : []), profEvents(P, x)];
+    const mix = typeof profMixCards === "function" ? profMixCards(P, x) : [];
+    return [profBrief(P, x), ...mix, c.el, ...(x.key === "berkshire" && !mix.length ? [profAlloc(P, x)] : []), profEvents(P, x)];
   }
-  return [profBrief(P, x), profHabits(P, x), profSectors(P, x), profDecomp(P, x), ...(x.key === "berkshire" ? [profAlloc(P, x)] : []),
-    profRegulars(P, x), profQuarter(P, x), ...profExtras(P, x), profEvents(P, x)];
+  // 2026-11-26（規格 J，25-alloc.js）：「一句話看懂」之後是總資產配置卡、持股明細（＋N-PORT 基金明細）、波克夏資產負債表（取代原本 companyfacts 的現金圖）
+  const mix = typeof profMixCards === "function" ? profMixCards(P, x) : [];
+  return [profBrief(P, x), ...mix, profHabits(P, x), profSectors(P, x), profDecomp(P, x),
+    ...(x.key === "berkshire" && !mix.length ? [profAlloc(P, x)] : []), profRegulars(P, x), profQuarter(P, x), ...profExtras(P, x), profEvents(P, x)];
 }
 
 TABS.profiles = lazyTab("profiles", (root) => {
@@ -435,6 +439,8 @@ TABS.profiles = lazyTab("profiles", (root) => {
     false, null, "最上面是科技股大跌時各家怎麼跑；再選一家機構：一句話、13F 美股多頭部位上的習性、產業比重與「買的 vs 漲的」、常客標的、最新一季持股與公開大事。"));
   root.append(h("div", { class: "cs-warn prof-limits prof-persist" }, h("b", {}, "先看限制（會改變結論）："), h("ul", {}, P.limits.map((t) => h("li", {}, t)))));
   if (P.crash) root.append(h("div", { class: "grid prof-top-grid" }, profCrash(P)));
+  const crossHost = h("div", { class: "grid prof-top-grid prof-cross-grid" });     // 跨機構總表（25-alloc.js）：點機構名稱切到那一家
+  if (P.alloc_site && typeof profCross === "function") root.append(crossHost);
   // focus 清單（settings/inst_focus.toml）：直接有按鈕；其餘收在「其他機構」下拉（資料不刪）
   const focus = (P.focus || []).filter((k) => P.institutions.some((x) => x.key === k));
   const fx = focus.length ? P.institutions.filter((x) => focus.includes(x.key)).sort((a, b) => focus.indexOf(a.key) - focus.indexOf(b.key)) : P.institutions;
@@ -451,6 +457,7 @@ TABS.profiles = lazyTab("profiles", (root) => {
     page.replaceChildren(...profPage(P, P.institutions.find((x) => x.key === key)));
   };
   root.append(chips, page);
+  if (P.alloc_site && typeof profCross === "function") crossHost.replaceChildren(profCross(P, (k) => { pick(k); jumpTo(chips, false); }));
   draw();
   root.append(h("p", { class: "note" }, `資料版本 ${P.version}、產出 ${P.built}。Markdown 全文：python3 -m gfd.inst13f --profiles --md。`));
 });

@@ -1097,7 +1097,10 @@ def analyze(raw=RAW, out=OUT, log=print, write=True, keep=None):
             if amd:
                 s["amend"] = amd
             years.append(s)
-            stock[(inst["key"], y)] = split_alias(_stock(positions(parsed["rows"])))
+            pos_y = positions(parsed["rows"])
+            stock[(inst["key"], y)] = split_alias(_stock(pos_y))
+            if keep is not None:      # 2026-11-26：選擇權部位（機構檔案的持股瀏覽器用；不影響輸出）
+                keep.setdefault("opts", {})[(inst["key"], y)] = {k: v for k, v in pos_y.items() if k[1] in ("PUT", "CALL") and v["value"] > 0}
             note = "；".join(x for x in ("不是第 4 季（取當年最後一份）" if r.get("not_q4") else "", "單位依每股市值修正" if parsed["unit_fixed"] else "", "部分持股以機密方式另報，公開表不完整" if parsed.get("confidential") else "",
                                          "寬鬆模式解析（8 碼、選擇權或缺前導 0 的 CUSIP）" if parsed["fmt"] == "text-loose" else "",
                                          "多列接續模式解析（同一檔股票分很多列、只有第一列有 CUSIP）" if parsed["fmt"] == "text-multi" else "",
@@ -1151,6 +1154,7 @@ def analyze(raw=RAW, out=OUT, log=print, write=True, keep=None):
     if keep is not None:
         keep.update(stock=stock, known=known)
         keep.setdefault("diffs", {})
+        keep.setdefault("opts", {})
     if write:
         write_outputs(site, out)
     return site
@@ -1611,6 +1615,10 @@ def _selftest():
     check("| A |" in md and "〔2009〕" in md and "減碼多於加碼" in md and LIMITS[0] in md, "--summary --md")
     from . import inst13f_profiles as PR
     PR.selftest(check)
+    from . import inst_alloc as AL          # 2026-11-26（規格 J）：資產配置、持股瀏覽器、波克夏資產負債表
+    from . import brk_bs as BSX
+    AL.selftest(check)
+    BSX.selftest(check)
     # 2026-11-26：波克夏 1998～2011 的多列接續格式、機密另報的後補 13F-HR/A
     bk = ("<DOCUMENT>\n<TYPE>13F-HR\n<TEXT>\nForm 13F Information Table Entry Total: 5\nForm 13F Information Table Value Total: $3,600\n"
           "Confidential Information has been omitted from the public Form 13F and filed separately with the Commission.\n"

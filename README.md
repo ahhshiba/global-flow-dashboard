@@ -336,6 +336,13 @@ ETF 與期貨大多 1999–2000 年才有日線，所以 1980–1999 的事件�
   - 波克夏（CIK 1067983）是第 11 家（`extra=True`：不是對沖基金，N-PORT 段與 institutions.toml 不列）；13F 用 `python3 -m gfd.inst13f --refresh --only berkshire`；整體資產配置用 XBRL companyfacts（`sic.brk_alloc`，候選概念依序、年底 10-K、同年取最早申報，用了哪些概念逐年列出）。
   - 每家：產業比重折線、ETF／基金 vs 個股折線、比重變化＝主動買賣＋股價漲跌（`inst13f_profiles.decompose`：反事實「沒買賣時的比重」，兩塊加總＝比重變化；另列淨買賣金額 ÷ 前一年市值）。分頁最上面「科技股大跌時怎麼跑」（2000～2002、2022，`crash_rows`）。每張圖旁邊一句規則產生的「看到什麼」。
   - `settings/inst_focus.toml` 的 `focus`：分頁預設只列這幾家按鈕，其餘在「其他機構」下拉；跨機構表 focus 排前面。
+- **2026-11-26（規格 J）總資產配置（公開看得到的部分）、持股明細、波克夏資產負債表、跨機構總表**（`gfd/inst_alloc.py`、`gfd/brk_bs.py`、`web/js/25-alloc.js`）：
+  - 事實前提常駐：10 家對沖基金沒有公開的整體配置（Form PF 不公開）；13F、N-PORT 公開基金、具名空單、規模四塊各有分母與日期，不相加。只有波克夏有完整資產負債表。
+  - 每家「一句話看懂」之後：配置卡（看得到多少＋13F 多頭 ÷ 管理資產倍數與寫死的規則句、日期差 > 6 個月要標；資產類別比例三欄 13F／N-PORT／資產負債表各自的分母；N-PORT 逐季折線）、13F 持股明細（年份＋產業＋搜尋；每期前 150 大＋比重 ≥ 0.1%，其餘依產業合併，加總 100%；和前一期比；選擇權另列；出清）、N-PORT 基金明細（每檔最新一季、每類多空各前 30）、波克夏資產負債表卡（取代 companyfacts 的現金圖）。分頁最上面科技股大跌卡之後是跨機構總表。
+  - 持股明細每家一個檔 `data/inst13f/holdings_<機構>.json`（profiles build 寫），`build.py` 公開版放 `docs/data/holdings_<機構>.json`（點到才下載），本機版放同頁 `<script id="gfd-hold-<機構>">`，網址在 profiles 的 `holdings_src`。單檔上限 2 MB（超過從最舊年份降到前 80 大）。
+  - 每個數字帶 `prov`（來源、受理號、期間、分母、怎麼算），網頁滑過或點一下看；每期帶 `recon` 對帳值（13F 加總 vs 封面、列＋其他＝100%、產業合計、N-PORT 市值 vs 淨資產與各類合計 vs site.json、波克夏 companyfacts 逐科目與負債＋權益）。
+  - 波克夏資產負債表：`python3 -m gfd.brk_bs --plan／--refresh（手動，17 份 10-K × ≤ 4 頁、上限 80 次）／--report／--selftest`，R 頁快取在 `data/raw/berkshire_bs/`；抓完再 `python3 -m gfd.inst13f --profiles`。2008 年度以前只畫 berkshire_profile.toml 的年報現金。
+  - `analysis.run` 的機構檔案步驟移到空單與 N-PORT 之後（配置卡讀它們的 site.json）；指紋多算規模知識、兩份 site.json、R 頁快取與兩支新程式。網頁測試 `tests/test_alloc_section.py`。
 - **指令**：`python3 -m gfd.inst13f --profiles`（強制重算寫檔）、`--profiles --md`（Markdown 給團隊：摘要表、每家一節）、`--selftest`（含持有年數、換手、季對季、換代碼、門檻的封閉測試）。網頁測試 `tests/test_profiles_tab.py`。
 - **限制（頁面常駐）**：13F 只有美股多頭、季末快照、晚 45 天，看不到債券／外匯／期貨／空單／槓桿；年底快照之間的進出看不到；量化與多經理人平台換手高，單季變化參考價值有限；選擇權名目會放大 Citadel／Millennium 等的總額；換代碼偵測可能漏掉（股數差太多、改名又換號）或誤配（同發行人不同股別、同一信託的不同 ETF）；分割只靠申報判斷（對不上的標「分割不確定」）；產業粗分的未分類多在 40～50%。CFTC 熱錢部位只有類別、沒有個別機構，頁面只放一行連結。
 
@@ -787,6 +794,8 @@ gfd/scenario.py     沙盤推演（亮燈訊號 → 傳導鏈下一層 → 期�
 gfd/settings.py     沙盤推演的可調設定：讀 settings/、驗證、退回上一版、版本與 history（--check／--add-proposals／--selftest）
 gfd/xsection.py     橫斷面排名帳本：31 資產依綜合機率排名、到期算 IC，對照動能、平常報酬與隨機；--history 用重播算歷史 IC／IR → data/xsection/（--selftest）
 gfd/shrink.py       綜合機率往氣候基準收縮（方法升級第四期）：w 的估計、收縮後機率；歷史＝重播 base 的列＋帳本已結算列（--selftest）
+gfd/inst_alloc.py   機構檔案的總資產配置（公開看得到的部分）、持股明細檔 holdings_<機構>.json、跨機構總表（由 inst13f_profiles 呼叫）
+gfd/brk_bs.py       波克夏 10-K 資產負債表（R 頁；--plan／--refresh 手動／--report／--selftest）
 gfd/inst13f.py      大型對沖基金 13F 年度整理：EDGAR 申報 → 每年 Q4 持股、年度變化、跨機構共同加碼 → data/inst13f/（--refresh 才連網；--selftest）
 gfd/news_events.py  時事分析：前一天新聞 → 時事 → 可重算的先例 → 21 個交易日判斷 → 只增不改的帳本、到期對答案 → data/news_events/（--selftest）
 tests/              網頁測試（test_news_tab.py：時事分頁；test_twmarket_tab.py：台股分頁；test_casestudy_tab.py：事件研究檢視；test_inst13f_section.py：13F 段落；test_top10_20y.py：前 10 大危機段與 13F 20 年總表；test_news_unavailable.py：時事「不可用」長原因不橫捲；test_methods_card.py、test_xsection_line.py：方法成績卡與排名能力兩行；無頭 Chromium）

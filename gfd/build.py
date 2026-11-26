@@ -187,6 +187,18 @@ def run(log=print, public=False, run_status=None):
             nport_site = json.loads(NPORT_SITE.read_text(encoding="utf-8"))
     except (ValueError, OSError, UnicodeDecodeError) as e:      # 只讓 N-PORT 那一段顯示「還沒有資料」
         log(f"[build] 警告：data/nport/site.json 讀不到，N-PORT 那一段這次沒有資料：{e}")
+    # 機構檔案的持股明細（2026-11-26，規格 J）：data/inst13f/holdings_<機構>.json，每家一個檔、點到才載入。
+    # 公開版放 docs/data/holdings_<機構>.json（第一層，deploy_pages.sh 會一起推）；本機版放成同頁另外的 JSON 區塊。網址寫進 profiles 的 holdings_src
+    hold_text = {}
+    if prof_site is not None:
+        for hp in sorted(INST13F_DIR.glob("holdings_*.json")):
+            try:
+                hold_text[hp.stem[len("holdings_"):]] = _json(json.loads(hp.read_text(encoding="utf-8")))
+            except (ValueError, OSError, UnicodeDecodeError) as e:      # 只讓那一家的持股瀏覽器顯示載入失敗
+                log(f"[build] 警告：{hp.name} 讀不到，那一家的持股明細這次沒有：{e}")
+        if hold_text:
+            prof_site = dict(prof_site, holdings_src={k: (f"data/holdings_{k}.json?v={hashlib.sha256(t.encode('utf-8')).hexdigest()[:10]}" if public
+                                                          else f"#gfd-hold-{k}") for k, t in hold_text.items()})
     case_tables = {}
     if public and case_site and case_site.get("tables"):
         # 公開版：事件研究的研究表每個事件一個檔（docs/data/casestudy_<事件>.json，點到才下載；放在 docs/data/ 第一層，deploy_pages.sh 才會一起推）；
@@ -212,6 +224,8 @@ def run(log=print, public=False, run_status=None):
                 stale.unlink()
         for k, text in case_tables.items():                   # 上面已經清掉不在 LAZY_KEYS 的舊檔（含已經沒有的事件），這裡重寫現有事件的
             _write(OUT_PUBLIC_DATA / f"casestudy_{k}.json", text)
+        for k, text in hold_text.items():                     # 持股明細同樣在清舊檔之後寫
+            _write(OUT_PUBLIC_DATA / f"holdings_{k}.json", text)
         # 預測帳本的四份 CSV、沙盤推演帳本的五份 CSV 與簡表 xlsx、每週 xlsx 原樣複製（位元組不動：試算表靠列位置對齊）；上面只清 *.json，不會動到這些檔
         weekly = sorted(FORECAST_WEEKLY.glob("forecast_*.xlsx")) if FORECAST_WEEKLY.exists() else []
         scen_dir = ROOT / "data" / "scenario"
@@ -238,6 +252,7 @@ def run(log=print, public=False, run_status=None):
         # 本機版：同一個檔案裡另外的 JSON 區塊，開頁時瀏覽器只當文字收下，用到才解析
         lazy_tags = "".join('<script id="gfd-lazy-%s" type="application/json">%s</script>\n' % (k, lazy_text[k].replace("</", "<\\/"))
                             for k in LAZY_KEYS)
+        lazy_tags += "".join('<script id="gfd-hold-%s" type="application/json">%s</script>\n' % (k, t.replace("</", "<\\/")) for k, t in hold_text.items())
     core = {k: v for k, v in analysis.items() if k not in ("cascade", "playbook", "scenario")}
     # 報頭、報價跑馬燈、KPI 只用最新一天的收盤（不含走勢小圖）與重點則數；新聞列表在鉅亨每日分頁載入完整資料後才畫
     latest = dict(date=daily[0]["date"], quotes=[{k: v for k, v in q.items() if k != "spark"} for q in daily[0]["quotes"]],
@@ -266,6 +281,7 @@ def run(log=print, public=False, run_status=None):
         OUT_PUBLIC.parent.mkdir(parents=True, exist_ok=True)
         _write(OUT_PUBLIC, gate.wrap(full, gate.password()))
         extra = sum((OUT_PUBLIC_DATA / f"{k}.json").stat().st_size for k in LAZY_KEYS) / 1024
+        extra += sum(len(t.encode("utf-8")) for t in hold_text.values()) / 1024
         log(f"[build] 公開版 {OUT_PUBLIC}（{OUT_PUBLIC.stat().st_size / 1024:.0f} KB，前面有登入頁；新聞不含摘要；"
             f"用到才載入的 docs/data/ 另 {extra:.0f} KB）")
         return OUT_PUBLIC
