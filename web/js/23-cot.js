@@ -10,8 +10,8 @@ const cotDay = (iso) => Date.parse(iso.length === 7 ? iso + "-01T00:00:00Z" : is
 const cotMonthEnd = (m) => { const [y, mo] = m.split("-").map(Number); return Date.UTC(y, mo, 0) / 86400000; };
 const cotSide = { hi: "高檔 ≥90", lo: "低檔 ≤10" };
 
-function cotChart(host, S, mode, years, info) {
-  const W8 = S.weekly, dates = W8.dates, n = dates.length;
+function cotChart(host, S, mode, years, info, basis) {
+  const W8 = basis === "long" && S.long ? S.long.weekly : S.weekly, dates = W8.dates, n = dates.length;
   const xs = dates.map(cotDay);
   const last = xs[n - 1];
   let i0 = 0;
@@ -30,7 +30,7 @@ function cotChart(host, S, mode, years, info) {
   const X = (x) => ml + ((x - xs[i0]) / ((last - xs[i0]) || 1)) * pw;
   const Y = (v) => mt + (1 - (v - t.min) / ((t.max - t.min) || 1)) * PH;
   const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", class: "cot-chart",
-    "aria-label": `四大市場熱錢合成（${mode === "z" ? "z 分數" : "淨部位占未平倉比"}）：${dates[i0]}～${dates[n - 1]}` });
+    "aria-label": `四大市場熱錢合成（${basis === "long" ? "大型投機客口徑" : "對沖基金口徑"}，${mode === "z" ? "z 分數" : "淨部位占未平倉比"}）：${dates[i0]}～${dates[n - 1]}` });
   // 危機段（灰底）
   for (const c of S.crisis || []) {
     const a = Math.max(X(cotDay(c.pre_rep)), ml), b = Math.min(X(cotDay(c.trough_rep)), ml + pw);
@@ -67,10 +67,11 @@ function cotChart(host, S, mode, years, info) {
   }
   // 標記列：事件庫、危機段名稱
   const lab = (j, txt) => svg.append(sv("text", { x: ml - 8, y: 4 + j * LANE + LANE / 2 + 3.5, "text-anchor": "end", class: "cot-lane" }, txt));
-  lab(0, "事件"); lab(1, "危機");
+  lab(0, "事件"); lab(1, "段");
   const marks = [];
   for (const e of S.events || []) marks.push({ lane: 0, date: e.date, name: e.name, note: e.cat });
-  for (const c of S.crisis || []) marks.push({ lane: 1, date: c.pre_rep, name: c.name, note: `段前 4 週 ${c.pre_rep} → 低點 ${c.trough_rep}`, crisis: c });
+  for (const c of S.crisis || []) marks.push({ lane: 1, date: c.pre_rep, name: c.name,
+    note: `${c.group === "crisis" ? "危機" : c.group === "correction" ? "修正" : "危機段"}・段前 4 週 ${c.pre_rep} → 低點 ${c.trough_rep}`, crisis: c });
   const cross = sv("line", { y1: mt, y2: mt + PH, style: "stroke:var(--ink-2);stroke-width:1;opacity:.45", visibility: "hidden" });
   const hit = sv("rect", { x: ml, y: mt, width: pw, height: PH, class: "hit", tabindex: 0, "aria-label": "合成線：左右方向鍵逐週查看" });
   svg.append(cross, hit);
@@ -94,6 +95,7 @@ function cotChart(host, S, mode, years, info) {
     const i = idxOf(cotDay(m.date));
     const kids = [h("div", { class: "tw-info-h" }, m.date, h("span", { class: "sub" }, m.lane ? "危機段" : "事件庫")),
       h("div", { class: "tw-info-m" }, h("b", {}, m.name), m.note ? h("span", { class: "tag" }, m.note) : null)];
+    if (m.crisis && m.crisis.title_dates) kids.push(h("p", { class: "sub" }, m.crisis.title_dates));
     if (m.crisis && m.crisis.text) kids.push(h("p", {}, m.crisis.text));
     kids.push(h("div", { class: "tw-info-v", html: `<div class="sub">${esc(dates[i])} 那週</div>` + valHTML(i) }));
     info.replaceChildren(...kids);
@@ -126,7 +128,7 @@ function cotChart(host, S, mode, years, info) {
 function cotLegend(S) {
   return h("div", { class: "cot-legend" },
     ...S.markets.map((m) => h("span", {}, h("i", { style: `background:${COT_COLOR[m.id]}` }), m.name, h("span", { class: "sub" }, `：${m.dir}`))),
-    h("span", {}, h("i", { class: "cot-sw-crisis" }), "危機段（段前 4 週 → 低點）"),
+    h("span", {}, h("i", { class: "cot-sw-crisis" }), "危機／修正段（段前 4 週 → 低點）"),
     h("span", {}, h("i", { class: "cot-sw-up" }), "聯準會升息循環"),
     h("span", {}, h("i", { class: "cot-sw-down" }), "降息循環"));
 }
@@ -158,34 +160,171 @@ function cotHeat(S) {
     h("tbody", {}, rows)));
 }
 
-function cotCrisis(S) {
-  const body = (S.crisis || []).flatMap((c) => [h("tr", { class: "cot-cr-main" },
-    h("td", {}, c.name, h("span", { class: "sub" }, `${c.pre_rep} → ${c.trough_rep}（${c.weeks} 週）・S&P 500 −${c.dd}%`)),
-    ...S.markets.map((m) => {
-      const v = c.markets[m.id];
-      return h("td", { class: "n" }, fin(v.d_pos) ? h("span", { class: dirClass(v.d_pos) }, fmtSigned(v.d_pos, 1)) : "—",
-        fin(v.d_z) ? h("span", { class: "sub" }, `z ${fmtSigned(v.d_z, 2)}`) : null);
-    })),
-  h("tr", { class: "cot-cr-text" }, h("td", { colspan: 5 }, ...emNums(c.text)))]);
+/* 危機／修正段（2026-11-26，規格 G）：每格「起點 → 終點」＋寫死的標籤（空單回補、多單減碼…），同一窗的價格另列一行，避免把部位變化讀成漲跌 */
+const COT_PX = [["spx", "S&P 500", "%", 1], ["us10y", "10 年殖利率", " bp", 0], ["dxy", "美元指數", "%", 1], ["gold", "黃金", "%", 1]];
+const cotBasisTag = (b) => (b === "long" ? "大型投機客口徑" : "對沖基金口徑");
+function cotPxText(px) {
+  return COT_PX.map(([k, n, u, d]) => `${n} ${px && fin(px[k]) ? fmtSigned(px[k], d, u) : "—"}`).join("・");
+}
+function cotAB(a, b, label) {
+  if (!fin(a) || !fin(b)) return [h("span", { class: "muted" }, "—")];
+  return [h("span", { class: "cot-ab" }, `${fmtSigned(a, 1)} → ${fmtSigned(b, 1)}`), label ? h("span", { class: "sub cot-lab" }, label) : null];
+}
+function cotCrisis(S, rows) {
+  const body = rows.flatMap((c) => [h("tr", { class: "cot-cr-main" },
+    h("td", {}, c.name, h("span", { class: "sub" }, `${cotBasisTag(c.basis)}・起算 ${c.pre_rep} → 低點那週 ${c.trough_rep}（${c.weeks} 週）・S&P 500 高點→低點 −${fmtNum(c.dd, 1)}%`)),
+    ...S.markets.map((m) => { const v = c.markets[m.id]; return h("td", { class: "n" }, ...cotAB(v.pos0, v.pos1, v.label)); })),
+  h("tr", { class: "cot-cr-text" }, h("td", { colspan: 5 },
+    h("div", {}, c.title_dates || ""),
+    h("div", {}, h("b", {}, "同一窗的價格："), ...emNums(cotPxText(c.px))),
+    c.text ? h("div", { class: "sub" }, ...emNums(c.text)) : null))]);
   return h("div", { class: "tbl-wrap" }, h("table", { class: "data cot-crisis-t" },
-    h("thead", {}, h("tr", {}, h("th", {}, "危機段", h("span", { class: "sub" }, "段前 4 週 → 段內低點")),
-      ...S.markets.map((m) => h("th", { class: "n" }, m.name)))),
+    h("thead", {}, h("tr", {}, h("th", {}, "段", h("span", { class: "sub" }, "段前 4 週 → 段內低點")),
+      ...S.markets.map((m) => h("th", { class: "n" }, m.name, h("span", { class: "sub" }, "淨部位占未平倉 %"))))),
     h("tbody", {}, body)));
 }
 
 function cotCrisisDetail(S) {
   const inst = S.insts;
   return h("div", { class: "tbl-wrap" }, h("table", { class: "data cot-crisis-d" },
-    h("thead", {}, h("tr", {}, h("th", {}, "標的"), ...(S.crisis || []).map((c) => h("th", { class: "n" }, c.name.replace(/^(\d{4}(?:–\d{2})?) /, "$1\n"))))),
+    h("thead", {}, h("tr", {}, h("th", {}, "標的"), ...(S.crisis || []).map((c) => h("th", { class: "n" },
+      c.name.replace(/^(\d{4}(?:–\d{2})?) /, "$1\n") + (c.basis ? `\n（${c.basis === "long" ? "大型投機客" : "對沖基金"}）` : ""))))),
     h("tbody", {}, inst.map((x) => h("tr", {}, h("td", {}, x.name),
       ...(S.crisis || []).map((c) => { const v = c.insts[x.id]; return h("td", { class: "n" }, v ? h("span", { class: dirClass(v.d) }, fmtSigned(v.d, 1)) : "—"); }))))));
+}
+
+/* 危機組三段並排：一律大型投機客口徑（三段都有），2006 起的段在小字附對沖基金口徑 */
+function cotCompare(S) {
+  const CC = S.crisis_compare;
+  if (!CC || !CC.n) return null;
+  const segs = CC.segs;
+  const row = (label, cells) => h("tr", {}, h("th", { scope: "row" }, label), ...cells.map((x) => h("td", { class: "n" }, ...x)));
+  const rows = [row("起算 → 低點", segs.map((s) => [`${s.pre_rep} → ${s.trough_rep}`, h("span", { class: "sub" }, `${s.weeks} 週・S&P 500 高點→低點 −${fmtNum(s.dd, 1)}%`)]))];
+  for (const m of S.markets) rows.push(row(`${m.name}（市場合成）`, segs.map((s) => {
+    const a = s.long.markets[m.id], t = s.tff && s.tff.markets[m.id];
+    return [...cotAB(a.pos0, a.pos1, a.label), t ? h("span", { class: "sub" }, `對沖基金口徑 ${fmtSigned(t.pos0, 1)} → ${fmtSigned(t.pos1, 1)}（${t.label}）`) : null];
+  })));
+  for (const k of CC.inst_keys) rows.push(row(`${k.name}淨部位`, segs.map((s) => { const v = s.long.insts[k.id]; return v ? cotAB(v.a, v.b, v.label) : ["—"]; })));
+  for (const [k, n, u, d] of COT_PX) rows.push(row(`${n}（價格${k === "us10y" ? "，殖利率變化" : ""}）`, segs.map((s) => [fin(s.px[k]) ? fmtSigned(s.px[k], d, u) : "—"])));
+  return h("div", { class: "cot-cr-sum" },
+    h("h4", {}, `危機組三段並排（S&P 500 跌 ≥ ${S.crisis_rules.crisis_dd}%）`),
+    h("ul", { class: "cot-sum-text" }, CC.text.map((x) => h("li", {}, ...emNums(x)))),
+    h("div", { class: "tbl-wrap" }, h("table", { class: "data cot-cmp" },
+      h("thead", {}, h("tr", {}, h("th", {}, "大型投機客口徑"), ...segs.map((s) => h("th", { class: "n" }, s.name)))), h("tbody", {}, rows))));
+}
+
+/* 段內分期表（規則：段內事件日切開；每期四市場起點 → 終點與 S&P 同期漲跌） */
+function cotPhases(S, c) {
+  if (!c.phases || !c.phases.length) return null;
+  return h("div", { class: "tbl-wrap" }, h("table", { class: "data cot-phase" },
+    h("thead", {}, h("tr", {}, h("th", {}, "期", h("span", { class: "sub" }, "部位日")), ...S.markets.map((m) => h("th", { class: "n" }, m.name)), h("th", { class: "n" }, "S&P 500"))),
+    h("tbody", {}, c.phases.map((p) => h("tr", {},
+      h("td", {}, p.name, h("span", { class: "sub" }, `${p.a} → ${p.b}（${p.weeks} 週）`)),
+      ...S.markets.map((m) => { const v = p.markets[m.id]; return h("td", { class: "n" }, ...cotAB(v.a, v.b, v.label)); }),
+      h("td", { class: "n" }, fin(p.px.spx) ? fmtSigned(p.px.spx, 1, "%") : "—"))))));
+}
+
+/* 平時走向（2026-11-26，規格 G）：不在任何 ≥10% 跌幅段內的週。逐年折線圖：x＝年、y＝年平均淨部位占未平倉 %（大型投機客口徑） */
+function cotYearChart(host, S) {
+  const Y = S.normal.years, n = Y.length;
+  const lines = S.markets.map((m) => ({ id: m.id, name: m.name, color: COT_COLOR[m.id], values: Y.map((y) => y.markets[m.id].avg) }));
+  let lo = 0, hi = 0;
+  for (const l of lines) for (const v of l.values) if (fin(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  const t = linTicks(lo, hi, 5);
+  const W = Math.max(280, host.clientWidth || 640), narrow = W < 560;
+  const mt = 8, PH = narrow ? 200 : 260, mb = 24;
+  const ml = Math.max(...t.ticks.map((v) => fmtAxis(v).length + 1)) * 6.9 + 12, mr = 10, pw = W - ml - mr, H = mt + PH + mb;
+  const X = (i) => ml + (i / ((n - 1) || 1)) * pw;
+  const YY = (v) => mt + (1 - (v - t.min) / ((t.max - t.min) || 1)) * PH;
+  const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", class: "cot-chart cot-year-chart",
+    "aria-label": `四大市場熱錢淨部位的年平均（大型投機客口徑）：${Y[0].y}～${Y[n - 1].y}` });
+  Y.forEach((y, i) => { if (y.segs.some((g) => g.group === "crisis")) svg.append(sv("rect", { x: X(i) - pw / n / 2, y: mt, width: pw / n, height: PH, class: "cot-crisis" })); });
+  for (const v of t.ticks) {
+    svg.append(sv("line", { x1: ml, x2: ml + pw, y1: YY(v), y2: YY(v), style: `stroke:${v === 0 ? "var(--line-strong)" : "var(--grid)"};stroke-width:1` }));
+    svg.append(sv("text", { x: ml - 6, y: YY(v) + 3.5, "text-anchor": "end" }, fmtAxis(v) + "%"));
+  }
+  for (const l of lines) {
+    let d = "", pen = false;
+    l.values.forEach((v, i) => { if (!fin(v)) { pen = false; return; } d += `${pen ? "L" : "M"}${X(i).toFixed(1)},${YY(v).toFixed(1)}`; pen = true; });
+    if (d) svg.append(sv("path", { d, style: `fill:none;stroke:${l.color};stroke-width:1.8;stroke-linejoin:round` }));
+  }
+  const step = narrow ? 5 : 2;
+  Y.forEach((y, i) => { if (y.y % step === 0) svg.append(sv("text", { x: X(i), y: H - 6, "text-anchor": "middle" }, String(y.y))); });
+  const cross = sv("line", { y1: mt, y2: mt + PH, style: "stroke:var(--ink-2);stroke-width:1;opacity:.5", visibility: "hidden" });
+  const hit = sv("rect", { x: ml, y: mt, width: pw, height: PH, class: "hit", tabindex: 0, "aria-label": "逐年平均：左右方向鍵逐年查看" });
+  svg.append(cross, hit);
+  const tip = (i) => `<div class="tip-h">${Y[i].y}${Y[i].partial ? "（未滿一年）" : ""}</div>` + lines.map((l) => tipRow(l.color, l.name, fin(l.values[i]) ? fmtSigned(l.values[i], 1) + "%" : "—")).join("")
+    + tipRow("var(--ink-2)", "S&P 500 年報酬", fin(Y[i].px.spx) ? fmtSigned(Y[i].px.spx, 1) + "%" : "—");
+  let cur = null;
+  const at = (i) => { i = Math.max(0, Math.min(n - 1, i)); cur = i; const x = X(i); cross.setAttribute("x1", x); cross.setAttribute("x2", x); cross.setAttribute("visibility", "visible"); return { x, html: tip(i) }; };
+  const nearest = (cx) => { const b = svg.getBoundingClientRect(), px = (cx - b.left) * (W / b.width); return Math.round(((px - ml) / pw) * (n - 1)); };
+  hit.addEventListener("pointermove", (e) => { const r = at(nearest(e.clientX)); showTip(r.html, e.clientX, e.clientY); });
+  hit.addEventListener("pointerdown", (e) => { const r = at(nearest(e.clientX)); showTip(r.html, e.clientX, e.clientY); });
+  const off = () => { cross.setAttribute("visibility", "hidden"); hideTip(); };
+  hit.addEventListener("pointerleave", off); hit.addEventListener("blur", off);
+  hit.addEventListener("keydown", (e) => {
+    const k = { ArrowLeft: -1, ArrowRight: 1, Home: -1e9, End: 1e9 };
+    if (!(e.key in k)) return;
+    e.preventDefault();
+    const r = at((cur ?? n - 1) + k[e.key]); const b = svg.getBoundingClientRect();
+    showTip(r.html, b.left + r.x * (b.width / W), b.top + mt + 24);
+  });
+  host.replaceChildren(svg);
+}
+
+function cotNormal(S) {
+  const NT = S.normal;
+  if (!NT) return null;
+  const inst = Object.fromEntries(S.insts.map((x) => [x.id, x]));
+  const c = card({ title: "平時走向：不在危機或修正裡的時候，熱錢怎麼擺", span: 12,
+    sub: `平時＝不在任何 S&P 500 跌 ${S.crisis_rules.corr_dd}% 以上的段（高點→低點）內的週。這一張全部用大型投機客口徑（CFTC 舊口徑「非商業」，${S.long.first} 起），因為只有它涵蓋 2000 年以前；和 2006 起的對沖基金口徑不是同一群人（相關見上方合成線）。`,
+    note: NT.group_text });
+  const plot = h("div", { class: "chart cot-plot" });
+  const yr = NT.years;
+  const yrows = yr.map((y) => h("tr", {},
+    h("td", {}, String(y.y), h("span", { class: "sub" }, y.partial ? `到 ${y.end}` : `平時 ${y.normal}／${y.weeks} 週`)),
+    ...S.markets.map((m) => { const v = y.markets[m.id]; return h("td", { class: "n" }, fin(v.avg) ? fmtSigned(v.avg, 1) : "—", h("span", { class: "sub" }, fin(v.chg) ? `全年 ${fmtSigned(v.chg, 1)}` : "")); }),
+    ...COT_PX.map(([k, , u, d]) => h("td", { class: "n" }, fin(y.px[k]) ? fmtSigned(y.px[k], d, u) : "—")),
+    h("td", {}, y.fed, (y.fed_up || y.fed_down) ? h("span", { class: "sub" }, `升 ${y.fed_up}・降 ${y.fed_down} 個月`) : null),
+    h("td", {}, y.segs.length ? y.segs.map((g) => `${g.name}（${g.group === "crisis" ? "危機" : "修正"}）`).join("、") : h("span", { class: "muted" }, "—"))));
+  const grows = NT.groups.map((g) => h("tr", {},
+    h("td", {}, g.name, g.small ? h("span", { class: "sub" }, "樣本少") : null),
+    h("td", { class: "n" }, String(g.weeks)),
+    ...S.markets.map((m) => { const v = g.markets[m.id]; return h("td", { class: "n" }, fin(v.median) ? fmtSigned(v.median, 1, "%") : "—", h("span", { class: "sub" }, fin(v.long_share) ? `淨多 ${fmtNum(v.long_share, 0)}% 的週` : "")); })));
+  const rrows = NT.rotation.map((x) => h("tr", {},
+    h("td", {}, String(x.y), x.partial ? h("span", { class: "sub" }, "未滿一年") : null),
+    h("td", {}, x.up.map((t) => `${inst[t.id].name} ${fmtSigned(t.d, 1)}`).join("、")),
+    h("td", {}, x.down.map((t) => `${inst[t.id].name} ${fmtSigned(t.d, 1)}`).join("、"))));
+  c.body.append(
+    h("p", { class: "cot-lead" }, ...emNums(NT.head)),
+    h("h4", { class: "cot-h4" }, "逐年平均（橫軸＝年、縱軸＝淨部位占未平倉 %；灰底＝含危機段的年）"),
+    plot, cotSegLegend(S, true),
+    h("p", { class: "cot-seen" }, h("b", {}, "看到什麼："), ...emNums(NT.year_text)),
+    h("div", { class: "tbl-wrap" }, h("table", { class: "data cot-years" },
+      h("thead", {}, h("tr", {}, h("th", {}, "年"), ...S.markets.map((m) => h("th", { class: "n" }, m.name, h("span", { class: "sub" }, "年平均 %"))),
+        ...COT_PX.map(([, n, u]) => h("th", { class: "n" }, n, h("span", { class: "sub" }, u.trim() === "bp" ? "年變化" : "年報酬"))),
+        h("th", {}, "聯準會"), h("th", {}, "危機／修正段"))),
+      h("tbody", {}, yrows))),
+    h("h4", { class: "cot-h4" }, "依環境分組（只用平時的週）"),
+    h("p", { class: "ces-warn cot-warn" }, NT.basis_trade),
+    h("ul", { class: "cot-sum-text" }, NT.groups.map((g) => h("li", {}, ...emNums(g.text)))),
+    h("div", { class: "tbl-wrap" }, h("table", { class: "data cot-groups" },
+      h("thead", {}, h("tr", {}, h("th", {}, "環境"), h("th", { class: "n" }, "週數"), ...S.markets.map((m) => h("th", { class: "n" }, m.name, h("span", { class: "sub" }, "中位數"))))),
+      h("tbody", {}, grows))),
+    h("h4", { class: "cot-h4" }, "現在"), h("p", {}, ...emNums(NT.now.text)),
+    h("h4", { class: "cot-h4" }, "平時的輪動：每年淨部位增加最多／減少最多的 3 個標的（個百分點）"),
+    h("p", { class: "cot-seen" }, h("b", {}, "看到什麼："), ...emNums(NT.rotation_text)),
+    h("div", { class: "tbl-wrap" }, h("table", { class: "data cot-rot" },
+      h("thead", {}, h("tr", {}, h("th", {}, "年"), h("th", {}, "增加最多"), h("th", {}, "減少最多"))), h("tbody", {}, rrows))));
+  mount(plot, () => cotYearChart(plot, S));
+  return c.el;
 }
 
 /* 危機段折線圖（2026-11-25，規格 F）：段開始前 12 週 → 低點後 12 週。主圖＝四大市場（淨部位占未平倉比或 3 年 z，與上方合成線同口徑）；
    副圖＝S&P 500 週五收盤相對段前 4 週的累積報酬。三條直線：段前 4 週（起算點）、段開始、低點。 */
 const COT_CR_MODES = [["pos", "淨部位占未平倉比"], ["z", "3 年 z 分數"]];
 function cotSegChart(host, S, c, mode) {
-  const W8 = S.weekly, dates = W8.dates;
+  const W8 = c.basis === "long" && S.long ? S.long.weekly : S.weekly, dates = W8.dates;
   const ia = dates.indexOf(c.win[0]), ib = dates.indexOf(c.win[1]);
   if (ia < 0 || ib < ia) { host.replaceChildren(h("p", { class: "muted" }, "這段的週資料對不上。")); return; }
   const n = ib - ia + 1, idx = (d) => dates.indexOf(d) - ia;
@@ -202,7 +341,8 @@ function cotSegChart(host, S, c, mode) {
   for (const v of spx) if (fin(v)) { slo = Math.min(slo, v); shi = Math.max(shi, v); }
   const st = linTicks(slo, shi, 2);
   const W = Math.max(280, host.clientWidth || 560), narrow = W < 520;
-  const LANE = 13, mt = 3 * LANE + 6, PH = narrow ? 170 : 210, GAP = 22, SH = narrow ? 64 : 80, mb = 22;
+  const marks = (c.marks || []).filter((m) => dates.indexOf(m.rep) >= ia && dates.indexOf(m.rep) <= ib);
+  const LANE = 13, mt = (marks.length ? 4 : 3) * LANE + 6, PH = narrow ? 170 : 210, GAP = 22, SH = narrow ? 64 : 80, mb = 22;
   const ml = Math.max(...[...t.ticks, ...st.ticks].map((v) => fmtAxis(v).length + 1)) * 6.9 + 12, mr = 10, pw = W - ml - mr;
   const sy0 = mt + PH + GAP, H = sy0 + SH + mb;
   const X = (i) => ml + (i / ((n - 1) || 1)) * pw;
@@ -251,6 +391,12 @@ function cotSegChart(host, S, c, mode) {
     if (a === "end" && tx < label.length * 11) { a = "start"; tx = x + 4; }
     svg.append(sv("text", { x: tx, y: 4 + lane * LANE + LANE / 2 + 3, "text-anchor": a, class: "cot-vlab" }, label));
   }
+  // 段內事件（分期點與補充事件）：編號直線，名稱列在圖下
+  for (const m of marks) {
+    const x = X(idx(m.rep));
+    svg.append(sv("line", { x1: x, x2: x, y1: 4 + 3 * LANE + LANE / 2 + 5, y2: sy0 + SH, class: "cot-vl cot-vl-ev" }));
+    svg.append(sv("text", { x, y: 4 + 3 * LANE + LANE / 2 + 3, "text-anchor": "middle", class: "cot-vlab cot-evlab" }, `事件${m.n}`));
+  }
   // x 軸：月份刻度，間距至少 64px
   const months = [];
   for (let i = 0; i < n; i++) { const m = dates[ia + i].slice(0, 7); if (!months.length || months[months.length - 1][1] !== m) months.push([i, m]); }
@@ -287,13 +433,15 @@ function cotSegChart(host, S, c, mode) {
   host.replaceChildren(svg);
 }
 
-function cotSegLegend(S) {
+function cotSegLegend(S, marketsOnly) {
+  if (marketsOnly) return h("div", { class: "cot-legend" }, ...S.markets.map((m) => h("span", {}, h("i", { style: `background:${COT_COLOR[m.id]}` }), m.name)));
   return h("div", { class: "cot-legend" },
     ...S.markets.map((m) => h("span", {}, h("i", { style: `background:${COT_COLOR[m.id]}` }), m.name)),
     h("span", {}, h("i", { style: "background:var(--ink-2)" }), "S&P 500（副圖）"),
     h("span", {}, h("i", { class: "cot-sw-vl cot-sw-pre" }), "起算（段前 4 週）"),
     h("span", {}, h("i", { class: "cot-sw-vl cot-sw-start" }), "段開始"),
-    h("span", {}, h("i", { class: "cot-sw-vl cot-sw-trough" }), "低點"));
+    h("span", {}, h("i", { class: "cot-sw-vl cot-sw-trough" }), "低點"),
+    h("span", {}, h("i", { class: "cot-sw-vl cot-sw-ev" }), "段內事件（編號見圖下）"));
 }
 
 /* 跨危機總結：常駐文字＋點狀圖（每個市場一列，每點＝一段的「段前 4 週 → 低點」變化，直線＝中位數） */
@@ -332,9 +480,9 @@ function cotCrSummary(S) {
   if (!CS || !CS.n) return null;
   const plot = h("div", { class: "chart cot-sum-plot" });
   const el = h("div", { class: "cot-cr-sum" },
-    h("h4", {}, `跨危機總結（${CS.n} 段）`),
+    h("h4", {}, `修正組跨段總結（${CS.n} 段，S&P 500 跌 ${S.crisis_rules ? `${S.crisis_rules.corr_dd}～${S.crisis_rules.crisis_dd}%` : ""}）`),
     h("ul", { class: "cot-sum-text" }, CS.text.map((x) => h("li", {}, ...emNums(x)))),
-    h("p", { class: "sub" }, "點狀圖：每一點＝一段危機「段前 4 週 → 低點」的變化（個百分點），粗直線＝中位數；滑過點看是哪一段。"), plot);
+    h("p", { class: "sub" }, "點狀圖：每一點＝一段修正「段前 4 週 → 低點」的變化（個百分點），粗直線＝中位數；滑過點看是哪一段。"), plot);
   mount(plot, () => cotCrSumChart(plot, S));
   return el;
 }
@@ -353,8 +501,13 @@ function cotCrSegs(S) {
     const plot = h("div", { class: "chart cot-seg-plot" });
     plots.push(plot);
     grid.append(h("section", { class: "cot-seg", "aria-label": c.name },
-      h("h4", {}, c.name, h("span", { class: "sub" }, `${c.win[0]} ～ ${c.win[1]}・S&P 500 最大跌幅 −${fmtNum(c.dd, 1)}%`)),
+      h("h4", {}, c.name, h("span", { class: "sub" }, `${c.group === "crisis" ? "危機" : c.group === "correction" ? "修正" : ""}${c.basis ? "・" + cotBasisTag(c.basis) : ""}・${c.win[0]} ～ ${c.win[1]}・S&P 500 最大跌幅 −${fmtNum(c.dd, 1)}%`)),
+      c.title_dates ? h("p", { class: "sub cot-seg-dates" }, c.title_dates) : null,
       plot,
+      (c.marks || []).length ? h("ul", { class: "cot-marks" }, c.marks.map((m) => h("li", {}, `事件${m.n}：${m.name} ${m.date}（部位日 ${m.rep}）`,
+        m.url ? h("a", { href: m.url, target: "_blank", rel: "noopener" }, " 出處") : null))) : null,
+      c.phases ? h("h5", { class: "cot-h5" }, "段內分期") : null, cotPhases(S, c),
+      c.phase_text && c.phase_text.length ? h("ul", { class: "cot-story cot-phase-text" }, c.phase_text.map((x) => h("li", {}, ...emNums(x)))) : null,
       h("ol", { class: "cot-story" }, (c.story || []).map((x) => h("li", {}, ...emNums(x))))));
     mount(plot, () => cotSegChart(plot, S, c, mode));
   }
@@ -425,13 +578,20 @@ TABS.cot = lazyTab("cot", (root) => {
   // (a) 合成線
   const c1 = card({ title: "四大市場熱錢合成線", span: 12,
     sub: "每條線＝一個市場內各標的的平均；z 分數 0＝和自己過去 3 年平均一樣，+1＝比平常多做多一個標準差。灰底＝危機段（段前 4 週到段內低點），底下色帶＝聯準會升／降息循環，點上排標記看說明。",
-    note: `z 分數要有 3 年歷史才算，所以 ${S.z_first} 才開始；「淨部位占未平倉比」2006 起就有，但各標的加入的時間不同（Ultra Bond 2010 起），平均的組成會變。` });
-  let mode = store.get("cot:mode", "z"), yrs = store.get("cot:range", "all");
+    note: `z 分數要有 3 年歷史才算，所以對沖基金口徑 ${S.z_first} 才開始${S.long ? `、大型投機客口徑 ${S.long.z_first} 才開始` : ""}；各標的加入的時間不同（Ultra Bond 2010 起），平均的組成會變。` });
+  let mode = store.get("cot:mode", "z"), yrs = store.get("cot:range", "all"), basis = store.get("cot:basis", "tff");
+  if (!S.long || !["tff", "long"].includes(basis)) basis = "tff";
   if (!COT_MODES.some(([k]) => k === mode)) mode = "z";
   if (!COT_RANGES.some(([k]) => k === yrs)) yrs = "all";
   const chips = h("div", { class: "chips", role: "group", "aria-label": "顯示" });
   const plot = h("div", { class: "chart cot-plot" });
   const info = h("div", { class: "tw-info", role: "status", "aria-live": "polite" }, h("p", { class: "muted" }, "點上面的標記看事件或危機段當週四大市場的數字。"));
+  const basisChips = h("div", { class: "chips", role: "group", "aria-label": "口徑" });
+  const drawBasis = () => basisChips.replaceChildren(h("span", { class: "lab" }, "口徑"),
+    ...[["tff", "對沖基金口徑（2006 起）"], ["long", "大型投機客口徑（1995 起）"]].filter(([k]) => k === "tff" || S.long).map(([k, label]) =>
+      h("button", { class: "chip", type: "button", "aria-pressed": String(k === basis),
+        onclick: () => { basis = k; store.set("cot:basis", k); drawBasis(); plot._render(); } }, label)));
+  drawBasis();
   const drawChips = () => chips.replaceChildren(
     ...COT_MODES.map(([k, label]) => h("button", { class: "chip", type: "button", "aria-pressed": String(k === mode),
       onclick: () => { mode = k; store.set("cot:mode", k); drawChips(); plot._render(); } }, label)),
@@ -439,9 +599,12 @@ TABS.cot = lazyTab("cot", (root) => {
     ...COT_RANGES.map(([k, label]) => h("button", { class: "chip", type: "button", "aria-pressed": String(k === yrs),
       onclick: () => { yrs = k; store.set("cot:range", k); drawChips(); plot._render(); } }, label)));
   drawChips();
-  c1.body.append(chips, plot, cotLegend(S), info);
+  const ov = S.overlap ? h("div", { class: "cot-seen" }, h("b", {}, "兩個口徑：大型投機客（CFTC 舊口徑「非商業」，1995 起）和對沖基金（Leveraged Funds／Managed Money，2006 起）不是同一群人，兩條線並存、沒有接在一起。"),
+    ...S.overlap.text.map((t) => h("div", {}, ...emNums(t)))) : null;
+  c1.body.append(basisChips, chips, plot, cotLegend(S), ov, info);
+  if (S.long) c1.body.append(moreBox("大型投機客口徑的合約與接點", h("ul", { class: "tw-notes" }, S.long.notes.map((t) => h("li", {}, t)))));
   g.append(c1.el);
-  mount(plot, () => cotChart(plot, S, mode, yrs, info));
+  mount(plot, () => cotChart(plot, S, mode, yrs, info, basis));
 
   // (b) 標的熱度表
   const c2 = card({ title: "標的熱度：現在熱錢在哪裡", span: 12,
@@ -451,11 +614,27 @@ TABS.cot = lazyTab("cot", (root) => {
   h("p", { class: "note" }, "會議看法對照（只引用檢定，不是建議）：", ...emNums(S.meeting)));
   g.append(c2.el);
 
-  // (c) 危機段撤退表
-  const c3 = card({ title: "危機段：熱錢從哪裡撤到哪裡", span: 12,
-    sub: "前 10 大危機段（事件研究的排名）中 2006 年以後的：段前 4 週 → 段內低點，各市場「淨部位占未平倉比」（依上面的合成方向）平均變了幾個百分點；小字是合成 z 的變化。",
-    note: "這是同時發生了什麼的描述，不是因果；同一段裡部位變化也可能是避險或基差交易平倉，不一定是看法改變。2008 年那段沒有 z（3 年歷史還不夠）。" });
-  c3.body.append(cotCrSummary(S), cotCrisis(S), moreBox("各標的明細（淨部位占未平倉比的變化，個百分點，原始方向）", cotCrisisDetail(S)), cotCrSegs(S));
+  // (c0) 平時走向（規格 G，放在危機段之前）
+  const cn = cotNormal(S);
+  if (cn) g.append(cn);
+
+  // (c) 危機段與修正段（規格 G：1995 起、≥30% 與 10～30% 分開）
+  const R = S.crisis_rules;
+  const c3 = card({ title: R ? "危機與修正：熱錢期貨部位怎麼變" : "危機段：熱錢從哪裡撤到哪裡", span: 12,
+    sub: R ? R.groups : "前 10 大危機段（事件研究的排名）中 2006 年以後的：段前 4 週 → 段內低點。",
+    note: "這是同時發生了什麼的描述，不是因果；同一段裡部位變化也可能是避險或基差交易平倉，不一定是看法改變。" + (R ? R.px_note : "") });
+  if (R) {
+    const cr = S.crisis.filter((c) => c.group === "crisis"), co = S.crisis.filter((c) => c.group === "correction");
+    c3.body.append(h("p", { class: "ces-warn cot-warn" }, h("b", {}, R.table_note)),
+      h("ul", { class: "tw-notes cot-rules" }, [R.basis, R.labels, R.pre_why].map((t) => h("li", {}, t))),
+      (S.missed || []).length ? h("p", { class: "note" }, "事件庫沒收、所以不在段裡的 ≥ 10% 下跌：" + S.missed.map((x) => `${x.peak}→${x.trough}（−${x.dd}%）`).join("、")) : null,
+      h("h4", { class: "cot-h4" }, `全球性危機（S&P 500 跌 ≥ ${R.crisis_dd}%）：${cr.length} 段`), cotCrisis(S, cr), cotCompare(S),
+      h("h4", { class: "cot-h4" }, `修正（跌 ${R.corr_dd}～${R.crisis_dd}%）：${co.length} 段`), cotCrisis(S, co), cotCrSummary(S),
+      moreBox("各標的明細（淨部位占未平倉比的變化，個百分點，原始方向）", cotCrisisDetail(S)),
+      h("p", { class: "sub" }, R.cuts + " " + R.names), cotCrSegs(S));
+  } else {
+    c3.body.append(cotCrSummary(S), cotCrisis(S, S.crisis || []), moreBox("各標的明細（淨部位占未平倉比的變化，個百分點，原始方向）", cotCrisisDetail(S)), cotCrSegs(S));
+  }
   g.append(c3.el);
 
   // (d) 檢定

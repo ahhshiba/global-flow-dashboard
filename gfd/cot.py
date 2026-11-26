@@ -50,7 +50,7 @@ UA = "global-flow-dashboard research tool"     # 通用名稱，不放任何人�
 MIN_GAP = 2.1                                   # 規格：每 2 秒最多 1 次，多留一點
 TPE = dt.timezone(dt.timedelta(hours=8))
 FIRST_YEAR_SPLIT = 2017                         # 2017 起每年一檔
-UPDATE_MAX = 2                                  # 日常更新每次最多幾次請求（金融＋分類的當年度檔）
+UPDATE_MAX = 3                                  # 日常更新每次最多幾次請求（金融＋分類＋舊口徑的當年度檔；舊口徑 2026-11-26 起）
 RETRY_HOURS = 20                                # 同一個當年度檔失敗或還沒更新：20 小時內不再問
 BLOCK_FILE = "blocked.json"
 BLOCK_COOLDOWN_H = 24
@@ -164,8 +164,10 @@ class Fetcher:
 def backfill(log=print, fetcher=None, now=None):
     now = now or dt.datetime.now(TPE)
     fx = fetcher or Fetcher(log=log)
-    need = [(k, n) for k, n in files_for(now.year) if not fx.path(n).exists()]
-    log(f"[cot] 回補：{len(files_for(now.year))} 個檔、還缺 {len(need)} 個（預計 {len(need)} 次請求、約 {len(need) * MIN_GAP:.0f} 秒以上）")
+    from . import cot_long as CL
+    allf = files_for(now.year) + CL.legacy_files(now.year)
+    need = [(k, n) for k, n in allf if not fx.path(n).exists()]
+    log(f"[cot] 回補：{len(allf)} 個檔、還缺 {len(need)} 個（預計 {len(need)} 次請求、約 {len(need) * MIN_GAP:.0f} 秒以上）")
     for k, n in need:
         b = fx.get(n)
         log(f"[cot]   {n}  {len(b) / 1024:.0f} KB")
@@ -883,8 +885,8 @@ def crisis_detail(c, P, prices, events, fed_events):
     return c
 
 
-def crisis_summary(crisis):
-    """跨危機總結：各市場段前 4 週 → 低點下降幾段、中位數；最先轉向最常是哪個市場。"""
+def crisis_summary(crisis, label=None, since_note=None):
+    """跨危機總結：各市場段前 4 週 → 低點下降幾段、中位數；最先轉向最常是哪個市場。label／since_note：規格 G 的修正組用。"""
     N = len(crisis)
     mk = {}
     for m, _ in MARKETS:
@@ -906,11 +908,11 @@ def crisis_summary(crisis):
     rank = sorted([m for m, _ in MARKETS if first[m]], key=lambda m: (-first[m], [x for x, _ in MARKETS].index(m)))
     T = []
     if N:
-        T.append(f"{N} 段（事件研究前 10 大危機段裡、部位資料涵蓋得到的）段前 4 週 → 低點：" + "、".join(
+        T.append(f"{N} 段（{label or '事件研究前 10 大危機段裡、部位資料涵蓋得到的'}）段前 4 週 → 低點：" + "、".join(
             f"{MARKET_NAME[m]} {mk[m]['n_down']}／{mk[m]['n']} 段下降（中位數 {_fmt_pp(mk[m]['median'])} 個百分點）" for m, _ in MARKETS if mk[m]["n"]) + "。")
         T.append("最先轉向（" + TURN_DEF + "）：" + ("、".join(f"{MARKET_NAME[m]} {first[m]} 段" for m in rank) if rank else "沒有")
                  + (f"；{none} 段到低點都沒有任何市場超過" if none else "") + (f"；{ties} 段有兩個以上市場同一週轉向，都算" if ties else "") + "。")
-        T.append(f"樣本只有 {N} 段、而且是 2006 年以後；這是事後描述，不是預測，各段長短不同（{min(c['weeks'] for c in crisis)}～{max(c['weeks'] for c in crisis)} 週），也不能拿來推論下一次。")
+        T.append(f"樣本只有 {N} 段、而且是 {since_note or '2006 年以後'}；這是事後描述，不是預測，各段長短不同（{min(c['weeks'] for c in crisis)}～{max(c['weeks'] for c in crisis)} 週），也不能拿來推論下一次。")
     return dict(n=N, markets=mk, first=first, none=none, ties=ties, rank=rank, text=T, turn_def=TURN_DEF, caveat=CR_CAVEAT)
 
 
@@ -1002,9 +1004,10 @@ POST_REG_CHANGES = ("2026-11-21 第一次跑真資料後改過一處：5 年美�
                     "5 年美債最小 p 0.108，算不算進去都是 0 組成立。")
 
 
-def build_site(P, prices, T, segments, fed_events, files, today=None):
+def build_site(P, prices, T, segments, fed_events, files, today=None, long=None):
+    """long＝gfd/cot_long.build_long 的結果（規格 G：1995 起的危機／修正、段內分期、平時走向、舊口徑長序列）；None＝只用 2006 起的前 10 大（自我測試）。"""
     dates = P["dates"]
-    events = _lib_events(dates[0] if dates else "2006-06-13")
+    events = _lib_events(long["long"]["first"] if long and long.get("long") else (dates[0] if dates else "2006-06-13"))
     insts = []
     for x in INSTRUMENTS:
         S = P["S"][x["id"]]
@@ -1025,14 +1028,19 @@ def build_site(P, prices, T, segments, fed_events, files, today=None):
         insts=insts,
         weekly=dict(dates=dates, comp={m: [r(v, 2) for v in P["comp"][m]] for m, _ in MARKETS},
                     pos={m: [r(v, 2) for v in P["pos"][m]] for m, _ in MARKETS}),
-        now=now_table(P), crisis=crisis_table(P, segments, prices, events, fed_events), fed=fed_cycles(fed_events), events=events,
+        now=now_table(P), crisis=crisis_table(P, segments, prices, events, fed_events) if long is None else long["crisis"],
+        fed=fed_cycles(fed_events, since="1995-01" if long and long.get("long") else "2006-06"), events=events,
         test=dict(test, post_reg=POST_REG_CHANGES), limits=LIMITS, list_notes=LIST_NOTES,
         shutdowns=[dict(a=a, b=b, name=n) for a, b, n in SHUTDOWNS],
         sources=dict(cot="CFTC Commitments of Traders 歷史壓縮檔（Futures-only）：金融期貨 TFF、分類報告 Disaggregated（https://www.cftc.gov/MarketReports/CommitmentsofTraders/HistoricalCompressed/index.htm）",
                      prices="價格是系統既有的 Yahoo 日線／週線（不另外連網）"),
         files=[dict(name=n, sha=h, rows=k) for n, h, k in files],
     )
-    site["crisis_summary"] = crisis_summary(site["crisis"])
+    site["crisis_summary"] = crisis_summary(site["crisis"]) if long is None else long["crisis_summary"]
+    if long is not None:
+        for k, v in long.items():
+            if k not in ("crisis", "crisis_summary"):
+                site[k] = v
     site["meeting"] = meeting_check(site)
     return site
 
@@ -1045,7 +1053,9 @@ def make_site(raw=RAW, root=ROOT, cache=CACHE, today=None):
     case = _load_json(root / "data" / "casestudy" / "site.json") or {}
     pol = _load_json(root / "data" / "policyflow" / "site.json") or {}
     fed = next((b.get("events") for b in pol.get("banks", []) if b.get("id") == "fed"), [])
-    site = build_site(P, prices, T, (case.get("top10") or {}).get("segments") or [], fed, files, today=today)
+    from . import cot_long as CL
+    long, _Pl = CL.build_long(P, prices, fed, cache=cache, raw=raw)
+    site = build_site(P, prices, T, (case.get("top10") or {}).get("segments") or [], fed, files, today=today, long=long)
     return site, P, T
 
 
@@ -1075,6 +1085,8 @@ def update(log=print, fetcher=None, now=None, cache=CACHE):
         return 0
     y = int(want[:4])
     names = [n for k, n in files_for(y) if n.endswith(f"_{y}.zip")] if y >= FIRST_YEAR_SPLIT else []
+    if y >= FIRST_YEAR_SPLIT and (cache / "deacot1986_2016.zip").exists():
+        names.append(f"deacot{y}.zip")          # 規格 G：舊口徑回補過才日常更新它的當年度檔
     st_p = cache / "update_state.json"
     state = _load_json(st_p) or {}
     for n in names:
@@ -1082,7 +1094,11 @@ def update(log=print, fetcher=None, now=None, cache=CACHE):
         have = None
         if p.exists():
             try:
-                rows = parse_zip(p.read_bytes(), "fin" if "_fin_" in n else "dis", codes={"099741", "088691"})
+                if n.startswith("deacot"):
+                    from . import cot_long as CL
+                    rows = CL.parse_legacy_zip(p.read_bytes(), codes={"099741", "088691"}, since=f"{y}-01-01")
+                else:
+                    rows = parse_zip(p.read_bytes(), "fin" if "_fin_" in n else "dis", codes={"099741", "088691"})
                 have = max((d for _, d in rows), default=None)
             except (zipfile.BadZipFile, OSError, ValueError):
                 have = None
@@ -1151,18 +1167,9 @@ def _name(iid):
     return INST[iid]["name"] if iid in INST else "全部標的合併"
 
 
-def markdown(site):
-    L = ["# 四大市場熱錢部位（CFTC 持倉報告）", ""]
-    L.append(f"資料期間 {site['first']}～{site['data_until']}（{site['n_weeks']} 週，每週二的部位）。來源：{site['sources']['cot']}；{site['sources']['prices']}。")
-    L += ["", "## 限制（會改變結論，請一起看）", ""] + [f"- {t}" for t in site["limits"]]
-    L += ["", "## 四大市場分類與標的清單", "",
-          "| 市場 | 標的 | 誰的部位 | CFTC 代碼 | 有資料 | 檢定用價格 |", "|---|---|---|---|---|---|"]
-    for x in site["insts"]:
-        codes = " → ".join(f"{c['code']}" + (f"（{c['a'] or '起'}～{c['b'] or '今'}）" if c["a"] or c["b"] else "") for c in x["codes"])
-        L.append(f"| {MARKET_NAME[x['m']]} | {x['name']} | {x['who']} | {codes} | {x['first']}～{x['last']}（{x['weeks']} 週） | "
-                 f"{x['px'] or '沒有（不做檢定）'} |")
-    L += ["", "合成方向：" + "；".join(f"{m['name']}＝{m['dir']}" for m in site["markets"]) + "。", ""]
-    L += [f"- {t}" for t in site["list_notes"]]
+def _md_crisis_old(site):
+    """2006 起前 10 大（規格 F）的危機段表；沒有長歷史結果時用（自我測試）。"""
+    L = []
     L += ["", "## 危機段：段前 4 週 → 段內低點，四大市場熱錢部位怎麼變", "",
           "數字＝市場內各標的「淨部位占未平倉比」（依合成方向）的平均變化，單位：個百分點；括號裡是合成 z 分數的變化（2008-12 起才有）。這是描述，不是因果。", "",
           "| 危機段 | 段前 4 週 → 低點 | 外匯 | 債券 | 股票 | 商品 |", "|---|---|---|---|---|---|"]
@@ -1183,6 +1190,26 @@ def markdown(site):
         for m, nm in MARKETS:
             x = CS["markets"][m]
             L.append(f"| {nm} | {x['n_down']}／{x['n']} | {_f(x['median'], 1, True)} | {CS['first'][m]} |")
+    return L
+
+
+def markdown(site):
+    L = ["# 四大市場熱錢部位（CFTC 持倉報告）", ""]
+    L.append(f"資料期間 {site['first']}～{site['data_until']}（{site['n_weeks']} 週，每週二的部位）。來源：{site['sources']['cot']}；{site['sources']['prices']}。")
+    L += ["", "## 限制（會改變結論，請一起看）", ""] + [f"- {t}" for t in site["limits"]]
+    L += ["", "## 四大市場分類與標的清單", "",
+          "| 市場 | 標的 | 誰的部位 | CFTC 代碼 | 有資料 | 檢定用價格 |", "|---|---|---|---|---|---|"]
+    for x in site["insts"]:
+        codes = " → ".join(f"{c['code']}" + (f"（{c['a'] or '起'}～{c['b'] or '今'}）" if c["a"] or c["b"] else "") for c in x["codes"])
+        L.append(f"| {MARKET_NAME[x['m']]} | {x['name']} | {x['who']} | {codes} | {x['first']}～{x['last']}（{x['weeks']} 週） | "
+                 f"{x['px'] or '沒有（不做檢定）'} |")
+    L += ["", "合成方向：" + "；".join(f"{m['name']}＝{m['dir']}" for m in site["markets"]) + "。", ""]
+    L += [f"- {t}" for t in site["list_notes"]]
+    if site.get("crisis_rules"):
+        from . import cot_long as CL
+        L += CL.markdown(site).split("\n")
+    else:
+        L += _md_crisis_old(site)
     for c in site["crisis"]:
         if c.get("story"):
             L += ["", f"### {c['name']}（詳細敘述，由規則從資料產生）", ""] + [f"{k}. {t}" for k, t in enumerate(c["story"], 1)]
@@ -1540,6 +1567,9 @@ def selftest():
         build(log=lambda *a: None, out_dir=tmp / "out", fetcher=Fetcher(cache=c9, getter=lambda u: hits.append(u) or (200, b"")),
               raw=tmp, root=tmp, cache=c9)
         ok(not hits and (tmp / "out" / "site.json").exists(), "封閉自我測試：build() 不送任何請求，照樣寫出網站資料")
+        # (9) 規格 G（2026-11-26）：舊口徑、口徑並存、分期、標籤、危機／修正門檻、平時週
+        from . import cot_long as CL
+        CL.selftest(ok)
         ok(before == snap(), "自我測試沒有寫正式 data/cot/、data/raw/cot/")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

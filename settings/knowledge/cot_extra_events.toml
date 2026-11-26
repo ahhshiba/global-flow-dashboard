@@ -1,0 +1,28 @@
+# 熱錢部位分頁（gfd/cot_long.py）自己的補充事件（2026-11-26，規格 G）。
+# 只給熱錢部位的「段內分期」與危機段折線圖的直線用；不進事件庫 events.toml——
+# 放進 events.toml 會讓事件研究的事件清單、前 10 大危機段、事件衝擊與「現在像哪次」跟著變。
+# 每筆一定要有官方出處 url（只查證出處，不查價格）。日期＝公布日；部位對應到公布日當天或之前最後一個部位日（週二）。
+#   id     代碼（小寫英文、數字、底線）
+#   date   公布日 "YYYY-MM-DD"
+#   name   名稱
+#   short  圖上用的短名
+#   url    出處
+#   source_quality  "official"＝官方原始文件
+
+[[event]]
+id = "qe1_08"
+date = "2008-11-25"
+name = "聯準會宣布購買 GSE 債券與房貸抵押證券（QE1）"
+short = "QE1 宣布"
+url = "https://www.federalreserve.gov/newsevents/pressreleases/monetary20081125b.htm"
+source_quality = "official"
+note = "GSE 直接債務最多 1,000 億美元、房貸抵押證券最多 5,000 億美元（聯準會新聞稿）。"
+
+[[event]]
+id = "qe1x_09"
+date = "2009-03-18"
+name = "聯準會擴大 QE1（加買房貸抵押證券、GSE 債券並開始買長期公債）"
+short = "QE1 擴大"
+url = "https://www.federalreserve.gov/newsevents/pressreleases/monetary20090318a.htm"
+source_quality = "official"
+note = "房貸抵押證券再加 7,500 億美元、GSE 債券再加 1,000 億美元、6 個月內買最多 3,000 億美元長期公債（FOMC 聲明）。"
