@@ -78,7 +78,14 @@ def load_rules(path=RULES):
         if c.get("class") not in CLASS_ZH or not c.get("cusip") or not c.get("why"):
             raise ValueError(f"CUSIP 覆寫格式錯：{c}")
         cus[c["cusip"].upper()[:8]] = dict(cls=c["class"], why=c["why"])
-    return dict(rules=rules, cusip=cus, sha=hashlib.sha256(text.encode("utf-8")).hexdigest()[:12], path=str(path))
+    fi = d.get("fund_issuer") or {}
+    return dict(rules=rules, cusip=cus, sha=hashlib.sha256(text.encode("utf-8")).hexdigest()[:12], path=str(path),
+                fund_issuer=re.compile(fi["pattern"]) if fi.get("pattern") else None, fund_ex=fi.get("examples") or [], fund_not=fi.get("not_examples") or [])
+
+
+def fund_name(R, text):
+    """寫法的名稱那一段（| 之前）像 ETF 發行信託 → True。"""
+    return bool(R.get("fund_issuer") and R["fund_issuer"].search(text.split(" | ", 1)[0]))
 
 
 def norm_text(name, cls=""):
@@ -117,8 +124,9 @@ class LookThrough:
             for k, v in st.items():
                 if k.endswith(":PRN"):
                     continue
-                self.var[k][norm_text(v["name"], v.get("cls", ""))] += v["value"]
-                if not self.fund[k] and self.sector(v["name"], v.get("cls", ""), v.get("cusip") or k) == FUND:
+                t = norm_text(v["name"], v.get("cls", ""))
+                self.var[k][t] += v["value"]
+                if not self.fund[k] and (self.sector(v["name"], v.get("cls", ""), v.get("cusip") or k) == FUND or fund_name(R, t)):
                     self.fund[k] = True
 
     def decide(self, c8):
@@ -209,8 +217,10 @@ def see_series(pts, what, small=4):
         return f"{what}：沒有資料。"
     if len(P) == 1:
         return f"{what}：只有 1 期（{P[0][0]} {fpct(P[0][1])}），畫不出變化。"
-    if max(abs(v) for _, v in P) < 0.0005:
+    if all(v == 0 for _, v in P):
         return f"{what}：{P[0][0]}～{P[-1][0]} 每一期都是 0%（這個來源裡沒有這一類）。"
+    if max(v for _, v in P) - min(v for _, v in P) < 0.0005:      # 幾乎不變（最高−最低 < 0.05 個百分點）：一句就好（2026-11-27）
+        return f"{what}：{P[0][0]}～{P[-1][0]} 每一期都是 {fpct(P[-1][1])}。"
     hi = max(P, key=lambda t: t[1])
     lo = min(P, key=lambda t: t[1])
     jumps = [(P[i + 1][1] - P[i][1], P[i][0], P[i + 1][0]) for i in range(len(P) - 1)]
@@ -361,6 +371,7 @@ def inst_five(x, F13, NP, BSp, rules_sha):
             elif mk == "bond":
                 sv = last["classes"]["bond"]["subs"]
                 e["sub"] = f"其中 PRN（多為可轉債）{fpct(sv.get('prn', 0) / last['recon']['equity'] if last['recon']['equity'] else None)}、債券 ETF {fpct(sv.get('etf', 0) / last['recon']['equity'] if last['recon']['equity'] else None)}"
+            e["flat0"] = all(Y["w"][mk] == 0 for Y in F13)          # 整條序列都是 0：網頁不畫圖（2026-11-27）
             S.append(e)
         if NP:
             L = NP["latest"]
@@ -371,6 +382,7 @@ def inst_five(x, F13, NP, BSp, rules_sha):
                                how="各基金名目曝險（gfd/nport.py exposures）相加 ÷ 淨資產相加；多、空分開，淨＝多−空" + ("；美元指數期貨（usdx）併進匯市" if mk == "fx" else "")))
             if mk == "fx":
                 e["sub"] = f"含美元指數期貨 多 {I._fmt_usd(L['usdx'][0])}／空 {I._fmt_usd(L['usdx'][1])}" if (L["usdx"][0] or L["usdx"][1]) else "美元指數期貨（併進匯市）這一季是 0"
+            e["flat0"] = all(not (s["m"][mk][0] or s["m"][mk][1]) for s in NP["series"])
             S.append(e)
         if BSp:
             b = BSp["series"][-1]
@@ -620,6 +632,17 @@ def selftest(check=None):
         if r["scope"] == "any":
             h2 = first_rule(R, t, False)
             check(h2 is not None and h2["id"] == r["id"], f"規則 {r['id']} scope=any：不是基金的列也會命中")
+    check(R["fund_issuer"] is not None and all(fund_name(R, norm_text(*e.split(" | ", 1))) for e in R["fund_ex"]) and not any(fund_name(R, norm_text(*e.split(" | ", 1))) for e in R["fund_not"]),
+          f"[fund_issuer]：ETF 發行信託名稱 {len(R['fund_ex'])} 個測例都認成基金、一般公司（REIT、權利信託、銀行）{len(R['fund_not'])} 個都不中")
+    # 2026-11-27 獨立稽核找到的八檔（產業分類沒認出是基金）：真實申報的寫法，假產業一律「不是基金」
+    au = [("SCHWAB STRATEGIC TR", "SHT TM US TRES", "bond"), ("SCHWAB STRATEGIC TR", "INTRM TRM TRES", "bond"), ("SCHWAB STRATEGIC TR", "US AGGREGATE B", "bond"),
+          ("GLOBAL X FDS", "1-3 MONTH T-BILL", "cash"), ("J P MORGAN EXCHANGE TRADED F", "MORTGAGE BACKED", "bond"), ("PACER FDS TR", "TRENDPILOT US BD", "bond"),
+          ("SIMPLIFY EXCHANGE TRADED FUN", "VOLATILITY PREM", "other"), ("J P MORGAN EXCHANGE TRADED F", "BETABUILDERS EUR", "equity")]
+    sta = {f"Z{i:07d}": dict(name=n, cls=c, value=1.0, shares=1.0, cusip=f"Z{i:07d}1") for i, (n, c, _) in enumerate(au)}
+    LTa = LookThrough(R, [sta], sector=lambda n, c, cu: "科技")
+    got = [LTa.decide(f"Z{i:07d}") for i in range(len(au))]
+    check(all(g["cls"] == w and g["fund"] and g["rule"] not in ("stock", "unresolved") for g, (_, _, w) in zip(got, au)),
+          f"稽核八檔：發行人名稱認成基金後依規則分類（不是個股）{[(g['cls'], g['rule']) for g in got]}")
     check(len({r["id"] for r in R["rules"]}) == len(R["rules"]) and all(r["cls"] in CLASS_ZH for r in R["rules"]), f"規則表 {len(R['rules'])} 條：id 不重複、類別都認得")
     sec = lambda n, c, cu: FUND if cu.startswith("F") else "科技"   # noqa: E731   假產業：CUSIP 開頭 F＝基金
     S = lambda name, cls, v, cus: dict(name=name, cls=cls, value=v, shares=1.0, cusip=cus)   # noqa: E731
@@ -697,6 +720,17 @@ def selftest(check=None):
           and BN["years"][2]["rows"][0] == ["Foreign governments", None, 70, 0.7] and "Corporate bonds」2023～2023 年" in BN["label_note"]
           and BN["see"].startswith("2025 年底附註合計") and "60% → 2025 70%" in BN["see"],
           f"波克夏債券附註：列名照原文不合併、解析不出的年份照列、比例 ÷ 附註合計、列名變動寫出來 {BN['see']}")
+    Pz = [dict(P, w=dict(P["w"], fx=0.0, cash=0.0005), year=2024 + i, report=f"{2024 + i}-12-31", latest=bool(i)) for i in range(2)]
+    Vz = {m["id"]: m for m in inst_five(dict(key="t", label="T"), Pz, NP, None, R["sha"])["markets"]}
+    fz = {k: next(s for s in Vz[k]["sources"] if s["kind"] == "13f") for k in ("fx", "equity", "cash")}
+    nz = {k: next(s for s in Vz[k]["sources"] if s["kind"] == "nport") for k in ("commodity", "fx")}
+    check(fz["fx"]["flat0"] and not fz["equity"]["flat0"] and not fz["cash"]["flat0"] and not nz["fx"]["flat0"]
+          and nz["commodity"]["flat0"] is False and "每一期都是 0%（這個來源裡沒有這一類）" in fz["fx"]["see"],
+          "整條序列都是 0 才標 flat0（網頁不畫圖）；有一點點不是 0 的不標")
+    Fam0 = nport_part(dict(family=[dict(fam[0], markets=dict(fam[0]["markets"], commodity=mkt(0, 0)))], default_q="2025Q4"))
+    check(inst_five(dict(key="t", label="T"), [], Fam0, None, R["sha"])["markets"][3]["sources"][0]["flat0"], "N-PORT 多空都是 0：flat0")
+    check(see_series([("1998 年底", 1.0), ("1999 年底", 0.99996), ("2000 年底", 1.0)], "x") == "x：1998 年底～2000 年底 每一期都是 100%。"
+          and see_series([("a", 0.0004), ("b", 0.0004)], "x") == "x：a～b 每一期都是 0.04%。", "幾乎不變（最高−最低 < 0.05 個百分點）：一句「每一期都是 X%」")
     s1 = see_series([("2020 年底", 0.10), ("2021 年底", 0.30), ("2022 年底", 0.05), ("2023 年底", 0.20)], "測試")
     check(s1 == "測試：2020 年底 10% → 2023 年底 20%；最高 2021 年底 30%、最低 2022 年底 5.0%；相鄰兩期變化最大的是 2021 年底 → 2022 年底（−25.0 個百分點）。", f"規則句：起點→終點、最高最低、變化最大的一段 {s1}")
     check("每一期都是 0%" in see_series([("a", 0.0), ("b", 0.0)], "x") and "只有 1 期" in see_series([("a", 0.1)], "x") and "樣本少" in see_series([("a", 0.1), ("b", 0.2)], "x"), "規則句：全 0、只有一期、樣本少")
