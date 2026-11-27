@@ -855,3 +855,11 @@ web/                版面、樣式、前端程式（純 SVG 圖表，無外部�
 - 檢定 B：13F 各產業主動變化（`inst13f_profiles.decompose`）的排名 vs 13F 公布後（隔年 3 月起）12 個月「產業 ETF − S&P 500」報酬排名的 rank IC；8 個產業對得到既有日線（醫療、通訊、房地產沒有序列，沒納入）；每年打亂產業標籤 2000 次；主要 1 ＋次要 14 個一起 BH。
 - 輸入全在 `data/`（不連網）；輸出 `data/infer/tests.json`（build 放成延後載入鍵 `infer_tests`）。analyze 時輸入指紋沒變就沿用（< 1 秒），失敗只記 SOFT_FAILS。
 - 指令：`python3 -m gfd.infer_tests [--force]／--md／--selftest`；網頁測試 `python3 tests/test_infer_tests_sections.py`（找不到 `#tab-infer` 時在頁面上建臨時容器測）。
+
+## 分頁列「更多 ▾」（2026-11-28，`settings/nav.toml`、`gfd/build.py` 的 `nav_html()`、`web/js/90-boot.js`）
+
+最上面的分頁列只常駐 7 個（總覽、熱錢部位、機構檔案、推論、沙盤推演、時事、FAQ），其餘 8 個收進最右邊的「更多 ▾」（點開才顯示）：「各市場（重點已在總覽）」匯市、債市、股市、台股、商品、現金流、VIX；「新聞」鉅亨每日。**只是收起來，沒有刪**：每個分頁鈕的 `id`／`data-tab`／`role="tab"` 不變，`#fx` 之類的網址照樣直接打開，目前在「更多」裡的分頁會讓按鈕顯示成「更多：債市 ▾」、底線移到它下面；鉅亨每日的未讀小圓點會鏡射在「更多」上。
+- 要改哪些常駐：編輯 `settings/nav.toml`（檔頭有分頁 id 對照與寫法），重新 `python3 gfd.py build`（公開版再 `build --public`）。`primary` 是常駐的分頁（照順序）、每個 `[[more]]` 是面板裡的一組（`label` 小標、`tabs` 分頁）。
+- 保底（只印一行 `[build] 警告`、不中斷）：檔案不存在／TOML 格式錯／`primary` 是空的 → 全部常駐（等於改版前）；沒列到的分頁自動歸進「更多」最後一組；不認得或重複的 id 丟掉。
+- 版面：常駐鈕在 `.tabs-row`（手機上可橫捲）、「更多」鈕固定在它右邊；面板在 ≤720px 用整寬。左右鍵只在常駐鈕之間走，「更多」按 ↓ 進面板（面板裡方向鍵只移動焦點），Esc／點外面／焦點走出去會收起。
+- 網頁測試：`python3 tests/test_nav_more.py`（要先 `python3 gfd.py build && python3 gfd.py build --public`；期望的排法寫在檔內，和 `settings/nav.toml` 不一致會直接失敗）。

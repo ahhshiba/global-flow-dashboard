@@ -1814,3 +1814,30 @@ table.data.inf-now td .inf-trend { min-width: 12em; }
 .inf-pubmark { font-size: 11.5px; }
 .inf-pubmark.inf-notpub { color: var(--warn-ink); }
 .inf-pubcount { margin: 8px 0 4px; line-height: 1.6; }
+
+/* 分頁列「更多 ▾」（2026-11-28；排法在 settings/nav.toml，由 gfd/build.py 排進 template）
+   .tabs 本身不再是捲動容器（面板要能伸出去）：捲動交給 .tabs-row（常駐分頁），「更多」鈕固定在它右邊、手機上也看得到。
+   這一段刻意放在檔案最後、覆蓋上面「分頁」那組規則（含 ≤720px 的右側漸隱）；面板用 --surface 實底，亮暗兩色都不透。 */
+.tabs { display: flex; align-items: stretch; gap: 0; overflow: visible; padding-right: 0; -webkit-mask-image: none; mask-image: none; }
+.tabs-row { position: relative; display: flex; flex: 0 1 auto; min-width: 0; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+.tabs-row::-webkit-scrollbar { display: none; }
+.tabs-row button:focus-visible, .tab-more:focus-visible { outline-offset: -4px; }
+.tab-more-wrap { position: relative; flex: none; margin-left: 2px; }
+.tab-more-text, .tab-more-caret { white-space: pre; }
+.tabs button.tab-more[aria-expanded="true"], .tabs button.tab-more.is-current { color: var(--ink); }
+.tabs-panel { position: absolute; top: 100%; right: 0; z-index: 21; width: max-content; min-width: 280px; max-width: min(560px, calc(100vw - 32px));
+  padding: 12px 14px 14px; background: var(--surface); border: 1px solid var(--line-strong); border-top: 0; border-radius: 0 0 var(--radius) var(--radius);
+  box-shadow: var(--shadow); }
+.tabs-group + .tabs-group { margin-top: 12px; }
+.tabs-group-h { display: block; margin: 0 0 7px; font: 600 12.5px/1.3 var(--f-disp); letter-spacing: 0.06em; color: var(--ink-2); }
+.tabs-group-items { display: flex; flex-wrap: wrap; gap: 8px; }
+.tabs .tabs-panel button { padding: 9px 15px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--surface);
+  color: var(--ink-2); font: 600 14.5px/1.2 var(--f-disp); letter-spacing: 0.03em; transition: border-color var(--dur-fast) ease, color var(--dur-fast) ease; }
+.tabs .tabs-panel button[aria-selected="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--ink); }
+@media (hover: hover) and (pointer: fine) { .tabs .tabs-panel button:hover { border-color: var(--accent); color: var(--ink); } }
+@media (max-width: 720px) {
+  .tabs-row { padding-right: 20px; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 20px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 20px), transparent); }
+  .tab-more-wrap { position: static; margin-left: 0; }
+  .tabs-panel { left: 0; right: 0; width: auto; min-width: 0; max-width: none; }
+  .tabs .tabs-panel button { min-height: 40px; }
+}

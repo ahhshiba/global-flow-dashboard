@@ -15,6 +15,7 @@ forecast_results.csv）、沙盤推演帳本的五份 CSV（scenario_*.csv）、
 """
 import datetime as dt
 import hashlib
+import html as _html
 import json
 import pathlib
 import re
@@ -98,6 +99,112 @@ def _write(path, text):
 
 def _json(obj):
     return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+
+
+# 分頁列的排法（2026-11-28）：settings/nav.toml 決定哪些分頁常駐、哪些收進「更多 ▾」。
+# web/template.html 的 <!--__NAV_TABS__-->…<!--__NAV_TABS_END__--> 之間是「全部常駐」的 15 顆按鈕（分頁的 id 與名稱以它為準），
+# build 時依設定重排；設定檔不存在、格式錯、primary 是空的 → 回到全部常駐；漏列的分頁歸進「更多」最後一組；不認得的 id 丟掉。
+# 只印一行警告、不中斷 build。按鈕的 id／data-tab／role／aria-controls 一律原樣（許多測試與程式靠它們切分頁）。
+NAV_TOML = ROOT / "settings" / "nav.toml"
+NAV_MORE_LABEL = "更多"
+_NAV_BLOCK_RE = re.compile(r"<!--__NAV_TABS__-->\n(.*?)<!--__NAV_TABS_END__-->\n", re.S)
+_NAV_BTN_RE = re.compile(r'<button role="tab" id="t-(\w+)" data-tab="\1"[^>]*>.*?</button>', re.S)
+
+
+def load_nav(path=NAV_TOML):
+    """讀 settings/nav.toml。回傳 (設定 dict 或 None, 警告清單)；檔案不存在或格式錯誤 → (None, [警告])，由呼叫端退回全部常駐。"""
+    path = pathlib.Path(path)
+    if not path.exists():
+        return None, [f"找不到 {path.name}，分頁全部常駐"]
+    try:
+        import tomllib
+        cfg = tomllib.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001 - TOML 語法錯、讀不到檔、編碼錯、沒有 tomllib 都一樣：不擋 build
+        return None, [f"{path.name} 讀不了（{type(exc).__name__}: {exc}），分頁全部常駐"]
+    return cfg, []
+
+
+def nav_layout(cfg, all_ids):
+    """依設定排出 (常駐 id 清單, [(小標, [id…])…], 警告清單)。all_ids＝template 裡全部分頁的 id（依預設順序）。
+    cfg 是 None 或 primary 篩完是空的 → 全部常駐（沒有「更多」）。"""
+    warns = []
+    known = set(all_ids)
+    if cfg is None:
+        return list(all_ids), [], warns
+    if not isinstance(cfg, dict):
+        return list(all_ids), [], ["設定不是表格，分頁全部常駐"]
+    seen, dropped = set(), []
+
+    def take(raw, where):
+        out = []
+        if not isinstance(raw, list):
+            warns.append(f"{where} 不是清單，略過")
+            return out
+        for t in raw:
+            if not isinstance(t, str) or t not in known:
+                dropped.append(f"{t!r}")
+            elif t not in seen:
+                seen.add(t)
+                out.append(t)
+        return out
+
+    primary = take(cfg.get("primary"), "primary")
+    if not primary:
+        warns.append("primary 是空的或全部不認得，分頁全部常駐")
+        return list(all_ids), [], warns
+    groups = []
+    more = cfg.get("more", [])
+    if not isinstance(more, list):
+        warns.append("more 不是 [[more]] 清單，略過")
+        more = []
+    for i, g in enumerate(more):
+        if not isinstance(g, dict):
+            warns.append(f"第 {i + 1} 個 [[more]] 不是表格，略過")
+            continue
+        label = g.get("label")
+        if not isinstance(label, str) or not label.strip():
+            label = NAV_MORE_LABEL
+        tabs = take(g.get("tabs"), f"第 {i + 1} 個 [[more]] 的 tabs")
+        if tabs:
+            groups.append((label.strip(), tabs))
+    if dropped:
+        warns.append("不認得的分頁 id 已丟掉：" + "、".join(dropped))
+    missing = [t for t in all_ids if t not in seen]
+    if missing:
+        warns.append("漏列的分頁歸進「更多」最後一組：" + "、".join(missing))
+        if groups:
+            groups[-1] = (groups[-1][0], groups[-1][1] + missing)
+        else:
+            groups.append((NAV_MORE_LABEL, missing))
+    return primary, groups, warns
+
+
+def nav_html(body, cfg_path=NAV_TOML, log=print):
+    """把 template 裡「全部常駐」的分頁鈕依 settings/nav.toml 重排：常駐鈕留在 .tabs-row，其餘依組搬進「更多 ▾」面板。"""
+    m = _NAV_BLOCK_RE.search(body)
+    if body.count("<!--__NAV_TABS__-->") != 1 or body.count("<!--__NAV_MORE__-->") != 1 or not m:
+        raise SystemExit("template.html 的 <!--__NAV_TABS__-->…<!--__NAV_TABS_END__--> 與 <!--__NAV_MORE__--> 標記必須各剛好出現一次")
+    btn = {b.group(1): b.group(0) for b in _NAV_BTN_RE.finditer(m.group(1))}
+    all_ids = [b.group(1) for b in _NAV_BTN_RE.finditer(m.group(1))]
+    cfg, warns = load_nav(cfg_path)
+    primary, groups, w2 = nav_layout(cfg, all_ids)
+    warns += w2
+    if warns:
+        log("[build] 警告：settings/nav.toml：" + "；".join(warns))
+    row = "".join("    " + btn[t] + "\n" for t in primary)
+    if groups:
+        panel = "".join(
+            '      <div class="tabs-group"><span class="tabs-group-h">%s</span><div class="tabs-group-items">\n%s      </div></div>\n'
+            % (_html.escape(label), "".join("        " + btn[t] + "\n" for t in tabs)) for label, tabs in groups)
+        more = ('    <div class="tab-more-wrap">\n'
+                '      <button type="button" class="tab-more" id="t-more" aria-haspopup="true" aria-expanded="false" aria-controls="tabs-panel">'
+                '<span class="tab-more-text">%s</span><span class="tab-more-caret" aria-hidden="true"> ▾</span><span class="tab-dot" id="more-dot" hidden></span></button>\n'
+                '      <div class="tabs-panel" id="tabs-panel" hidden>\n%s      </div>\n'
+                '    </div>\n' % (NAV_MORE_LABEL, panel))
+    else:
+        more = ""
+    body = body[:m.start()] + row + body[m.end():]
+    return body.replace("<!--__NAV_MORE__-->\n", more, 1)
 
 
 def _detail_tail(items):
@@ -316,7 +423,7 @@ def run(log=print, public=False, run_status=None):
     data = _json(payload).replace("</", "<\\/")
     js = "\n;\n".join(p.read_text(encoding="utf-8") for p in sorted((WEB / "js").glob("*.js")))
 
-    body = (WEB / "template.html").read_text(encoding="utf-8")
+    body = nav_html((WEB / "template.html").read_text(encoding="utf-8"), log=log)
     for marker, content in (("/*__CSS__*/", (WEB / "app.css").read_text(encoding="utf-8")),
                             ("/*__JS__*/", js), ("/*__DATA__*/", data), ("<!--__LAZY__-->\n", lazy_tags)):
         if body.count(marker) != 1:

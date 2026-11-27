@@ -1,0 +1,29 @@
+# 網頁最上面分頁列的排法（2026-11-28）：常駐哪幾個、哪些收進「更多 ▾」（點開才顯示）。
+# 讀這份的程式：gfd/build.py load_nav()／nav_layout()，建置網頁時（python3 gfd.py build，公開版 --public 也一樣）把結果排進頁面。
+# 改完要重新 build 才會生效；不用動任何程式。
+#
+# 怎麼改
+#   primary  常駐在分頁列的分頁，照這裡的順序由左到右排。要讓某個分頁常駐，就把它的 id 放進來；要收起來，就從這裡拿掉、放進下面的 [[more]]。
+#   [[more]] 收進「更多 ▾」面板的分頁，一組一個 [[more]] 區塊：label 是面板裡那一組的小標、tabs 是那一組的分頁（照順序）。
+#            要多一組就再加一個 [[more]]；不想要的組整段刪掉。
+#   收起來只是不常駐：每個分頁都還在，網址 #fx、#bond 之類照樣能直接打開，目前看的分頁在「更多」裡時，「更多」按鈕會顯示成「更多：債市 ▾」。
+#
+# 分頁 id 對照（前面是 id，後面是分頁名稱）
+#   overview 總覽　fx 匯市　bond 債市　equity 股市　twmarket 台股　cot 熱錢部位　profiles 機構檔案　infer 推論
+#   commodity 商品　flow 現金流　vol VIX　scenario 沙盤推演　daily 鉅亨每日　news 時事　glossary FAQ
+#
+# 寫錯了也不會壞掉（建置時會印一行警告，網頁照樣產出）
+#   - 這個檔案不存在、或 TOML 格式錯誤、或 primary 是空的 → 退回「全部常駐」（等於改版前的樣子）
+#   - 有分頁沒有列在 primary 也沒有列在任何 [[more]] → 自動歸進「更多」的最後一組（沒有任何 [[more]] 時自成一組）
+#   - 不認得的 id、重複列的 id → 丟掉（同時列在 primary 與 [[more]] 時以 primary 為準）
+#   - primary 已經包含全部分頁 → 不會有「更多」按鈕
+
+primary = ["overview", "cot", "profiles", "infer", "scenario", "news", "glossary"]
+
+[[more]]
+label = "各市場（重點已在總覽）"
+tabs = ["fx", "bond", "equity", "twmarket", "commodity", "flow", "vol"]
+
+[[more]]
+label = "新聞"
+tabs = ["daily"]

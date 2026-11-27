@@ -33,14 +33,54 @@ try { gfdRunAlert(); } catch (e) { console.error(e); }
   const tabBtns = [...document.querySelectorAll('.tabs [role="tab"]')];
   const ids = tabBtns.map((b) => b.dataset.tab);
   const tabBar = document.querySelector(".tabs"), ink = document.querySelector(".tab-ink");
-  let current = null, viaKeyboard = false;
+  // 分頁列的排法由 settings/nav.toml 決定（gfd/build.py 排進頁面）：常駐的分頁在 .tabs-row，收起來的在「更多 ▾」面板（#tabs-panel）裡。
+  // 面板裡的分頁鈕跟常駐的一樣是 role="tab"、id／data-tab 不變，所以切分頁的程式不用分辨；沒有「更多」（全部常駐）時 moreBtn／panel 是 null。
+  const rowEl = document.querySelector(".tabs-row") || tabBar;
+  const moreBtn = document.getElementById("t-more"), panel = document.getElementById("tabs-panel");
+  const moreWrap = moreBtn ? moreBtn.closest(".tab-more-wrap") : null;
+  const inPanel = (b) => !!panel && panel.contains(b);
+  const rowBtns = tabBtns.filter((b) => !inPanel(b)), panelBtns = tabBtns.filter(inPanel);
+  const btnOf = (id) => tabBtns.find((x) => x.dataset.tab === id);
+  const labelOf = (b) => [...b.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim();
+  let current = null, viaKeyboard = false, moreOpen = false;
 
-  // 選中分頁下方的指示條：只用 transform 移動與伸縮（不觸發版面重排）
+  // 選中分頁下方的指示條：只用 transform 移動與伸縮（不觸發版面重排）。
+  // 位置用畫面座標算（指示條在 .tabs 裡、不跟 .tabs-row 一起捲）：選中的分頁在「更多」裡就移到「更多」鈕下面；常駐分頁被捲出可視範圍的部分裁掉。
   function placeInk(animate) {
-    const b = tabBtns.find((x) => x.dataset.tab === current);
+    const b = btnOf(current);
     if (!b || !ink) return;
+    const t = moreBtn && inPanel(b) ? moreBtn : b;
+    const base = tabBar.getBoundingClientRect(), r = t.getBoundingClientRect();
+    let l = r.left - base.left + 12, rt = r.right - base.left - 12;
+    if (t !== moreBtn && rowEl !== tabBar) {
+      const w = rowEl.getBoundingClientRect();
+      l = Math.max(l, w.left - base.left);
+      rt = Math.min(rt, w.right - base.left);
+    }
     ink.classList.toggle("no-anim", !animate);
-    ink.style.transform = `translateX(${b.offsetLeft + 12}px) scaleX(${Math.max(0.01, (b.offsetWidth - 24) / 100)})`;
+    ink.style.transform = `translateX(${l}px) scaleX(${Math.max(0.01, (rt - l) / 100)})`;
+  }
+
+  // 「更多」鈕：目前的分頁在面板裡時顯示成選中（更多：債市 ▾）；面板裡有未讀小圓點時把圓點鏡射一顆在「更多」上
+  function syncMore() {
+    if (!moreBtn) return;
+    const b = btnOf(current), inside = !!b && inPanel(b);
+    moreBtn.classList.toggle("is-current", inside);
+    if (inside) moreBtn.setAttribute("aria-current", "true"); else moreBtn.removeAttribute("aria-current");
+    moreBtn.querySelector(".tab-more-text").textContent = inside ? `更多：${labelOf(b)}` : "更多";
+  }
+  function syncMoreDot() {
+    const dot = document.getElementById("more-dot");
+    if (dot && panel) dot.hidden = !panel.querySelector(".tab-dot:not([hidden])");
+  }
+  // 打開／收起面板；收起時焦點還在面板裡就交還給「更多」鈕（鍵盤使用者不會掉到頁首）
+  function setMore(on, giveBack) {
+    if (!moreBtn || !panel) return;
+    const had = panel.contains(document.activeElement);
+    moreOpen = on;
+    panel.hidden = !on;
+    moreBtn.setAttribute("aria-expanded", String(on));
+    if (!on && giveBack && had) moreBtn.focus();
   }
 
   function render(id) {
@@ -82,8 +122,10 @@ try { gfdRunAlert(); } catch (e) { console.error(e); }
     for (const b of tabBtns) {
       const on = b.dataset.tab === id;
       b.setAttribute("aria-selected", String(on));
-      b.tabIndex = on ? 0 : -1;
+      b.tabIndex = on || inPanel(b) ? 0 : -1;     // 面板裡的鈕全部能用 Tab 走到（面板收起時它們不在畫面上）
     }
+    syncMore();
+    setMore(false, true);
     const first = ink && !ink.style.transform;
     for (const sec of document.querySelectorAll(".tab")) {
       sec.hidden = sec.id !== "tab-" + id;
@@ -92,11 +134,11 @@ try { gfdRunAlert(); } catch (e) { console.error(e); }
     }
     viaKeyboard = false;
     placeInk(!first);
-    const btn = tabBtns.find((x) => x.dataset.tab === id);
-    if (btn && tabBar && tabBar.scrollWidth > tabBar.clientWidth) {
-      const left = btn.offsetLeft - (tabBar.clientWidth - btn.offsetWidth) / 2;
+    const btn = btnOf(id);
+    if (btn && !inPanel(btn) && rowEl.scrollWidth > rowEl.clientWidth) {
+      const left = btn.offsetLeft - (rowEl.clientWidth - btn.offsetWidth) / 2;
       const calm = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
-      tabBar.scrollTo({ left: Math.max(0, left), behavior: first || calm ? "auto" : "smooth" });
+      rowEl.scrollTo({ left: Math.max(0, left), behavior: first || calm ? "auto" : "smooth" });
     }
     const root = document.getElementById("tab-" + id);
     if (root.dataset.range !== state.range || !root.childElementCount) render(id);
@@ -108,7 +150,7 @@ try { gfdRunAlert(); } catch (e) { console.error(e); }
     }
   }
 
-  tabBtns.forEach((b, i) => {
+  tabBtns.forEach((b) => {
     b.addEventListener("click", () => show(b.dataset.tab));
     // 要另外下載資料的分頁（沙盤推演、鉅亨每日）：滑過或按下就先開始下載，點下去時多半已經到了
     // 沙盤推演：先下載會打開的那個檢視的資料（記住的檢視，沒有就是推演總結）
@@ -123,15 +165,44 @@ try { gfdRunAlert(); } catch (e) { console.error(e); }
       b.addEventListener("focus", go, { once: true });
     }
     b.addEventListener("keydown", (e) => {
-      const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+      // 左右鍵只在同一排走：常駐鈕之間（走到哪切到哪）、面板裡的鈕之間（只移動焦點，Enter／空白鍵才切過去）
+      const panelBtn = inPanel(b), group = panelBtn ? panelBtns : rowBtns;
+      const d = (panelBtn ? { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 } : { ArrowRight: 1, ArrowLeft: -1 })[e.key];
       if (!d) return;
       e.preventDefault();
-      const next = tabBtns[(i + d + tabBtns.length) % tabBtns.length];
+      const next = group[(group.indexOf(b) + d + group.length) % group.length];
       next.focus();
+      if (panelBtn) return;
       viaKeyboard = true;
       show(next.dataset.tab);
     });
   });
+  if (moreBtn && panel) {
+    moreBtn.addEventListener("click", () => setMore(!moreOpen, false));
+    moreBtn.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown") {          // 往下進面板（目前的分頁在面板裡就停在它）
+        e.preventDefault();
+        setMore(true, false);
+        (panelBtns.find((x) => x.dataset.tab === current) || panelBtns[0]).focus();
+      } else if (e.key === "ArrowLeft" && rowBtns.length) {
+        e.preventDefault();
+        rowBtns[rowBtns.length - 1].focus();
+      } else if (e.key === "ArrowRight" && rowBtns.length) {
+        e.preventDefault();
+        rowBtns[0].focus();
+      }
+    });
+    // 點面板外面、按 Esc、焦點用 Tab 走出去 → 收起
+    document.addEventListener("click", (e) => { if (moreOpen && !e.target.closest(".tab-more-wrap")) setMore(false, false); });
+    document.addEventListener("keydown", (e) => { if (moreOpen && e.key === "Escape") { e.preventDefault(); setMore(false, true); } });
+    document.addEventListener("focusin", (e) => { if (moreOpen && moreWrap && !moreWrap.contains(e.target)) setMore(false, false); });
+    if (window.MutationObserver) new MutationObserver(syncMoreDot).observe(panel, { subtree: true, attributes: true, attributeFilter: ["hidden"] });
+    syncMoreDot();
+  }
+  if (rowEl !== tabBar) {                   // 常駐分頁列橫捲時，指示條跟著（畫面座標）
+    let inkTick = false;
+    rowEl.addEventListener("scroll", () => { if (!inkTick) { inkTick = true; requestAnimationFrame(() => { inkTick = false; placeInk(false); }); } }, { passive: true });
+  }
   window.addEventListener("hashchange", () => {
     const id = location.hash.slice(1);
     if (!id) return;
@@ -213,7 +284,7 @@ try { gfdRunAlert(); } catch (e) { console.error(e); }
       const w = track.firstChild.getBoundingClientRect().width;
       tape.style.setProperty("--tape-dur", `${Math.max(30, Math.round(w / 55))}s`);  // 約每秒 55px
     });
-    if (latest.highlights) document.getElementById("daily-dot").hidden = false;
+    if (latest.highlights) { document.getElementById("daily-dot").hidden = false; syncMoreDot(); }   // 鉅亨每日被收進「更多」時，圓點也鏡射在「更多」上
   } else {
     tape.hidden = true;
   }
