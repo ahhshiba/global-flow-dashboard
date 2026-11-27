@@ -29,7 +29,7 @@ VIEWS = r"""
   function rowInfo(r) {
     var gap = r.querySelector(".five-gap"); var nod = r.querySelectorAll(".five-nodata").length;
     return { mk: r.dataset.mk, vals: r.querySelectorAll(".five-val").length, dens: r.querySelectorAll(".five-den").length, svgs: r.querySelectorAll("svg.five-svg path.five-line").length,
-      see: r.querySelectorAll(".five-see").length, nodata: (gap && gap.textContent.indexOf("沒有公開資料") >= 0) || nod > 0, gapInDetails: !!(gap && gap.closest("details")), btn: !!r.querySelector(".five-btn") };
+      see: r.querySelectorAll(".five-see").length, srcs: r.querySelectorAll(".five-src").length, flat0: r.querySelectorAll(".five-src[data-flat0]").length, nodata: (gap && gap.textContent.indexOf("沒有公開資料") >= 0) || nod > 0, gapInDetails: !!(gap && gap.closest("details")), btn: !!r.querySelector(".five-btn") };
   }
   function openAll(pg, then) {
     var bs = pg.querySelectorAll(".five-card .five-btn");
@@ -52,7 +52,12 @@ VIEWS = r"""
       var pre = card && card.querySelector(".five-premise");
       var X = { lab: lab, titles: titles, card: !!card, rows: card ? Array.prototype.map.call(card.querySelectorAll(".five-row[data-mk]"), rowInfo) : [],
         premise: !!(pre && !pre.closest("details") && pre.getClientRects().length && /分母不同/.test(pre.textContent) && /13F 只有美國上市的多頭/.test(pre.textContent) && /N-PORT 只是/.test(pre.textContent)),
-        prov: card ? card.querySelectorAll(".mix-prov").length : 0 };
+        prov: card ? card.querySelectorAll(".mix-prov").length : 0,
+        flat0: card ? card.querySelectorAll(".five-src[data-flat0]").length : 0,
+        flat0Svg: card ? card.querySelectorAll(".five-src[data-flat0] svg").length : 0,
+        dupTicks: card ? Array.prototype.filter.call(card.querySelectorAll("svg.five-svg"), function (g) {
+          var t = Array.prototype.map.call(g.querySelectorAll("text.five-yt"), function (x) { return x.textContent; }); return new Set(t).size !== t.length; }).length : 0,
+        charts: card ? Array.prototype.map.call(card.querySelectorAll(".five-row[data-mk]"), function (r) { return r.dataset.mk + ":" + r.querySelectorAll(".five-srcs svg.five-svg").length; }).join(" ") : "" };
       R.insts.push(X);
       if (!card) return next();
       openAll(pg, function () {
@@ -100,6 +105,7 @@ def judge(res):
     miss = [k for k in FOCUS if k not in I]
     if miss:
         f.append(f"focus 沒切到：{miss}（按鈕 {M.get('chips')}）")
+    print("    圖數：" + "；".join(f"{k} {I[k].get('charts')}（全 0 不畫 {I[k].get('flat0')} 格）" for k in FOCUS if k in I))
     for lab in FOCUS:
         x = I.get(lab)
         if not x:
@@ -124,8 +130,8 @@ def judge(res):
                     bad.append(f"{r['mk']}：看不到的說明藏在點開裡")
                 if not ((r["vals"] >= 1 and r["dens"] >= 1 and r["see"] >= 1) or r["nodata"]):
                     bad.append(f"{r['mk']}：沒有數值／分母／看到什麼（{r}）")
-                if not (r["svgs"] >= 1 or r["nodata"]):
-                    bad.append(f"{r['mk']}：沒有折線也沒有「沒有公開資料」")
+                if not (r["svgs"] >= 1 or r["nodata"] or (r["srcs"] and r["flat0"] == r["srcs"])):
+                    bad.append(f"{r['mk']}：沒有折線、沒有「沒有公開資料」，也不是每個來源都全為 0")
                 if r["vals"] and not r["btn"]:
                     bad.append(f"{r['mk']}：沒有「看標的」按鈕")
             if x.get("t13", 0) < 5:
@@ -137,6 +143,10 @@ def judge(res):
                 bad.append(f"波克夏債市點開沒有債券依類型的表與折線 {bn}")
             if lab == "Berkshire Hathaway" and x.get("tbs", 0) < 3:
                 bad.append(f"資產負債表逐年表 {x.get('tbs')} 張（應 3：股、債、現金）")
+            if x.get("flat0Svg"):
+                bad.append(f"全 0 的來源畫了圖（{x['flat0Svg']} 張）")
+            if x.get("dupTicks"):
+                bad.append(f"{x['dupTicks']} 張折線的縱軸刻度標籤重複")
             if x["prov"] < 5 or not (x.get("provOpen") or "").startswith("來源"):
                 bad.append(f"來源（{x['prov']} 個、點開 {x.get('provOpen')}）")
             if x.get("nPer", 0) > 1 and not x.get("perChange"):

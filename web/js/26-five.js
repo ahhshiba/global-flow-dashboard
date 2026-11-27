@@ -40,8 +40,13 @@ function fiveChart(series, opts = {}) {
     const X = (x) => ml + ((x - x0) / ((x1 - x0) || 1)) * pw, Y = (v) => mt + (1 - (v - t.min) / ((t.max - t.min) || 1)) * ph;
     const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", class: "five-svg",
       "aria-label": `${opts.label || "折線"}：${series.map((s) => s.label).join("、")}` });
+    // 刻度標籤的小數位數依刻度間距決定，保證相鄰標籤不重複（範圍很小時例如 0～0.05%）
+    const stp = t.ticks.length > 1 ? Math.abs(t.ticks[1] - t.ticks[0]) : 1;
+    let dg = Math.max(0, Math.ceil(-Math.log10(100 * stp) - 1e-9));
+    const lab = (v) => `${(100 * v).toFixed(dg).replace(/^-/, "−")}%`;
+    while (dg < 6 && new Set(t.ticks.map(lab)).size < t.ticks.length) dg++;
     for (const v of t.ticks) svg.append(sv("line", { x1: ml, x2: ml + pw, y1: Y(v), y2: Y(v), class: v === 0 ? "five-zero" : "five-grid" }),
-      sv("text", { x: ml - 4, y: Y(v) + 3.5, "text-anchor": "end" }, `${Math.round(100 * v)}%`));
+      sv("text", { x: ml - 4, y: Y(v) + 3.5, "text-anchor": "end", class: "five-yt" }, lab(v)));
     const span = Math.max(1, x1 - x0), step = Math.max(1, Math.ceil(span / Math.max(2, Math.floor(pw / 46))));
     for (let x = Math.ceil(x0 - 1e-9); x <= x1 + 1e-9; x += step) svg.append(sv("text", { x: X(x), y: H - 5, "text-anchor": "middle" }, String(x)));
     if (x1 - x0 < 1) svg.append(sv("text", { x: ml + pw / 2, y: H - 5, "text-anchor": "middle" }, all[0].lab || ""));
@@ -74,7 +79,10 @@ const FIVE_COL = { f13: "var(--s1)", long: "var(--s10)", short: "var(--s8)", net
 function fiveSrc(V, mk, s) {
   if (s.none) return h("div", { class: "five-src five-none" }, h("h5", {}, s.label), h("p", { class: "five-nodata" }, s.none));
   let val, chart;
-  if (s.kind === "13f") {
+  if (s.flat0) {                 // 整條序列都是 0：不畫圖，只留數值、分母與那一句
+    val = s.kind === "nport" ? h("span", {}, "多 ", provSpan(fivePct(s.long), s.prov), "／空 ", fivePct(s.short), "／淨 ", h("b", {}, fivePct(s.net))) : provSpan(fivePct(s.value), s.prov);
+    chart = null;
+  } else if (s.kind === "13f") {
     val = provSpan(fivePct(s.value), s.prov);
     const ser = V.f13.series;
     chart = fiveChart([{ key: "f13", label: "13F（看穿 ETF）", color: FIVE_COL.f13,
@@ -92,7 +100,7 @@ function fiveSrc(V, mk, s) {
     keys.forEach(([k, lab], i) => lines.push({ key: k, label: lab, color: i ? FIVE_COL.b : FIVE_COL.a, dash: keys.length > 1 ? "4 3" : null, pts: ser.map((b) => ({ x: b.x, v: b.pct[k], lab: String(b.year) })) }));
     chart = fiveChart(lines, { label: `資產負債表 ${mk}` });
   }
-  return h("div", { class: "five-src", "data-kind": s.kind },
+  return h("div", { class: "five-src", "data-kind": s.kind, "data-flat0": s.flat0 ? "1" : null },
     h("h5", {}, s.label),
     h("p", { class: "five-val" }, val, h("span", { class: "five-date" }, `（${s.date}）`)),
     h("p", { class: "five-den" }, h("b", {}, "分母："), s.denom),

@@ -209,8 +209,10 @@ def see_series(pts, what, small=4):
         return f"{what}：沒有資料。"
     if len(P) == 1:
         return f"{what}：只有 1 期（{P[0][0]} {fpct(P[0][1])}），畫不出變化。"
-    if max(abs(v) for _, v in P) < 0.0005:
+    if all(v == 0 for _, v in P):
         return f"{what}：{P[0][0]}～{P[-1][0]} 每一期都是 0%（這個來源裡沒有這一類）。"
+    if max(v for _, v in P) - min(v for _, v in P) < 0.0005:      # 幾乎不變（最高−最低 < 0.05 個百分點）：一句就好（2026-11-27）
+        return f"{what}：{P[0][0]}～{P[-1][0]} 每一期都是 {fpct(P[-1][1])}。"
     hi = max(P, key=lambda t: t[1])
     lo = min(P, key=lambda t: t[1])
     jumps = [(P[i + 1][1] - P[i][1], P[i][0], P[i + 1][0]) for i in range(len(P) - 1)]
@@ -361,6 +363,7 @@ def inst_five(x, F13, NP, BSp, rules_sha):
             elif mk == "bond":
                 sv = last["classes"]["bond"]["subs"]
                 e["sub"] = f"其中 PRN（多為可轉債）{fpct(sv.get('prn', 0) / last['recon']['equity'] if last['recon']['equity'] else None)}、債券 ETF {fpct(sv.get('etf', 0) / last['recon']['equity'] if last['recon']['equity'] else None)}"
+            e["flat0"] = all(Y["w"][mk] == 0 for Y in F13)          # 整條序列都是 0：網頁不畫圖（2026-11-27）
             S.append(e)
         if NP:
             L = NP["latest"]
@@ -371,6 +374,7 @@ def inst_five(x, F13, NP, BSp, rules_sha):
                                how="各基金名目曝險（gfd/nport.py exposures）相加 ÷ 淨資產相加；多、空分開，淨＝多−空" + ("；美元指數期貨（usdx）併進匯市" if mk == "fx" else "")))
             if mk == "fx":
                 e["sub"] = f"含美元指數期貨 多 {I._fmt_usd(L['usdx'][0])}／空 {I._fmt_usd(L['usdx'][1])}" if (L["usdx"][0] or L["usdx"][1]) else "美元指數期貨（併進匯市）這一季是 0"
+            e["flat0"] = all(not (s["m"][mk][0] or s["m"][mk][1]) for s in NP["series"])
             S.append(e)
         if BSp:
             b = BSp["series"][-1]
@@ -697,6 +701,17 @@ def selftest(check=None):
           and BN["years"][2]["rows"][0] == ["Foreign governments", None, 70, 0.7] and "Corporate bonds」2023～2023 年" in BN["label_note"]
           and BN["see"].startswith("2025 年底附註合計") and "60% → 2025 70%" in BN["see"],
           f"波克夏債券附註：列名照原文不合併、解析不出的年份照列、比例 ÷ 附註合計、列名變動寫出來 {BN['see']}")
+    Pz = [dict(P, w=dict(P["w"], fx=0.0, cash=0.0005), year=2024 + i, report=f"{2024 + i}-12-31", latest=bool(i)) for i in range(2)]
+    Vz = {m["id"]: m for m in inst_five(dict(key="t", label="T"), Pz, NP, None, R["sha"])["markets"]}
+    fz = {k: next(s for s in Vz[k]["sources"] if s["kind"] == "13f") for k in ("fx", "equity", "cash")}
+    nz = {k: next(s for s in Vz[k]["sources"] if s["kind"] == "nport") for k in ("commodity", "fx")}
+    check(fz["fx"]["flat0"] and not fz["equity"]["flat0"] and not fz["cash"]["flat0"] and not nz["fx"]["flat0"]
+          and nz["commodity"]["flat0"] is False and "每一期都是 0%（這個來源裡沒有這一類）" in fz["fx"]["see"],
+          "整條序列都是 0 才標 flat0（網頁不畫圖）；有一點點不是 0 的不標")
+    Fam0 = nport_part(dict(family=[dict(fam[0], markets=dict(fam[0]["markets"], commodity=mkt(0, 0)))], default_q="2025Q4"))
+    check(inst_five(dict(key="t", label="T"), [], Fam0, None, R["sha"])["markets"][3]["sources"][0]["flat0"], "N-PORT 多空都是 0：flat0")
+    check(see_series([("1998 年底", 1.0), ("1999 年底", 0.99996), ("2000 年底", 1.0)], "x") == "x：1998 年底～2000 年底 每一期都是 100%。"
+          and see_series([("a", 0.0004), ("b", 0.0004)], "x") == "x：a～b 每一期都是 0.04%。", "幾乎不變（最高−最低 < 0.05 個百分點）：一句「每一期都是 X%」")
     s1 = see_series([("2020 年底", 0.10), ("2021 年底", 0.30), ("2022 年底", 0.05), ("2023 年底", 0.20)], "測試")
     check(s1 == "測試：2020 年底 10% → 2023 年底 20%；最高 2021 年底 30%、最低 2022 年底 5.0%；相鄰兩期變化最大的是 2021 年底 → 2022 年底（−25.0 個百分點）。", f"規則句：起點→終點、最高最低、變化最大的一段 {s1}")
     check("每一期都是 0%" in see_series([("a", 0.0), ("b", 0.0)], "x") and "只有 1 期" in see_series([("a", 0.1)], "x") and "樣本少" in see_series([("a", 0.1), ("b", 0.2)], "x"), "規則句：全 0、只有一期、樣本少")
