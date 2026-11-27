@@ -176,7 +176,7 @@ window.INFER_SECTIONS.push({
       limits: [...D.traps, `一共比了 ${M.n_comp} 個（危機組有 2 段以上可比的）資金動作；價格只是背景、不算進去。持平門檻：期貨淨部位 ±1 個百分點、比例 ±1 個百分點、13F 總值與淨買賣 ±5%、PUT 占比 ±5 個百分點。`] });
     host.append(h("h4", { class: "inf-h4" }, "直接回答會議的問題：跌 50% 時，錢去哪裡？"),
       infDd50(M),
-      h("p", { class: "inf-warn ces-warn" }, `只有跌幅 ≥ ${infRound(M.dd50.thr, 0)}% 的段才列：${M.dd50.segs.map(infSegName).join("、")}。這是那 ${M.dd50.segs.length} 段實際發生的變化，不是預測。`),
+      h("p", { class: "inf-warn ces-warn" }, `只有跌幅 ≥ ${infRound(M.dd50.thr, 0)}% 的段才列：${M.dd50.segs.map(infSegName).join("、")}。這是那 ${M.dd50.segs.length} 段實際發生的變化，不是預測。逐標的的期貨列，2006 年以前的段是舊口徑（大型投機客）、之後的段是對沖基金口徑，所以「兩段方向是否相同」比的不是同一群人；市場合成列兩段都是舊口徑。`),
       h("p", { class: "inf-warn ces-warn inf-dd70" }, h("b", {}, "跌 70% 時："), M.dd70.text),
       h("h4", { class: "inf-h4" }, "動作 × 事件（危機組；格子＝段前 → 低點附近，下面小字是段前 → 段後）"),
       infMatrix(M, M.groups.crisis, true),
