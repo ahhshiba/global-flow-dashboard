@@ -198,3 +198,1213 @@ def fnum(v, nd=1, suf="", sign=False):
     if x is None:
         return "—"
     return (f"{x:+}" if sign else f"{x}") + suf
+
+
+# ═════════════════════════ 以下是實作（判準在上面，跑過真資料後不改） ═════════════════════════
+import argparse
+import bisect
+import datetime as dt
+import hashlib
+import json
+import os
+import pathlib
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+OUT_DIR = ROOT / "data" / "infer"
+SRC = dict(cot="data/cot/site.json", prof="data/inst13f/profiles.json", hfagg="data/hfagg/site.json", nport="data/nport/site.json")
+HOLD_GLOB = "holdings_*.json"
+TPE = dt.timezone(dt.timedelta(hours=8))
+SEAL_ENV = "GFD_SELFTEST_SEALED"
+FORBIDDEN = ("因為", "所以", "可能", "預期", "將會")       # 事實句不准出現的字眼（selftest 檢查）
+TECH = ("科技", "通訊與網路媒體")
+DEF_CLASSES = ("bond", "cash", "commodity")
+NP_FAMS = ("aqr", "man")
+LIMITS = [
+    "危機（S&P 500 跌 ≥ 30%）只有 3 段：2000–02 .com、2008 金融海嘯、2020 新冠；任何「一致」都只是 2～3 段的描述，不是統計。",
+    "各來源的起始年不同，所以每一段能比的來源不同：CFTC 1995 起（舊口徑；對沖基金口徑 2006 起）、13F 1998 起（各家不同）、波克夏資產負債表 2009 起、聯準會 2012Q4～2025Q4（已停更）、Form PF 2013 起、N-PORT 2019Q3 起。2000 與 2008 兩段看不到 Form PF 與 N-PORT。",
+    "名目不是風險：期貨、選擇權與交換用名目金額，多空加起來可以超過 100%，也不等於會賠多少。",
+    "合計不是任何一家：Form PF 與聯準會是全體對沖基金的合計；13F「11 家合計」也只是這 11 家加起來，各年有資料的家數不同。",
+    "看得到的只是公開的那一塊：13F 只有美國上市股票的多頭；N-PORT 只有 AQR、Man 的幾檔公開基金；CFTC 只有期貨。看不到私募帳戶、交換、海外與真正的現金。",
+]
+TRAPS = [
+    "期貨淨部位上升可能只是空單回補（空單變少），不一定是新的做多；美債期貨的空單很大部分是基差交易。",
+    "13F 總值下降包含股價下跌：這裡另外列「淨買賣金額」與「科技＋通訊比重的主動變化」（主動 vs 漲跌拆解），才是自己買賣的部分。",
+    "Form PF 的比例分母是淨資產，大跌時淨資產自己也在跌：比例上升可能只是分母變小。",
+    "CFTC 兩個口徑（對沖基金口徑 2006 起、舊口徑 1995 起）是不同的人，不能接起來；這裡的市場合成一律用舊口徑（每一段同一口徑），逐標的那幾列 2006 年以前是舊口徑、以後是對沖基金口徑。",
+]
+ROUND_NOTE = "數字一律從未四捨五入的原始值只進位一次（ROUND_HALF_UP）；變化量＝兩端原始值相減後才進位，所以兩端進位後的差可能和變化量差 0.1。"
+
+
+def _load(rel, root=ROOT):
+    p = pathlib.Path(root) / rel
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _day(iso):
+    return dt.date(int(iso[:4]), int(iso[5:7]), int(iso[8:10]))
+
+
+def _ddays(a, b):
+    return (_day(b) - _day(a)).days
+
+
+def _qend(q):
+    y, k = int(q[:4]), int(q[-1])
+    return {1: f"{y}-03-31", 2: f"{y}-06-30", 3: f"{y}-09-30", 4: f"{y}-12-31"}[k]
+
+
+def _qlab(d):
+    return f"{d[:4]}Q{(int(d[5:7]) + 2) // 3}"
+
+
+def _fin(v):
+    return isinstance(v, (int, float)) and v == v and v not in (float("inf"), float("-inf"))
+
+
+# ───────────────────────── 讀資料：每個來源整理成時間序列 ─────────────────────────
+# 單一序列：dict(freq, dates, vals, prov)；多家：{機構: 單一序列}。vals 是原始值（未四捨五入），單位寫在 prov.unit。
+
+def _ser(freq, dates, vals, prov):
+    keep = [(d, v) for d, v in zip(dates, vals) if _fin(v)]
+    return dict(freq=freq, dates=[d for d, _ in keep], vals=[float(v) for _, v in keep], prov=prov)
+
+
+def load_sources(root=ROOT):
+    """回傳 (src, meta)。src[id] 是序列或多家序列；meta 記檔案雜湊與缺什麼。"""
+    root = pathlib.Path(root)
+    cot, prof, hf, npt = (_load(SRC[k], root) for k in ("cot", "prof", "hfagg", "nport"))
+    meta = dict(files={}, missing=[])
+    for k, rel in SRC.items():
+        p = root / rel
+        if p.exists():
+            meta["files"][rel] = hashlib.sha256(p.read_bytes()).hexdigest()[:12]
+        else:
+            meta["missing"].append(rel)
+    src = {}
+    # CFTC 舊口徑市場合成（每週，淨部位占未平倉比，site.json 存到小數 2 位）
+    if cot and cot.get("long"):
+        W = cot["long"]["weekly"]
+        for m in ("equity", "bond", "fx", "commodity"):
+            src[f"cot_{m}"] = _ser("w", W["dates"], W["pos"][m], dict(src=SRC["cot"], field=f"long.weekly.pos.{m}", unit="個百分點",
+                                   how="CFTC 舊口徑（非商業＝大型投機客）市場內各標的淨部位占未平倉比的平均（site.json 存到小數 2 位）"))
+            src[f"cotz_long_{m}"] = _ser("w", W["dates"], W["comp"][m], dict(src=SRC["cot"], field=f"long.weekly.comp.{m}", unit="z",
+                                         how="舊口徑市場合成 z（各標的 3 年 z 的平均）"))
+    if cot and cot.get("weekly"):
+        W = cot["weekly"]
+        for m in ("equity", "bond", "fx", "commodity"):
+            src[f"cotz_{m}"] = _ser("w", W["dates"], W["comp"][m], dict(src=SRC["cot"], field=f"weekly.comp.{m}", unit="z",
+                                    how="對沖基金口徑（Leveraged Funds／Managed Money）市場合成 z：市場內各標的淨部位占未平倉比的 3 年 z 分數平均（只用當時以前）"))
+    # 13F（年底；每家）
+    f13 = {}
+    if prof:
+        hold = {}
+        for hp in sorted((root / "data" / "inst13f").glob(HOLD_GLOB)):
+            H = _load(hp.relative_to(root), root)
+            if H:
+                hold[H.get("key") or hp.stem[len("holdings_"):]] = H
+        for I in prof.get("institutions") or []:
+            k = I["key"]
+            yrs = {}
+            for y in I.get("years") or []:
+                if y.get("not_q4"):
+                    continue
+                dc = y.get("decomp") or {}
+                sec = dc.get("sectors") or {}
+                tech = sum((sec.get(s) or {}).get("active", 0.0) for s in TECH) if sec else None
+                yrs[y["year"]] = dict(report=y["report"], eq=y.get("equity"), n_pos=y.get("n_pos"), vs=y.get("vs"),
+                                      tech_active=tech if dc else None, flow=dc.get("flow") if dc else None,
+                                      tech_w=sum((y.get("sectors") or {}).get(s, 0.0) for s in TECH) if y.get("sectors") else None)
+            latest = next((y for y in reversed(I.get("years") or []) if y.get("not_q4")), None)
+            for s in ((I.get("five") or {}).get("f13") or {}).get("series") or []:
+                w = s.get("w") or {}
+                rec = yrs.get(s["year"]) if not s.get("not_q4") else None
+                if rec is not None:
+                    rec["def_w"] = sum(w.get(c, 0.0) for c in DEF_CLASSES)
+                    rec["eq5"] = s.get("eq")
+                elif s.get("not_q4") and latest is not None and s.get("report") == latest["report"]:
+                    latest = dict(latest, def_w=sum(w.get(c, 0.0) for c in DEF_CLASSES), eq5=s.get("eq"))
+            H = hold.get(k)
+            for hy in (H or {}).get("years") or []:
+                o = hy.get("opts") or {}
+                put, call = (o.get("PUT") or {}).get("value") or 0, (o.get("CALL") or {}).get("value") or 0
+                tgt = yrs.get(hy["year"]) if not hy.get("not_q4") else (latest if latest is not None and hy.get("report") == latest["report"] else None)
+                if tgt is not None:
+                    tgt.update(put=put, call=call, put_acc=(hy.get("prov") or {}).get("acc"))
+            lat = None
+            if latest is not None:
+                lat = dict(report=latest["report"], eq=latest.get("equity"), n_pos=latest.get("n_pos"),
+                           tech_w=sum((latest.get("sectors") or {}).get(s, 0.0) for s in TECH) if latest.get("sectors") else None,
+                           def_w=latest.get("def_w"), eq5=latest.get("eq5"), put=latest.get("put"), call=latest.get("call"))
+            f13[k] = dict(label=I["label"], years=yrs, latest=lat)
+        # 波克夏資產負債表（年底，2009 起）
+        B = next((I for I in prof.get("institutions") or [] if I["key"] == "berkshire"), None)
+        bs = ((B or {}).get("five") or {}).get("bs") or {}
+        if bs.get("series"):
+            src["brk_cash"] = _ser("y", [f"{x['year']}-12-31" for x in bs["series"]],
+                                   [100.0 * ((x["pct"].get("cash") or 0.0) + (x["pct"].get("tbills") or 0.0)) for x in bs["series"]],
+                                   dict(src=SRC["prof"], field="institutions[berkshire].five.bs.series[].pct.cash＋tbills", unit="%",
+                                        how="波克夏年報資產負債表：（現金及約當現金＋短期美國國庫券）÷ 總資產（2016 年度起國庫券分開列）"))
+    src["f13"] = f13
+    # Form PF 合計（季）與聯準會（季，已停更）
+    if hf and hf.get("ok", True) and hf.get("dates"):
+        ds = hf["dates"]
+        M = {m["id"]: m for m in hf.get("markets") or []}
+        pv = lambda f, how: dict(src=SRC["hfagg"], field=f, unit="% 淨資產", how=how)
+        if "equity" in M:
+            src["pf_eq_long"] = _ser("q", ds, M["equity"]["long"], pv("markets[equity].long", "OFR Form PF 合計：股市多方名目 ÷ 淨資產"))
+            src["pf_eq_short"] = _ser("q", ds, M["equity"]["short"], pv("markets[equity].short", "OFR Form PF 合計：股市空方名目 ÷ 淨資產"))
+            src["pf_eq_net"] = _ser("q", ds, M["equity"]["net"], pv("markets[equity].net", "OFR Form PF 合計：股市（多 − 空）÷ 淨資產"))
+        if "bonds" in M:
+            src["pf_bond_net"] = _ser("q", ds, M["bonds"]["net"], pv("markets[bonds].net", "OFR Form PF 合計：債市（多 − 空）÷ 淨資產"))
+        if "fx" in M:
+            src["pf_fx_net"] = _ser("q", ds, M["fx"]["net"], pv("markets[fx].net", "OFR Form PF 合計：匯市（多 − 空）÷ 淨資產"))
+        if hf.get("cash"):
+            src["pf_cash"] = _ser("q", ds, hf["cash"]["long"], pv("cash.long", "OFR 九種策略的未設質現金比 × 該策略總資產相加 ÷ 全體淨資產（gfd/hfagg.py 回推）"))
+        if hf.get("gne_pct"):
+            src["pf_gne"] = _ser("q", ds, hf["gne_pct"], pv("gne_pct", "OFR Form PF 合計：總名目曝險（多＋空）÷ 淨資產"))
+        F = hf.get("fed") or {}
+        G = {g["id"]: g for g in F.get("groups") or []}
+        for gid, sid in (("cash", "fed_cash"), ("treasury", "fed_treasury"), ("equity", "fed_equity")):
+            if gid in G and F.get("dates"):
+                src[sid] = _ser("q", F["dates"], G[gid]["pct"], dict(src=SRC["hfagg"], field=f"fed.groups[{gid}].pct", unit="% 總資產",
+                                how=f"聯準會 Enhanced Financial Accounts 對沖基金資產負債表：{G[gid]['name']} ÷ 總資產（2025Q4 後停更）"))
+    # N-PORT（AQR、Man 公開基金，季）
+    npf = {}
+    if npt:
+        for I in npt.get("institutions") or []:
+            if I.get("key") not in NP_FAMS or not I.get("family"):
+                continue
+            rows = I["family"]
+            for m in ("equity", "bond", "fx", "commodity"):
+                vals = []
+                for r in rows:
+                    x = (r.get("markets") or {}).get(m) or {}
+                    vals.append(100.0 * ((x.get("long") or 0) - (x.get("short") or 0)) / r["nav"] if r.get("nav") else None)
+                npf.setdefault(m, {})[I["key"]] = _ser("q", [_qend(r["q"]) for r in rows], vals,
+                                                      dict(src=SRC["nport"], field=f"institutions[{I['key']}].family[].markets.{m}", unit="% 淨資產",
+                                                           how="這幾檔公開基金的名目曝險（多 − 空）相加 ÷ 淨資產相加"))
+    src["nport"] = npf
+    return src, dict(meta, cot=cot, prof=prof, hf=hf)
+
+
+def load_prices(root=ROOT):
+    """價格（背景）：系統既有的 Yahoo 日線（gfd/cot.py load_prices，不連網）。"""
+    from . import cot as C
+    p = C.load_prices(pathlib.Path(root) / "data" / "raw")
+    return {k: p.get(("d", s)) for k, s in (("spx", "^GSPC"), ("us10y", "^TNX"), ("dxy", "DX-Y.NYB"), ("gold", "GC=F"), ("jpy", "JPY=X"))}
+
+
+def _fri(prices, key, tue):
+    from . import cot as C
+    p = prices.get(key)
+    if not p or not p[0]:
+        return None
+    return C._fri_close(p[0], p[1], tue)
+
+
+def px_move(prices, key, a, b):
+    """價格變化（原始值）：殖利率是 bp，日圓是日圓兌美元（USD/JPY 取倒數）的 %，其他是 %。"""
+    x, y = _fri(prices, key, a), _fri(prices, key, b)
+    if x is None or y is None or not x or not y:
+        return None, None, None
+    if key == "us10y":
+        return (y - x) * 100.0, x, y
+    if key == "jpy":
+        return 100.0 * (x / y - 1.0), x, y
+    return 100.0 * (y / x - 1.0), x, y
+
+
+# ───────────────────────── 時點 ─────────────────────────
+
+def _idx_le(dates, day):
+    i = bisect.bisect_right(dates, day) - 1
+    return i if i >= 0 else None
+
+
+def seg_points(S, seg):
+    """一個序列在一段裡的三個時點（索引；PREREG.points）。回傳 dict(pre, low, post)，沒有就是 None。"""
+    ds, f = S["dates"], S["freq"]
+    if not ds:
+        return dict(pre=None, low=None, post=None)
+    if f == "w":
+        def at(day):
+            if not day:
+                return None
+            i = _idx_le(ds, day)
+            return i if i is not None and ds[i] == day else None
+        aft = seg.get("after") or {}
+        return dict(pre=at(seg.get("pre_rep")), low=at(seg.get("trough_rep")), post=at(aft.get("date")) if aft.get("weeks", 0) > 0 else None)
+    pre = bisect.bisect_left(ds, seg["start"]) - 1
+    pre = pre if pre >= 0 else None
+    tr = seg["trough_date"]
+    tol = PREREG["low_tol_days"][f]
+    cand = [(abs(_ddays(tr, d)), j) for j, d in enumerate(ds) if (pre is None or j > pre) and abs(_ddays(tr, d)) <= tol]
+    low = min(cand)[1] if cand and pre is not None else None
+    cut = (_day(tr) + dt.timedelta(days=PREREG["post_days"])).isoformat()
+    post = bisect.bisect_left(ds, cut)
+    if low is not None and post <= low:
+        post = low + 1
+    post = post if post < len(ds) and pre is not None else None
+    return dict(pre=pre, low=low, post=post)
+
+
+# ───────────────────────── 13F：兩個年底之間的量 ─────────────────────────
+
+def f13_ok(rec):
+    return rec is not None and (rec.get("n_pos") or 0) >= PREREG["f13_min_pos"]
+
+
+def f13_span(yrs, y0, y1, what):
+    """13F 一家從 y0 年底到 y1 年底的量（原始值）：value＝總值變化 %、flow＝淨買賣合計占 y0 股票部位 %、tech＝科技＋通訊主動變化（個百分點）、
+    def＝看穿 ETF 防禦類比例變化（個百分點）、put＝PUT 占 PUT＋CALL 的變化（個百分點）。沒資料＝None。"""
+    if y0 is None or y1 is None or y1 <= y0:
+        return None
+    a, b = yrs.get(y0), yrs.get(y1)
+    if not f13_ok(a) or not f13_ok(b):
+        return None
+    if what == "value":
+        return 100.0 * (b["eq"] / a["eq"] - 1.0) if a.get("eq") and b.get("eq") else None
+    if what in ("flow", "tech"):
+        tot = 0.0
+        for y in range(y0 + 1, y1 + 1):
+            r = yrs.get(y)
+            if not f13_ok(r) or r.get("vs") != y - 1 or not f13_ok(yrs.get(y - 1)):
+                return None
+            v = r.get("flow") if what == "flow" else r.get("tech_active")
+            if v is None:
+                return None
+            tot += v
+        return 100.0 * tot / a["eq"] if what == "flow" else 100.0 * tot
+    if what == "def":
+        return 100.0 * (b["def_w"] - a["def_w"]) if a.get("def_w") is not None and b.get("def_w") is not None else None
+    if what == "put":
+        sa, sb = (a.get("put") or 0) + (a.get("call") or 0), (b.get("put") or 0) + (b.get("call") or 0)
+        if not sa or not sb:
+            return None
+        return 100.0 * (b["put"] / sb - a["put"] / sa)
+    raise ValueError(what)
+
+
+F13_WHAT = dict(f13_value="value", f13_flow="flow", f13_tech="tech", f13_def="def", f13_put="put")
+
+
+def _yr(iso):
+    return int(iso[:4]) if iso else None
+
+
+def f13_points(seg):
+    """13F 的段前／低點附近／段後年底（同 seg_points 的年資料規則，用一條虛擬的年底序列）。"""
+    ds = [f"{y}-12-31" for y in range(1990, 2031)]
+    P = seg_points(dict(freq="y", dates=ds, vals=[0.0] * len(ds)), seg)
+    return {k: (_yr(ds[v]) if v is not None and ds[v] <= dt.date.today().isoformat() else None) for k, v in P.items()}
+
+
+# ───────────────────────── 推論 1：大跌時錢往哪裡移 ─────────────────────────
+
+def _cell(d, thr, **kw):
+    return dict(dir=direction(d, thr), d=d, **kw)
+
+
+def _multi_cell(per, thr):
+    """多家的格子：per＝{機構: 變化量或 None}。"""
+    dirs = {k: direction(v, thr) for k, v in per.items()}
+    md, cnt, n = majority(list(dirs.values()))
+    return dict(dir=md, n_inst=n, cnt=cnt, per={k: dict(d=v, dir=dirs[k]) for k, v in per.items() if v is not None})
+
+
+def action_cells(src, seg, aid, kind, thr_key, cot_site=None):
+    """一個動作在一段的格子：pre→低點 與 pre→段後 兩個變化。"""
+    thr = PREREG["flat"][thr_key]
+    if kind == "cftc" and aid in ("cot_equity", "cot_bond", "cot_fx", "cot_commodity"):
+        S = src.get(aid)
+        if not S:
+            return None
+        P = seg_points(S, seg)
+        v = S["vals"]
+        if P["pre"] is None or P["low"] is None:
+            return dict(dir=None, why="這一段沒有對得上的部位日")
+        out = _cell(v[P["low"]] - v[P["pre"]], thr, a=v[P["pre"]], b=v[P["low"]], da=S["dates"][P["pre"]], db=S["dates"][P["low"]])
+        if P["post"] is not None:
+            out.update(d_post=v[P["post"]] - v[P["pre"]], dc=S["dates"][P["post"]], dir_post=direction(v[P["post"]] - v[P["pre"]], thr))
+        return out
+    if kind == "cftc":
+        x = (seg.get("insts") or {}).get(aid[4:])
+        if not x or x.get("d") is None:
+            return dict(dir=None, why="這一段沒有這個標的")
+        return _cell(x["d"], thr, a=x.get("a"), b=x.get("b"), da=seg["pre_rep"], db=seg["trough_rep"], basis=seg.get("basis"))
+    if kind == "13f":
+        P = f13_points(seg)
+        what = F13_WHAT[aid]
+        per = {k: f13_span(I["years"], P["pre"], P["low"], what) for k, I in src.get("f13", {}).items()}
+        c = _multi_cell(per, thr)
+        c.update(ya=P["pre"], yb=P["low"])
+        perp = {k: f13_span(I["years"], P["pre"], P["post"], what) for k, I in src.get("f13", {}).items()}
+        cp = _multi_cell(perp, thr)
+        c.update(dir_post=cp["dir"], cnt_post=cp["cnt"], n_post=cp["n_inst"], yc=P["post"])
+        if not c["n_inst"]:
+            c["why"] = ("年底資料離低點超過 183 天" if P["low"] is None else "這幾年沒有可比的 13F")
+        return c
+    if kind == "nport":
+        m = aid[3:]
+        fams = (src.get("nport") or {}).get(m) or {}
+        per, perp, dd = {}, {}, {}
+        for k, S in fams.items():
+            P = seg_points(S, seg)
+            v = S["vals"]
+            per[k] = v[P["low"]] - v[P["pre"]] if P["pre"] is not None and P["low"] is not None else None
+            perp[k] = v[P["post"]] - v[P["pre"]] if P["pre"] is not None and P["post"] is not None else None
+            if per[k] is not None:
+                dd[k] = (S["dates"][P["pre"]], S["dates"][P["low"]])
+        c = _multi_cell(per, thr)
+        c["dates"] = dd
+        c["dir_post"] = _multi_cell(perp, thr)["dir"]
+        if not c["n_inst"]:
+            c["why"] = "N-PORT 2019Q3 起"
+        return c
+    S = src.get(aid)
+    if not S:
+        return dict(dir=None, why="沒有這個來源")
+    P = seg_points(S, seg)
+    v = S["vals"]
+    if P["pre"] is None or P["low"] is None:
+        first = S["dates"][0] if S["dates"] else "—"
+        return dict(dir=None, why=(f"資料 {first[:4]} 起" if S["dates"] and seg["start"] <= first else "低點附近沒有一筆（離低點太遠）" if P["pre"] is not None else "沒有段前的資料"))
+    out = _cell(v[P["low"]] - v[P["pre"]], thr, a=v[P["pre"]], b=v[P["low"]], da=S["dates"][P["pre"]], db=S["dates"][P["low"]])
+    if P["post"] is not None:
+        out.update(d_post=v[P["post"]] - v[P["pre"]], dc=S["dates"][P["post"]], dir_post=direction(v[P["post"]] - v[P["pre"]], thr))
+    return out
+
+
+def price_cells(prices, seg):
+    out = {}
+    for pid, _, thr_key in PRICES:
+        key = pid[3:]
+        d, a, b = px_move(prices, key, seg["pre_rep"], seg["trough_rep"])
+        c = _cell(d, PREREG["flat"][thr_key], a=a, b=b, da=seg["pre_rep"], db=seg["trough_rep"])
+        aft = seg.get("after") or {}
+        if aft.get("weeks", 0) > 0:
+            dp, _, _ = px_move(prices, key, seg["pre_rep"], aft["date"])
+            c.update(d_post=dp, dir_post=direction(dp, PREREG["flat"][thr_key]), dc=aft["date"])
+        if d is None:
+            c["why"] = "沒有價格"
+        out[pid] = c
+    return out
+
+
+def _seg_meta(seg):
+    return dict(id=seg["id"], name=seg["name"], group=seg["group"], dd=seg["dd"], peak=seg.get("peak_date"), start=seg["start"],
+                trough=seg["trough_date"], pre_rep=seg["pre_rep"], trough_rep=seg["trough_rep"], post_rep=(seg.get("after") or {}).get("date"),
+                basis=seg.get("basis"))
+
+
+def _fmt_d(aid_or_unit, d):
+    """變化量的文字（從原始值進位一次）。"""
+    if d is None:
+        return "—"
+    if aid_or_unit == "bp":
+        return fnum(d, 0, "bp", sign=True)
+    if aid_or_unit == "%":
+        return fnum(d, 1, "%", sign=True)
+    return fnum(d, 1, " 個百分點", sign=True)
+
+
+def _unit_of(aid):
+    if aid in ("f13_value", "f13_flow", "px_spx", "px_dxy", "px_gold", "px_jpy"):
+        return "%"
+    if aid == "px_us10y":
+        return "bp"
+    return "pp"
+
+
+def _txt_cell(aid, c):
+    """格子的一句（事實）：方向＋變化量；多家格子寫各方向家數。"""
+    if not c or c.get("dir") is None:
+        return "沒資料" + (f"（{c['why']}）" if c and c.get("why") else "")
+    if "cnt" in c:
+        k = c["cnt"]
+        return f"{c['dir']}（↑{k['↑']}／↓{k['↓']}／持平{k['持平']}，共 {c['n_inst']} 家）"
+    return f"{c['dir']} {_fmt_d(_unit_of(aid), c['d'])}"
+
+
+def infer_moves(src, prices, cot):
+    segs = [s for s in (cot or {}).get("crisis") or [] if s.get("group") in ("crisis", "correction")]
+    segs.sort(key=lambda s: s["start"])
+    rows = []
+    for aid, kind, name, thr_key in ACTIONS:
+        cells = {s["id"]: action_cells(src, s, aid, kind, thr_key) for s in segs}
+        rows.append(dict(id=aid, kind=kind, name=name, thr=PREREG["flat"][thr_key], unit=_unit_of(aid), cells=cells))
+    pcells = {s["id"]: price_cells(prices, s) for s in segs}
+    prow = [dict(id=pid, kind="price", name=nm, thr=PREREG["flat"][tk], unit=_unit_of(pid), cells={sid: pcells[sid][pid] for sid in pcells})
+            for pid, nm, tk in PRICES]
+    groups = {}
+    for g in ("crisis", "correction"):
+        ids = [s["id"] for s in segs if s["group"] == g]
+        for r in rows + prow:
+            dirs = [(r["cells"][i] or {}).get("dir") for i in ids]
+            dirs = [d if d != "不一致" else "不一致" for d in dirs]
+            got = [d for d in dirs if d is not None]
+            cnt = {k: sum(1 for d in got if d == k) for k in ("↑", "↓", "持平", "不一致")}
+            ok, dd, n = consistent(dirs)
+            r.setdefault("sum", {})[g] = dict(n=n, cnt=cnt, consistent=ok, dir=dd, n_seg=len(ids),
+                                               kn=(f"{max(cnt['↑'], cnt['↓'])}/{n}" if n else "0/0"),
+                                               top=("↑" if cnt["↑"] > cnt["↓"] else "↓" if cnt["↓"] > cnt["↑"] else "持平" if cnt["持平"] and not (cnt["↑"] or cnt["↓"]) else "平手"))
+            r["sum"][g]["grade"] = grade(n, ok)
+        groups[g] = ids
+    # 整卡等級（PREREG.chance）：危機組
+    ns = [r["sum"]["crisis"]["n"] for r in rows]
+    n_cons = sum(1 for r in rows if r["sum"]["crisis"]["consistent"])
+    n_comp = sum(1 for n in ns if n >= 2)
+    exp = chance_expect(ns)
+    card_grade = "資料不足" if n_comp < 1 else ("有一點跡象" if n_cons > exp else "看不出來")
+    # 跌 50%／70%
+    big = [s for s in segs if (s.get("dd") or 0) >= PREREG["dd50"]]
+    huge = [s for s in segs if (s.get("dd") or 0) >= PREREG["dd70"]]
+    dd50 = dict(thr=PREREG["dd50"], segs=[_seg_meta(s) for s in big], rows=[])
+    for r in rows + prow:
+        vals = [(s["id"], (r["cells"][s["id"]] or {}).get("d")) for s in big]
+        dirs = [(r["cells"][s["id"]] or {}).get("dir") for s in big]
+        got = [v for _, v in vals if v is not None]
+        if not any(d is not None for d in dirs):
+            continue                      # 兩段都沒資料的來源不列（例：Form PF、N-PORT 2013／2019 起）
+        if r["kind"] in ("13f", "nport"):
+            dd50["rows"].append(dict(id=r["id"], name=r["name"], kind=r["kind"], unit=r["unit"], multi=True,
+                                     cells={s["id"]: _txt_cell(r["id"], r["cells"][s["id"]]) for s in big}, n=sum(1 for d in dirs if d is not None)))
+            continue
+        dd50["rows"].append(dict(id=r["id"], name=r["name"], kind=r["kind"], unit=r["unit"], multi=False,
+                                 vals={sid: v for sid, v in vals}, lo=min(got) if got else None, hi=max(got) if got else None, n=len(got),
+                                 dirs=dirs, same=len(got) >= 2 and len(set(d for d in dirs if d)) == 1,
+                                 text=(f"{_fmt_d(r['unit'], min(got))}～{_fmt_d(r['unit'], max(got))}" if len(got) >= 2 else _fmt_d(r["unit"], got[0]) if got else "沒資料")))
+    dd70 = dict(thr=PREREG["dd70"], n=len(huge), segs=[_seg_meta(s) for s in huge],
+                text=("樣本裡沒有跌幅 ≥ 65% 的段（資料 1995 年起；1929 年那種跌法不在資料內）：沒有樣本，無法推論，也不外插。" if not huge
+                      else f"跌幅 ≥ 65% 的有 {len(huge)} 段。"))
+    if not huge:
+        dd70["answer"] = "沒有樣本，無法推論"
+    return dict(segs=[_seg_meta(s) for s in segs], groups=groups, rows=rows, prices=prow, n_cons=n_cons, n_comp=n_comp, expect=exp,
+                grade=card_grade, dd50=dd50, dd70=dd70)
+
+
+# ───────────────────────── 推論 3：大跌之前，機構有沒有先動 ─────────────────────────
+
+def _median(xs):
+    xs = sorted(xs)
+    n = len(xs)
+    if not n:
+        return None
+    return xs[n // 2] if n % 2 else (xs[n // 2 - 1] + xs[n // 2]) / 2.0
+
+
+def pct_rank(null, x):
+    """x 在隨機分布裡的百分位：≤ x 的比例 × 100（原始值）。"""
+    if x is None or not null:
+        return None
+    return 100.0 * sum(1 for v in null if v <= x) / len(null)
+
+
+def draw_null(pool, key):
+    """從可抽的讀數裡抽 DRAWS 次（有放回；種子＝(SEED, 量的序號)，可重現）。"""
+    import numpy as np
+    if not pool:
+        return []
+    rng = np.random.default_rng([SEED, key])
+    idx = rng.integers(0, len(pool), size=DRAWS)
+    return [pool[int(i)] for i in idx]
+
+
+def _far(day, peaks, days):
+    return all(abs(_ddays(day, p)) > days for p in peaks)
+
+
+def lead_series_reading(S, peak, back):
+    """單一序列：高點（含）以前最後一筆 vs 往前 back 筆（週／季）或 back 年（年）。回傳 (變化, 日期 a, 日期 b)。"""
+    ds, v = S["dates"], S["vals"]
+    i = _idx_le(ds, peak)
+    if i is None:
+        return None, None, None
+    if S["freq"] == "y":
+        if ds[i] == peak:
+            i -= 1
+        tgt = f"{int(ds[i][:4]) - back}-12-31" if i >= 0 else None
+        j = ds.index(tgt) if tgt in ds else None
+    else:
+        if S["freq"] == "q" and ds[i] == peak:
+            i -= 1
+        j = i - back if i - back >= 0 else None
+        if j is not None and S["freq"] == "q" and _qlab(ds[j]) != _qlab_shift(ds[i], -back):
+            j = None             # 中間缺季（例如 2013Q2）就不算
+    if i < 0 or j is None:
+        return None, None, None
+    return v[i] - v[j], ds[j], ds[i]
+
+
+def _qlab_shift(d, k):
+    y, q = int(d[:4]), (int(d[5:7]) + 2) // 3
+    t = y * 4 + (q - 1) + k
+    return f"{t // 4}Q{t % 4 + 1}"
+
+
+def _ye_before(peak):
+    y = int(peak[:4])
+    return y - 1 if peak[5:] != "12-31" else y
+
+
+def infer_lead(src, cot):
+    segs = sorted([s for s in (cot or {}).get("crisis") or [] if s.get("peak_date")], key=lambda s: s["peak_date"])
+    peaks = [dict(id=s["id"], name=s["name"], group=s["group"], peak=s["peak_date"], dd=s["dd"]) for s in segs]
+    pdays = [p["peak"] for p in peaks]
+    f13 = src.get("f13") or {}
+    out = []
+    for li, (lid, name, want) in enumerate(LEAD):
+        rows, pool, unit = [], [], "pp"
+        if lid.startswith("l_f13"):
+            what = {"l_f13_tech": "tech", "l_f13_def": "def", "l_f13_put": "put"}[lid]
+            thr = PREREG["flat"]["putshare_pp" if what == "put" else "share_pp"]
+            for p in peaks:
+                y0 = _ye_before(p["peak"])
+                pre = {k: f13_span(I["years"], y0 - 1, y0, what) for k, I in f13.items()}
+                post = {k: f13_span(I["years"], y0, y0 + 1, what) for k, I in f13.items()}
+                dpre = {k: direction(v, thr) for k, v in pre.items() if v is not None}
+                dpost = {k: direction(v, thr) for k, v in post.items() if v is not None}
+                both = [k for k in dpre if k in dpost]
+                cut = "↓" if want == "↓" else "↑"     # 「先離開」的方向
+                md, cnt, n = majority(list(dpre.values()))
+                rows.append(dict(p, ya=y0 - 1, yb=y0, yc=y0 + 1, n=n, cnt=cnt, dir=md,
+                                 stat=_median([v for v in pre.values() if v is not None]),
+                                 first=sum(1 for k in dpre if dpre[k] == cut),
+                                 after_only=sum(1 for k in both if dpre[k] != cut and dpost[k] == cut),
+                                 neither=sum(1 for k in both if dpre[k] != cut and dpost[k] != cut),
+                                 n_both=len(both), per={k: dict(pre=pre[k], post=post.get(k)) for k in pre if pre[k] is not None}))
+            years = sorted({y for I in f13.values() for y in I["years"]})
+            for y in years:
+                if not _far(f"{y}-12-31", pdays, 365):
+                    continue
+                vals = [f13_span(I["years"], y - 1, y, what) for I in f13.values()]
+                vals = [v for v in vals if v is not None]
+                if len(vals) >= 2:
+                    pool.append(_median(vals))
+            npool = len(pool)
+        else:
+            if lid == "l_brk_cash":
+                S, back, thr, gap = src.get("brk_cash"), PREREG["lead"]["brk_years"], PREREG["flat"]["share_pp"], 365
+            elif lid in ("l_pf_eq_net", "l_pf_cash"):
+                S, back, thr, gap = src.get(lid[2:]), PREREG["lead"]["pf_quarters"], PREREG["flat"]["share_pp"], 183
+            else:
+                S, back, thr, gap = src.get("cot_equity"), (13 if lid == "l_cot13" else 26), PREREG["flat"]["cftc_pp"], 26 * 7
+            for p in peaks:
+                d, a, b = lead_series_reading(S, p["peak"], back) if S else (None, None, None)
+                rows.append(dict(p, d=d, da=a, db=b, dir=direction(d, thr), stat=d))
+            if S:
+                for k in range(len(S["dates"])):
+                    day = S["dates"][k]
+                    if not _far(day, pdays, gap):
+                        continue
+                    d, _, _ = lead_series_reading(S, (_day(day) + dt.timedelta(days=1)).isoformat() if S["freq"] != "w" else day, back)
+                    if d is not None:
+                        pool.append(d)
+            npool = len(pool)
+        null = draw_null(pool, li)
+        for r in rows:
+            r["pct"] = pct_rank(null, r.get("stat"))
+        cr = [r for r in rows if r["group"] == "crisis"]
+        dirs = [r["dir"] for r in cr]
+        ok, dd, n = consistent(dirs)
+        pcts = [r["pct"] for r in cr if r.get("pct") is not None]
+        mp = sum(pcts) / len(pcts) if pcts else None
+        lo, hi = PREREG["separable"]
+        sep = None if mp is None else (mp <= lo or mp >= hi)
+        g = grade(n, ok, separable=sep)
+        co = [r for r in rows if r["group"] == "correction"]
+        cd = [r["dir"] for r in co if r["dir"] is not None]
+        out.append(dict(id=lid, name=name, want=want, rows=rows, n_crisis=n, consistent=ok, dir=dd, mean_pct=mp, separable=sep, grade=g,
+                        leave=(ok and dd == want), n_pool=npool, n_null=len(null),
+                        corr=dict(n=len(cd), leave=sum(1 for d in cd if d == want), other=sum(1 for d in cd if d != want))))
+    comp = [m for m in out if m["n_crisis"] >= 2]
+    good = [m for m in comp if m["grade"] == "有一點跡象" and m["leave"]]
+    card = "資料不足" if len(comp) < 2 else ("有一點跡象" if len(good) * 2 >= len(comp) else "看不出來")
+    return dict(peaks=peaks, measures=out, n_comp=len(comp), n_good=len(good), grade=card)
+
+
+# ───────────────────────── 推論 4：現在的位置 ─────────────────────────
+
+def f13_agg(f13):
+    """11 家 13F 合計（年底＋最新一季）：{日期: dict(tech, def, pc, n, insts)}。分子分母都是有資料各家相加。"""
+    by = {}
+    for k, I in f13.items():
+        recs = [(r["report"], r) for y, r in I["years"].items()] + ([(I["latest"]["report"], I["latest"])] if I.get("latest") else [])
+        for d, r in recs:
+            if not f13_ok(r) or not r.get("eq"):
+                continue
+            b = by.setdefault(d, dict(eq=0.0, tech=0.0, eq5=0.0, dfn=0.0, put=0.0, call=0.0, insts=[], n_t=0, n_d=0, n_o=0))
+            b["insts"].append(k)
+            if r.get("tech_w") is not None:
+                b["eq"] += r["eq"]
+                b["tech"] += r["eq"] * r["tech_w"]
+                b["n_t"] += 1
+            if r.get("def_w") is not None and r.get("eq5"):
+                b["eq5"] += r["eq5"]
+                b["dfn"] += r["eq5"] * r["def_w"]
+                b["n_d"] += 1
+            if r.get("put") is not None:
+                b["put"] += r.get("put") or 0
+                b["call"] += r.get("call") or 0
+                b["n_o"] += 1 if (r.get("put") or 0) + (r.get("call") or 0) > 0 else 0
+    out = {}
+    for d, b in sorted(by.items()):
+        out[d] = dict(tech=100.0 * b["tech"] / b["eq"] if b["eq"] else None, dfn=100.0 * b["dfn"] / b["eq5"] if b["eq5"] else None,
+                      pc=b["put"] / b["call"] if b["call"] else None, n=len(b["insts"]), insts=sorted(b["insts"]), n_opt=b["n_o"],
+                      put=b["put"], call=b["call"])
+    return out
+
+
+def _hist_pct(vals, x):
+    """x 在自己歷史（含自己）裡的百分位：≤ x 的比例 × 100。"""
+    v = [a for a in vals if a is not None]
+    return 100.0 * sum(1 for a in v if a <= x) / len(v) if v and x is not None else None
+
+
+def infer_now(src):
+    freq_of = {}
+    S = {}
+    for nid, _ in NOW:
+        key = nid[2:]
+        if key.startswith("cot_"):
+            S[nid] = src.get("cotz_" + key[4:])
+        elif key in ("f13_tech", "f13_def", "f13_pc"):
+            agg = f13_agg(src.get("f13") or {})
+            fld = {"f13_tech": "tech", "f13_def": "dfn", "f13_pc": "pc"}[key]
+            ds = [d for d in agg if agg[d][fld] is not None]
+            S[nid] = dict(freq="y", dates=ds, vals=[agg[d][fld] for d in ds], ninst=[agg[d]["n_opt" if fld == "pc" else "n"] for d in ds],
+                          prov=dict(src=f"{SRC['prof']}＋data/inst13f/holdings_*.json", unit="%" if fld != "pc" else "倍",
+                                    field={"tech": "institutions[].years[].sectors（科技＋通訊與網路媒體）× equity",
+                                           "dfn": "institutions[].five.f13.series[].w（bond＋cash＋commodity）× eq",
+                                           "pc": "holdings_*.json years[].opts.PUT.value ÷ CALL.value"}[fld],
+                                    how="有資料各家的分子相加 ÷ 分母相加（每年有資料的家數不同；最新一季＝2026-09-30）"))
+        else:
+            S[nid] = src.get(key)
+    rows = []
+    for nid, name in NOW:
+        s = S.get(nid)
+        if not s or not s["dates"]:
+            rows.append(dict(id=nid, name=name, cur=None))
+            continue
+        i = len(s["dates"]) - 1
+        cur, cd = s["vals"][i], s["dates"][i]
+        f = s["freq"]
+        stale = PREREG["now_stale_days"][f]
+        refs = {}
+        for rid, rname, rday in PREREG["now_refs"]:
+            j = _idx_le(s["dates"], rday)
+            if j is None or _ddays(s["dates"][j], rday) > stale:
+                refs[rid] = None
+                continue
+            refs[rid] = dict(v=s["vals"][j], date=s["dates"][j], ninst=s["ninst"][j] if s.get("ninst") else None, cmp=("現在較高" if cur > s["vals"][j] else "現在較低" if cur < s["vals"][j] else "一樣"),
+                             d=cur - s["vals"][j])
+        rows.append(dict(id=nid, name=name, cur=cur, date=cd, freq=f, unit=s["prov"].get("unit"), pct=_hist_pct(s["vals"], cur),
+                         first=s["dates"][0], n_hist=len(s["vals"]), refs=refs, prov=s["prov"], ninst=(s.get("ninst") or [None])[i] if s.get("ninst") else None,
+                         stopped=nid.startswith("n_fed")))
+    return dict(rows=rows, refs=[dict(id=a, name=b, date=c) for a, b, c in PREREG["now_refs"]], grade=PREREG["now_grade"])
+
+
+# ───────────────────────── 句子（事實句與推論句分開；全部由規則產生） ─────────────────────────
+FEW_INST = 5           # 顯示規則：13F 合計那時有資料（PUT÷CALL：有選擇權）的家數 < 5 家時，在比較旁邊寫出家數
+CORR_SHOW = 0.75        # 顯示規則（不是檢定）：修正組裡同一方向的段數占 ≥ 75%、而且 n ≥ 5 的動作，列進事實句
+UNIT_TXT = {"%": "%", "% 淨資產": "%", "% 總資產": "%", "個百分點": "%", "z": "", "倍": " 倍"}
+
+
+def _lvl(v, unit, nd=1):
+    if v is None:
+        return "—"
+    if unit == "z":
+        return fnum(v, 2)
+    if unit == "倍":
+        return fnum(v, 2, " 倍")
+    return fnum(v, nd, "%")
+
+
+def _seg_short(name):
+    return name.split(" ", 1)[1] if " " in name else name
+
+
+def moves_text(R):
+    segs = {s["id"]: s for s in R["segs"]}
+    cr = R["groups"]["crisis"]
+    F, INF = [], []
+    names = "、".join(segs[i]["name"] for i in cr)
+    F.append(f"危機組 {len(cr)} 段：{names}；修正組 {len(R['groups']['correction'])} 段。")
+    for r in R["prices"]:
+        s = r["sum"]["crisis"]
+        ds = [r["cells"][i].get("d") for i in cr if r["cells"][i].get("d") is not None]
+        if s["n"]:
+            F.append(f"價格（背景）{r['name']}：危機組 {s['n']} 段裡 ↑ {s['cnt']['↑']} 段、↓ {s['cnt']['↓']} 段、持平 {s['cnt']['持平']} 段"
+                     + (f"（{_fmt_d(r['unit'], min(ds))}～{_fmt_d(r['unit'], max(ds))}）" if len(ds) >= 2 else "") + "。")
+    cons = [r for r in R["rows"] if r["sum"]["crisis"]["consistent"]]
+    F.append(f"資金動作 {len(R['rows'])} 個，危機組有 2 段以上可比的 {R['n_comp']} 個；其中每段方向都相同的 {R['n_cons']} 個"
+             + ("：" + "、".join(f"{r['name']}（{r['sum']['crisis']['dir']} {r['sum']['crisis']['kn']}）" for r in cons) if cons else "") + "。")
+    for r in R["rows"]:
+        s = r["sum"]["correction"]
+        top = max(s["cnt"]["↑"], s["cnt"]["↓"])
+        if s["n"] >= 5 and top >= CORR_SHOW * s["n"]:
+            F.append(f"修正組：{r['name']} {s['n']} 段裡 {'↑' if s['cnt']['↑'] >= s['cnt']['↓'] else '↓'} {top} 段。")
+    INF.append(f"推論：危機組可比的 {R['n_comp']} 個動作裡 {R['n_cons']} 個三段（或兩段）同向；如果每段方向都是擲銅板，純運氣一致的個數約 {fnum(R['expect'], 1)} 個。"
+               f"等級：{R['grade']}（樣本：危機 {len(cr)} 段、修正 {len(R['groups']['correction'])} 段；比了 {R['n_comp']} 個動作）。")
+    if R["grade"] != "有一點跡象":
+        INF.append("所以「大跌時錢固定去哪裡」這個說法，這批資料撐不住；同向的那幾個也只有 2～3 段，不能當規律。")
+    return F, INF
+
+
+def dd50_text(R):
+    D50 = R["dd50"]
+    segs = D50["segs"]
+    F = [f"跌幅 ≥ {fnum(D50['thr'], 0)}% 的段只有 {len(segs)} 段：" + "、".join(f"{s['name']}（S&P 500 高點→低點 −{fnum(s['dd'], 1)}%）" for s in segs) + "。"]
+    for r in D50["rows"]:
+        if r["multi"]:
+            F.append(f"{r['name']}：" + "；".join(f"{_seg_short(s['name'])} {r['cells'][s['id']]}" for s in segs) + "。")
+        elif r["n"]:
+            F.append(f"{r['name']}：" + "、".join(f"{_seg_short(s['name'])} {_fmt_d(r['unit'], r['vals'][s['id']]) if r['vals'][s['id']] is not None else '沒資料'}" for s in segs)
+                     + (f"；範圍 {r['text']}" if r["n"] >= 2 else "") + "。")
+    return F
+
+
+def lead_text(L):
+    F, INF = [], []
+    for m in L["measures"]:
+        cr = [r for r in m["rows"] if r["group"] == "crisis"]
+        bits = []
+        for r in cr:
+            yr = r["peak"][:4]
+            if m["id"].startswith("l_f13"):
+                if not r["n"]:
+                    bits.append(f"{yr} 高點沒資料")
+                    continue
+                verb = "減" if m["want"] == "↓" else "升"
+                bits.append(f"{yr} 高點前一年{verb}的 {r['first']}/{r['n']} 家、高點後一年才{verb}的 {r['after_only']} 家（前後兩年都有資料的 {r['n_both']} 家）")
+            else:
+                bits.append(f"{yr} 高點 {_fmt_d('pp', r['d'])}（{r['da']}→{r['db']}）" if r.get("d") is not None else f"{yr} 高點沒資料")
+        pc = [f"{r['peak'][:4]} 第 {fnum(r['pct'], 0)}" for r in cr if r.get("pct") is not None]
+        F.append(f"{m['name']}：" + "；".join(bits) + "。"
+                 + (f"隨機對照百分位：{'、'.join(pc)}（可抽的讀數 {m['n_pool']} 個，抽 {m['n_null']} 次）。" if pc else "")
+                 + (f"修正組 {m['corr']['n']} 個高點裡往「先離開」方向的 {m['corr']['leave']} 個。" if m["corr"]["n"] else ""))
+    INF.append(f"推論：危機高點可比的 {L['n_comp']} 個量裡，{L['n_good']} 個三個（或兩個）危機高點前都往「先離開」方向、而且和隨機對照分得開。"
+               f"等級：{L['grade']}（樣本：危機高點 3 個、修正 {sum(1 for p in L['peaks'] if p['group'] == 'correction')} 個；比了 {len(L['measures'])} 個量）。")
+    return F, INF
+
+
+def now_text(N):
+    F = []
+    for r in N["rows"]:
+        if r.get("cur") is None:
+            F.append(f"{r['name']}：沒資料。")
+            continue
+        few = "家有選擇權" if r["id"] == "n_f13_pc" else "家有資料"
+        cmp = "；".join(f"比 {x['date']} {'高' if x['cmp'] == '現在較高' else '低' if x['cmp'] == '現在較低' else '一樣'}"
+                       + (f"（那時只有 {x['ninst']} {few}）" if x.get("ninst") is not None and x["ninst"] < FEW_INST else "") for x in r["refs"].values() if x)
+        F.append(f"{r['name']}：{_lvl(r['cur'], r['unit'])}（{r['date']}），在 {r['first'][:4]} 起自己的歷史（{r['n_hist']} 筆）第 {fnum(r['pct'], 0)} 百分位"
+                 + (f"；{cmp}" if cmp else "") + "。")
+    return F
+
+
+def summaries(R, L, N):
+    cr = R["groups"]["crisis"]
+    cons = [r for r in R["rows"] if r["sum"]["crisis"]["consistent"]]
+    px = {r["id"]: r for r in R["prices"]}
+    s1 = dict(question="股市大跌時，錢往哪裡移？（含跌 50%／70%）",
+              answer=(f"看不出固定的去處：危機組可比的 {R['n_comp']} 個資金動作只有 {R['n_cons']} 個每段同向"
+                      + (f"（{'、'.join(r['name'] for r in cons)}）" if cons else "")
+                      + f"，純運氣約 {fnum(R['expect'], 1)} 個。價格面：S&P 500 {px['px_spx']['sum']['crisis']['kn']} 段跌、10 年殖利率 {px['px_us10y']['sum']['crisis']['kn']} 段降。"
+                      f"跌 50%：只有 {len(R['dd50']['segs'])} 段可看；跌 70%：{R['dd70'].get('answer') or R['dd70']['text']}。")
+              if R["grade"] != "有一點跡象" else f"危機組 {R['n_cons']} 個動作每段同向（純運氣約 {fnum(R['expect'], 1)} 個）。",
+              grade=R["grade"], n=f"危機 {len(cr)} 段、修正 {len(R['groups']['correction'])} 段")
+    s3 = dict(question="大跌之前，機構有沒有先動？",
+              answer=(f"看不出「先知」：{L['n_comp']} 個可比的量裡 {L['n_good']} 個在危機高點前都先往撤退方向動、又和隨機日期分得開。"
+                      if L["grade"] != "有一點跡象" else f"{L['n_good']}／{L['n_comp']} 個量在危機高點前先往撤退方向動。"),
+              grade=L["grade"], n=f"危機高點 3 個、修正 {sum(1 for p in L['peaks'] if p['group'] == 'correction')} 個")
+    hi = [r for r in N["rows"] if r.get("pct") is not None and r["pct"] >= 90]
+    lo = [r for r in N["rows"] if r.get("pct") is not None and r["pct"] <= 10]
+    s4 = dict(question="現在在歷史的什麼位置？",
+              answer=(f"{len(N['rows'])} 個指標裡在自己歷史第 90 百分位以上的 {len(hi)} 個（{'、'.join(r['name'] for r in hi)}）"
+                      + (f"、第 10 百分位以下的 {len(lo)} 個（{'、'.join(r['name'] for r in lo)}）" if lo else "")
+                      + "；百分位高不代表接下來會跌。"),
+              grade=N["grade"], n=f"{sum(1 for r in N['rows'] if r.get('cur') is not None)} 個指標")
+    return s1, s3, s4
+
+
+# ───────────────────────── 圖表資料（每段一張：橫軸時間、縱軸淨部位％） ─────────────────────────
+
+def seg_charts(src, R, cot):
+    out = {}
+    segs = {s["id"]: s for s in (cot or {}).get("crisis") or []}
+    for sm in R["segs"]:
+        seg = segs[sm["id"]]
+        w0, w1 = seg["win"]
+        lines = []
+        dates = None
+        for m, nm in (("equity", "股票"), ("bond", "債券"), ("fx", "外匯"), ("commodity", "商品")):
+            S = src.get(f"cot_{m}")
+            if not S:
+                continue
+            ix = [k for k, d in enumerate(S["dates"]) if w0 <= d <= w1]
+            dates = [S["dates"][k] for k in ix]
+            lines.append(dict(id=m, name=nm, vals=[S["vals"][k] for k in ix]))
+        cells = {r["id"]: r["cells"][sm["id"]] for r in R["rows"] if r["id"] in ("cot_equity", "cot_bond", "cot_fx", "cot_commodity")}
+        mv = [(r[4:], c["d"]) for r, c in cells.items() if c and c.get("d") is not None]
+        big = max(mv, key=lambda t: abs(t[1])) if mv else None
+        spx = next((r["cells"][sm["id"]] for r in R["prices"] if r["id"] == "px_spx"), {})
+        nm = dict(equity="股票", bond="債券", fx="外匯", commodity="商品")
+        seen = (f"段前（{seg['pre_rep']}）到低點（{seg['trough_rep']}）：大型投機客的四個市場裡變最多的是{nm[big[0]]}（{_fmt_d('pp', big[1])}）"
+                + (f"；S&P 500 同期 {_fmt_d('%', spx.get('d'))}" if spx and spx.get("d") is not None else "") + "。") if big else "這一段沒有對得上的部位日。"
+        ch = dict(cot=dict(dates=dates or [], lines=lines, marks=[dict(name="段前", date=seg["pre_rep"]), dict(name="低點", date=seg["trough_rep"])]
+                           + ([dict(name="段後", date=seg["after"]["date"])] if (seg.get("after") or {}).get("weeks", 0) > 0 else []),
+                           seen=seen, unit="淨部位占未平倉比（%）", basis="大型投機客（舊口徑）"))
+        # Form PF（季）：段開始前 450 天到低點後 450 天內至少 3 筆才畫
+        a = (_day(seg["start"]) - dt.timedelta(days=450)).isoformat()
+        b = (_day(seg["trough_date"]) + dt.timedelta(days=450)).isoformat()
+        pf = []
+        for sid, nm2 in (("pf_eq_net", "股市淨部位"), ("pf_eq_long", "股市多方"), ("pf_cash", "未設質現金")):
+            S = src.get(sid)
+            if not S:
+                continue
+            ix = [k for k, d in enumerate(S["dates"]) if a <= d <= b]
+            if len(ix) >= 3:
+                pf.append(dict(id=sid, name=nm2, dates=[S["dates"][k] for k in ix], vals=[S["vals"][k] for k in ix]))
+        if pf:
+            c = next((r["cells"][sm["id"]] for r in R["rows"] if r["id"] == "pf_eq_net"), None)
+            cc = next((r["cells"][sm["id"]] for r in R["rows"] if r["id"] == "pf_cash"), None)
+            seen = ("Form PF：" + "；".join(x for x in (
+                f"股市淨部位 {c['da']}→{c['db']} {_fmt_d('pp', c['d'])}" if c and c.get("d") is not None else "",
+                f"未設質現金 {cc['da']}→{cc['db']} {_fmt_d('pp', cc['d'])}" if cc and cc.get("d") is not None else "") if x) + "（占淨資產；分母淨資產同期也在變）。"
+                    if (c and c.get("d") is not None) or (cc and cc.get("d") is not None) else "Form PF：低點附近沒有一季（離低點超過 62 天）。")
+            ch["pf"] = dict(lines=pf, seen=seen, unit="占淨資產（%）", marks=[dict(name="低點", date=seg["trough_date"])])
+        out[sm["id"]] = ch
+    return out
+
+
+# ───────────────────────── 組成 site.json ─────────────────────────
+
+def _strip(o):
+    """JSON 化：float 保留原始值（不四捨五入，給稽核重算）；NaN／inf → None。"""
+    if isinstance(o, float):
+        return o if _fin(o) else None
+    if isinstance(o, Decimal):
+        return float(o)
+    if isinstance(o, dict):
+        return {k: _strip(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_strip(v) for v in o]
+    return o
+
+
+def _txt_rows(R):
+    """矩陣每格的文字（Python 進位一次，網頁直接顯示，不在瀏覽器端重新進位）。"""
+    for r in R["rows"] + R["prices"]:
+        r["txt"] = {sid: _txt_cell(r["id"], c) for sid, c in r["cells"].items()}
+        r["txt_post"] = {}
+        for sid, c in r["cells"].items():
+            if c and c.get("dir_post"):
+                r["txt_post"][sid] = (c["dir_post"] + (f" {_fmt_d(r['unit'], c['d_post'])}" if c.get("d_post") is not None else ""))
+        if r["kind"] in ("13f",):
+            r["prov"] = dict(src=SRC["prof"] + ("＋data/inst13f/holdings_*.json" if r["id"] == "f13_put" else ""),
+                             field={"f13_value": "years[].equity", "f13_flow": "years[].decomp.flow（逐年相加）÷ 段前年底 equity",
+                                    "f13_tech": "years[].decomp.sectors[科技、通訊與網路媒體].active（逐年相加）",
+                                    "f13_def": "five.f13.series[].w.bond＋cash＋commodity", "f13_put": "holdings years[].opts.PUT ÷（PUT＋CALL）"}[r["id"]],
+                             how="每家一格：段前年底 → 低點附近年底（年資料規則）；持股 < 10 檔的年份不用")
+        elif r["kind"] == "cftc" and r["id"] not in ("cot_equity", "cot_bond", "cot_fx", "cot_commodity"):
+            r["prov"] = dict(src=SRC["cot"], field=f"crisis[].insts.{r['id'][4:]}.d", how="段前 4 週（pre_rep）→ 段內低點（trough_rep）的淨部位占未平倉比變化；2006 年以前舊口徑、以後對沖基金口徑（crisis[].basis）")
+        elif r["kind"] == "price":
+            r["prov"] = dict(src="data/raw/daily_cascade.json（Yahoo 日線，gfd/cot.py load_prices）", field=r["id"][3:],
+                             how="部位日那一週的週五收盤；殖利率是 bp 變化，日圓是 USD/JPY 取倒數")
+        elif r["kind"] == "nport":
+            r["prov"] = dict(src=SRC["nport"], field=f"institutions[aqr,man].family[].markets.{r['id'][3:]}", how="（多 − 空）÷ 淨資產；季資料規則")
+
+
+def _txt_lead(L):
+    """推論 3 表格每格的文字（Python 進位一次）。"""
+    for m in L["measures"]:
+        verb = "減" if m["want"] == "↓" else "升"
+        for r in m["rows"]:
+            if m["id"].startswith("l_f13"):
+                r["txt"] = (f"{r['dir']}（前一年{verb} {r['first']}/{r['n']} 家；高點後才{verb} {r['after_only']} 家）" if r["n"] else "沒資料")
+            else:
+                r["txt"] = (f"{r['dir']} {_fmt_d('pp', r['d'])}（{r['da']}→{r['db']}）" if r.get("d") is not None else "沒資料")
+            r["pct_txt"] = f"隨機第 {fnum(r['pct'], 0)} 百分位" if r.get("pct") is not None else ""
+        m["mean_pct_txt"] = fnum(m["mean_pct"], 0) if m.get("mean_pct") is not None else "—"
+        m["prov"] = dict(src=SRC["prof"] if m["id"].startswith(("l_f13", "l_brk")) else SRC["hfagg"] if m["id"].startswith("l_pf") else SRC["cot"],
+                         how=PREREG["lead_text"], null=PREREG["null_text"] + PREREG["lead_null_stat"])
+
+
+def _txt_now(N):
+    for r in N["rows"]:
+        if r.get("cur") is None:
+            continue
+        r["cur_txt"] = _lvl(r["cur"], r["unit"])
+        r["pct_txt"] = f"第 {fnum(r['pct'], 0)}"
+        few = "家有選擇權" if r["id"] == "n_f13_pc" else "家有資料"
+        for x in r["refs"].values():
+            if x:
+                x["txt"] = (f"{_lvl(x['v'], r['unit'])}（{x['date']}）" + ("，" + x["cmp"])
+                            + (f"；那時只有 {x['ninst']} {few}" if x.get("ninst") is not None and x["ninst"] < FEW_INST else ""))
+
+
+def build_site(root=ROOT, src=None, prices=None, meta=None):
+    if src is None:
+        src, meta = load_sources(root)
+    if prices is None:
+        prices = load_prices(root)
+    cot = meta.get("cot")
+    if not cot or not cot.get("crisis"):
+        raise RuntimeError("data/cot/site.json 沒有 crisis（分段），推論 1／3 無法計算")
+    R = infer_moves(src, prices, cot)
+    for r in R["rows"]:
+        if r["kind"] not in ("13f", "cftc", "price", "nport") or r["id"] in ("cot_equity", "cot_bond", "cot_fx", "cot_commodity"):
+            r["prov"] = (src.get(r["id"]) or {}).get("prov")
+    _txt_rows(R)
+    L = infer_lead(src, cot)
+    N = infer_now(src)
+    _txt_lead(L)
+    _txt_now(N)
+    F1, I1 = moves_text(R)
+    F3, I3 = lead_text(L)
+    F4 = now_text(N)
+    s1, s3, s4 = summaries(R, L, N)
+    test = (cot.get("test") or {})
+    site = dict(
+        version="infer-1", built=dt.datetime.now(TPE).date().isoformat(), registered=REGISTERED, prereg=PREREG, post_reg=POST_REG_CHANGES,
+        grade_rules=[dict(grade=g, rule=t) for g, t in GRADE_RULES], limits=LIMITS, traps=TRAPS, round_note=ROUND_NOTE,
+        files=meta.get("files"), missing=meta.get("missing"),
+        moves=dict(R, facts=F1, infer=I1, dd50_facts=dd50_text(R), charts=seg_charts(src, R, cot), summary=s1,
+                   actions=[dict(id=a, kind=k, name=n, thr_key=t) for a, k, n, t in ACTIONS]),
+        lead=dict(L, facts=F3, infer=I3, summary=s3),
+        now=dict(N, facts=F4, summary=s4, cot_verdict=test.get("verdict"),
+                 warn="百分位高不代表接下來會跌：站上先前的檢定顯示擁擠度沒有預測力（見「熱錢部位」分頁的事前登記檢定卡）。"),
+    )
+    return _strip(site)
+
+
+def write(site, out_dir=OUT_DIR):
+    out_dir = pathlib.Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    p = out_dir / "site.json"
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text(json.dumps(site, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    tmp.replace(p)
+    return p
+
+
+def build(log=print, root=ROOT):
+    """analysis.py 呼叫：只讀既有的 data/ 產出，寫 data/infer/site.json。失敗丟例外（呼叫端記 SOFT_FAILS）。"""
+    site = build_site(root)
+    p = write(site, pathlib.Path(root) / "data" / "infer")
+    log(f"[infer] 推論分頁：推論 1 {site['moves']['grade']}、推論 3 {site['lead']['grade']}、推論 4 {len(site['now']['rows'])} 個指標 → {p}（{p.stat().st_size / 1024:.0f} KB）")
+    return site
+
+
+# ───────────────────────── 給團隊念的摘要（--md） ─────────────────────────
+
+def markdown(site, extra=None):
+    """extra＝其他 section（規格 Q 的 data/infer/tests.json 若有 summary 也列進總表；沒有就只列這三條）。"""
+    M, L, N = site["moves"], site["lead"], site["now"]
+    rows = [(10, M["summary"]), (30, L["summary"]), (40, N["summary"])] + list(extra or [])
+    rows.sort(key=lambda t: t[0])
+    o = ["# 推論：哪些說法資料撐得住、哪些撐不住", "",
+         f"判準 {site['registered']} 先寫進程式並 commit 才跑真資料（門檻、窗口、等級規則、隨機種子 {SEED}、{DRAWS} 次）。"
+         + ("登記後的改動：" + "；".join(site["post_reg"]) if site.get("post_reg") else "登記後沒有改過判準。"), "",
+         "## 總表", "", "| 問題 | 一句話答案 | 等級 | 樣本數 |", "|---|---|---|---|"]
+    for _, s in rows:
+        if s:
+            o.append(f"| {s['question']} | {s['answer']} | {s['grade']} | {s['n']} |")
+    o += ["", "等級規則（寫死，由程式給）：" + "；".join(f"「{g['grade']}」＝{g['rule']}" for g in site["grade_rules"]), "",
+          "## 先看限制（每一條推論都適用）", ""] + [f"- {t}" for t in site["limits"]] + [""]
+    o += ["## 推論 1：股市大跌時，錢往哪裡移？", "", "**資料顯示（事實）**", ""] + [f"- {t}" for t in M["facts"]]
+    o += ["", "**推論與等級**", ""] + [f"- {t}" for t in M["infer"]]
+    o += ["", "**跌 50% 時**（只列跌幅 ≥ 45% 的段，這是那幾段實際發生的變化範圍，不是預測）", ""] + [f"- {t}" for t in M["dd50_facts"]]
+    o += ["", f"**跌 70% 時**：{M['dd70']['text']}", "", "**陷阱與限制**", ""] + [f"- {t}" for t in site["traps"]]
+    segs = {s["id"]: s for s in M["segs"]}
+    cr, co = M["groups"]["crisis"], M["groups"]["correction"]
+    o += ["", "**動作 × 事件（危機組；格子＝段前 → 低點附近）**", "",
+          "| 動作 | " + " | ".join(_seg_short(segs[i]["name"]) for i in cr) + " | 危機組 k/n | 修正組 ↑／↓／持平（n） |",
+          "|---|" + "---|" * len(cr) + "---|---|"]
+    for r in M["rows"] + M["prices"]:
+        sc, so = r["sum"]["crisis"], r["sum"]["correction"]
+        o.append(f"| {r['name']} | " + " | ".join(r["txt"][i] for i in cr)
+                 + f" | {sc['kn']}（{sc['top']}） | ↑{so['cnt']['↑']}／↓{so['cnt']['↓']}／持平{so['cnt']['持平']}"
+                 + (f"／不一致{so['cnt']['不一致']}" if so["cnt"].get("不一致") else "") + f"（{so['n']}） |")
+    o += ["", "## 推論 3：大跌之前，機構有沒有先動？", "", "**資料顯示（事實）**", ""] + [f"- {t}" for t in L["facts"]]
+    o += ["", "**推論與等級**", ""] + [f"- {t}" for t in L["infer"]]
+    o += ["", f"- 窗口與對照：{PREREG['lead_text']}{PREREG['null_text']}", f"- {PREREG['lead_cap']}"]
+    o += ["", "## 推論 4：現在的位置（描述，不是預測）", "", f"**{N['warn']}**", ""]
+    o += ["| 指標 | 現在 | 日期 | 自己歷史的百分位 | " + " | ".join(x["name"] for x in N["refs"]) + " |", "|---|---|---|---|" + "---|" * len(N["refs"])]
+    for r in N["rows"]:
+        if r.get("cur") is None:
+            o.append(f"| {r['name']} | 沒資料 | | |" + " |" * len(N["refs"]))
+            continue
+        cells = []
+        for x in N["refs"]:
+            v = r["refs"].get(x["id"])
+            cells.append("沒資料" if not v else f"{_lvl(v['v'], r['unit'])}（{v['date']}，{v['cmp']}）")
+        o.append(f"| {r['name']} | {_lvl(r['cur'], r['unit'])} | {r['date']} | 第 {fnum(r['pct'], 0)}（{r['first'][:4]} 起 {r['n_hist']} 筆） | " + " | ".join(cells) + " |")
+    o += [""] + [f"- {t}" for t in N["facts"] if "那時只有" in t]
+    o += ["", f"擁擠度的事前登記檢定：{N.get('cot_verdict') or '—'}", "", ROUND_NOTE, ""]
+    return "\n".join(o)
+
+
+# ───────────────────────── 自我測試（封閉：假資料，不連網） ─────────────────────────
+
+def _fixture(dd_extra=None):
+    """假資料：3 段危機＋2 段修正、週／季／年各一種序列、兩家 13F、一家 N-PORT。"""
+    import numpy as np
+    def weeks(a, n):
+        d0 = _day(a)
+        return [(d0 + dt.timedelta(days=7 * k)).isoformat() for k in range(n)]
+    W = weeks("1999-01-05", 1400)       # 週二
+    segs = []
+    spec = [("c1", "2001 甲", "crisis", 49.0, "2000-03-21", "2001-01-02", "2002-10-08"),
+            ("c2", "2008 乙", "crisis", 56.0, "2007-10-09", "2008-03-11", "2009-03-03"),
+            ("c3", "2020 丙", "crisis", 34.0, "2020-02-18", "2020-01-21", "2020-03-17"),
+            ("r1", "2018 丁", "correction", 19.0, "2018-09-18", "2018-08-07", "2018-12-25"),
+            ("r2", "2022 戊", "correction", 25.0, "2022-01-04", "2022-02-22", "2022-10-11")]
+    if dd_extra:
+        spec.append(("x1", "假的大跌", "crisis", dd_extra, "2011-04-26", "2011-05-03", "2011-10-04"))
+    def at(day):
+        i = _idx_le(W, day)
+        return W[i]
+    for sid, nm, g, dd, pk, st, tr in spec:
+        pre = at((_day(st) - dt.timedelta(days=28)).isoformat())
+        trr = at(tr)
+        aft = W[W.index(trr) + 12]
+        segs.append(dict(id=sid, name=nm, group=g, dd=dd, peak_date=pk, start=st, trough_date=tr, pre_rep=pre, trough_rep=trr,
+                         after=dict(weeks=12, date=aft), win=[at((_day(st) - dt.timedelta(days=84)).isoformat()), aft], basis="long",
+                         insts=dict(ust10=dict(a=1.0, b=-2.0, d=-3.0), gold=dict(a=0.0, b=5.0, d=5.0))))
+    eq = [10.0 - (5.0 if any(s["pre_rep"] < d <= s["trough_rep"] for s in segs) else 0.0) for d in W]   # 段內股票部位一律降 5
+    flat = [1.0] * len(W)
+    src = {f"cot_{m}": dict(freq="w", dates=W, vals=(eq if m == "equity" else flat), prov={}) for m in ("equity", "bond", "fx", "commodity")}
+    for m in ("equity", "bond", "fx", "commodity"):
+        src[f"cotz_{m}"] = dict(freq="w", dates=W, vals=[0.1 * (k % 20) for k in range(len(W))], prov=dict(unit="z"))
+    Q = [_qend(f"{y}Q{q}") for y in range(2013, 2027) for q in (1, 2, 3, 4)][:-2]
+    src["pf_eq_net"] = dict(freq="q", dates=Q, vals=[30.0 + k for k in range(len(Q))], prov=dict(unit="% 淨資產"))
+    src["pf_cash"] = dict(freq="q", dates=Q, vals=[10.0] * len(Q), prov=dict(unit="% 淨資產"))
+    src["brk_cash"] = dict(freq="y", dates=[f"{y}-12-31" for y in range(2009, 2026)], vals=[10.0 + y % 3 for y in range(2009, 2026)], prov=dict(unit="%"))
+    def yrs(base):
+        out = {}
+        for y in range(1999, 2026):
+            out[y] = dict(report=f"{y}-12-31", eq=1e9 * (1 + 0.1 * (y % 4)), n_pos=50, vs=y - 1 if y > 1999 else None,
+                          tech_active=(-0.02 if y in (2001, 2002, 2008) else 0.01) * base, flow=-1e8 * base, tech_w=0.3, def_w=0.05, eq5=1e9,
+                          put=1e8, call=2e8)
+        return out
+    src["f13"] = dict(a=dict(label="甲", years=yrs(1), latest=None), b=dict(label="乙", years=yrs(1), latest=None))
+    src["nport"] = dict(equity=dict(aqr=dict(freq="q", dates=Q, vals=[50.0] * len(Q), prov={})))
+    prices = {"spx": (W, np.array([100.0 - (30.0 if any(s["pre_rep"] < d <= s["trough_rep"] for s in segs) else 0.0) for d in W])),
+              "us10y": (W, np.array([4.0] * len(W))), "dxy": (W, np.array([100.0] * len(W))), "gold": (W, np.array([100.0] * len(W))),
+              "jpy": (W, np.array([110.0] * len(W)))}
+    cot = dict(crisis=segs, test=dict(verdict="假的檢定結論"))
+    return src, prices, dict(cot=cot, files={}, missing=[])
+
+
+def selftest():
+    import numpy as np  # noqa: F401
+    bad = []
+    def ok(c, msg):
+        (print("  ok  ", msg) if c else (bad.append(msg), print("  FAIL", msg)))
+    # 等級規則每一級
+    ok(grade(6, True, prereg_pass=True, beats_null=True, descriptive=False) == "站得住", "站得住：事前登記＋校正後成立＋勝過隨機、段數 ≥ 5")
+    ok(grade(6, True, prereg_pass=True, beats_null=True, descriptive=True) == "有一點跡象", "描述性的一致性最高只到「有一點跡象」")
+    ok(grade(4, True, prereg_pass=True, beats_null=True, descriptive=False) == "有一點跡象", "樣本 < 5 段：最高「有一點跡象」")
+    ok(grade(3, True) == "有一點跡象", "有一點跡象：方向一致但只有 3 段")
+    ok(grade(3, False) == "看不出來", "看不出來：方向不一致")
+    ok(grade(3, True, separable=False) == "看不出來", "看不出來：和隨機對照分不開")
+    ok(grade(1, True) == "資料不足" and grade(0, False) == "資料不足", "資料不足：少於 2 段可比")
+    # 方向、多數、一致、純運氣預期
+    ok(direction(0.99, 1.0) == "持平" and direction(-1.0, 1.0) == "↓" and direction(1.2, 1.0) == "↑" and direction(None, 1.0) is None, "持平門檻：|變化| < 門檻＝持平")
+    ok(majority(["↑", "↑", "↓"])[0] == "↑" and majority(["↑", "↓"])[0] == "不一致" and majority(["持平", "持平", "↑"])[0] == "持平" and majority([None])[0] is None, "多家格子的多數規則")
+    ok(consistent(["↓", "↓", None]) == (True, "↓", 2) and consistent(["↓", "持平", "↓"])[0] is False and consistent(["↑"])[0] is False, "方向一致＝n ≥ 2 而且全部同一個非持平方向")
+    ok(abs(chance_expect([3, 3, 2, 1]) - (0.25 + 0.25 + 0.5)) < 1e-12, "純運氣預期＝Σ 2 × 0.5^n（n < 2 不算）")
+    # 四捨五入
+    ok(str(dq(0.05, 1)) == "0.1" and str(dq(-0.05, 1)) == "-0.1" and str(dq(2.675, 2)) == "2.68" and str(dq(-0.04, 1)) == "0.0", "ROUND_HALF_UP（.x5 進位、負數往離 0 的方向；進位成 0 不帶負號）")
+    # 時點規則
+    S = dict(freq="q", dates=["2019-12-31", "2020-03-31", "2020-06-30", "2020-09-30"], vals=[1.0, 2.0, 3.0, 4.0])
+    P = seg_points(S, dict(start="2020-01-17", trough_date="2020-03-23"))
+    ok(P == dict(pre=0, low=1, post=2), f"季資料：段前＝開始日以前最後一筆、低點附近＝最近一筆、段後＝低點 + 84 天以後第一筆（{P}）")
+    P2 = seg_points(dict(freq="y", dates=["2019-12-31", "2020-12-31", "2021-12-31"], vals=[1.0, 2.0, 3.0]), dict(start="2020-01-17", trough_date="2020-03-23"))
+    ok(P2["low"] is None, "年資料：離低點超過 183 天就算沒資料（2020 新冠：年底離低點 283 天）")
+    P3 = seg_points(dict(freq="y", dates=["2007-12-31", "2008-12-31", "2009-12-31"], vals=[1.0, 2.0, 3.0]), dict(start="2008-03-13", trough_date="2009-03-09"))
+    ok(P3 == dict(pre=0, low=1, post=2), f"年資料：段後在低點附近那一筆之後（{P3}）")
+    yrs = {2000: dict(eq=100.0, n_pos=50, vs=1999, tech_active=0.01, flow=5.0), 2001: dict(eq=90.0, n_pos=50, vs=2000, tech_active=-0.02, flow=-3.0),
+           2002: dict(eq=80.0, n_pos=50, vs=2001, tech_active=-0.01, flow=-1.0), 2004: dict(eq=80.0, n_pos=50, vs=None, tech_active=None, flow=None)}
+    ok(abs(f13_span(yrs, 2000, 2002, "tech") - (-3.0)) < 1e-9 and abs(f13_span(yrs, 2000, 2002, "flow") - (-4.0)) < 1e-9, "13F 跨年主動變化＝逐年相加")
+    ok(f13_span(yrs, 2002, 2004, "tech") is None, "13F 中間缺一年就算沒資料")
+    yrs[2001]["n_pos"] = 5
+    ok(f13_span(yrs, 2000, 2002, "tech") is None, "13F 持股 < 10 檔的年份不用")
+    # 隨機對照：固定種子可重現
+    pool = [float(k) for k in range(37)]
+    a1, a2, b1 = draw_null(pool, 3), draw_null(pool, 3), draw_null(pool, 4)
+    ok(a1 == a2 and len(a1) == DRAWS and a1 != b1, f"隨機對照：同一個種子（{SEED}, 序號）重跑一模一樣、不同的量用不同序號")
+    ok(pct_rank([1.0, 2.0, 3.0, 4.0], 2.0) == 50.0 and pct_rank([], 1.0) is None, "百分位＝隨機讀數 ≤ 實際的比例 × 100")
+    # 整條流程（假資料）：k/n、事實句、跌 70%
+    src, prices, meta = _fixture()
+    site = build_site(src=src, prices=prices, meta=meta)
+    M = site["moves"]
+    r_eq = next(r for r in M["rows"] if r["id"] == "cot_equity")
+    ok(r_eq["sum"]["crisis"]["kn"] == "3/3" and r_eq["sum"]["crisis"]["dir"] == "↓" and r_eq["sum"]["crisis"]["grade"] == "有一點跡象",
+       f"k/n：假資料段內股票部位一律降 5 → 危機組 3/3 ↓（{r_eq['sum']['crisis']}）")
+    ok(r_eq["sum"]["correction"]["cnt"]["↓"] == 2 and r_eq["sum"]["correction"]["n"] == 2, "k/n：修正組另外算（2/2）")
+    r_b = next(r for r in M["rows"] if r["id"] == "cot_bond")
+    ok(r_b["sum"]["crisis"]["cnt"]["持平"] == 3 and not r_b["sum"]["crisis"]["consistent"], "持平不算方向一致")
+    r_g = next(r for r in M["rows"] if r["id"] == "cot_gold")
+    ok(r_g["sum"]["crisis"]["kn"] == "3/3" and r_g["sum"]["crisis"]["dir"] == "↑", "逐標的格子讀 crisis[].insts 的 d")
+    ok(M["dd70"]["n"] == 0 and M["dd70"].get("answer") == "沒有樣本，無法推論" and "不外插" in M["dd70"]["text"], "跌 70%：沒有樣本時寫「沒有樣本，無法推論」、不外插")
+    ok(len(M["dd50"]["segs"]) == 2 and {s["id"] for s in M["dd50"]["segs"]} == {"c1", "c2"}, "跌 50%：只列跌幅 ≥ 45% 的段")
+    src2, prices2, meta2 = _fixture(dd_extra=70.0)
+    M2 = build_site(src=src2, prices=prices2, meta=meta2)["moves"]
+    ok(M2["dd70"]["n"] == 1 and "answer" not in M2["dd70"], "跌 70%：有 ≥ 65% 的段時照實列出")
+    facts = M["facts"] + M["dd50_facts"] + site["lead"]["facts"] + site["now"]["facts"]
+    hit = [(w, t) for t in facts for w in FORBIDDEN if w in t]
+    ok(not hit, f"事實句不含推論字眼（{FORBIDDEN}）：{hit[:2]}")
+    infs = M["infer"][:1] + site["lead"]["infer"]
+    ok(all("等級：" in t and "樣本" in t for t in infs), "推論句一定帶等級與樣本數")
+    for k in ("moves", "lead", "now"):
+        s = site[k]["summary"]
+        ok(set(s) == {"question", "answer", "grade", "n"} and s["grade"] in GRADES + (PREREG["now_grade"],), f"{k} 的 summary＝{{question, answer, grade, n}}")
+    ok(site["now"]["summary"]["grade"] == "描述，不是預測", "推論 4 等級固定寫「描述，不是預測」")
+    L = site["lead"]
+    ok(L["grade"] in GRADES and all(m["grade"] in GRADES for m in L["measures"]), "推論 3 每個量的等級由規則給")
+    site_b = build_site(src=src, prices=prices, meta=meta)
+    ok(json.dumps(site_b["lead"], sort_keys=True) == json.dumps(L, sort_keys=True), "推論 3 重跑一模一樣（隨機對照固定種子）")
+    md = markdown(site)
+    ok("## 總表" in md and "推論 1" in md and "推論 3" in md and "推論 4" in md, "--md 有總表與三條推論")
+    ok(all(w not in md for w in ("@", "mailto")), "--md 沒有 email")
+    print(f"INFER SELFTEST {'PASSED' if not bad else 'FAILED'}（{len(bad)} 項失敗）")
+    return not bad
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="推論分頁：大跌時錢去哪、大跌前有沒有先動、現在的位置（只讀既有 data/，不連網）")
+    ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--md", action="store_true", help="印出給團隊在會議上念的摘要（Markdown）")
+    ap.add_argument("--report", action="store_true", help="重算 data/infer/site.json 並印總表")
+    a = ap.parse_args(argv)
+    if a.selftest:
+        return 0 if selftest() else 1
+    if a.md:
+        site = build_site()
+        extra = []
+        T = _load("data/infer/tests.json")
+        for s in ((T or {}).get("sections") or []):
+            if isinstance(s, dict) and s.get("summary") and s.get("order") is not None:
+                extra.append((s["order"], s["summary"]))
+        sys.stdout.write(markdown(site, extra))
+        return 0
+    if a.report:
+        site = build(log=print)
+        for k in ("moves", "lead", "now"):
+            s = site[k]["summary"]
+            print(f"- {s['question']}｜{s['grade']}｜{s['n']}｜{s['answer']}")
+        return 0
+    ap.print_help()
+    return 0
+
+
+if __name__ == "__main__":
+    # `python3 -m gfd.infer` 時這個檔是 __main__，analysis／build import 的是另一個模組物件 gfd.infer：一律交給模組本尊執行（同 gfd/inst13f.py）
+    from gfd import infer as _self
+    sys.exit(_self.main())

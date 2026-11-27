@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""網頁測試（2026-11-27，規格 P）：「推論」分頁（web/js/28-infer.js）在 file／http、390／1280、亮／暗下：
+分頁鈕「推論」在「機構檔案」後面；總表有推論 1／3／4 三列（另外 push 一個假 section 時它照 order 插進總表與卡片之間）；
+推論 1／3／4 的卡片各有「資料顯示（事實）」段、等級標籤、樣本數、常駐（不在點開裡）的「反例與限制」；分頁最上面的限制常駐；
+推論 1 有「跌 50%」與「跌 70%（沒有樣本）」兩段、動作 × 事件矩陣、至少一張折線；推論 4 常駐「百分位高不代表接下來會跌」並連到 #cot；
+沒有 JS 錯誤、沒有橫向捲動（點開全部打開之後也是）、對比足夠。探針與瀏覽器沿用 tests/test_news_tab.py。
+
+用法：python3 tests/test_infer_tab.py [--root 專案根目錄]   （先 python3 gfd.py build && python3 gfd.py build --public）
+結束碼：0 通過、1 失敗、2 沒有瀏覽器／沒有建好的頁面（沒有測）。
+"""
+import functools
+import http.server
+import pathlib
+import shutil
+import sys
+import tempfile
+import threading
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import test_news_tab as T     # noqa: E402
+
+BASE = T._BASE_PROBE
+assert BASE.count('document.getElementById("tab-news")') == 2 and BASE.count('"#news"') == 2, "test_news_tab.py 的探針改過了？"
+READY_OLD = ('var ready = tab && !tab.hidden && (tab.querySelector(".ne-event") || tab.querySelector(".ne-notes") || tab.querySelector(".empty:not(.loading)"));')
+POLL_OLD = "if (ready || Date.now() - t0 > 15000) setTimeout(finish, 300); else setTimeout(poll, 100);\n  }"
+HEAD_OLD = 'document.documentElement.setAttribute("data-theme", "__THEME__");'
+assert READY_OLD in BASE and POLL_OLD in BASE and HEAD_OLD in BASE
+
+# 假 section（order 25）：在頁面程式之前先放進 window.INFER_SECTIONS，28-infer.js 沿用這個陣列再 push 自己的三條
+FAKE = r"""
+  window.INFER_SECTIONS = [{ id: "fake", order: 25, title: "假的推論（測試用）",
+    summary: function () { return { question: "假問題", answer: "假答案", grade: "資料不足", n: "0 段" }; },
+    render: function (host) { var p = document.createElement("p"); p.className = "fake-body"; p.textContent = "假內容"; host.appendChild(p); } }];"""
+
+STAGE = r"""
+  function stage() {
+    var tab = document.getElementById("tab-infer");
+    var vis = function (e) { return !!(e && !e.closest("details") && e.getClientRects().length); };
+    var btn = document.getElementById("t-infer");
+    var X = window.__inf = { btn: btn ? btn.textContent : null, prev: btn && btn.previousElementSibling ? btn.previousElementSibling.id : null,
+      sum: [], secs: [], cards: {} };
+    if (tab) {
+      Array.prototype.forEach.call(tab.querySelectorAll("table.inf-sum tbody tr"), function (r) { X.sum.push(r.getAttribute("data-sec")); });
+      Array.prototype.forEach.call(tab.querySelectorAll(".inf-sec"), function (c) { X.secs.push(c.getAttribute("data-sec")); });
+      ["moves", "lead", "now"].forEach(function (id) {
+        var c = document.getElementById("inf-" + id);
+        if (!c) return;
+        var facts = c.querySelector(".inf-facts"), lim = c.querySelector(".inf-limits"), inf = c.querySelector(".inf-infer");
+        X.cards[id] = { facts: vis(facts) ? facts.querySelectorAll("li").length : 0,
+          grade: !!(inf && vis(inf.querySelector(".inf-grade")) && inf.querySelector(".inf-grade").textContent.length),
+          headGrade: vis(c.querySelector(".card-h .inf-grade")), n: vis(c.querySelector(".inf-infer .inf-n")) ? c.querySelector(".inf-infer .inf-n").textContent : "",
+          limits: vis(lim) ? lim.querySelectorAll("li").length : 0,
+          svg: c.querySelectorAll("svg.inf-chart path.inf-line").length, seen: vis(c.querySelector(".inf-seen")),
+          rows: c.querySelectorAll("table.data tbody tr").length,
+          dd50: vis(c.querySelector(".inf-dd50")) ? c.querySelector(".inf-dd50").querySelectorAll("li").length : 0,
+          dd70: vis(c.querySelector(".inf-dd70")) ? c.querySelector(".inf-dd70").textContent : "",
+          cotLink: !!c.querySelector('.inf-warn a[href="#cot"]'),
+          warn: Array.prototype.some.call(c.querySelectorAll(".inf-warn"), function (e) { return vis(e) && e.textContent.indexOf("百分位高不代表接下來會跌") >= 0; }) };
+      });
+      var top = tab.querySelector(".inf-top");
+      X.top = vis(top) ? top.textContent : "";
+      X.fake = !!tab.querySelector("#inf-fake .fake-body");
+      Array.prototype.forEach.call(tab.querySelectorAll("details"), function (d) { d.open = true; });
+    }
+    setTimeout(finish, 600);
+  }"""
+
+
+def probe():
+    p = BASE.replace('"#news"', '"#infer"').replace('document.getElementById("tab-news")', 'document.getElementById("tab-infer")')
+    p = p.replace(HEAD_OLD, HEAD_OLD + FAKE)
+    p = p.replace(READY_OLD, 'var ready = tab && !tab.hidden && (tab.querySelectorAll(".inf-sec").length >= 3 && tab.querySelector("svg.inf-chart") || tab.querySelector(".empty:not(.loading)"));')
+    p = p.replace("hidden: tab ? tab.hidden : null", "hidden: tab ? tab.hidden : null, inf: window.__inf || {}")
+    return p.replace(POLL_OLD, "if (ready || Date.now() - t0 > 20000) setTimeout(stage, 300); else setTimeout(poll, 100);\n  }" + STAGE)
+
+
+PROBE = probe()
+
+
+def judge(res):
+    f = []
+    if res["errs"]:
+        f.append(f"JS 錯誤：{res['errs'][:3]}")
+    if res["hidden"] is not False:
+        f.append("推論分頁沒有顯示（#infer 沒有打開）")
+    if res["sw"] > res["cw"] + 1:
+        f.append(f"整頁有橫向捲動（scrollWidth {res['sw']} > {res['cw']}）")
+    if res["wide"]:
+        f.append(f"有元素超出視窗右邊：{res['wide']}")
+    if res["low"]:
+        f.append(f"對比不足：{res['low']}")
+    X = res.get("inf") or {}
+    if X.get("btn") != "推論" or X.get("prev") != "t-profiles":
+        f.append(f"分頁鈕：{X.get('btn')}（前一個 {X.get('prev')}，應是機構檔案 t-profiles）")
+    mine = [s for s in X.get("sum") or [] if s in ("moves", "fake", "lead", "now")]
+    if mine != ["moves", "fake", "lead", "now"]:
+        f.append(f"總表的列（只看推論 1／假／3／4）：{X.get('sum')}（應依 order 10、25、30、40）")
+    cards = [s for s in X.get("secs") or [] if s in ("moves", "fake", "lead", "now")]
+    if cards != ["moves", "fake", "lead", "now"]:
+        f.append(f"卡片順序：{X.get('secs')}")
+    if not X.get("fake"):
+        f.append("假 section 的 render 沒有被呼叫")
+    top = X.get("top") or ""
+    for k in ("3 段", "名目不是風險", "合計不是任何一家", "公開的那一塊", "起始年不同"):
+        if k not in top:
+            f.append(f"分頁最上面的常駐限制少了「{k}」")
+    C = X.get("cards") or {}
+    for sid in ("moves", "lead", "now"):
+        c = C.get(sid)
+        if not c:
+            f.append(f"沒有 {sid} 卡")
+            continue
+        if c["facts"] < 1 or not c["grade"] or not c["headGrade"] or "樣本" not in c["n"] or c["limits"] < 1:
+            f.append(f"{sid} 卡缺事實段／等級標籤／樣本數／常駐限制：{c}")
+    m = C.get("moves") or {}
+    if m and (m["dd50"] < 3 or "沒有樣本" not in m["dd70"] or m["svg"] < 1 or not m["seen"] or m["rows"] < 30):
+        f.append(f"推論 1：跌 50%／跌 70%／折線／看到什麼／矩陣不足：{ {k: m[k] for k in ('dd50', 'dd70', 'svg', 'seen', 'rows')} }")
+    n = C.get("now") or {}
+    if n and (not n["warn"] or not n["cotLink"] or n["rows"] < 10):
+        f.append(f"推論 4：常駐「百分位高不代表接下來會跌」／連到 #cot／表格列數：{n}")
+    lead = C.get("lead") or {}
+    if lead and lead["rows"] < 8:
+        f.append(f"推論 3：表格只有 {lead['rows']} 列（應 8 個量）")
+    return f
+
+
+def main():
+    root = pathlib.Path(sys.argv[sys.argv.index("--root") + 1]).resolve() if "--root" in sys.argv else T.ROOT
+    chrome = T.find_chrome()
+    if not chrome:
+        print("SKIP：找不到無頭 Chromium")
+        return 2
+    local, pub = root / "dashboard.html", root / "docs" / "index.html"
+    if not local.exists() or not pub.exists():
+        print("SKIP：沒有建好的 dashboard.html 或 docs/index.html（先 python3 gfd.py build && python3 gfd.py build --public）")
+        return 2
+    tmp = pathlib.Path(tempfile.mkdtemp(prefix="gfd_infer_"))
+    results, srv = [], None
+    try:
+        site = tmp / "site"
+        shutil.copytree(root / "docs", site)
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(T._Quiet, directory=str(site)))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        port = srv.server_address[1]
+        src = {"file": local.read_text(encoding="utf-8"), "http": pub.read_text(encoding="utf-8")}
+        for mode in ("file", "http"):
+            for theme in T.THEMES:
+                name_ = f"infer_{mode}_{theme}.html"
+                page = (tmp if mode == "file" else site) / name_
+                page.write_text(T.inject(src[mode], theme, PROBE), encoding="utf-8")
+                url = page.as_uri() if mode == "file" else f"http://127.0.0.1:{port}/{name_}"
+                for w in T.WIDTHS:
+                    res, err = T.run_chrome(chrome, url, w, tmp / f"p_{name_}_{w}")
+                    label = f"推論 {mode} {w}px {theme}"
+                    if res is None:
+                        results.append((label, ["瀏覽器沒有回傳探針結果：" + (err or "")]))
+                        print(f"  FAIL {label}：沒有探針結果")
+                        continue
+                    f = judge(res)
+                    if theme == "dark" and res["bodyL"] > 0.2:
+                        f.append("暗色主題沒有生效")
+                    if theme == "light" and res["bodyL"] < 0.5:
+                        f.append("亮色主題沒有生效")
+                    results.append((label, f))
+                    X = res.get("inf") or {}
+                    print(("  PASS " if not f else "  FAIL ") + f"{label}：總表 {X.get('sum')}、卡片 {X.get('secs')}、"
+                          f"檢查文字 {res['checked']} 個、最低對比 一般 {res['minMain']:.2f}／全部 {res['minAny']:.2f}、頁寬 {res['sw']}／{res['cw']}"
+                          + ("" if not f else "  ← " + "；".join(f)))
+    finally:
+        if srv:
+            srv.shutdown()
+        shutil.rmtree(tmp, ignore_errors=True)
+    bad = [n for n, f in results if f]
+    if bad:
+        print(f"INFER WEB TEST FAILED（{len(bad)}／{len(results)}）：{bad}")
+        return 1
+    print(f"INFER WEB TEST PASSED（{len(results)} 項：file／http × 390／1280 × 亮／暗）")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

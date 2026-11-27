@@ -1758,3 +1758,24 @@ table.data td .sub { overflow-wrap: anywhere; }
 .hf-peer-plots { display: grid; grid-template-columns: 1fr; gap: 10px; margin-top: 10px; }
 @media (min-width: 700px) { .hf-peer-plots { grid-template-columns: 1fr 1fr; } }
 .hf-row-none .hf-none { margin: 2px 0 6px; font-size: 14px; color: var(--ink); }
+/* 推論分頁（2026-11-27，web/js/28-infer.js）：版面以清楚為主，不做裝飾 */
+.inf-top ul { margin: 4px 0 6px; }
+.inf-top p { margin: 6px 0 0; font-weight: 400; }
+.inf-meta { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.inf-n { font-size: 12.5px; color: var(--ink-2); margin-left: 6px; }
+.inf-q { margin: 0 0 10px; line-height: 1.6; }
+.inf-facts h4, .inf-infer h4, .inf-limits h4 { margin: 12px 0 4px; font-size: 14px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.inf-facts ul, .inf-infer ul, .inf-limits ul { margin: 0; }
+.inf-limits { margin: 12px 0 8px; }
+.inf-limits h4 { margin-top: 0; }
+.inf-h4 { margin: 18px 0 6px; font-size: 14.5px; }
+.inf-warn { margin: 6px 0 8px; }
+.inf-warn .sub { display: block; font-weight: 400; font-size: 13px; margin-top: 4px; }
+.inf-seen { margin: 10px 0 4px; line-height: 1.6; }
+.inf-chart .inf-line { fill: none; stroke-width: 1.7; stroke-linejoin: round; }
+.inf-chart .inf-mark { stroke: var(--ink-2); stroke-width: 1; stroke-dasharray: 3 3; opacity: 0.6; }
+.inf-legend { margin: 4px 0; }
+table.data.inf-matrix td, table.data.inf-lead td, table.data.inf-now td { min-width: 7em; }
+table.data.inf-matrix td:first-child, table.data.inf-lead td:first-child, table.data.inf-now td:first-child { min-width: 11em; }
+table.data.inf-sum td { vertical-align: top; }
+table.data.inf-sum td:first-child { min-width: 9em; }

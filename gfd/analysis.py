@@ -882,6 +882,13 @@ def run(log=print):
     except Exception as exc:  # noqa: BLE001
         log(f"[audit] 警告：數字稽核失敗，這次略過（其他分析不受影響）：{exc!r}")
         SOFT_FAILS.append(("audit", exc))
+    # 推論分頁（2026-11-27，gfd/infer.py）：只讀上面寫好的 cot／hfagg／機構檔案／N-PORT 產出（不連網），寫 data/infer/site.json（不進 analysis.json）。失敗只記 SOFT_FAILS
+    try:
+        from . import infer as INF
+        INF.build(log=log)
+    except Exception as exc:  # noqa: BLE001
+        log(f"[infer] 警告：推論分頁失敗，這次略過（其他分析不受影響）：{exc!r}")
+        SOFT_FAILS.append(("infer", exc))
     out = dict(
         generated_at=dt.datetime.now(TPE).isoformat(timespec="seconds"),
         fetched_at=sraw.get("fetched_at"),
