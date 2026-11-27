@@ -848,3 +848,10 @@ web/                版面、樣式、前端程式（純 SVG 圖表，無外部�
 - 判準（門檻、窗口、等級規則、種子）在 `PREREG`，先 commit 再跑；之後改判準要寫進 `POST_REG_CHANGES`（頁面常駐）。等級由 `grade()` 依規則給：站得住／有一點跡象／看不出來／資料不足。
 - 掛點：`window.INFER_SECTIONS` 每項 `{id, title, order, render(host, ctx), summary(ctx)}`（可選 `ready()`），分頁依 order 排、總表列出每項的 summary。
 - 指令：`python3 -m gfd.infer --selftest／--md／--report`；網頁測試 `python3 tests/test_infer_tab.py`。
+## 推論：兩個事前登記檢定（2026-11-27，`gfd/infer_tests.py`、`web/js/29-infer-tests.js`）
+
+「推論」分頁的兩段（`window.INFER_SECTIONS`：id `leadlag` order 20、id `rotation` order 50；分頁骨架在 `web/js/28-infer.js`）。判準（假說、組別、窗口、區塊長度、重排次數、種子、等級規則、可得性延遲）寫在模組最前面，**先 commit 再跑**；跑過之後的更動記在 `POST_REG_CHANGES`、頁面常駐揭露。
+- 檢定 A：熱錢部位變化 vs 前一期（追價）／下一期（領先）／公布後第一期（外人能用）的報酬相關。16 組：Form PF 合計 5 組（季）、CFTC 對沖基金口徑 5 組與大型投機客口徑 5 組（週，兩個口徑不接）、13F 11 家淨買進 1 組（年）。區塊重排 2000 次、AR(1) 隨機對照 500 條、BH（q = 0.10）。
+- 檢定 B：13F 各產業主動變化（`inst13f_profiles.decompose`）的排名 vs 13F 公布後（隔年 3 月起）12 個月「產業 ETF − S&P 500」報酬排名的 rank IC；8 個產業對得到既有日線（醫療、通訊、房地產沒有序列，沒納入）；每年打亂產業標籤 2000 次；主要 1 ＋次要 14 個一起 BH。
+- 輸入全在 `data/`（不連網）；輸出 `data/infer/tests.json`（build 放成延後載入鍵 `infer_tests`）。analyze 時輸入指紋沒變就沿用（< 1 秒），失敗只記 SOFT_FAILS。
+- 指令：`python3 -m gfd.infer_tests [--force]／--md／--selftest`；網頁測試 `python3 tests/test_infer_tests_sections.py`（找不到 `#tab-infer` 時在頁面上建臨時容器測）。

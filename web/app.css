@@ -1783,3 +1783,31 @@ table.data.inf-sum td:first-child { min-width: 9em; }
 .inf-rownote { font-size: 11.5px; }
 .inf-trend { display: block; font-size: 12.5px; color: var(--ink-2); line-height: 1.5; margin-top: 2px; }
 table.data.inf-now td .inf-trend { min-width: 12em; }
+
+/* 推論分頁的兩個事前登記檢定（2026-11-27，web/js/29-infer-tests.js） */
+.it-q, .it-how { margin: 4px 0; line-height: 1.6; }
+.it-count { margin: 10px 0 4px; }
+.it-sec { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--line); min-width: 0; }
+.it-sec h4 { margin: 0 0 8px; font-size: 15px; color: var(--ink); }
+.it-pick { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink); max-width: 100%; }
+.it-sel { max-width: min(100%, 34em); font: inherit; font-size: 13px; padding: 3px 6px; color: var(--ink); background: var(--surface); border: 1px solid var(--line-strong); border-radius: 6px; }
+.it-plot { margin-top: 6px; }
+.it-chart { width: 100%; display: block; }
+.it-chart text { font-size: 11px; fill: var(--ink-2); }
+.it-chart .it-tick-hi { fill: var(--ink); font-weight: 600; }
+.it-bar-hi { stroke: var(--ink); stroke-width: 1.2; }
+.it-seen { margin: 6px 0 0; font-size: 13.5px; line-height: 1.6; }
+.it-seen .sub { color: var(--ink-2); font-size: 12px; }
+.it-list { margin: 4px 0; padding-left: 1.2em; font-size: 13.5px; line-height: 1.65; }
+.it-tab td, .it-tab th { font-size: 12.5px; }
+.it-tab td .sub { display: block; color: var(--ink-2); font-size: 11.5px; }
+.it-tab tr.it-primary td { font-weight: 600; }
+.it-verdict p { margin: 6px 0; line-height: 1.7; }
+.it-grade { margin: 0 2px; }
+.it-lim { margin-top: 20px; padding: 10px 14px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--surface-2); font-size: 13px; line-height: 1.6; color: var(--ink); }
+.it-lim ul { margin: 4px 0; padding-left: 1.2em; }
+.it-post { margin: 6px 0 0; }
+.it-case-h { margin: 8px 0 2px; }
+.it-na { margin: 6px 0; }
+.it-effect { padding: 6px 10px; border-left: 3px solid var(--warn); background: var(--warn-soft); color: var(--ink); border-radius: 4px; }
+.it-v1 { font-size: 13px; color: var(--ink-2); }
