@@ -14,6 +14,14 @@
   句子裡的數字（規則產生的「看到什麼」）：照句子裡印出來的位數，|差| ≤ 半個顯示單位（num）；最高／最低／變化最大的那一期，
           只要句子點名的那一期的值和真正的最大（最小）值在半個顯示單位內就算對（並列不算錯）
 （2026-11-27 加 copy、rel1 與句子規則：五大市場、波克夏債券附註、對沖基金業整體三類稽核用；先寫死再跑）
+（2026-11-28 加 corr、ends、mcp、mcpct、mcint：推論分頁兩類稽核（infer、infertest）用；先寫死、先 commit，再跑）
+  corr    相關係數、rank IC、平均 IC、AR(1) 係數這類未四捨五入的統計量：|差| ≤ 1e-9
+  ends    兩端各自已四捨五入到 nd 位的值相減（例：CFTC 網站檔的週資料存到 0.01）vs 從原始檔重算的未四捨五入差：|差| ≤ 10^−nd（兩端各半個顯示單位）
+  mcp     隨機模擬的 p 值（0～1），稽核用「不同種子、同樣次數 n」獨立重做（n 由 nd 參數帶入）：
+          |差| ≤ 4 × √(2 p̄(1−p̄)/n) ＋ 2/(n+1)，p̄＝兩個值的平均（兩個獨立估計之差的二項標準誤 × 4，再加兩個 +1 校正的餘裕）
+  mcpct   隨機模擬的百分位（0～100）：|差| ≤ 100 × (4 × √(2 q̄(1−q̄)/n) ＋ 2/n)，q̄＝兩個值的平均 ÷ 100
+  mcint   隨機模擬分布的整數分位數（例：隨機對照「原始 p ≤ 0.10 的組數」的第 95 百分位）：|差| ≤ 1
+  這三種 mc 誤差只用在「用不同種子獨立重做」的比較；用登記種子重現的一律 exact／corr，通過時說明欄寫「逐位元重現」或「統計一致」。
 只用標準庫。
 """
 import math
@@ -43,7 +51,30 @@ def tol_text(tol, nd=None):
         return "原值照抄（相對差≤1e-9）"
     if tol == "rel1":
         return "|頁面÷重算−1|≤1%"
+    if tol == "corr":
+        return "|差|≤1e-9"
+    if tol == "ends":
+        return f"|差|≤{10 ** -nd:g}（兩端各半個顯示單位）"
+    if tol == "mcp":
+        return f"蒙地卡羅誤差帶（p，獨立重做 {nd} 次：4×√(2p̄(1−p̄)/n)＋2/(n+1)）"
+    if tol == "mcpct":
+        return f"蒙地卡羅誤差帶（百分位，獨立重做 {nd} 次：100×(4×√(2q̄(1−q̄)/n)＋2/n)）"
+    if tol == "mcint":
+        return "蒙地卡羅誤差帶（整數分位數，|差|≤1）"
     return tol
+
+
+def mc_limit(page, calc, tol, n):
+    """mcp／mcpct 的允許差（事前寫死的公式；見檔頭）。"""
+    if tol == "mcp":
+        pb = min(1.0, max(0.0, (float(page) + float(calc)) / 2))
+        return 4 * math.sqrt(2 * pb * (1 - pb) / n) + 2 / (n + 1)
+    if tol == "mcpct":
+        qb = min(1.0, max(0.0, (float(page) + float(calc)) / 200))
+        return 100 * (4 * math.sqrt(2 * qb * (1 - qb) / n) + 2 / n)
+    if tol == "mcint":
+        return 1.0
+    raise ValueError(tol)
 
 
 def _close(page, calc, tol, nd):
@@ -74,6 +105,12 @@ def _close(page, calc, tol, nd):
         return d <= 0.5 * 10 ** -nd + 1e-9
     if tol == "cover":
         return d <= 0.005 + 1e-12
+    if tol == "corr":
+        return d <= 1e-9
+    if tol == "ends":
+        return d <= 10 ** -nd + 1e-9
+    if tol in ("mcp", "mcpct", "mcint"):
+        return d <= mc_limit(p, c, tol, nd) + 1e-12
     raise ValueError(tol)
 
 
