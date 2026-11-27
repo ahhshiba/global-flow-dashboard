@@ -78,7 +78,14 @@ def load_rules(path=RULES):
         if c.get("class") not in CLASS_ZH or not c.get("cusip") or not c.get("why"):
             raise ValueError(f"CUSIP 覆寫格式錯：{c}")
         cus[c["cusip"].upper()[:8]] = dict(cls=c["class"], why=c["why"])
-    return dict(rules=rules, cusip=cus, sha=hashlib.sha256(text.encode("utf-8")).hexdigest()[:12], path=str(path))
+    fi = d.get("fund_issuer") or {}
+    return dict(rules=rules, cusip=cus, sha=hashlib.sha256(text.encode("utf-8")).hexdigest()[:12], path=str(path),
+                fund_issuer=re.compile(fi["pattern"]) if fi.get("pattern") else None, fund_ex=fi.get("examples") or [], fund_not=fi.get("not_examples") or [])
+
+
+def fund_name(R, text):
+    """寫法的名稱那一段（| 之前）像 ETF 發行信託 → True。"""
+    return bool(R.get("fund_issuer") and R["fund_issuer"].search(text.split(" | ", 1)[0]))
 
 
 def norm_text(name, cls=""):
@@ -117,8 +124,9 @@ class LookThrough:
             for k, v in st.items():
                 if k.endswith(":PRN"):
                     continue
-                self.var[k][norm_text(v["name"], v.get("cls", ""))] += v["value"]
-                if not self.fund[k] and self.sector(v["name"], v.get("cls", ""), v.get("cusip") or k) == FUND:
+                t = norm_text(v["name"], v.get("cls", ""))
+                self.var[k][t] += v["value"]
+                if not self.fund[k] and (self.sector(v["name"], v.get("cls", ""), v.get("cusip") or k) == FUND or fund_name(R, t)):
                     self.fund[k] = True
 
     def decide(self, c8):
@@ -624,6 +632,17 @@ def selftest(check=None):
         if r["scope"] == "any":
             h2 = first_rule(R, t, False)
             check(h2 is not None and h2["id"] == r["id"], f"規則 {r['id']} scope=any：不是基金的列也會命中")
+    check(R["fund_issuer"] is not None and all(fund_name(R, norm_text(*e.split(" | ", 1))) for e in R["fund_ex"]) and not any(fund_name(R, norm_text(*e.split(" | ", 1))) for e in R["fund_not"]),
+          f"[fund_issuer]：ETF 發行信託名稱 {len(R['fund_ex'])} 個測例都認成基金、一般公司（REIT、權利信託、銀行）{len(R['fund_not'])} 個都不中")
+    # 2026-11-27 獨立稽核找到的八檔（產業分類沒認出是基金）：真實申報的寫法，假產業一律「不是基金」
+    au = [("SCHWAB STRATEGIC TR", "SHT TM US TRES", "bond"), ("SCHWAB STRATEGIC TR", "INTRM TRM TRES", "bond"), ("SCHWAB STRATEGIC TR", "US AGGREGATE B", "bond"),
+          ("GLOBAL X FDS", "1-3 MONTH T-BILL", "cash"), ("J P MORGAN EXCHANGE TRADED F", "MORTGAGE BACKED", "bond"), ("PACER FDS TR", "TRENDPILOT US BD", "bond"),
+          ("SIMPLIFY EXCHANGE TRADED FUN", "VOLATILITY PREM", "other"), ("J P MORGAN EXCHANGE TRADED F", "BETABUILDERS EUR", "equity")]
+    sta = {f"Z{i:07d}": dict(name=n, cls=c, value=1.0, shares=1.0, cusip=f"Z{i:07d}1") for i, (n, c, _) in enumerate(au)}
+    LTa = LookThrough(R, [sta], sector=lambda n, c, cu: "科技")
+    got = [LTa.decide(f"Z{i:07d}") for i in range(len(au))]
+    check(all(g["cls"] == w and g["fund"] and g["rule"] not in ("stock", "unresolved") for g, (_, _, w) in zip(got, au)),
+          f"稽核八檔：發行人名稱認成基金後依規則分類（不是個股）{[(g['cls'], g['rule']) for g in got]}")
     check(len({r["id"] for r in R["rules"]}) == len(R["rules"]) and all(r["cls"] in CLASS_ZH for r in R["rules"]), f"規則表 {len(R['rules'])} 條：id 不重複、類別都認得")
     sec = lambda n, c, cu: FUND if cu.startswith("F") else "科技"   # noqa: E731   假產業：CUSIP 開頭 F＝基金
     S = lambda name, cls, v, cus: dict(name=name, cls=cls, value=v, shares=1.0, cusip=cus)   # noqa: E731
