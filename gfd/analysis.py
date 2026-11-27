@@ -887,6 +887,8 @@ def run(log=print):
     try:
         from . import infer_tests as IT
         IT.build(log=log)
+        if IT.LAST_FETCH_ERROR:                 # XLV／XLC／XLRE 的日線更新失敗：沿用舊快取（沒有就照實缺），只記 SOFT_FAILS
+            SOFT_FAILS.append(("infer_tests", RuntimeError(IT.LAST_FETCH_ERROR)))
     except Exception as exc:  # noqa: BLE001
         log(f"[infer_tests] 警告：推論檢定失敗，這次略過（其他分析不受影響）：{exc!r}")
         SOFT_FAILS.append(("infer_tests", exc))

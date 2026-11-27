@@ -367,6 +367,8 @@ class Px:
 def load_px(raw, syms):
     from . import casestudy as CSY
     ser = json.loads((pathlib.Path(raw) / "daily_cascade.json").read_text(encoding="utf-8")).get("series", {})
+    ext = _sectors_cache(raw).get("series") or {}
+    ser = dict(ser, **{s: ext[s] for s in SECTOR_PX_EXTRA.values() if s in ext and s not in ser and s in syms})
     out, fixes = {}, {}
     for s in syms:
         rec = ser.get(s)
@@ -378,6 +380,70 @@ def load_px(raw, syms):
             fixes[s] = len(fx)
         out[s] = Px(s, rec["dates"], c)
     return out, fixes
+
+
+# ───────────────────────── 更動 2：XLV／XLC／XLRE 的獨立快取 ─────────────────────────
+LAST_FETCH_ERROR = None
+
+
+def _sectors_cache(raw):
+    p = pathlib.Path(raw) / pathlib.Path(INFER_SECTORS_CACHE).name
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def offline():
+    return os.environ.get("GFD_INFER_OFFLINE") == "1"
+
+
+def refresh_sectors(raw=None, log=print, fetcher=None, now=None, force=False):
+    """快取上次成功超過 7 天（而且上次嘗試超過 20 小時）才抓；GFD_INFER_OFFLINE=1 一律不連網。三檔各一次請求（Yahoo 日線，
+    和 daily_cascade 同一個函式 gfd.sources.yahoo_chart、未還原收盤；User-Agent 是 gfd/sources.py 的通用名稱）。
+    回傳 None＝沒事或成功；字串＝失敗原因（呼叫端記 SOFT_FAILS）。失敗的那一檔保留舊資料。"""
+    global LAST_FETCH_ERROR
+    LAST_FETCH_ERROR = None
+    if offline():
+        return None
+    raw = pathlib.Path(raw or ROOT / "data" / "raw")
+    now = now or dt.datetime.now(dt.timezone(dt.timedelta(hours=8)))
+    old = _sectors_cache(raw)
+    def age_h(k):
+        try:
+            return (now - dt.datetime.fromisoformat(old[k])).total_seconds() / 3600
+        except (KeyError, TypeError, ValueError):
+            return 1e9
+    if not force and (age_h("ok_at") < 24 * INFER_SECTORS_STALE_DAYS or age_h("attempt_at") < 20):
+        return None
+    if fetcher is None:
+        from . import config as CF, sources as S
+        def fetcher(sym):
+            rows, _meta = S.yahoo_chart(sym, interval="1d", start=CF.CASCADE_START, adjusted=False, completed_only=True)
+            return rows
+    series = dict(old.get("series") or {})
+    errs, reqs = [], list(old.get("requests") or [])
+    for sym in SECTOR_PX_EXTRA.values():
+        try:
+            rows = fetcher(sym)
+            if len(rows) < 250:
+                raise RuntimeError(f"日線只有 {len(rows)} 筆")
+            series[sym] = dict(dates=[d.isoformat() if hasattr(d, "isoformat") else str(d) for d, _v in rows], closes=[float(v) for _d, v in rows])
+            reqs.append(dict(at=now.isoformat(timespec="seconds"), sym=sym, host="query1.finance.yahoo.com", ok=True, rows=len(rows)))
+        except Exception as e:  # noqa: BLE001 - 失敗保留舊資料、記原因
+            errs.append(f"{sym}：{type(e).__name__}: {e}")
+            reqs.append(dict(at=now.isoformat(timespec="seconds"), sym=sym, host="query1.finance.yahoo.com", ok=False, err=type(e).__name__))
+    out = dict(old, series=series, attempt_at=now.isoformat(timespec="seconds"), errors=errs, requests=reqs[-60:],
+               source="Yahoo 日線（gfd.sources.yahoo_chart，adjusted=False，同 daily_cascade）")
+    if not errs:
+        out["ok_at"] = now.isoformat(timespec="seconds")
+    p = raw / pathlib.Path(INFER_SECTORS_CACHE).name
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(p)
+    log(f"[infer_tests] 產業日線（XLV／XLC／XLRE）：{len(SECTOR_PX_EXTRA) - len(errs)}／{len(SECTOR_PX_EXTRA)} 成功" + (f"；失敗：{'；'.join(errs)}" if errs else ""))
+    LAST_FETCH_ERROR = "；".join(errs) or None
+    return LAST_FETCH_ERROR
 
 
 # ───────────────────────── 部位序列 ─────────────────────────
@@ -563,6 +629,7 @@ def ar1_control(g, D, gap_ok, idx_sets, n, seed):
                 continue
             zx = _z([xs[t] for t, _ in pl])
             if zx is None:
+                out[k].append(None)           # 保留第 j 條的位置（更動 1 要把各組的第 j 條放在一起數）
                 continue
             c = sum(map(operator.mul, zx, zy)) / len(zx)
             out[k].append(c if k == "H1" else abs(c))
@@ -589,6 +656,37 @@ def card_grade(grades, m):
     if all(x == "資料不足" for x in grades):
         return "資料不足"
     return "看不出來"
+
+
+def card_grade_v2(grades, ps, null_p95):
+    """更動 1 的卡片總等級：任一組站得住＝站得住；原始 p ≤ 0.10 的組數 > 隨機對照組數分布第 95 百分位＝有一點跡象；否則看不出來。"""
+    if "站得住" in grades:
+        return "站得住"
+    if all(x == "資料不足" for x in grades):
+        return "資料不足"
+    n = sum(1 for p in ps if p is not None and p <= CARD_RULE_V2["q"])
+    return "有一點跡象" if null_p95 is not None and n > null_p95 else "看不出來"
+
+
+def _p_from_null(v, sorted_null, perms):
+    """一個隨機序列的統計量 v，在某組自己的重排分布裡的 p（≥ 的次數，同 perm_test）。"""
+    cnt = len(sorted_null) - bisect.bisect_left(sorted_null, v - 1e-12)
+    return (1 + cnt) / (1 + perms)
+
+
+def null_count_p95(draws):
+    """draws＝每組一串（第 j 個元素＝第 j 條隨機序列的 p，None＝這條算不出來）。回傳 (第 95 百分位（最近名次法）, 分布 {組數: 條數})。"""
+    draws = [d for d in draws if d]
+    if not draws:
+        return None, {}
+    n = min(len(d) for d in draws)
+    cnts = sorted(sum(1 for d in draws if d[j] is not None and d[j] <= CARD_RULE_V2["q"]) for j in range(n))
+    if not cnts:
+        return None, {}
+    dist = {}
+    for c in cnts:
+        dist[c] = dist.get(c, 0) + 1
+    return cnts[math.ceil(CARD_RULE_V2["pct"] / 100 * len(cnts)) - 1], {str(k): dist[k] for k in sorted(dist)}
 
 
 def run_a(groups, data, perms=None, n_rand=None):
@@ -621,8 +719,11 @@ def run_a(groups, data, perms=None, n_rand=None):
             seed = _seed(A["seed"], g["id"], h)
             obs, p, null = perm_test(xs, ys, A["block"][f], perms, seed, two_sided=(h != "H1")) if len(pl) >= 3 else (None, None, [])
             stat = None if obs is None else (obs if h == "H1" else abs(obs))
-            rn = (rand or {}).get(h) or []
+            rraw = (rand or {}).get(h) or []
+            rn = [v for v in rraw if v is not None]
             ts = [t for t, _ in pl]
+            sn = sorted((v if h == "H1" else abs(v)) for v in null)
+            c.setdefault("_rp", {})[h] = [None if v is None else _p_from_null(v, sn, perms) for v in rraw] if sn else []
             hyp[h] = dict(r=obs, p=p, n=len(pl), first=D["dates"][ts[0]] if ts else None, last=D["dates"][ts[-1]] if ts else None,
                           pct=pct_of(stat, rn), rand_n=len(rn), rand_p95=(sorted(rn)[int(0.95 * len(rn)) - 1] if len(rn) >= 20 else None),
                           perm_p95=(sorted(abs(v) if h != "H1" else v for v in null)[int(0.95 * len(null)) - 1] if null else None),
@@ -649,43 +750,62 @@ def run_a(groups, data, perms=None, n_rand=None):
              n_raw10_main=sum(1 for c, h in fam_main if (c["hyp"][h]["p"] or 1) <= 0.10),
              n_raw10_avail=sum(1 for c, h in fam_av if (c["hyp"][h]["p"] or 1) <= 0.10),
              grade_lead=card_grade(gr["H2"], len(gr["H2"])), grade_chase=card_grade(gr["H1"], len(gr["H1"])),
-             grade_avail=card_grade(gr["H2_avail"], len(gr["H2_avail"])))
+             grade_avail=card_grade(gr["H2_avail"], len(gr["H2_avail"])),
+             n_sig_chase=sum(1 for c in cells if c.get("hyp") and c["hyp"]["H1"].get("sig")))
+    # 更動 1：原等級改名 *_v1 並列；新等級用隨機對照的組數門檻
+    for key, h in (("lead", "H2"), ("chase", "H1"), ("avail", "H2_avail")):
+        hc = [c for c in cells if c.get("hyp")]
+        p95, dist = null_count_p95([c["_rp"].get(h) for c in hc])
+        S[f"grade_{key}_v1"] = S[f"grade_{key}"]
+        S[f"grade_{key}"] = card_grade_v2([c["hyp"][h]["grade"] for c in hc], [c["hyp"][h]["p"] for c in hc], p95)
+        S[f"raw10_{key}"] = sum(1 for c in hc if (c["hyp"][h]["p"] or 1) <= 0.10)
+        S[f"null_p95_{key}"] = p95
+        S[f"null_dist_{key}"] = dist
+    for c in cells:
+        c.pop("_rp", None)
     return dict(cells=cells, summary=S)
 
 
 # ───────────────────────── 檢定 B ─────────────────────────
-def b_windows(px, t):
-    """回傳 {窗口: (起日 ISO, 迄日 ISO, {代碼: 報酬 %})}，窗口沒走完或早於 XL 系列 ETF 上市的不給。"""
+def b_windows(px, t, required=None):
+    """回傳 {窗口: (起日 ISO, 迄日 ISO, {代碼: 報酬 %})}，窗口沒走完或早於 XL 系列 ETF 上市的不給。
+    required＝必須有報酬的代碼（None＝全部）；其他代碼（更動 2 的 XLV／XLC／XLRE）缺就照實缺。"""
     out = {}
     era = _ord("1998-12-22")
     specs = dict(m12=("start_mar", _ord(f"{t + 2}-03-01")), m3=("start_mar", _ord(f"{t + 1}-06-01")), pre12=("pre", None))
     for w, (kind, bound) in specs.items():
         rets, d0, d1 = {}, None, None
         for s, P in px.items():
+            must = required is None or s in required
             if kind == "start_mar":
                 i = P.ge(_ord(f"{t + 1}-03-01"))
                 if i is None or P.ords[-1] < bound:
-                    rets = None
-                    break
+                    if must:
+                        rets = None
+                        break
+                    continue
                 j = P.lt(bound)
             else:
                 i, j = P.le(_ord(f"{t - 1}-12-31")), P.le(_ord(f"{t}-12-31"))
             if i is None or j is None or j <= i or P.ords[i] < era:
-                rets = None
-                break
+                if must:
+                    rets = None
+                    break
+                continue
             rets[s] = P.chg(i, j, "%")
-            d0, d1 = P.dates[i], P.dates[j]
+            if must:
+                d0, d1 = P.dates[i], P.dates[j]
         if rets:
             out[w] = (d0, d1, rets)
     return out
 
 
-def b_agg(fy, keys, t, mode):
-    """t 年的產業主動變化合計（8 個對得到的產業）；不到 min_inst 家 → None。"""
+def b_agg(fy, keys, t, mode, secs=None):
+    """t 年的產業主動變化合計（secs 的順序；預設 8 個對得到的產業）；不到 min_inst 家 → None。"""
     have = [k for k in keys if t in fy.get(k, {})]
     if len(have) < (B["min_inst"] if len(keys) > 1 else 1):
         return None, have
-    secs = list(SECTOR_PX)
+    secs = list(SECTOR_PX) if secs is None else secs
     if mode == "vw":
         ws = [max(0.0, fy[k][t].get("v0") or 0.0) for k in have]
         tot = sum(ws)
@@ -696,7 +816,7 @@ def b_agg(fy, keys, t, mode):
 
 
 def ic_test(rows, perms, seed, two_sided=False):
-    """rows＝[(年, 主動變化 8 個, 相對報酬 8 個)]。回傳平均 IC、t、p、百分位與每年 IC。"""
+    """rows＝[(年, 主動變化, 相對報酬)]（同一年兩串等長）。回傳平均 IC、t、p、百分位與每年 IC；_null＝打亂分布（只在記憶體，輸出前拿掉）。"""
     years, za, zr = [], [], []
     for t, a, rr in rows:
         ra, rb = _z(ranks(a)), _z(ranks(rr))
@@ -707,7 +827,7 @@ def ic_test(rows, perms, seed, two_sided=False):
         zr.append(rb)
     n = len(years)
     if n < 2:
-        return dict(n=n, years=years, ic=[], mean=None, t=None, p=None, pct=None)
+        return dict(n=n, years=years, ic=[], mean=None, t=None, p=None, pct=None, _null=[])
     ic = [sum(map(operator.mul, a, b)) / len(a) for a, b in zip(za, zr)]
     mean = sum(ic) / n
     sd = statistics.stdev(ic) if n > 1 else 0.0
@@ -729,28 +849,35 @@ def ic_test(rows, perms, seed, two_sided=False):
         pc = pct_of(mean, null)
     sn = sorted(null)
     return dict(n=n, years=years, ic=ic, mean=mean, t=tv, p=(1 + cnt) / (1 + perms), pct=pc,
-                null_lo=sn[int(0.05 * perms)], null_med=sn[perms // 2], null_hi=sn[int(0.95 * perms) - 1], perms=perms, seed=seed)
+                null_lo=sn[int(0.05 * perms)], null_med=sn[perms // 2], null_hi=sn[int(0.95 * perms) - 1], perms=perms, seed=seed, _null=null)
 
 
-def b_rows(fy, keys, px, mode, window):
+def b_rows(fy, keys, px, mode, window, smap=None, required=None):
+    smap = SECTOR_PX if smap is None else smap
+    secs = list(smap)
     rows, detail = [], []
     yrs = sorted({t for k in keys for t in fy.get(k, {})})
     for t in yrs:
-        agg, have = b_agg(fy, keys, t, mode)
+        agg, have = b_agg(fy, keys, t, mode, secs)
         if agg is None:
             continue
-        W = b_windows(px, t).get(window)
+        W = b_windows(px, t, required).get(window)
         if not W:
             continue
         d0, d1, rets = W
-        rel = [rets[SECTOR_PX[s]] - rets["^GSPC"] for s in SECTOR_PX]
-        rows.append((t, agg, rel))
-        detail.append(dict(year=t, n_inst=len(have), inst=have, win=[d0, d1], active=agg, rel=rel, spx=rets["^GSPC"]))
+        use = [i for i, s in enumerate(secs) if smap[s] in rets]
+        a = [agg[i] for i in use]
+        rel = [rets[smap[secs[i]]] - rets["^GSPC"] for i in use]
+        rows.append((t, a, rel))
+        detail.append(dict(year=t, n_inst=len(have), inst=have, win=[d0, d1], sectors=[secs[i] for i in use], active=a, rel=rel, spx=rets["^GSPC"]))
     return rows, detail
 
 
-def run_b(fy, px, labels, focus, perms=None):
+def run_b(fy, px, labels, focus, perms=None, smap=None, required=None, seed_tag=None):
+    """seed_tag＝None：原本 8 個產業（種子同登記）；"ext11"：更動 2 的 11 個產業版（種子＝sha256(f"{seed}|ext11|{檢定 id}")）。"""
     perms = perms or B["null"]["perms"]
+    smap = SECTOR_PX if smap is None else smap
+    sd = (lambda tid: _seed(B["null"]["seed"], tid)) if seed_tag is None else (lambda tid: _seed(B["null"]["seed"], seed_tag, tid))
     allk = sorted(fy)
     specs = [("main", "等權 12 個月（主要）", allk, "ew", "m12"), ("m3", "等權 3 個月", allk, "ew", "m3"),
              ("vw", "市值加權 12 個月", allk, "vw", "m12")]
@@ -758,24 +885,40 @@ def run_b(fy, px, labels, focus, perms=None):
     specs.append(("focus", "focus 五家等權 12 個月", [k for k in focus if k in fy], "ew", "m12"))
     tests = []
     for tid, label, keys, mode, win in specs:
-        rows, detail = b_rows(fy, keys, px, mode, win)
-        T = ic_test(rows, perms, _seed(B["null"]["seed"], tid))
+        rows, detail = b_rows(fy, keys, px, mode, win, smap, required)
+        T = ic_test(rows, perms, sd(tid))
         for d, icv in zip([d for d in detail if d["year"] in T["years"]], T["ic"]):
             d["ic"] = icv
         tests.append(dict(id=tid, label=label, keys=keys, mode=mode, window=win, primary=(tid == "main"), detail=detail, **T))
     sig, qv = bh([x["p"] for x in tests], 0.10)
     for x, s_, q_ in zip(tests, sig, qv):
         x.update(sig=bool(s_), q=q_, grade=grade_cell(x["n"], s_, x["pct"], x["p"], B["min_years"]))
-    rows, detail = b_rows(fy, allk, px, "ew", "pre12")
-    R = ic_test(rows, perms, _seed(B["null"]["seed"], "reverse"), two_sided=True)
+    rows, detail = b_rows(fy, allk, px, "ew", "pre12", smap, required)
+    R = ic_test(rows, perms, sd("reverse"), two_sided=True)
     for d, icv in zip([d for d in detail if d["year"] in R["years"]], R["ic"]):
         d["ic"] = icv
     rev = dict(id="reverse", label="反向檢查：之前 12 個月（追價）", window="pre12", detail=detail, **R)
     rev.update(sig=bool(R["p"] is not None and R["p"] <= 0.10), q=R["p"])
     rev["grade"] = grade_cell(rev["n"], rev["sig"], rev["pct"], rev["p"], B["min_years"])
     main = tests[0]
+    # 更動 1：15 個檢定「原始 p ≤ 0.10 的個數」的隨機對照分布（第 j 次打亂的平均 IC 用各自的打亂分布換算 p）
+    draws = []
+    for x in tests:
+        sn = sorted(x["_null"])
+        draws.append([_p_from_null(v, sn, perms) for v in x["_null"]] if sn else [])
+    p95, dist = null_count_p95(draws)
+    n10 = sum(1 for x in tests if (x["p"] or 1) <= 0.10)
+    g1 = main["grade"]
+    if g1 in ("站得住", "資料不足"):
+        g2 = g1
+    else:
+        g2 = "有一點跡象" if (main["p"] is not None and main["p"] <= 0.10 and p95 is not None and n10 > p95) else "看不出來"
+    for x in tests + [rev]:
+        x.pop("_null", None)
     return dict(tests=tests, reverse=rev, m=sum(1 for x in tests if x["p"] is not None), m_registered=B["m"],
-                n_sig=sum(1 for x in tests if x["sig"]), n_raw10=sum(1 for x in tests if (x["p"] or 1) <= 0.10), grade=main["grade"])
+                n_sig=sum(1 for x in tests if x["sig"]), n_raw10=n10, grade=g2, grade_v1=g1, null_p95=p95, null_dist=dist,
+                card_rule_b="更動 1 套到檢定 B：主要檢定站得住／資料不足照舊；要「有一點跡象」，主要檢定原始 p ≤ 0.10，而且 15 個檢定裡原始 p ≤ 0.10 的個數要超過隨機對照個數分布的第 95 百分位；否則看不出來",
+                sectors=list(smap))
 
 
 # ───────────────────────── 會議案例 ─────────────────────────
@@ -783,16 +926,22 @@ def cases(prof, fy, px, labels):
     out = []
     W = {}
 
+    smap = dict(SECTOR_PX, **{k: v for k, v in SECTOR_PX_EXTRA.items() if v in px})      # 更動 2：醫療等三類有快取就用
+    req = set(SECTOR_PX.values()) | {"^GSPC"}
+
     def win(t, sector):
-        s = SECTOR_PX.get(sector)
+        s = smap.get(sector)
         if t not in W:
-            W[t] = b_windows(px, t).get("m12")
+            W[t] = b_windows(px, t, req).get("m12")
         if not s:
             return dict(rel=None, why=SECTOR_UNMATCHED.get(sector, "這一類沒有價格序列"))
         if not W[t]:
             return dict(rel=None, why="之後 12 個月的窗口還沒走完或沒有價格")
         d0, d1, rets = W[t]
-        return dict(rel=rets[s] - rets["^GSPC"], sec_ret=rets[s], spx=rets["^GSPC"], win=[d0, d1], px=s)
+        if s not in rets:
+            return dict(rel=None, why=f"{s} 在這個窗口還沒有日線")
+        return dict(rel=rets[s] - rets["^GSPC"], sec_ret=rets[s], spx=rets["^GSPC"], win=[d0, d1], px=s,
+                    post_reg=(s in SECTOR_PX_EXTRA.values()))
 
     def top_add(t, sector):
         best = None
@@ -882,17 +1031,33 @@ def a_texts(RA):
     return T
 
 
-def a_answer(S):
-    g = S["grade_lead"]
-    if g == "站得住":
-        a = "有組別的部位變化走在價格前面，而且過了多重比較校正"
-    elif g == "有一點跡象":
-        a = "有幾組方向一致但沒過多重比較校正，還不能說部位走在價格前面"
-    elif g == "資料不足":
-        a = "資料不足，判斷不了"
-    else:
-        a = "看不出部位走在價格前面"
-    return (f"{a}；追價：{S['grade_chase']}；公布後外人能用的版本：{S['grade_avail']}（{S['m_main']} ＋ {S['m_avail']} 個檢定）。")
+def a_answer(S, RA=None):
+    """總表那一列：一句三段（追價／領先／公布後外人能不能用），等級是更動 1 之後的卡片層級。全部由規則產生。"""
+    W = {"站得住": "站得住", "有一點跡象": "有一點跡象（還不能下結論）", "看不出來": "看不出來", "資料不足": "資料不足"}
+    r2 = None
+    if RA:
+        rs = [c["hyp"]["H1"]["r"] for c in RA["cells"] if c.get("hyp") and c["hyp"]["H1"]["grade"] == "站得住"]
+        r2 = max(r * r for r in rs) if rs else None
+    chase = f"追價：{W[S['grade_chase']]}" + (f"（{S['n_sig_chase']} 組過校正，但上一期價格最多只解釋部位變化的約 {rnd(100 * r2, 1)}%）" if r2 is not None else "")
+    lead = f"領先：{W[S['grade_lead']]}（原始 p ≤ 0.10 的 {S['raw10_lead']} 組，隨機對照第 95 百分位是 {S['null_p95_lead']} 組）"
+    avail = f"公布後外人能不能用：{W[S['grade_avail']]}（BH 後成立 {S['n_sig_avail']}／{S['m_avail']}）"
+    return f"{chase}；{lead}；{avail}。"
+
+
+def a_grade_str(S):
+    return f"追價：{S['grade_chase']}｜領先：{S['grade_lead']}｜公布後可用：{S['grade_avail']}"
+
+
+def effect_text(RA):
+    """常駐的效果大小（更動 3）：站得住的組，相關與 r²（上一期報酬能解釋的部位變化比例）。"""
+    rs = [(c["hyp"]["H1"]["r"], c) for c in RA["cells"] if c.get("hyp") and c["hyp"]["H1"]["grade"] == "站得住"]
+    if not rs:
+        return "沒有任何一組站得住，所以沒有效果大小可說。"
+    lo, hi = min(r for r, _ in rs), max(r for r, _ in rs)
+    fr = {c["freq"] for _, c in rs}
+    unit = "週" if fr == {"w"} else "期"
+    return (f"效果大小：追價站得住的 {len(rs)} 組，相關 {rnd(lo, 2)}～{rnd(hi, 2)}；相關 {rnd(lo, 2)}＝上一{unit}的報酬只能解釋這一{unit}部位變化的約 {rnd(100 * lo * lo, 1)}%，"
+            f"相關 {rnd(hi, 2)} 也只有約 {rnd(100 * hi * hi, 1)}%（r²）。「站得住」是說不是運氣，不是說很強；其餘 {rnd(100 - 100 * hi * hi, 0)}% 以上的部位變化和上一{unit}價格無關。")
 
 
 def b_texts(RB):
@@ -912,13 +1077,17 @@ def b_texts(RB):
     return T
 
 
-def b_answer(RB):
+def b_answer(RB, RX=None):
     M = RB["tests"][0]
-    g = M["grade"]
+    g = RB["grade"]
     head = {"站得住": "主動加碼的產業之後一年比較好，過了校正與隨機對照",
-            "有一點跡象": "方向偏正但沒過多重比較校正，還不能說主動加碼的產業之後比較好",
+            "有一點跡象": "方向偏正但還不能下結論",
             "資料不足": "資料不足，判斷不了"}.get(g, "看不出主動加碼的產業之後一年比較好")
-    return f"{head}（平均 IC {sgn(M['mean'], 3)}，p = {rnd(M['p'], 3)}，{M['n']} 年，8 個產業）。"
+    s = f"{head}（平均 IC {sgn(M['mean'], 3)}，p = {rnd(M['p'], 3)}，{M['n']} 年，8 個產業）"
+    if RX:
+        X = RX["tests"][0]
+        s += f"；加進醫療、通訊、房地產（登記後的更動）：平均 IC {sgn(X['mean'], 3)}，p = {rnd(X['p'], 3)}，{RX['grade']}"
+    return s + "。"
 
 
 A_LIMITS = [
@@ -930,7 +1099,7 @@ A_LIMITS = [
     "Form PF 匯市的正負號 OFR 沒有寫明是否等於做多外幣，這組的「追價」方向不確定（領先是雙尾，不受影響）。",
 ]
 B_LIMITS = [
-    "11 個產業只有 8 個對得到價格（科技 XLK、非必需消費 XLY、必需消費 XLP、金融 XLF、工業 XLI、能源 XLE、原物料 XLB、公用事業 XLU）；醫療、通訊與網路媒體、房地產快取裡沒有序列，沒有納入。",
+    "主要結果只用登記時對得到價格的 8 個產業（科技 XLK、非必需消費 XLY、必需消費 XLP、金融 XLF、工業 XLI、能源 XLE、原物料 XLB、公用事業 XLU）；醫療 XLV、通訊 XLC、房地產 XLRE 是登記後補抓的，另外並列（XLC 2018-06、XLRE 2015-10 以前缺）。",
     "產業 ETF 與 S&P 500 都是價格（不含息）：高股息產業（公用事業、能源、必需消費）的相對報酬每年大約少算股息差（約 1～2 個百分點）。",
     "13F 是年底對年底：一年內買了又賣看不到；年底持股要到隔年 2 月中才公布，所以報酬從 3 月起算。",
     "每年只有 8 個產業排名，一年的 IC 雜訊很大；年數約 20 多年。",
@@ -947,6 +1116,7 @@ def fingerprint(raw, root, src_text, extra=None):
     _rows2, files_l = CL.extract_legacy(cache=pathlib.Path(raw) / "cot")
     h.update(json.dumps([files_t, files_l]).encode())
     h.update(hashlib.sha256((pathlib.Path(raw) / "daily_cascade.json").read_bytes()).digest())
+    h.update(json.dumps(_sectors_cache(raw).get("series") or {}, sort_keys=True).encode())     # 只看序列，不看抓取時間
     hf = json.loads((pathlib.Path(root) / "data" / "hfagg" / "site.json").read_text(encoding="utf-8"))
     used = dict(dates=hf.get("dates"), ok=hf.get("ok"), **({g["id"]: pf_series(hf, g["pos"]) for g in A_GROUPS if g["src"] == "pf"} if hf.get("ok") else {}))
     h.update(json.dumps(used, sort_keys=True).encode())
@@ -966,7 +1136,7 @@ def compute(raw=None, root=None, log=print):
     from . import cot as C, cot_long as CL
     src_text = pathlib.Path(__file__).read_text(encoding="utf-8")
     fp, (hf, prof) = fingerprint(raw, root, src_text)
-    syms = sorted({g["px"] for g in A_GROUPS} | set(SECTOR_PX.values()) | {"^GSPC"})
+    syms = sorted({g["px"] for g in A_GROUPS} | set(SECTOR_PX.values()) | set(SECTOR_PX_EXTRA.values()) | {"^GSPC"})
     px, fixes = load_px(raw, syms)
     rows_t, _ = C.extract(cache=raw / "cot")
     rows_l, _ = CL.extract_legacy(cache=raw / "cot")
@@ -996,7 +1166,16 @@ def compute(raw=None, root=None, log=print):
     labels = {ins["key"]: ins.get("label", ins["key"]) for ins in prof.get("institutions", [])}
     bpx = {s: px[s] for s in list(SECTOR_PX.values()) + ["^GSPC"] if s in px}
     RB = run_b(fy, bpx, labels, prof.get("focus") or [])
-    CS = cases(prof, fy, bpx, labels)
+    # 更動 2：11 個產業版（並列；原本 8 個產業的 RB 仍是主要結果）
+    xmap = dict(SECTOR_PX, **{k: v for k, v in SECTOR_PX_EXTRA.items() if v in px})
+    xpx = dict(bpx, **{v: px[v] for v in SECTOR_PX_EXTRA.values() if v in px})
+    RX = None
+    if len(xmap) > len(SECTOR_PX):
+        RX = run_b(fy, xpx, labels, prof.get("focus") or [], smap=xmap, required=set(SECTOR_PX.values()) | {"^GSPC"}, seed_tag="ext11")
+        RX.update(seen=b_texts(RX), label=f"加進{'、'.join(k for k in SECTOR_PX_EXTRA if k in xmap)}之後（{len(xmap)} 個產業；登記後的更動 2）",
+                  sector_px={s: dict(px=xmap[s], first=xpx[xmap[s]].dates[0]) for s in xmap})
+    missing_x = {k: v for k, v in SECTOR_PX_EXTRA.items() if v not in px}
+    CS = cases(prof, fy, xpx, labels)
     # 稽核用：tff/leg 的最新一週淨部位應等於 data/cot/site.json 的 now（同公式）
     recon = []
     try:
@@ -1020,15 +1199,32 @@ def compute(raw=None, root=None, log=print):
         px_fixes=fixes,
         A=dict(order=20, question="熱錢部位的變化是走在價格前面（領先），還是跟在價格後面（追價）？外人等資料公布後再用，還剩多少資訊？",
                method="每一組把部位的變化和前一期、下一期的價格報酬算相關；用區塊重排（保留自相關）算 p 值、全部一起做多重比較校正，再和 500 條同樣自相關的隨機部位序列比。",
-               cells=RA["cells"], summary=SA, seen=a_texts(RA), answer=a_answer(SA), limits=A_LIMITS,
+               cells=RA["cells"], summary=SA, seen=a_texts(RA), answer=a_answer(SA, RA), grade_str=a_grade_str(SA), effect=effect_text(RA), limits=A_LIMITS,
                n_groups=len(A_GROUPS), n_tests=SA["m_main"] + SA["m_avail"]),
         B=dict(order=50, question="機構在 13F 上主動加碼的產業，之後一年相對 S&P 500 有沒有比較好？",
                method="每年把 8 個產業依 11 家的主動變化排名，和 13F 公布後（隔年 3 月起）12 個月的「產業 − S&P 500」報酬排名算等級相關（rank IC）；隨機對照是每年把產業標籤打亂 2000 次。",
-               **RB, seen=b_texts(RB), answer=b_answer(RB), limits=B_LIMITS, cases=CS,
-               sector_px={s: dict(px=p, first=px[p].dates[0] if p in px else None) for s, p in SECTOR_PX.items()}, sector_unmatched=SECTOR_UNMATCHED),
+               **RB, seen=b_texts(RB), answer=b_answer(RB, RX), limits=B_LIMITS, cases=CS, ext=RX,
+               n_tests_all=RB["m"] + 1 + ((RX["m"] + 1) if RX else 0),
+               sector_px={s: dict(px=p, first=px[p].dates[0] if p in px else None) for s, p in SECTOR_PX.items()},
+               sector_unmatched={k: v for k, v in SECTOR_UNMATCHED.items() if k in missing_x},
+               sector_unmatched_prereg=SECTOR_UNMATCHED),
         recon=recon,
     )
+    site["sections"] = make_sections(site["A"], site["B"])
     return site
+
+
+def make_sections(SA_, SB_):
+    """tests.json 的 sections（推論分頁總表與 gfd/infer.py --md 讀這份；JS 的 summary() 直接回傳同一份，不另外組字串）。"""
+    out = []
+    if SA_:
+        ns = [c["hyp"]["H2"]["n"] for c in SA_["cells"] if c.get("hyp")]
+        out.append(dict(id="leadlag", order=20, summary=dict(question=SA_["question"], answer=SA_["answer"], grade=SA_["grade_str"],
+                                                               n=f"{SA_['n_groups']} 組；每組 {min(ns)}～{max(ns)} 期；{SA_['n_tests']} 個檢定" if ns else "—")))
+    if SB_:
+        out.append(dict(id="rotation", order=50, summary=dict(question=SB_["question"], answer=SB_["answer"], grade=SB_["grade"],
+                                                                n=f"{SB_['tests'][0]['n']} 年 × 8 個產業；{SB_['n_tests_all']} 個檢定")))
+    return out
 
 
 def _dump(site):
@@ -1042,6 +1238,7 @@ def build(log=print, raw=None, root=None, out=None, force=False):
     raw = pathlib.Path(raw or ROOT / "data" / "raw")
     root = pathlib.Path(root or ROOT)
     out = pathlib.Path(out or root / "data" / "infer" / "tests.json")
+    refresh_sectors(raw, log=log)                  # 更動 2 的快取：超過 7 天且不是離線模式才抓；失敗記在 LAST_FETCH_ERROR
     src_text = pathlib.Path(__file__).read_text(encoding="utf-8")
     fp, _ = fingerprint(raw, root, src_text)
     if not force and out.exists():
@@ -1067,8 +1264,12 @@ def build(log=print, raw=None, root=None, out=None, force=False):
 def markdown(site):
     A_, B_ = site["A"], site["B"]
     L = [f"# 推論：兩個事前登記檢定（判準 {site['registered']} 先 commit 再跑；輸入指紋 {site['fingerprint']}）", "",
-         f"登記後的更動：{'；'.join(site['post_reg']) if site['post_reg'] else '無'}", "",
-         f"## 檢定 A：{A_['question']}", "", f"做法：{A_['method']}", "", f"**答案（等級 {A_['summary']['grade_lead']}）**：{A_['answer']}", ""]
+         "登記後的更動：" + ("" if site["post_reg"] else "無"), *[f"- {x}" for x in site["post_reg"]], "",
+         "總表：", *[f"- {s['summary']['question']}｜{s['summary']['grade']}｜{s['summary']['n']}｜{s['summary']['answer']}" for s in site.get("sections", [])], "",
+         f"## 檢定 A：{A_['question']}", "", f"做法：{A_['method']}", "", f"**答案（{A_['grade_str']}）**：{A_['answer']}", "",
+         f"卡片層級（更動 1 之後）：{A_['grade_str']}；原規則（登記時）：追價 {A_['summary']['grade_chase_v1']}｜領先 {A_['summary']['grade_lead_v1']}｜公布後可用 {A_['summary']['grade_avail_v1']}。"
+         f"原始 p ≤ 0.10 的組數 vs 隨機對照第 95 百分位：追價 {A_['summary']['raw10_chase']} vs {A_['summary']['null_p95_chase']}、領先 {A_['summary']['raw10_lead']} vs {A_['summary']['null_p95_lead']}、"
+         f"公布後 {A_['summary']['raw10_avail']} vs {A_['summary']['null_p95_avail']}。", "", A_["effect"], ""]
     L += [f"- {t}" for t in A_["seen"]] + [""]
     L += ["| 組別 | 頻率 | 假說 | 期間 | n | 相關 | 原始 p | BH q | 校正後成立 | 隨機對照百分位 | 等級 |", "|---|---|---|---|---|---|---|---|---|---|---|"]
     for c in A_["cells"]:
@@ -1080,13 +1281,21 @@ def markdown(site):
             L.append(f"| {c['name']} | {FREQ_NAME[c['freq']]} | {hn} | {H['first']}～{H['last']} | {H['n']} | {sgn(H['r'], 3)} | {rnd(H['p'], 3)} | {rnd(H.get('q'), 3)} | "
                      f"{'是' if H.get('sig') else '否'} | {rnd(H['pct'], 0)} | {H['grade']} |")
     L += ["", "限制（常駐）："] + [f"- {t}" for t in A_["limits"]] + [""]
-    L += [f"## 檢定 B：{B_['question']}", "", f"做法：{B_['method']}", "", f"**答案（等級 {B_['grade']}）**：{B_['answer']}", ""]
+    L += [f"## 檢定 B：{B_['question']}", "", f"做法：{B_['method']}", "", f"**答案（等級 {B_['grade']}；原規則 {B_['grade_v1']}）**：{B_['answer']}", "",
+         f"原始 p ≤ 0.10 的檢定數 {B_['n_raw10']}，隨機對照第 95 百分位 {B_['null_p95']}。{B_['card_rule_b']}。", ""]
     L += [f"- {t}" for t in B_["seen"]] + [""]
     L += ["| 檢定 | 年數 | 平均 IC | t 值 | 原始 p | BH q | 校正後成立 | 隨機對照百分位 | 等級 |", "|---|---|---|---|---|---|---|---|---|"]
     for x in B_["tests"] + [B_["reverse"]]:
         L.append(f"| {x['label']} | {x['n']} | {sgn(x['mean'], 3)} | {rnd(x['t'], 2)} | {rnd(x['p'], 3)} | {rnd(x.get('q'), 3)} | {'是' if x.get('sig') else '否'} | {rnd(x['pct'], 0)} | {x['grade']} |")
-    L += ["", "產業對應：" + "、".join(f"{s} {v['px']}（{v['first']} 起）" for s, v in B_["sector_px"].items())
-          + "；對不到：" + "、".join(f"{s}（{w}）" for s, w in B_["sector_unmatched"].items()), ""]
+    X_ = B_.get("ext")
+    if X_:
+        L += ["", f"### {X_['label']}", "", *[f"- {t}" for t in X_["seen"]], "",
+              f"卡片層級：{X_['grade']}（原規則 {X_['grade_v1']}）；原始 p ≤ 0.10 的檢定數 {X_['n_raw10']}，隨機對照第 95 百分位 {X_['null_p95']}。", "",
+              "| 檢定 | 年數 | 平均 IC | t 值 | 原始 p | BH q | 校正後成立 | 隨機對照百分位 | 等級 |", "|---|---|---|---|---|---|---|---|---|"]
+        for x in X_["tests"] + [X_["reverse"]]:
+            L.append(f"| {x['label']} | {x['n']} | {sgn(x['mean'], 3)} | {rnd(x['t'], 2)} | {rnd(x['p'], 3)} | {rnd(x.get('q'), 3)} | {'是' if x.get('sig') else '否'} | {rnd(x['pct'], 0)} | {x['grade']} |")
+    L += ["", f"檢定 B 一共 {B_['n_tests_all']} 個檢定（8 產業版 15＋1、11 產業版 15＋1）。", "", "產業對應：" + "、".join(f"{s} {v['px']}（{v['first']} 起）" for s, v in B_["sector_px"].items())
+          + "；登記時對不到、登記後補抓：" + "、".join(f"{s} {SECTOR_PX_EXTRA[s]}" + (f"（{X_['sector_px'][s]['first']} 起）" if X_ and s in X_["sector_px"] else "（沒抓到）") for s in B_["sector_unmatched_prereg"]), ""]
     L += ["### 會議提到的三個例子（只列事實）", ""]
     for cs in B_["cases"]:
         L.append(f"**{cs['title']}**")
@@ -1185,10 +1394,61 @@ def selftest():
     ok(card_grade(["有一點跡象", "看不出來"] + ["看不出來"] * 14, 16) == "看不出來" and card_grade(["有一點跡象"] * 2 + ["看不出來"] * 14, 16) == "有一點跡象",
        "卡片總等級：有一點跡象的組數 ≤ 0.10 × 16 時降為看不出來")
     ok(spearman([1, 2, 2, 3], [4, 3, 3, 1]) is not None and ranks([5, 1, 5]) == [2.5, 1.0, 2.5], "Spearman：同值取平均名次")
+    # 8. 更動 1：卡片層級門檻（隨機對照的「原始 p ≤ 0.10 組數」第 95 百分位）
+    rr = random.Random(5)
+    draws = [[rr.random() for _ in range(500)] for _ in range(16)]
+    p95, dist = null_count_p95(draws)
+    ok(p95 in (3, 4, 5), f"更動 1：16 組獨立均勻 p 的組數分布第 95 百分位 = {p95}（二項分布約 4）")
+    ok(card_grade_v2(["有一點跡象"] * 2 + ["看不出來"] * 14, [0.06, 0.07] + [0.5] * 14, p95) == "看不出來"
+       and card_grade_v2(["有一點跡象"] * 6 + ["看不出來"] * 10, [0.05] * 6 + [0.5] * 10, p95) == "有一點跡象"
+       and card_grade_v2(["站得住"] + ["看不出來"] * 15, [0.001] + [0.5] * 15, p95) == "站得住",
+       "更動 1：2 組 p ≤ 0.10 → 看不出來；6 組 → 有一點跡象；任一組站得住 → 站得住")
+    S1 = R1["summary"]
+    ok(all(k in S1 for k in ("grade_lead_v1", "grade_chase_v1", "grade_avail_v1", "null_p95_lead", "raw10_lead")), "更動 1：新舊等級並列、組數與門檻都有輸出")
+    # 9. sections 欄位與總表文字（三段）
+    SA_ = dict(question="Q", answer=a_answer(S1, R1), grade_str=a_grade_str(S1), cells=R1["cells"], n_groups=2, n_tests=S1["m_main"] + S1["m_avail"])
+    sec = make_sections(SA_, None)
+    ok(len(sec) == 1 and sec[0]["id"] == "leadlag" and sec[0]["order"] == 20 and set(sec[0]["summary"]) == {"question", "answer", "grade", "n"},
+       "sections：[{id, order, summary: {question, answer, grade, n}}]")
+    ok(all(w in SA_["answer"] for w in ("追價：", "領先：", "公布後外人能不能用：")) and SA_["grade_str"].count("｜") == 2 and SA_["grade_str"].startswith("追價："),
+       f"總表：答案三段、等級「{SA_['grade_str']}」")
+    # 10. 更動 2：離線旗標下不連網；線上用假抓取器，三檔各一次、7 天內不重抓
+    import tempfile
+    calls = []
+
+    def fake(sym):
+        calls.append(sym)
+        return [(dt.date(2020, 1, 1) + dt.timedelta(days=i), 10.0 + i) for i in range(300)]
+
+    def boom(sym):
+        raise AssertionError("離線模式不該連網")
+
+    with tempfile.TemporaryDirectory() as td:
+        old_env = os.environ.get("GFD_INFER_OFFLINE")
+        os.environ["GFD_INFER_OFFLINE"] = "1"
+        try:
+            r0 = refresh_sectors(raw=td, fetcher=boom, force=True, log=lambda *_: None)
+        finally:
+            if old_env is None:
+                os.environ.pop("GFD_INFER_OFFLINE", None)
+            else:
+                os.environ["GFD_INFER_OFFLINE"] = old_env
+        ok(r0 is None and not list(pathlib.Path(td).iterdir()), "更動 2：GFD_INFER_OFFLINE=1 時不呼叫抓取、不寫檔")
+        os.environ.pop("GFD_INFER_OFFLINE", None)
+        try:
+            now = dt.datetime(2026, 11, 27, 12, tzinfo=dt.timezone.utc)
+            r1 = refresh_sectors(raw=td, fetcher=fake, now=now, log=lambda *_: None)
+            r2 = refresh_sectors(raw=td, fetcher=fake, now=now + dt.timedelta(days=3), log=lambda *_: None)
+            c = _sectors_cache(td)
+            ok(r1 is None and r2 is None and calls == list(SECTOR_PX_EXTRA.values()) and set(c["series"]) == set(SECTOR_PX_EXTRA.values()),
+               f"更動 2：三檔各抓一次（{calls}），7 天內不重抓")
+        finally:
+            if old_env is not None:
+                os.environ["GFD_INFER_OFFLINE"] = old_env
     # 7. 封閉：沒有連網的程式碼路徑
     src = pathlib.Path(__file__).read_text(encoding="utf-8")
     bad = ("url" + "lib.request", "http" + ".client", "sock" + "et.")
-    ok(not any(b in src for b in bad), "這個模組沒有任何連網程式碼")
+    ok(not any(b in src for b in bad), "這個模組沒有直接連網的程式碼（更動 2 的抓取只透過 gfd.sources.yahoo_chart，離線旗標下不呼叫）")
     print(f"INFER_TESTS SELFTEST {'PASSED' if not fails else 'FAILED'}（{len(fails)} 項失敗）")
     return 0 if not fails else 1
 
@@ -1198,9 +1458,14 @@ def main(argv=None):
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--md", action="store_true", help="會議用摘要（讀 data/infer/tests.json；沒有就先算）")
     ap.add_argument("--force", action="store_true", help="不管指紋，重算")
+    ap.add_argument("--refresh-sectors", action="store_true", help="更動 2：抓 XLV／XLC／XLRE 日線到 data/raw/infer_sectors.json（三次請求；GFD_INFER_OFFLINE=1 不連網）")
     a = ap.parse_args(argv)
     if a.selftest:
         return selftest()
+    if a.refresh_sectors:
+        err = refresh_sectors(force=True)
+        print("離線模式，沒有連網" if offline() else (f"失敗：{err}" if err else "成功"))
+        return 1 if err else 0
     if a.md:
         if not OUT.exists():
             build()
