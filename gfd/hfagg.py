@@ -217,32 +217,51 @@ def _load_json(p):
         return None
 
 
-def refresh(cache=RAW, fetcher=None, log=print, probe=False):
-    """抓兩個來源。OFR 先抓到暫存資料夾、全部成功才整批換掉 ofr/（不會新舊混在一起）；Fed 兩個檔各自成功才換。
-    probe＝analyze 的日常更新：先只抓 FPF-ALLQHF_NAV_SUM，last_update 和快取一樣就不重抓其他代碼。
+FED_SAME_N = 2          # 聯準會 CSV 連續幾次檢查內容一樣，就改成 FED_SLOW_DAYS 才查一次（這張表已停止更新）
+FED_SLOW_DAYS = 90
+
+
+def _probe_key(body, code):
+    """OFR 探測的比較鍵：(metadata 的 last_update, 最後一季日期)。"""
+    v = json.loads(body)[code]
+    agg = v["timeseries"]["aggregation"]
+    return (v["metadata"].get("schedule", {}).get("last_update"), max((d for d, _ in agg), default=None))
+
+
+def refresh(cache=RAW, fetcher=None, log=print, probe=False, now=None):
+    """抓兩個來源。OFR 先抓到暫存資料夾、全部成功才整批換掉 ofr/（不會新舊混在一起）；其他檔各自成功才換。
+    probe＝analyze 的日常更新（手動 --refresh 是 probe=False，全部重抓）：
+      OFR：只送 1 次請求（FPF-ALLQHF_NAV_SUM 的 series/full），(last_update, 最後一季) 和快取一樣就只記檢查時間、不重抓；
+           不一樣（新一季或修訂）才整批抓目錄＋全部代碼＋OFR 說明頁。
+      聯準會：只抓 CSV 1 次、和快取逐位元組比；連續 FED_SAME_N 次一樣之後改成 FED_SLOW_DAYS 天才查一次；
+           CSV 變了（或說明頁、字典不在）才補抓說明頁與 Data Dictionary。
     回傳 fetch_status（dict）；任一來源失敗時 status["errors"] 不是空的（舊快取保留）。"""
     cache = pathlib.Path(cache)
     fx = fetcher or Fetcher(cache=cache, log=log)
     t0 = time.monotonic()
+    now = now or _now()
     old = _load_json(cache / "fetch_status.json") or {}
     st = dict(old)
     st.pop("fed", None)                 # 舊版的鍵（2026-11-27 第一版），改記在 pages
-    st["attempt_at"] = _now().isoformat(timespec="seconds")
+    st["attempt_at"] = now.isoformat(timespec="seconds")
     errors = []
     n0 = fx.n
+    pages = []                          # 這次要抓的說明頁 (檔名, 網址, 檢查)
     # 1) OFR
     ofr_ok = False
     try:
         skip = False
         if probe and (cache / "ofr").exists():
             code = "FPF-ALLQHF_NAV_SUM"
-            body = fx.get(OFR_SERIES + code, _check_series(code))
-            new_lu = json.loads(body)[code]["metadata"]["schedule"].get("last_update")
-            cached = _load_json(cache / "ofr" / f"{code}.json") or {}
-            old_lu = ((cached.get(code) or {}).get("metadata") or {}).get("schedule", {}).get("last_update")
-            if new_lu and new_lu == old_lu:
+            new_k = _probe_key(fx.get(OFR_SERIES + code, _check_series(code)), code)
+            try:
+                old_k = _probe_key((cache / "ofr" / f"{code}.json").read_bytes(), code)
+            except (OSError, ValueError, KeyError):
+                old_k = None
+            st["ofr_probe"] = dict(at=now.isoformat(timespec="seconds"), remote=list(new_k), cached=list(old_k) if old_k else None)
+            if new_k[0] and old_k == new_k and (cache / OFR_PAGE_NAME).exists():
                 skip = True
-                log(f"[hfagg] OFR 沒有新資料（last_update {new_lu}），不重抓其他代碼")
+                log(f"[hfagg] OFR 沒有新資料（last_update {new_k[0]}、最後一季 {new_k[1]}），不重抓其他代碼")
         if not skip:
             cat_body = fx.get(OFR_CATALOG, _check_catalog)
             catalog = set(json.loads(cat_body))
@@ -267,20 +286,47 @@ def refresh(cache=RAW, fetcher=None, log=print, probe=False):
             finally:
                 if stage.exists():
                     shutil.rmtree(stage, ignore_errors=True)
-            st["ofr"] = dict(ok_at=_now().isoformat(timespec="seconds"), codes=len(codes), missing=missing)
+            st["ofr"] = dict(ok_at=now.isoformat(timespec="seconds"), codes=len(codes), missing=missing)
+            pages.append((OFR_PAGE_NAME, OFR_PAGE, _check_ofr_page))
         else:
-            st.setdefault("ofr", {})["ok_at"] = _now().isoformat(timespec="seconds")
+            st.setdefault("ofr", {})["ok_at"] = now.isoformat(timespec="seconds")
         ofr_ok = True
     except Exception as e:  # noqa: BLE001
         errors.append(f"OFR：{e}")
         log(f"[hfagg] 警告：OFR 抓取失敗，保留舊快取：{e!r}")
-    # 2) OFR 說明頁（合格對沖基金的定義原文）＋聯準會三個檔
+    # 2) 聯準會
     fed_ok = True
-    for name, url, chk in ((OFR_PAGE_NAME, OFR_PAGE, _check_ofr_page), (FED_CSV_NAME, FED_CSV, _check_fed_csv),
-                           (FED_PAGE_NAME, FED_PAGE, _check_fed_page), (FED_DICT_NAME, FED_DICT, _check_fed_dict)):
+    fc = dict(st.get("fed_check") or {})
+    due = True
+    if probe and (cache / FED_CSV_NAME).exists() and fc.get("same", 0) >= FED_SAME_N:
+        age = _age_days(fc.get("at"), now)
+        due = age is None or age >= FED_SLOW_DAYS
+    if due:
+        try:
+            body = fx.get(FED_CSV, _check_fed_csv)
+            try:
+                same = (cache / FED_CSV_NAME).read_bytes() == body
+            except OSError:
+                same = False
+            _atomic(cache / FED_CSV_NAME, body)
+            st.setdefault("pages", {})[FED_CSV_NAME] = now.isoformat(timespec="seconds")
+            fc = dict(at=now.isoformat(timespec="seconds"), same=(fc.get("same", 0) + 1) if same else 0,
+                      changed_at=fc.get("changed_at") if same else now.isoformat(timespec="seconds"))
+            if not probe or not same or not (cache / FED_PAGE_NAME).exists() or not (cache / FED_DICT_NAME).exists():
+                pages += [(FED_PAGE_NAME, FED_PAGE, _check_fed_page), (FED_DICT_NAME, FED_DICT, _check_fed_dict)]
+        except Exception as e:  # noqa: BLE001
+            fed_ok = False
+            errors.append(f"{FED_CSV_NAME}：{e}")
+            log(f"[hfagg] 警告：{FED_CSV_NAME} 抓取失敗，保留舊快取：{e!r}")
+    else:
+        log(f"[hfagg] 聯準會 CSV 已連續 {fc.get('same')} 次沒變（這張表已停止更新），{FED_SLOW_DAYS} 天才再查（上次 {fc.get('at')}）")
+    st["fed_check"] = fc
+    if not probe and (OFR_PAGE_NAME, OFR_PAGE, _check_ofr_page) not in pages:
+        pages.append((OFR_PAGE_NAME, OFR_PAGE, _check_ofr_page))
+    for name, url, chk in pages:
         try:
             _atomic(cache / name, fx.get(url, chk))
-            st.setdefault("pages", {})[name] = _now().isoformat(timespec="seconds")
+            st.setdefault("pages", {})[name] = now.isoformat(timespec="seconds")
         except Exception as e:  # noqa: BLE001
             fed_ok = False
             errors.append(f"{name}：{e}")
@@ -289,13 +335,12 @@ def refresh(cache=RAW, fetcher=None, log=print, probe=False):
     st["requests"] = fx.n - n0
     st["seconds"] = round(time.monotonic() - t0, 1)
     if ofr_ok and fed_ok:
-        st["ok_at"] = _now().isoformat(timespec="seconds")
+        st["ok_at"] = now.isoformat(timespec="seconds")
     try:
         _atomic(cache / "fetch_status.json", json.dumps(st, ensure_ascii=False, indent=1).encode("utf-8"))
     except OSError:
         pass
     return st
-
 
 
 # ───────────────────────── 讀快取 ─────────────────────────
@@ -304,10 +349,13 @@ MARKETS = (   # (id, 中文名, OFR 資產類別)；債市三類分開存、網�
     ("equity", "股市", ("EQUITIES",)),
     ("bonds", "債市", ("USGOV", "SOVEREIGN", "CREDIT")),
     ("fx", "匯市", ("FX",)),
-    ("commodity", "商品", ("OTHER",)),
+    ("commodity", "商品", ()),            # 沒有單獨的欄：不放數字（2026-11-27 主對話裁示），商品在「其他」整類裡、另成一列
     ("cash", "現金", ()),
     ("ird", "利率衍生品", ("IRD",)),
+    ("other", "其他（含商品，拆不開）", ("OTHER",)),
 )
+SEEN_SUBJ = {"other": "「其他」類（含商品、MBS、不動產、美元存款）"}
+NULL_QUOTE = "Blank or null values are intentional to avoid potential disclosure of proprietary information of individual filers."
 CLASS_ZH = {"EQUITIES": "股票", "USGOV": "美國政府債（含公債期貨、市政債、GSE）", "SOVEREIGN": "外國主權債", "CREDIT": "信用（公司債、槓桿貸款、CDS、結構型）",
             "IRD": "利率衍生品（10 年期約當）", "FX": "外匯", "OTHER": "其他（MBS、ABCP、商品、不動產、美元現金存款）"}
 STRAT_ZH = {"EQUITY": "股票", "MACRO": "總經", "MULTI": "多策略", "RV": "相對價值", "CREDIT": "信用", "EVENT": "事件驅動",
@@ -510,13 +558,16 @@ def make_site(cache=RAW, cohort_path=COHORT_TOML, scale_path=SCALE_TOML, today=N
 
     # 現金：OFR 沒有整體的現金金額，只有九種策略各自的「未設質現金比」。Form PF 每檔基金只歸一種策略（OFR：單一策略不到 75% 歸多策略），
     # 所以 Σ(策略的總資產加權現金比 × 該策略總資產) ＝ 全體未設質現金；用淨資產加權那組再算一次，兩個回推應該幾乎一樣（recon）。
-    cash_g, cash_n = [], []
+    cash_g, cash_n, cash_gaps = [], [], []
     for i in range(len(dates)):
         a = [(x["cash_gav"][i], x["gav"][i]) for x in strategies]
         b = [(x["cash_nav"][i], x["nav"][i]) for x in strategies]
+        miss = [f"FPF-STRATEGY_{x['id']}_{k}" for x in strategies for k, v in (("CASHRATIO_GAVWMEAN", x["cash_gav"][i]), ("GAV_SUM", x["gav"][i])) if v is None]
+        if miss:
+            cash_gaps.append(dict(q=qlabel(dates[i]), date=dates[i], missing=miss))
         cash_g.append(None if any(r is None or w is None for r, w in a) else sum(r / 100.0 * w for r, w in a))
         cash_n.append(None if any(r is None or w is None for r, w in b) else sum(r / 100.0 * w for r, w in b))
-    cash = dict(id="cash", usd=cash_g, usd_navw=cash_n, long=to_pct(cash_g), of_gav=[pct(a, b) for a, b in zip(cash_g, gav)],
+    cash = dict(id="cash", gaps=cash_gaps, usd=cash_g, usd_navw=cash_n, long=to_pct(cash_g), of_gav=[pct(a, b) for a, b in zip(cash_g, gav)],
                 codes=[f"FPF-STRATEGY_{s}_{k}" for s in STRATS for k in ("CASHRATIO_GAVWMEAN", "GAV_SUM")])
 
     # 規模分群
@@ -533,7 +584,10 @@ def make_site(cache=RAW, cohort_path=COHORT_TOML, scale_path=SCALE_TOML, today=N
     def mk_market(mid, name, classes):
         if mid == "cash":
             return dict(id=mid, name=name, long=cash["long"], short=None, net=None, long_usd=cash["usd"], short_usd=None,
-                        derived=True, prov_codes=cash["codes"], parts=[])
+                        derived=True, prov_codes=cash["codes"], parts=[], gaps=cash["gaps"])
+        if mid == "commodity":
+            return dict(id=mid, name=name, no_data=True, no_own_column=True, long=None, short=None, net=None, long_usd=None, short_usd=None,
+                        parts=[], prov_codes=["FPF-ASSETCLASS_OTHER_LGNE_SUM"], see="other")
         Ls = [sum(cls[c]["long_usd"][i] for c in classes) if all(cls[c]["long_usd"][i] is not None for c in classes) else None for i in range(len(dates))]
         Ss = [sum(cls[c]["short_usd"][i] for c in classes) if all(cls[c]["short_usd"][i] is not None for c in classes) else None for i in range(len(dates))]
         parts = [cls[c] for c in classes] if len(classes) > 1 else []
@@ -547,9 +601,17 @@ def make_site(cache=RAW, cohort_path=COHORT_TOML, scale_path=SCALE_TOML, today=N
                     prov_codes=[cls[c]["codes"][k] for c in classes for k in ("long", "short", "gross", "top10")])
     markets = [mk_market(*m) for m in MARKETS]
     for m in markets:
-        m["seen"] = _seen(f"{m['name']}多方占淨資產" if m["id"] != "cash" else "未設質現金占淨資產", dates, m["long"])
+        if m.get("no_data"):
+            m["seen"] = "這份統計沒有單獨的商品欄，所以這一列沒有數字（商品期貨部位看同頁 CFTC 的商品標的；商品曝險合在下面「其他」類裡、拆不開）。"
+            m["latest"] = dict(q=qlabel(dates[-1]), date=dates[-1], long=None, short=None, net=None, long_usd=None, short_usd=None, nav_usd=nav[-1], top10=None)
+            m["first"] = dict(q=qlabel(dates[0]), long=None, short=None, net=None)
+            continue
+        subj = SEEN_SUBJ.get(m["id"], m["name"])
+        m["seen"] = _seen(f"{subj}多方占淨資產" if m["id"] != "cash" else "未設質現金占淨資產", dates, m["long"])
         if m.get("net") is not None:
-            m["seen_net"] = _seen(f"{m['name']}淨（多−空）占淨資產", dates, m["net"])
+            m["seen_net"] = _seen(f"{subj}淨（多−空）占淨資產", dates, m["net"])
+        if "gaps" not in m:
+            m["gaps"] = [dict(q=qlabel(d), date=d) for d, v in zip(dates, m["long"]) if v is None]
         for p in m.get("parts") or []:
             p["seen"] = _seen(f"{p['name']}多方占淨資產", dates, p["long"])
         i = max(j for j, v in enumerate(m["long"]) if v is not None)
@@ -558,12 +620,15 @@ def make_site(cache=RAW, cohort_path=COHORT_TOML, scale_path=SCALE_TOML, today=N
                            nav_usd=nav[i], top10=(m.get("top10") or [None] * (i + 1))[i])
         m["first"] = dict(q=qlabel(dates[0]), long=m["long"][0], short=(m["short"] or [None])[0], net=(m["net"] or [None])[0])
     mk = {m["id"]: m for m in markets}
-    mk["commodity"]["no_own_column"] = True
     mk["commodity"]["note"] = ("這份統計沒有單獨的商品欄。OFR 的原文：商品曝險（實體與合成）和不動產抵押證券（MBS）、資產擔保商業本票（ABCP）、不動產、"
-                               "美元現金存款一起歸在「其他」（Other）這一類，拆不開；這一列是「其他」整類的數字，不是商品。商品期貨的部位請看本頁上面 CFTC 那幾張卡。")
+                               "美元現金存款一起歸在「其他」（Other）這一類，拆不開，所以這一列不放數字。商品期貨的部位請看本頁 CFTC「標的熱度」的商品那幾列。")
+    mk["other"]["note"] = ("「其他」整類（OFR 原文：MBS、ABCP、商品曝險（實體與合成）、不動產、美元現金存款合計），不是商品；"
+                           "OFR 沒有公布裡面各項各占多少。")
     mk["cash"]["note"] = ("OFR 沒有全體的現金金額，只有九種策略各自的「未設質現金比」（未拿去當擔保的現金 ÷ 總資產，依總資產加權）；"
                           "這一列是「Σ 各策略現金比 × 該策略總資產」回推的全體未設質現金 ÷ 淨資產（每檔基金只歸一種策略，所以可以這樣加總；用淨資產加權那組再算一次核對）。"
-                          "只有持有、沒有空方。美元現金存款同時也算在「其他」類的曝險裡，兩列有重疊、不能相加。")
+                          "只有持有、沒有空方。美元現金存款同時也算在「其他」類的曝險裡，兩列有重疊、不能相加。"
+                          + "".join(f"{g['q']} 沒有數字（折線在這一季斷開、最高最低不含這一季）：{'、'.join(g['missing'])} 在 OFR 是空值——"
+                                    f"OFR 原文：{NULL_QUOTE}" for g in cash["gaps"]))
     mk["ird"]["note"] = "利率衍生品（利率交換、選擇權、隔夜指數交換、遠期利率協議）用 10 年期約當名目計，金額極大，另列一行、不併入債市。"
     mk["bonds"]["note"] = "債市＝美國政府債＋外國主權債＋信用三類相加（點開看三條）；美國公債曝險用存續期間或 10 年期約當調整。附買回不算在這裡（見下方）。"
     mk["equity"]["note"] = "股市＝美國與外國上市股票與股價指數的現貨＋衍生品（點開看現貨與衍生品各多少）。"
@@ -765,7 +830,7 @@ def build(log=print, out_dir=None, fetcher=None, offline=None, cache=RAW, now=No
         if (age is None or age > STALE_DAYS) and (tried is None or tried * 24 > RETRY_HOURS or not st.get("errors")):
             try:
                 fx = fetcher or Fetcher(cache=cache, timeout=15, retries=1, deadline=time.monotonic() + 150, log=log)
-                st2 = refresh(cache=cache, fetcher=fx, log=log, probe=True)
+                st2 = refresh(cache=cache, fetcher=fx, log=log, probe=True, now=now)
                 log(f"[hfagg] 日常更新：送出 {st2['requests']} 次請求、{st2['seconds']} 秒")
                 if st2["errors"]:
                     err = RuntimeError("；".join(st2["errors"]))
@@ -810,7 +875,10 @@ def markdown(site):
           "| 市場 | 多方占淨資產 | 空方占淨資產 | 淨（多−空） | 多（兆美元） | 空（兆美元） | 前 10 大占該類 |", "|---|---:|---:|---:|---:|---:|---:|"]
     for m in site["markets"]:
         x = m["latest"]
-        nm = m["name"] + ("（＝「其他」整類，不是商品）" if m.get("no_own_column") else "") + ("（回推）" if m.get("derived") else "")
+        if m.get("no_data"):
+            L.append(f"| {m['name']} | 這份統計沒有單獨的商品欄（商品在「其他」類裡、拆不開；商品期貨看 CFTC） | | | | | |")
+            continue
+        nm = m["name"] + ("（回推）" if m.get("derived") else "")
         L.append(f"| {nm} | {_p(x['long'])} | {_p(x['short'])} | {_p(x['net'])} | {_t(x['long_usd'])} | {_t(x['short_usd'])} | {_p(x['top10'])} |")
         for p in m.get("parts") or []:
             L.append(f"| 　└ {p['name']} | {_p(p['long'][i])} | {_p(p['short'][i])} | {_p(p['net'][i])} | {_t(p['long_usd'][i])} | {_t(p['short_usd'][i])} | |")
@@ -819,6 +887,9 @@ def markdown(site):
     L += [f"## {site['quarters'][0]} vs {site['latest_q']}（占淨資產）", "", "| 市場 | 多（起） | 多（最新） | 空（起） | 空（最新） | 淨（起） | 淨（最新） |", "|---|---:|---:|---:|---:|---:|---:|"]
     for m in site["markets"]:
         a, b = m["first"], m["latest"]
+        if m.get("no_data"):
+            L.append(f"| {m['name']} | 沒有單獨的欄 | | | | | |")
+            continue
         L.append(f"| {m['name']} | {_p(a['long'])} | {_p(b['long'])} | {_p(a['short'])} | {_p(b['short'])} | {_p(a['net'])} | {_p(b['net'])} |")
     L += ["", "### 看到什麼（規則產生，只講數字）", ""]
     for m in site["markets"]:
@@ -955,6 +1026,10 @@ def _fake_world(n_q=6, bump=0.0):
     return resp, dates, val
 
 
+def md_all(site):
+    return markdown(site)
+
+
 def selftest():
     ok = True
 
@@ -1010,7 +1085,8 @@ def selftest():
         # probe：last_update 沒變就只抓 1＋4 次
         fx3 = Fetcher(cache=cache, getter=getter, sleep=lambda s: None, clock=lambda: 0.0, log=lambda *a: None)
         st3 = refresh(cache=cache, fetcher=fx3, log=lambda *a: None, probe=True)
-        chk(st3["requests"] == 5 and not st3["errors"], f"日常更新沒有新資料：只送 {st3['requests']} 次（NAV 1＋說明頁與聯準會 4）")
+        chk(st3["requests"] == 2 and not st3["errors"] and st3["fed_check"]["same"] == 1,
+            f"日常更新沒有新資料：只送 {st3['requests']} 次（OFR NAV 1＋聯準會 CSV 1，說明頁不重抓）")
         # 整理
         site = make_site(cache=cache, today=dt.date(2026, 11, 27))
         i = len(dates) - 1
@@ -1022,13 +1098,18 @@ def selftest():
         chk(bd["latest"]["short_usd"] == want and len(bd["parts"]) == 4, "債市空方＝三類相加、可展開三類＋公債")
         chk(next(m for m in site["markets"] if m["id"] == "ird")["classes"] == ["IRD"] and "IRD" not in bd["classes"], "利率衍生品另列、不併入債市")
         cm = next(m for m in site["markets"] if m["id"] == "commodity")
-        chk(cm.get("no_own_column") and "沒有單獨的商品欄" in cm["note"], "商品列標明沒有單獨的欄（是「其他」整類）")
+        chk(cm.get("no_data") and cm["long"] is None and cm["latest"]["long"] is None and "沒有單獨的商品欄" in cm["note"] and "%" not in cm["seen"],
+            "商品列沒有數字、標明沒有單獨的欄")
+        ot = next(m for m in site["markets"] if m["id"] == "other")
+        chk(ot["classes"] == ["OTHER"] and ot["seen"].startswith("「其他」類（含商品") and "商品多方" not in md_all(site), "「其他」類另成一列、主詞不是「商品」")
+        cs0 = next(m for m in site["markets"] if m["id"] == "cash")
+        chk(cs0["gaps"] == [] , "假資料沒有缺值季")
         cs = next(m for m in site["markets"] if m["id"] == "cash")
         chk(abs(cs["latest"]["long"] - 10.0) < 1e-6, f"現金回推＝Σ 5%×總資產 ÷ 淨資產＝10%（{cs['latest']['long']}）")
         chk(site["recon_summary"]["n_ok"] == site["recon_summary"]["n"], f"對帳全部相符：{site['recon_summary']}")
         chk(all(q["found"] for q in site["quotes"].values()) and all(q["found"] for q in site["fed"]["quotes"].values()), "原文句子都在快取頁裡找到")
         chk(site["defs"]["FPF-ASSETCLASS_FX_GNE_SUM"]["notes"] == "假定義 FPF-ASSETCLASS_FX_GNE_SUM", "defs 存的是 metadata 原文")
-        chk(all(m["seen"].count("→") >= 2 and "2019Q4→2020Q1" in m["seen"] for m in site["markets"]), "每個市場一句「看到什麼」（起點→最新、2020Q1）")
+        chk(all(m["seen"].count("→") >= 2 and "2019Q4→2020Q1" in m["seen"] for m in site["markets"] if not m.get("no_data")), "每個市場一句「看到什麼」（起點→最新、2020Q1）")
         chk(site["fed"]["latest"]["q"] == "2025Q4" and site["fed"]["deriv"]["in_total"] is False, "聯準會最新一季、衍生品不在總資產內")
         chk(len(site["cohort"]["rows"]) == 11 and next(c for c in site["cohort"]["rows"] if c["key"] == "berkshire")["cohort"] == "none", "11 家分群、波克夏不歸群")
         md = markdown(site)
@@ -1054,13 +1135,37 @@ def selftest():
         later = _now() + dt.timedelta(days=8)
         e = build(log=lambda *a: None, out_dir=out, offline=False, cache=cache, now=later,
                   fetcher=Fetcher(cache=cache, getter=getter, sleep=lambda s: None, clock=lambda: 0.0))
-        chk(len(hits) - n_hit == 5 and e is None, f"快取過期：analyze 只送 probe（{len(hits) - n_hit} 次）")
-        # 新一季：probe 發現 last_update 變了 → 整批重抓
+        chk(len(hits) - n_hit == 2 and e is None, f"快取過期：analyze 只送探測 2 次（OFR NAV＋聯準會 CSV；{len(hits) - n_hit} 次）")
+        FX = lambda: Fetcher(cache=cache, getter=getter, sleep=lambda s: None, clock=lambda: 0.0)
+        t = _now()
+        st5 = refresh(cache=cache, fetcher=FX(), log=lambda *a: None, probe=True, now=t + dt.timedelta(days=9))
+        chk(st5["requests"] == 1 and st5["fed_check"]["same"] == 2 and not st5["errors"],
+            f"聯準會 CSV 連續 2 次沒變：之後只送 OFR 探測 1 次（{st5['requests']} 次）")
+        st6 = refresh(cache=cache, fetcher=FX(), log=lambda *a: None, probe=True, now=t + dt.timedelta(days=100))
+        chk(st6["requests"] == 2 and st6["fed_check"]["same"] == 3, f"滿 90 天才再查聯準會（{st6['requests']} 次）")
+        # 新一季：探測發現 (last_update, 最後一季) 變了 → 整批重抓（聯準會還沒到 90 天，不查）
         resp2, _, _ = _fake_world(bump=1.0)
+        fed_bytes = resp[FED_CSV]
         resp.clear()
         resp.update(resp2)
-        st4 = refresh(cache=cache, fetcher=Fetcher(cache=cache, getter=getter, sleep=lambda s: None, clock=lambda: 0.0), log=lambda *a: None, probe=True)
-        chk(st4["requests"] == 2 + n_codes + 4 and not st4["errors"], f"OFR 有新資料：probe＋目錄＋全部代碼＋4（{st4['requests']} 次）")
+        st4 = refresh(cache=cache, fetcher=FX(), log=lambda *a: None, probe=True, now=t + dt.timedelta(days=101))
+        chk(st4["requests"] == 3 + n_codes and not st4["errors"], f"OFR 有新資料：探測＋目錄＋全部代碼＋OFR 說明頁（{st4['requests']} 次）")
+        chk(json.loads((cache / "ofr" / "FPF-ALLQHF_NAV_SUM.json").read_text())["FPF-ALLQHF_NAV_SUM"]["metadata"]["schedule"]["last_update"] == "2026-12-16 10:00:00",
+            "整批換成新一季")
+        resp[FED_CSV] = fed_bytes.replace(b"2025:Q4", b"2026:Q1")
+        st7 = refresh(cache=cache, fetcher=FX(), log=lambda *a: None, probe=True, now=t + dt.timedelta(days=200))
+        chk(st7["requests"] == 4 and st7["fed_check"]["same"] == 0 and (cache / FED_CSV_NAME).read_bytes() == resp[FED_CSV],
+            f"聯準會 CSV 變了：補抓說明頁與字典、計數歸零（{st7['requests']} 次）")
+        # 缺值季：FOF 現金比在某一季是 null → 現金那一季沒有數字、記在 gaps、看到什麼不拿它當最高最低
+        fp = cache / "ofr" / "FPF-STRATEGY_FOF_CASHRATIO_GAVWMEAN.json"
+        d0 = json.loads(fp.read_text())
+        d0["FPF-STRATEGY_FOF_CASHRATIO_GAVWMEAN"]["timeseries"]["aggregation"][1][1] = None
+        fp.write_text(json.dumps(d0))
+        s3 = make_site(cache=cache, today=dt.date(2026, 11, 27))
+        c3 = next(m for m in s3["markets"] if m["id"] == "cash")
+        gq = qlabel(dates[1])
+        chk(c3["long"][1] is None and c3["gaps"] == [dict(q=gq, date=dates[1], missing=["FPF-STRATEGY_FOF_CASHRATIO_GAVWMEAN"])]
+            and gq in c3["note"] and f"（{gq}）" not in c3["seen"], f"缺值季 {gq}：現金沒有數字、說明寫出缺哪個代碼、不當最高最低")
     chk(True, f"selftest 共送假請求 {len(hits)} 次、沒有真的連網")
     print("HFAGG SELFTEST", "PASSED" if ok else "FAILED")
     return ok

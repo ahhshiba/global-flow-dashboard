@@ -830,8 +830,8 @@ web/                版面、樣式、前端程式（純 SVG 圖表，無外部�
 ## 對沖基金業整體（2026-11-27，`gfd/hfagg.py`、`web/js/27-hfagg.js`）
 
 「熱錢部位」分頁的一張卡（網址 `#hfagg`，會換成 `#cot` 再捲過去）＋機構檔案每家一段「同類基金合計」（`PROF_EXTRA_SECTIONS` id `peer`）。13F 之外最接近「熱錢在各市場放多少」的官方資料：
-- 美國財政部 OFR Hedge Fund Monitor API（SEC Form PF 合格對沖基金合計，季，2013Q1 起）：股市（EQUITIES）、債市（USGOV＋SOVEREIGN＋CREDIT，可展開）、匯市（FX）、商品（**沒有單獨的欄**，是「其他」整類：MBS、ABCP、商品、不動產、美元現金存款）、現金（OFR 沒有全體金額，用九種策略的未設質現金比 × 策略總資產回推，兩種加權互相核對）、利率衍生品另列；多／空／淨 ÷ 淨資產合計。另有九種策略分群、依規模分群、11 家歸群（`settings/knowledge/hf_cohort.toml`，style 原文直接讀 `inst_scale.toml`；是我們的歸類，不是申報）。
+- 美國財政部 OFR Hedge Fund Monitor API（SEC Form PF 合格對沖基金合計，季，2013Q1 起）：股市（EQUITIES）、債市（USGOV＋SOVEREIGN＋CREDIT，可展開）、匯市（FX）、商品（**沒有單獨的欄**：這一列不放數字、連到 CFTC 商品期貨）、其他（含商品，拆不開：MBS、ABCP、商品、不動產、美元現金存款）、現金（OFR 沒有全體金額，用九種策略的未設質現金比 × 策略總資產回推，兩種加權互相核對）、利率衍生品另列；多／空／淨 ÷ 淨資產合計。另有九種策略分群、依規模分群、11 家歸群（`settings/knowledge/hf_cohort.toml`，style 原文直接讀 `inst_scale.toml`；是我們的歸類，不是申報）。
 - 聯準會 EFA 對沖基金資產負債表（十億美元，2012Q4～2025Q4；**聯準會已停止這個專案**）：各類資產占總資產，衍生品多方價值另列（不在總資產內）。
 - 每個代碼的原文定義（API metadata）存進 `defs`；21 項對帳（多＋空＝總名目、七類＝全體、九策略＝全體、聯準會各項＝總資產…）寫在 `recon`。原始回應在 `data/raw/hfagg/`（OFR 每代碼一檔＋目錄＋說明頁、Fed CSV＋說明頁＋Data Dictionary、`requests.jsonl`）。
-- analyze 只讀快取；上次成功超過 7 天才試更新（先只問 NAV 的 last_update，沒變就不重抓；逾時 15 秒、上限約 150 秒、失敗 20 小時內不再試；`GFD_HFAGG_OFFLINE=1` 不連網），失敗只記 SOFT_FAILS；快取整個不在時網頁顯示「資料暫時取不到」。
+- analyze 只讀快取；上次成功超過 7 天才試更新（探測只送 1～2 次：OFR 的 FPF-ALLQHF_NAV_SUM 比 (last_update, 最後一季)，一樣就不重抓；聯準會 CSV 逐位元組比，連續 2 次一樣後改 90 天才查；逾時 15 秒、上限約 150 秒、失敗 20 小時內不再試；`GFD_HFAGG_OFFLINE=1` 不連網），失敗只記 SOFT_FAILS；快取整個不在時網頁顯示「資料暫時取不到」。
 - 指令：`python3 -m gfd.hfagg --plan／--refresh（約 141 次請求、約 90 秒）／--report／--md／--selftest／--check 代碼 日期`；網頁測試 `python3 tests/test_hfagg_section.py [--expect-unavailable]`。

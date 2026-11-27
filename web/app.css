@@ -1731,3 +1731,4 @@ table.data td .sub { overflow-wrap: anywhere; }
 .hf-peer-why .sub { display: block; color: var(--ink-2); font-size: 12.5px; overflow-wrap: anywhere; }
 .hf-peer-plots { display: grid; grid-template-columns: 1fr; gap: 10px; margin-top: 10px; }
 @media (min-width: 700px) { .hf-peer-plots { grid-template-columns: 1fr 1fr; } }
+.hf-row-none .hf-none { margin: 2px 0 6px; font-size: 14px; color: var(--ink); }

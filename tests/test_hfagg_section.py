@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """網頁測試（2026-11-27，規格 N）：對沖基金業整體（web/js/27-hfagg.js）在 file／http、390／1280、亮／暗下：
-(a) 用網址 #hfagg 打開：會切到「熱錢部位」分頁（網址換成 #cot）、有 id=hfagg 的卡；六列（股市、債市、匯市、商品、現金、利率衍生品）都有數值與 SVG 折線、
+(a) 用網址 #hfagg 打開：會切到「熱錢部位」分頁（網址換成 #cot）、有 id=hfagg 的卡；七列：股市、債市、匯市、現金、利率衍生品、其他（含商品）有數值與 SVG 折線，商品列沒有任何百分比與折線、只寫「沒有單獨的商品欄」並連到 CFTC、
     每列有「看到什麼」；常駐限制（合計不是任何一家、合格對沖基金門檻、名目曝險不是風險、落後兩季會修訂、兩張表不能加減）不在點開裡；
     商品列常駐「沒有單獨的商品欄」；聯準會那段常駐「已停止更新」；策略分群表 9 列、規模分群表 3 列、11 家歸群表。
 (b) 機構檔案分頁：Bridgewater 與 D. E. Shaw 有 peer 段（常駐「不是 Form PF 的實際申報」、4 格數字、兩張折線、連到 #hfagg）；Berkshire Hathaway 顯示「不是對沖基金，不適用」。
@@ -37,9 +37,10 @@ COT_STAGE = r"""
     if (card) {
       Array.prototype.forEach.call(card.querySelectorAll(".hf-row"), function (r) {
         var nums = Array.prototype.map.call(r.querySelectorAll(":scope > .hf-vals b.num"), function (b) { return b.textContent; });
-        X.rows.push({ m: r.getAttribute("data-m"), nums: nums, paths: r.querySelectorAll(":scope > .hf-plotwrap svg.hf-chart path.hf-line").length,
+        X.rows.push({ m: r.getAttribute("data-m"), nums: nums, pct: /\d%/.test(r.textContent),
+          svgs: r.querySelectorAll("svg").length, cftc: !!r.querySelector("a.hf-cftc"), paths: r.querySelectorAll(":scope > .hf-plotwrap svg.hf-chart path.hf-line").length,
           seen: vis(r.querySelector(":scope > .hf-seen")) ? r.querySelector(":scope > .hf-seen").textContent.length : 0,
-          warn: Array.prototype.filter.call(r.querySelectorAll(":scope > .hf-warn"), vis).map(function (e) { return e.textContent.slice(0, 40); }) });
+          warn: Array.prototype.filter.call(r.querySelectorAll(":scope > .hf-warn"), vis).map(function (e) { return e.textContent; }) });
       });
       var lim = card.querySelector(".hf-limits");
       X.limits = vis(lim) ? lim.textContent : "";
@@ -100,7 +101,7 @@ def probe(hash_, tab_id, ready, stage):
 
 PROBE_COT = probe("#hfagg", "tab-cot", 'tab && !tab.hidden && document.getElementById("hfagg") && document.getElementById("hfagg").querySelector(".hf-rows, .hf-na")', COT_STAGE)
 PROBE_PROF = probe("#profiles", "tab-profiles", 'tab && !tab.hidden && (tab.querySelector(".prof-page .card") || tab.querySelector(".empty:not(.loading)"))', PROF_STAGE)
-SIX = ["equity", "bonds", "fx", "commodity", "cash", "ird"]
+SIX = ["equity", "bonds", "fx", "commodity", "cash", "ird", "other"]
 UNAVAIL = "--expect-unavailable" in sys.argv
 
 
@@ -137,12 +138,18 @@ def judge_cot(res):
         r = rows.get(m)
         if not r:
             continue
+        if m == "commodity":
+            if r["nums"] or r["pct"] or r["svgs"] or not r["cftc"] or not any("沒有單獨的商品欄" in w for w in r["warn"]):
+                f.append(f"商品列應該沒有百分比數字與折線、要常駐「沒有單獨的商品欄」並連到 CFTC：{r}")
+            continue
         if not r["nums"] or not any("%" in t for t in r["nums"]) or r["paths"] < 1 or r["seen"] < 30:
             f.append(f"{m} 列缺數值／折線／看到什麼：{r}")
-        if m in ("equity", "bonds", "fx", "commodity", "ird") and (r["paths"] < 2 or sum("%" in t for t in r["nums"]) < 3):
+        if m in ("equity", "bonds", "fx", "other", "ird") and (r["paths"] < 2 or sum("%" in t for t in r["nums"]) < 3):
             f.append(f"{m} 列應有多／空／淨三個數與兩條線：{r}")
-    if rows.get("commodity") and not any("沒有單獨的商品欄" in w for w in rows["commodity"]["warn"]):
-        f.append("商品列沒有常駐「沒有單獨的商品欄」")
+    if rows.get("other") and not any("不是商品" in w for w in rows["other"]["warn"]):
+        f.append("「其他」列沒有常駐「不是商品」")
+    if rows.get("cash") and not any("2013Q2" in w for w in rows["cash"]["warn"]):
+        f.append("現金列沒有寫出缺值的 2013Q2")
     lim = X.get("limits") or ""
     for k in ("合計不是任何一家", "合格對沖基金", "5 億美元", "名目曝險不是風險", "落後兩季", "修訂", "不能互相加減"):
         if k not in lim:

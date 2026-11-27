@@ -96,11 +96,31 @@ const hfDefLine = (S, codes) => {
 };
 
 /* 一個市場一列：最新值＋小折線（多／空）＋看到什麼 */
+/* 跳到同頁 CFTC「標的熱度」表的商品那一組（找不到就跳到那張卡） */
+function hfGotoCftcCommodity(e) {
+  if (e) e.preventDefault();
+  const tab = document.getElementById("tab-cot");
+  if (!tab) return;
+  const grp = [...tab.querySelectorAll("table.cot-heat tr.cot-grp")].find((r) => r.textContent.trim().startsWith("商品"));
+  const cardEl = [...tab.querySelectorAll(".card")].find((c) => (c.querySelector(".card-h h3") || {}).textContent?.startsWith("標的熱度"));
+  const t = grp || cardEl;
+  if (t) jumpTo(t);
+}
+function hfNoCommodityRow(m) {
+  return h("section", { class: "hf-row hf-row-none", "data-m": m.id, "aria-label": m.name },
+    h("h4", { class: "hf-rt" }, m.name),
+    h("p", { class: "hf-none" }, h("b", {}, "這份統計沒有單獨的商品欄"), "，所以這一列不放數字、不畫折線。"),
+    h("p", { class: "ces-warn hf-warn" }, m.note),
+    h("p", {}, "商品期貨的熱錢部位："
+      , h("a", { href: "#cot", class: "hf-cftc", onclick: hfGotoCftcCommodity }, "看同頁 CFTC「標的熱度」的商品期貨（Managed Money）"),
+      "；商品曝險合在「其他（含商品，拆不開）」那一列。"));
+}
 function hfRow(S, m) {
+  if (m.no_data) return hfNoCommodityRow(m);
   const x = m.latest;
   const lines = [{ name: m.id === "cash" ? "未設質現金" : "多方", values: m.long, color: HF_COL.long }];
   if (m.short) lines.push({ name: "空方", values: m.short, color: HF_COL.short });
-  const title = m.id === "commodity" ? "商品（沒有單獨的欄：下面是「其他」整類）" : m.id === "cash" ? "現金（未設質現金，回推）" : m.name;
+  const title = m.id === "cash" ? "現金（未設質現金，回推）" : m.name;
   const vals = h("div", { class: "hf-vals" },
     h("span", { class: "hf-v" }, h("span", { class: "lab" }, m.id === "cash" ? "持有" : "多"), h("b", { class: "num" }, hfP(x.long))),
     h("span", { class: "hf-v" }, h("span", { class: "lab" }, "空"), h("b", { class: "num" }, m.short ? hfP(x.short) : "不適用")),
@@ -108,7 +128,7 @@ function hfRow(S, m) {
     h("span", { class: "hf-when" }, `占淨資產；${x.q}（OFR Form PF）${fin(x.top10) ? `；這一類曝險最大的 10 檔基金占 ${hfP(x.top10)}` : ""}`));
   const row = h("section", { class: "hf-row", "data-m": m.id, "aria-label": title },
     h("h4", { class: "hf-rt" }, title), vals,
-    m.note && (m.id === "commodity" || m.id === "cash" || m.id === "ird") ? h("p", { class: "ces-warn hf-warn" }, m.note) : (m.note ? h("p", { class: "note" }, m.note) : null),
+    m.note && (m.id === "other" || m.id === "cash" || m.id === "ird") ? h("p", { class: "ces-warn hf-warn" }, m.note) : (m.note ? h("p", { class: "note" }, m.note) : null),
     hfPlot(S.dates, lines, { label: `${title}占淨資產` }),
     h("p", { class: "hf-seen" }, h("b", {}, "看到什麼："), ...emNums(m.seen + (m.seen_net ? " " + m.seen_net : ""))));
   if (m.parts && m.parts.length) {
