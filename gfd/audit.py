@@ -8,11 +8,12 @@
      結果只有 通過／不符／無法驗證（另有「已揭露的差異」：封面總值對帳超過 ±0.5% 而網站 coverage 已註明的，不算不符）。
   3. 不藏：不符與無法驗證全部列在網頁與 CSV；容許誤差事前寫死在 gfd/audit_core.py，不因結果調整。
   4. 發現不符不改網站程式，列出來由主對話決定。
-類別：13f（A）、nport（B）、shorts（C）、cot（D）、cite（E，知識檔出處）、config（F，設定表本身）。
+類別：13f（A）、nport（B）、shorts（C）、cot（D）、cite（E，知識檔出處）、config（F，設定表本身）、holdings／bs／alloc（G）、
+      five（H，每家機構的五大市場卡）、brknote（I，波克夏債券附註）、hfagg（J，熱錢部位分頁的對沖基金業整體卡）；H～J 的檢查清單寫在 gfd/audit_five.py、audit_hfagg.py 檔頭。
 
 指令：
   python3 -m gfd.audit                  全部離線檢查（約 2～3 分鐘），寫 data/audit/site.json、audit_checks.csv
-  python3 -m gfd.audit --only 13f       只跑一類（13f|nport|shorts|cot|cite|config；只印結果、不寫檔）
+  python3 -m gfd.audit --only 13f       只跑一類（13f|nport|shorts|cot|holdings|bs|alloc|five|brknote|hfagg|cite|config；只印結果、不寫檔）
   python3 -m gfd.audit --online         另外連線核對知識檔出處（抓一般網頁，不連 SEC／Yahoo／CFTC；結果存 data/audit/cite_online.json，之後的離線執行會一起列）
   python3 -m gfd.audit --md             摘要＋全部不符／無法驗證的 Markdown（讀上一次的 data/audit/site.json，不重算）
   python3 -m gfd.audit --selftest       封閉自我測試（假原始檔、不連網、不寫正式 data/）
@@ -41,22 +42,27 @@ OUT = DATA / "audit"
 KNOW = ROOT / "settings" / "knowledge"
 VERSION = "audit-1"
 TPE = dt.timezone(dt.timedelta(hours=8))
-CATS = ("13f", "nport", "shorts", "cot", "holdings", "bs", "alloc", "cite", "config")
+CATS = ("13f", "nport", "shorts", "cot", "holdings", "bs", "alloc", "five", "brknote", "hfagg", "cite", "config")
 CAT_ZH = {"13f": "13F 持股", "nport": "N-PORT 基金持股", "shorts": "具名空單", "cot": "熱錢部位（CFTC）", "holdings": "持股瀏覽器與 N-PORT 明細",
-          "bs": "波克夏資產負債表", "alloc": "總資產配置與跨機構總表", "cite": "知識檔出處", "config": "設定表"}
+          "bs": "波克夏資產負債表", "alloc": "總資產配置與跨機構總表", "five": "五大市場（13F 看穿 ETF／N-PORT／資產負債表）",
+          "brknote": "波克夏債券附註（依發行人類別）", "hfagg": "對沖基金業整體（Form PF 合計＋聯準會）", "cite": "知識檔出處", "config": "設定表"}
+CAT_TAB = {"cot": "cot", "hfagg": "cot"}    # 類別主要在哪個分頁（網頁稽核橫條的類別表用）；沒列的＝機構檔案
 TAB_ZH = {"profiles": "機構檔案", "cot": "熱錢部位"}
 CSV_NAME = "audit_checks.csv"
 CSV_PUBLIC = "audit_checks_public.csv"
 ONLINE_NAME = "cite_online.json"
 COT_PREV = "cot_test_prev.json"
 SITE_FILES = {"inst13f": DATA / "inst13f" / "site.json", "profiles": DATA / "inst13f" / "profiles.json", "nport": DATA / "nport" / "site.json",
-              "shorts": DATA / "shorts" / "site.json", "cot": DATA / "cot" / "site.json"}
+              "shorts": DATA / "shorts" / "site.json", "cot": DATA / "cot" / "site.json", "hfagg": DATA / "hfagg" / "site.json"}
 METHOD = [
     "每個數字由獨立程式（gfd/audit_*.py）從原始檔重算：SEC 13F 與 N-PORT 原始申報、英德荷日主管機關的空單原始檔、CFTC 持倉報告壓縮檔；不呼叫產生網站數字的程式，只共用設定表（機構清單、分割表、SIC 對照表、標的代碼）。例外（抽樣）：具名空單的「每月揭露中檔數」每家抽 24 個月（固定種子）加最近 12 個月，不是每個月都重算；現行清單則是每一筆都重算。",
     "容許誤差事前寫死：整數與檔數完全相等；金額相對差 ≤ 1e-9（網站存整數美元的，四捨五入後相同）；比重 |差| ≤ 0.005 個百分點，網站存的位數較粗時取半個顯示單位；13F 封面總值對帳照原規則 ±0.5%。",
     "待人工核對＝規則找不到證據、但也不能判定是錯（知識檔敘述裡有原文摘錄沒有的數字；PDF 表格字都在但順序不同），逐條列出找不到的是什麼；知識檔可以加 derived 欄位寫明算式（例 \"2008 − 1975 = 33\"），稽核會真的算一遍、式中每個數字都要在原文摘錄裡。",
     "無法驗證＝沒有獨立的東西可比，原因寫在每一筆（例：頁面只列前 20 大的逐檔產業、同期價格來自 Yahoo 快取、第一次執行沒有上一版可比）。",
     "危機段與平時的起訖日來自事件研究的價格分段，本稽核照網站給的日期重算部位，不重算分段本身。",
+    "五大市場、波克夏債券附註、對沖基金業整體（2026-11-27 加）：13F 看穿 ETF 用稽核自己的 13F 解析＋自己套一次規則表 settings/etf_asset_class.toml；N-PORT 與資產負債表沿用本稽核的獨立重算；"
+    "債券附註用自己的表格讀取器讀 10-K 附註頁；Form PF 與聯準會數字從 data/raw/hfagg/ 的原始回應重算。規則產生的句子照印出來的位數比（半個顯示單位）。"
+    "這三類的「待人工核對」另包含：用和規則表無關的名稱線索找到的可疑分類、同一 CUSIP 寫法衝突、規則表檔頭說明與程式行為不同而判到不同類別的 CUSIP——只列出、不判錯。",
 ]
 
 
@@ -169,7 +175,7 @@ def _holdings(data):
     return out
 
 
-DEPS = {"holdings": ("13f", "nport"), "alloc": ("13f", "nport", "shorts", "bs"), "bs": ("13f",)}
+DEPS = {"holdings": ("13f", "nport"), "alloc": ("13f", "nport", "shorts", "bs"), "bs": ("13f",), "five": ("13f", "nport", "bs"), "brknote": ("13f", "bs")}
 
 
 def run_all(only=None, log=print, data=DATA, know=KNOW, out=OUT):
@@ -241,6 +247,35 @@ def run_all(only=None, log=print, data=DATA, know=KNOW, out=OUT):
                 else:
                     A.audit_mix(bk, sites["profiles"], ctx["13f"], ctx.get("nport") or dict(fam={}, funds={}), ctx.get("shorts") or {}, ctx.get("bs") or {}, H, know,
                                 sites["nport"], log=lg)
+            elif cat == "five":
+                from . import audit_five as A
+                if not sites["profiles"] or "13f" not in ctx:
+                    bk.unverifiable("five", "五大市場", None, "profiles.json 讀不到或 13F 重算失敗")
+                else:
+                    files = {}
+                    for f in sorted((data / "inst13f").glob("five_*.json")):
+                        j = _load(f)
+                        if j:
+                            files[j.get("key") or f.stem[5:]] = j
+                    review = A.read_review(data / "inst13f" / "etf_class_review.csv")
+                    if review is None:
+                        bk.failed("five", "覆核表 etf_class_review.csv", None, "應該要有", source="data/inst13f/etf_class_review.csv")
+                    A.audit(bk, sites["profiles"], files, review or [], ctx["13f"], ctx.get("nport") or dict(fam={}, funds={}), ctx.get("bs") or {}, H,
+                            ROOT / "settings" / "etf_asset_class.toml", sites["nport"], log=lg)
+            elif cat == "brknote":
+                from . import audit_five as A
+                brk = next((x for x in (sites["profiles"] or {}).get("institutions") or [] if x["key"] == "berkshire"), None)
+                Fd = _load(data / "inst13f" / "five_berkshire.json")
+                if not brk or not Fd:
+                    bk.unverifiable("brknote", "波克夏債券附註", None, "profiles.json 沒有波克夏或讀不到 five_berkshire.json", inst="berkshire")
+                else:
+                    A.audit_notes(bk, brk, Fd, data / "raw" / "berkshire_bs", ctx.get("bs") or {}, log=lg)
+            elif cat == "hfagg":
+                from . import audit_hfagg as A
+                if sites["hfagg"] is None:
+                    bk.unverifiable("hfagg", "對沖基金業整體網站資料", None, "data/hfagg/site.json 讀不到", tab="cot")
+                else:
+                    A.audit(bk, data / "raw" / "hfagg", sites["hfagg"], ROOT / "settings" / "knowledge", log=lg)
             elif cat == "cite":
                 from . import audit_cite as A
                 A.audit(bk, know, log=lg)
@@ -253,7 +288,7 @@ def run_all(only=None, log=print, data=DATA, know=KNOW, out=OUT):
         except Exception as exc:  # noqa: BLE001
             import traceback
             log(f"[audit] {cat} 失敗：{exc!r}｜{traceback.format_exc().strip().splitlines()[-3:]}")
-            bk.unverifiable(cat, "這一類稽核", None, f"稽核程式本身出錯：{type(exc).__name__}: {exc}", tab="cot" if cat == "cot" else "profiles")
+            bk.unverifiable(cat, "這一類稽核", None, f"稽核程式本身出錯：{type(exc).__name__}: {exc}", tab=CAT_TAB.get(cat, "profiles"))
         if cat in want:
             times[cat] = round(time.monotonic() - t, 1)
     return book, dict(seconds=round(time.monotonic() - t0, 1), per_cat=times)
@@ -287,7 +322,7 @@ def site_payload(book, meta, today=None):
     why = collections.Counter((r["cat"], re.sub(r"[0-9０-９]+", "#", r["note"])[:60]) for r in rows if r["result"] == K.UNVER)
     fail_kinds = collections.Counter((r["cat"], re.sub(r"\d+", "#", r["item"])) for r in rows if r["result"] == K.FAIL)
     return dict(version=VERSION, built=today or dt.datetime.now(TPE).date().isoformat(), seconds=meta.get("seconds"), per_cat=meta.get("per_cat"),
-                cat_zh=CAT_ZH, tab_zh=TAB_ZH, method=METHOD, total=_counts(rows), by_cat=by_cat, by_tab=by_tab, by_inst=by_inst,
+                cat_zh=CAT_ZH, cat_tab={c: CAT_TAB.get(c, "profiles") for c in CATS}, tab_zh=TAB_ZH, method=METHOD, total=_counts(rows), by_cat=by_cat, by_tab=by_tab, by_inst=by_inst,
                 fail_kinds=[dict(cat=c, item=i, n=n) for (c, i), n in fail_kinds.most_common(60)],
                 unver_kinds=[dict(cat=c, why=w, n=n) for (c, w), n in why.most_common(40)],
                 cols=cols, detail=detail, csv=f"data/{CSV_PUBLIC}", csv_local=f"data/audit/{CSV_NAME}")
@@ -330,7 +365,9 @@ def fingerprint(data=DATA, know=KNOW):
     for p in SITE_FILES.values():
         q = data / p.relative_to(DATA)
         h.update(hashlib.sha256(q.read_bytes()).digest() if q.exists() else b"-")
-    for sub in ("raw/inst13f", "raw/sic", "raw/nport", "raw/shorts", "raw/cot"):
+    for f in sorted((data / "inst13f").glob("five_*.json")) + [data / "inst13f" / "etf_class_review.csv", ROOT / "settings" / "etf_asset_class.toml"]:
+        h.update(hashlib.sha256(f.read_bytes()).digest() if f.exists() else b"-")
+    for sub in ("raw/inst13f", "raw/sic", "raw/nport", "raw/shorts", "raw/cot", "raw/berkshire_bs", "raw/hfagg"):
         d = data / sub
         for f in sorted(d.rglob("*")) if d.exists() else []:
             if f.is_file() and "extract" not in f.parts and f.name not in ("fetch_status.json", "requests.jsonl", "state.json"):
@@ -539,8 +576,166 @@ def selftest():
     eq = sum(v["value"] for v in st.values())
     ok(len(Hp["rows"]) + Hp["other"]["n"] == 200 and abs(sum(r[1] for r in Hp["rows"]) + Hp["other"]["value"] - eq) < 1e-6,
        f"持股瀏覽器：列出 {len(Hp['rows'])} 列＋其他 {Hp['other']['n']} 檔＝全部、比重合計 100%")
+    selftest_five(ok)
+    selftest_hfagg(ok)
     print(f"[audit selftest] {'通過' if not fails else f'{len(fails)} 項失敗'}")
     return 0 if not fails else 1
+
+
+def selftest_five(ok):
+    """五大市場（H）與波克夏債券附註（I）：假 13F 部位／假附註頁 → 網站程式產生頁面 → 稽核全部通過 → 改壞一個數字要抓得到。"""
+    print("[audit selftest] 五大市場（假 13F 部位、真的規則表）")
+    from . import audit_five as AF
+    from . import audit_13f as A13
+    from . import inst_five as FV
+    from . import inst13f as I
+    S = lambda name, cls, v, cus: dict(name=name, cls=cls, value=v, shares=1.0, cusip=cus)   # noqa: E731
+    st1 = {"03783310": S("APPLE INC", "COM", 500.0, "037833100"), "78462F10": S("SPDR S&P 500 ETF TR", "TR UNIT", 100.0, "78462F103"),
+           "46428743": S("ISHARES TR", "20 YR TR BD ETF", 80.0, "464287432"), "78463V10": S("SPDR GOLD TR", "GOLD SHS", 60.0, "78463V107"),
+           "46138K10": S("INVESCO CURRENCYSHARES JAPAN", "JAPANESE YEN", 40.0, "46138K103"), "78468R66": S("SPDR SER TR", "BLOOMBERG 1-3 MO", 50.0, "78468R663"),
+           "46429B99": S("ISHARES TR", "", 30.0, "464299999"), "59491810:PRN": S("MICROSOFT CORP", "NOTE 1.0% 2030", 70.0, "594918104")}
+    st2 = {k: dict(v, value=v["value"] * 1.5) for k, v in st1.items() if k != "46138K10"}
+    keep = dict(stock={("t", 2024): st1, ("t", 2025): st2})
+    prov = lambda acc: dict(src="13F-HR", acc=acc)   # noqa: E731
+    Hh = {"t": dict(years=[dict(year=2024, report="2024-12-31", filed="2025-02-14", not_q4=False, latest=False, prov=prov("x-24"), recon=dict(equity=round(sum(v["value"] for v in st1.values())))),
+                           dict(year=2025, report="2025-09-30", filed="2025-11-14", not_q4=True, latest=True, prov=prov("x-25"), recon=dict(equity=round(sum(v["value"] for v in st2.values()))))])}
+    insts = [dict(key="t", label="Test")]
+    with tempfile.TemporaryDirectory() as td:
+        raw = pathlib.Path(td) / "data" / "raw" / "inst13f"
+        raw.mkdir(parents=True)
+        saved = I.CLASSIFIER
+        I.CLASSIFIER = None                      # 網站端只用關鍵字判「是不是基金」
+        try:
+            files, site5, review = FV.build_all(insts, Hh, keep, raw, ["t"], log=lambda *a: None)
+        finally:
+            I.CLASSIFIER = saved
+        (pathlib.Path(td) / "rv.csv").write_text("\ufeff" + FV.review_csv(review), encoding="utf-8")
+        rv = AF.read_review(pathlib.Path(td) / "rv.csv")
+    prof = dict(institutions=insts, five_site=site5, focus=["t"])
+
+    class _Sec:
+        def sector(self, v, k):
+            return "ETF／基金" if A13._ETF.search(f"{v['name'] or ''} {v.get('cls') or ''}".upper()) else "科技"
+    R13 = dict(R=dict(stock=keep["stock"], years={("t", 2024): dict(r=dict(report="2024-12-31", acc="x-24")), ("t", 2025): dict(r=dict(report="2025-09-30", acc="x-25"))}), S=_Sec())
+    rules = ROOT / "settings" / "etf_asset_class.toml"
+    b = K.Book()
+    AF.audit(b, prof, files, rv, R13, dict(fam={}, funds={}), {}, Hh, rules, None, log=lambda *a: None)
+    bad = [r for r in b.rows if r["result"] == K.FAIL]
+    ok(len(b.rows) > 200 and not bad, f"假資料 {len(b.rows)} 筆全部通過" + (f"（不符：{[(r['item'], r['page'], r['calc']) for r in bad[:3]]}）" if bad else ""))
+    insts[0]["five"]["f13"]["series"][-1]["w"]["bond"] += 0.01
+    b = K.Book()
+    AF.audit(b, prof, files, rv, R13, dict(fam={}, funds={}), {}, Hh, rules, None, log=lambda *a: None)
+    bad = [r for r in b.rows if r["result"] == K.FAIL]
+    ok(len(bad) == 1 and "債市比例" in bad[0]["item"], f"改壞卡片上 2025 的債市比例（+1 個百分點）→ 剛好抓到 1 筆不符（{[r['item'] for r in bad]}）")
+    files["t"]["f13"]["periods"][0]["classes"]["commodity"]["rows"][0][2] += 5
+    b = K.Book()
+    AF.audit(b, prof, files, rv, R13, dict(fam={}, funds={}), {}, Hh, rules, None, log=lambda *a: None)
+    ok(any(r["result"] == K.FAIL and "第 1 列：市值" in r["item"] for r in b.rows), "改壞明細檔 2024 商品第 1 列市值 → 抓到")
+    rv[0]["max_usd"] = str(float(rv[0]["max_usd"]) + 10)
+    b = K.Book()
+    AF.audit_site(b, prof, rv, AF.Classes(*AF.load_rules(rules), keep["stock"].values(), _Sec()), R13["R"], {}, [])
+    ok(any(r["result"] == K.FAIL and "歷年最大市值" in r["item"] for r in b.rows), "改壞覆核表第 1 列的歷年最大市值 → 抓到")
+    t = "13F 看穿 ETF 後的債市比重：2024 年底 10% → 2025-09（最新一季） 20%；最高 2025-09（最新一季） 20%、最低 2024 年底 10%；相鄰兩期變化最大的是 2024 年底 → 2025-09（最新一季）（+10.0 個百分點）。只有 2 期，樣本少。"
+    b = K.Book()
+    AF.chk_see(b, "five", t, "13F 看穿 ETF 後的債市比重", [("2024 年底", 0.1), ("2025-09（最新一季）", 0.2)])
+    ok(all(r["result"] == K.PASS for r in b.rows), "句子檢查：起點→終點、最高最低、變化最大的一段、樣本少")
+    b = K.Book()
+    AF.chk_see(b, "five", t.replace("→ 2025-09（最新一季） 20%", "→ 2025-09（最新一季） 21%"), "13F 看穿 ETF 後的債市比重", [("2024 年底", 0.1), ("2025-09（最新一季）", 0.2)])
+    ok(any(r["result"] == K.FAIL for r in b.rows), "句子裡的終點改成 21% → 不符")
+    ok(AF.money_text("$337.4B") == (337.4e9, 0.05e9) and AF.money_text("$1.22 兆")[0] == 1.22e12, "金額文字：B、兆")
+    # 規則表測例重跑、合理性線索
+    rl, cus = AF.load_rules(rules)
+    ok(all(AF.match(rl, AF.text_of(*r["example"].partition(" | ")[::2]), True)["id"] == r["id"] for r in rl), f"規則表 {len(rl)} 條的測例用稽核自己的比對程式都命中自己")
+
+    print("[audit selftest] 波克夏債券附註（假 FilingSummary＋假附註頁：HTML 版與 2009 年式的跳脫 XML 版）")
+    from . import brk_bs as BS
+    td_ = lambda *c: "<tr>" + "".join(f"<td>{x}</td>" for x in c) + "</tr>"   # noqa: E731
+    page = ("<table class=\"report\"><tr><th>Investments in fixed maturity securities</th></tr><tr><td class=\"text\"><div>Investments in fixed maturity securities are summarized by type "
+            "below (in millions).</div><table>" + td_("", "Amortized<br/>Cost", "Unrealized Gains", "Unrealized Losses", "Fair Value") + td_("December 31, 2025")
+            + td_("U.S. Treasury, U.S. government corporations and agencies", "$", "3,835", "$", "14", "$", "—", "$", "3,849")
+            + td_("Foreign governments", "12,493", "58", "(", "9", ")", "12,542") + td_("Corporate and other", "1,197", "232", "(", "4", ")", "1,425")
+            + td_("", "$", "17,525", "$", "304", "$", "(", "13", ")", "$", "17,816") + td_("December 31, 2024") + td_("Foreign governments", "9,443", "16", "(", "97", ")", "9,362")
+            + td_("", "$", "9,443", "$", "16", "$", "(", "97", ")", "$", "9,362") + "</table></td></tr></table>")
+    fs = ("<FilingSummary><MyReports><Report><HtmlFileName>R14.htm</HtmlFileName><ShortName>Investments in fixed maturity securities</ShortName></Report>"
+          "<Report><HtmlFileName>R66.htm</HtmlFileName><ShortName>Investments in fixed maturity securities (Detail)</ShortName></Report></MyReports></FilingSummary>")
+    N = AF.read_note(page, 2025)
+    ok(N["rows"] and [r[0] for r in N["rows"]] == ["U.S. Treasury, U.S. government corporations and agencies", "Foreign governments", "Corporate and other"]
+       and N["rows"][1][2] == 12542e6 and N["total"] == 17816e6, f"附註表（逐列讀）：列名、Fair Value 欄、合計、不收前一年 {N.get('why')}")
+    x09 = ("<InstanceReport><Row><Cell><NonNumbericText>" + __import__("html").escape(
+        "<div>as of December 31, 2009 and 2008 are summarized below (in millions).</div><table>" + td_("", "Amortized Cost", "Unrealized Gains", "Unrealized Losses *", "Fair Value")
+        + td_("December 31, 2009") + td_("Corporate bonds", "$ 13,094", "$ 2,080", "$ (502 )", "$ 14,672") + td_("Mortgage-backed securities", "3,961", "310", "(26 )", "4,245")
+        + td_("", "$ 17,055", "$ 2,390", "$ (528 )", "$ 18,917") + td_("Insurance and other", "$ 12,943", "$ 1,864", "$ (498 )", "$ 14,309")
+        + td_("", "$ 17,055", "$ 2,390", "$ (528 )", "$ 18,917") + "</table>") + "</NonNumbericText></Cell></Row></InstanceReport>")
+    N9 = AF.read_note(x09, 2009)
+    ok(N9["rows"] and len(N9["rows"]) == 2 and N9["total"] == 18917e6, f"2009 式跳脫 XML：合計之後依部門再拆的列不收 {N9.get('why')}")
+    with tempfile.TemporaryDirectory() as td:
+        rb = pathlib.Path(td)
+        (rb / "000000000126000001").mkdir()
+        (rb / "000000000126000001" / "FilingSummary.xml").write_text(fs, encoding="utf-8")
+        (rb / "000000000126000001" / "R14.htm").write_text(page, encoding="utf-8")
+        r = BS.parse_fixed_note(page, 2025)          # 網站程式產生頁面
+        r.update(year=2025, acc="0000000001-26-000001", page="R14.htm", url="u", bs_fixed=17816e6, bs_gap=0.0, bs_note=None)
+        BN = FV.bond_notes([r])
+        L = BN["years"][-1]
+        x = dict(bs=dict(years=[dict(year=2025, acc="0000000001-26-000001")]),
+                 five=dict(markets=[dict(id="bond", sources=[dict(kind="bs", sub=f"附註依類型（2025 年底，÷附註合計 {I._fmt_usd(L['total'])}）："
+                                                                      + "、".join(f"{q[0]} {FV.fpct(q[3])}" for q in L["rows"]))])]))
+        Fd = dict(bs=dict(bond_notes=BN))
+        BSMf = {2025: dict(sums=dict(fixed=17816e6))}
+        b = K.Book()
+        AF.audit_notes(b, x, Fd, rb, BSMf, log=lambda *a: None)
+        bad = [q for q in b.rows if q["result"] == K.FAIL]
+        ok(len(b.rows) > 15 and not bad, f"假附註 {len(b.rows)} 筆全部通過" + (f"（不符：{[(q['item'], q['page'], q['calc']) for q in bad[:3]]}）" if bad else ""))
+        BN["years"][0]["rows"][1][2] += 1e6
+        b = K.Book()
+        AF.audit_notes(b, x, Fd, rb, BSMf, log=lambda *a: None)
+        bad = [q for q in b.rows if q["result"] == K.FAIL]
+        ok(len(bad) == 1 and "Foreign governments" in bad[0]["note"] and "公允價值" in bad[0]["item"], f"改壞 2025 外國政府債 +1 百萬美元 → 剛好抓到 1 筆不符（{[q['item'] for q in bad]}）")
+        b = K.Book()
+        AF.audit_notes(b, x, Fd, rb, {2025: dict(sums=dict(fixed=17000e6))}, log=lambda *a: None)
+        ok(any(q["result"] == K.FAIL and "差 > 1%" in q["item"] for q in b.rows), "附註合計和資產負債表差 4.8%、網站沒寫原因 → 不符")
+
+
+def selftest_hfagg(ok):
+    """對沖基金業整體（J）：假 OFR／聯準會快取 → 網站程式產生 site.json → 稽核全部通過 → 改壞一個數字要抓得到。"""
+    print("[audit selftest] 對沖基金業整體（假 OFR／聯準會快取）")
+    from . import audit_hfagg as AH
+    from . import hfagg as HF
+    # bump=2：假數字剛好不落在「兩位小數再四捨五入到一位」會錯的邊界（bump=0 時網站句子有 1 處雙重四捨五入，見最後一個測例）
+    resp, dates, val = HF._fake_world(bump=2.0)
+    with tempfile.TemporaryDirectory() as td:
+        cache = pathlib.Path(td) / "raw"
+        fx = HF.Fetcher(cache=cache, getter=lambda url, timeout=None: (200, resp[url]) if url in resp else (404, b""), sleep=lambda s: None, log=lambda *a: None)
+        HF.refresh(cache=cache, fetcher=fx, log=lambda *a: None)
+        site = HF.make_site(cache=cache)
+        b = K.Book()
+        AH.audit(b, cache, site, KNOW, log=lambda *a: None)
+        bad = [r for r in b.rows if r["result"] == K.FAIL]
+        ok(len(b.rows) > 1000 and not bad, f"假資料 {len(b.rows)} 筆全部通過" + (f"（不符：{[(r['subject'], r['item'], r['page'], r['calc']) for r in bad[:3]]}）" if bad else ""))
+        site["markets"][2]["long"][1] = round(site["markets"][2]["long"][1] + 0.5, 2)
+        b = K.Book()
+        AH.audit(b, cache, site, KNOW, log=lambda *a: None)
+        bad = [r for r in b.rows if r["result"] == K.FAIL]
+        ok(len(bad) == 1 and bad[0]["item"] == "多方占淨資產" and "匯市" in bad[0]["subject"], f"改壞匯市第 2 季多方占淨資產 +0.5 個百分點 → 剛好抓到 1 筆不符（{[(r['subject'], r['item']) for r in bad]}）")
+        site = HF.make_site(cache=cache)
+        site["markets"][3]["long"] = [1.0] * len(site["dates"])
+        b = K.Book()
+        AH.audit(b, cache, site, KNOW, log=lambda *a: None)
+        ok(any(r["result"] == K.FAIL and "商品列沒有任何數字" in r["item"] for r in b.rows), "商品列被塞了數字 → 不符")
+        site = HF.make_site(cache=cache)
+        site["cohort"]["rows"][0]["style"] += "（改過）"
+        b = K.Book()
+        AH.audit(b, cache, site, KNOW, log=lambda *a: None)
+        ok(any(r["result"] == K.FAIL and "style 和 inst_scale.toml" in r["item"] for r in b.rows), "分群表的 style 和 inst_scale.toml 不同 → 不符")
+    resp, dates, val = HF._fake_world()
+    with tempfile.TemporaryDirectory() as td:
+        cache = pathlib.Path(td) / "raw"
+        fx = HF.Fetcher(cache=cache, getter=lambda url, timeout=None: (200, resp[url]) if url in resp else (404, b""), sleep=lambda s: None, log=lambda *a: None)
+        HF.refresh(cache=cache, fetcher=fx, log=lambda *a: None)
+        b = K.Book()
+        AH.audit(b, cache, HF.make_site(cache=cache), KNOW, log=lambda *a: None)
+        bad = [r for r in b.rows if r["result"] == K.FAIL]
+        ok(len(bad) == 1 and "看到什麼" in bad[0]["item"], "句子用兩位小數的值再印成一位（8.352 → 8.35 → 8.3，應為 8.4）→ 稽核判不符（網站句子的雙重四捨五入）")
 
 
 def main(argv=None):

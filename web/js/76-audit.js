@@ -64,7 +64,7 @@
     const c = A.by_tab[tab] || { n: 0, pass_: 0, fail: 0, review: 0, unverifiable: 0, disclosed: 0 };
     el.classList.toggle("aud-warn", c.fail > 0);
     const rows = rowsOf(A, (r, ix) => r[ix.tab] === tab);
-    const cats = Object.entries(A.by_cat).filter(([k]) => (k === "cot") === (tab === "cot"));
+    const cats = Object.entries(A.by_cat).filter(([k]) => (A.cat_tab ? (A.cat_tab[k] || "profiles") === tab : (k === "cot") === (tab === "cot")));
     el.append(h("p", { class: "aud-line" }, h("b", {}, "數字稽核："),
       ` 這一頁 ${num(c.n)} 個數字由獨立程式從原始申報重算：通過 ${num(c.pass_)}、`, h("b", { class: c.fail ? "aud-bad" : "" }, `不符 ${num(c.fail)}`),
       `、待人工核對 ${num(c.review || 0)}、無法驗證 ${num(c.unverifiable)}（稽核日期 ${A.built}）。` + (c.disclosed ? `通過裡有 ${c.disclosed} 筆是已揭露的差異（封面總值對帳超過 ±0.5%，網站已註明）。` : "")),
@@ -105,7 +105,7 @@
     const c = A.by_inst[ctx.key];
     if (!c) { host.append(h("p", { class: "muted" }, "這家機構沒有逐筆的稽核紀錄。")); return; }
     const rows = rowsOf(A, (r, ix) => r[ix.inst] === ctx.key);
-    host.append(h("p", { class: "aud-line" + (c.fail ? " aud-warn-t" : "") }, `${ctx.label}：${num(c.n)} 個數字（13F、N-PORT、具名空單、設定表）由獨立程式重算：通過 ${num(c.pass_)}、`,
+    host.append(h("p", { class: "aud-line" + (c.fail ? " aud-warn-t" : "") }, `${ctx.label}：${num(c.n)} 個數字（13F、N-PORT、具名空單、五大市場、設定表）由獨立程式重算：通過 ${num(c.pass_)}、`,
       h("b", { class: c.fail ? "aud-bad" : "" }, `不符 ${num(c.fail)}`), `、待人工核對 ${num(c.review || 0)}、無法驗證 ${num(c.unverifiable)}。`),
       h("p", { class: "aud-seen" }, seen(A, rows)),
       moreBox(`這家機構的不符與無法驗證（${num(rows.length)} 筆）`, detailTable(A, rows)));
