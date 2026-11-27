@@ -157,6 +157,8 @@ B = dict(
 ROUNDING = "規則產生的句子裡的數字一律從未四捨五入的原始值只四捨五入一次（ROUND_HALF_UP）"
 FINGERPRINT = "輸入指紋＝CFTC 原始 zip 的雜湊清單、daily_cascade.json 位元組雜湊、Form PF 用到的序列、13F 用到的欄位、判準與程式原始碼雜湊；沒變就沿用 data/infer/tests.json"
 POST_REG_CHANGES = []   # 跑過真資料之後的任何更動都記在這裡（頁面常駐揭露），原結果保留
+# 第一次對真資料跑（2026-11-27）：程式＝commit 6efc40c，輸入指紋 499eb19442ffa4df8806，data/infer/tests.json sha256 f96d331b280e…（PYTHONHASHSEED 1／2 相同）。
+FIRST_RUN = dict(code_commit="6efc40c", fingerprint="499eb19442ffa4df8806", tests_sha256="f96d331b280e745f404fd10bf0d3ccecd55ef71f662887a2f130099595e52a40")
 
 
 # ═════════════════════════ 實作（2026-11-27，判準 commit 2da1260／9df29af 之後才寫、才跑） ═════════════════════════
