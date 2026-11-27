@@ -297,7 +297,7 @@ def decompose(prev, cur, diffs, skip=frozenset()):
         S0[_sec(v, k)] += v["value"]
     for k, v in cur.items():
         S1[_sec(v, k)] += v["value"]
-    for d in diffs:
+    for d in sorted(diffs, key=lambda d: d["key"]):     # 固定順序加總（diff_year 的順序來自 set，會隨 PYTHONHASHSEED 變，浮點尾數跟著變；2026-11-27）
         if d["key"] in skip or d["kind"] == "unsure":
             continue
         v = cur.get(d["key"]) or prev.get(d["key"])

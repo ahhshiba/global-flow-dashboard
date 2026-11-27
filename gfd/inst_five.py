@@ -293,6 +293,44 @@ def bs_part(bs):
     return dict(series=ser)
 
 
+def bond_notes(N):
+    """brk_bs.load_notes 的結果 → 債市「看標的」的資料：逐年各類（列名照年報原文）公允價值、占附註合計比例、對資產負債表的差。"""
+    if not N:
+        return None
+    ok = [r for r in N if r.get("rows")]
+    years = []
+    for r in N:
+        e = dict(year=r["year"], acc=r["acc"], page=r.get("page"), url=r.get("url"), why=r.get("why"))
+        if r.get("rows"):
+            T = r["total"]
+            e.update(rows=[[x["label"], x["group"], round(x["fv"]), (x["fv"] / T) if T else None] for x in r["rows"]], total=round(T), sum_gap=r["sum_gap"],
+                     bs_fixed=round(r["bs_fixed"]) if r.get("bs_fixed") is not None else None, bs_gap=r.get("bs_gap"), bs_note=r.get("bs_note"))
+        years.append(e)
+    labels = []
+    for r in ok:
+        for x in r["rows"]:
+            if x["label"] not in labels:
+                labels.append(x["label"])
+    see = None
+    if ok:
+        L = ok[-1]
+        big = max(L["rows"], key=lambda x: x["fv"])
+        lab = big["label"]
+        pts = [(str(r["year"]), sum(x["fv"] for x in r["rows"] if x["label"] == lab) / r["total"]) for r in ok if any(x["label"] == lab for x in r["rows"])]
+        see = (f"{L['year']} 年底附註合計 {I._fmt_usd(L['total'])}：" + "、".join(f"{x['label']} {fpct(x['fv'] / L['total'])}" for x in L["rows"]) + "。"
+               + see_series(pts, f"最大的一類「{lab}」占附註合計"))
+    first = {}
+    for r in ok:
+        for x in r["rows"]:
+            first.setdefault(x["label"], r["year"])
+    gone = {lab: max(r["year"] for r in ok if any(x["label"] == lab for x in r["rows"])) for lab in labels}
+    changes = [f"「{lab}」{first[lab]}～{gone[lab]} 年" for lab in labels if first[lab] != ok[0]["year"] or gone[lab] != ok[-1]["year"]] if ok else []
+    return dict(years=years, labels=labels, see=see, bad=[dict(year=r["year"], why=r["why"]) for r in N if not r.get("rows")],
+                label_note=("列名照年報原文、不合併改名；歷年列名不同：" + "；".join(changes) + "。") if changes else "列名照年報原文。",
+                how="10-K 附註「Investments in fixed maturity securities」依類型的表，當年底那一段的 Fair Value 欄；比例＝該類 ÷ 附註合計（不是 ÷ 總資產）",
+                recon_note="附註合計 vs 資產負債表的固定到期證券（gfd/brk_bs.py）；差超過 1% 的年份寫原因")
+
+
 def bs_see(ser, keys, what):
     return see_series([(f"{s['year']}", sum(s["pct"][k] for k in keys)) for s in ser], what)
 
@@ -345,7 +383,7 @@ def inst_five(x, F13, NP, BSp, rules_sha):
             elif mk == "bond":
                 S.append(dict(kind="bs", label="資產負債表", value=b["pct"]["fixed"], usd=b["v"]["fixed"], date=f"{b['year']}-12-31",
                               denom=f"總資產 {I._fmt_usd(A)}（{b['year']} 年底）", see=bs_see(BSp["series"], ("fixed",), "資產負債表的固定到期證券（債券）占總資產"), prov=pv,
-                              sub="依發行人類別（美國公債、外國政府、公司債）的拆分要讀 10-K 附註，第二階段才做"))
+                              sub=BSp.get("bond_sub") or "依發行人類別的拆分：10-K 附註解析不出（見看標的）"))
             elif mk == "cash":
                 S.append(dict(kind="bs", label="資產負債表", value=b["pct"]["cash"] + b["pct"]["tbills"], usd=b["v"]["cash"] + b["v"]["tbills"], date=f"{b['year']}-12-31",
                               parts=[["現金及約當現金", b["pct"]["cash"], b["v"]["cash"]], ["短期美國國庫券", b["pct"]["tbills"], b["v"]["tbills"]]],
@@ -437,13 +475,20 @@ def build_all(insts, H, keep, raw, focus, log=print, rules_path=RULES):
                                        top=[r[:2] + [r[2]] for r in P["classes"]["other"]["rows"] if r[5] == "unresolved"][:5]))
         NP = nport_part(npby.get(k))
         BSp = bs_part(x.get("bs")) if k == "berkshire" else None
+        BN = None
+        if BSp:                 # 2026-11-27（規格 M 第二階段）：債券依類型（10-K 附註全文頁，只讀快取）
+            from . import brk_bs as BS
+            BN = bond_notes(BS.load_notes(S["bs_raw"], subs=raw, bs_years=(x.get("bs") or {}).get("years")))
+            L = next((y for y in reversed((BN or {}).get("years") or []) if y.get("rows")), None)
+            if L:
+                BSp["bond_sub"] = f"附註依類型（{L['year']} 年底，÷附註合計 {I._fmt_usd(L['total'])}）：" + "、".join(f"{r[0]} {fpct(r[3])}" for r in L["rows"])
         x["five"] = inst_five(x, F13, NP, BSp, R["sha"])
         Fd = dict(version=VERSION, key=k, label=x["label"], top=TOP, rules_sha=R["sha"],
                   f13=dict(periods=[dict(year=P["year"], report=P["report"], filed=P["filed"], latest=P["latest"], not_q4=P["not_q4"], label=plabel(P), prov=_prov13(P),
                                          classes=P["classes"], recon=P["recon"], unres=P["unres"], trimmed=False) for P in F13],
                            note=f"每期每個市場列前 {TOP} 大（股市只列股票型 ETF；個股見 13F 持股明細卡）；列＝[名稱, titleOfClass, 市值, 占 13F, CUSIP, 判定規則]。"),
                   nport_note="N-PORT 的標的明細沿用 holdings_<機構>.json 的 nport.funds[].groups（每檔基金最新一季、各市場多空前 30 筆；含現金類、美元指數期貨另列）。" if NP else None,
-                  bs=dict(years=[dict(year=s["year"], assets=s["assets"], acc=s["acc"], url=s["url"], **s["v"], recon=s["recon"]) for s in BSp["series"]]) if BSp else None)
+                  bs=dict(years=[dict(year=s["year"], assets=s["assets"], acc=s["acc"], url=s["url"], **s["v"], recon=s["recon"]) for s in BSp["series"]], bond_notes=BN) if BSp else None)
         trim_file(Fd)
         files[k] = Fd
         x["five"]["detail"] = dict(bytes=Fd["bytes"], trimmed=Fd["trimmed_years"])
@@ -642,6 +687,16 @@ def selftest(check=None):
     check(g["equity"] is None and all(g[m] and "Form PF 不公開" in g[m] for m in ("bond", "fx", "commodity", "cash")), "只有 13F 的市場：常駐寫「沒有公開資料（Form PF 不公開）」")
     V3 = inst_five(dict(key="t", label="T"), [], None, None, R["sha"])
     check(all(m["gap"] == NO_SOURCE and not m["sources"] for m in V3["markets"]), "完全沒有來源：每個市場都寫沒有公開資料，不留白、不估計")
+    N = [dict(year=2023, acc="a-3", page="R13.htm", url="u3", rows=[dict(label="Foreign governments", group=None, fv=60.0), dict(label="Corporate bonds", group=None, fv=30.0),
+                                                                   dict(label="Other", group=None, fv=10.0)], total=100.0, sum_gap=0.0, bs_fixed=100.0, bs_gap=0.0, bs_note=None),
+         dict(year=2024, acc="a-4", page="R14.htm", url="u4", rows=[], why="表裡找不到 December 31, 2024 一段"),
+         dict(year=2025, acc="a-5", page="R14.htm", url="u5", rows=[dict(label="Foreign governments", group=None, fv=70.0), dict(label="Corporate and other", group=None, fv=30.0)],
+              total=100.0, sum_gap=0.0, bs_fixed=98.0, bs_gap=100 / 98 - 1, bs_note="x")]
+    BN = bond_notes(N)
+    check(BN["labels"] == ["Foreign governments", "Corporate bonds", "Other", "Corporate and other"] and BN["bad"] == [dict(year=2024, why="表裡找不到 December 31, 2024 一段")]
+          and BN["years"][2]["rows"][0] == ["Foreign governments", None, 70, 0.7] and "Corporate bonds」2023～2023 年" in BN["label_note"]
+          and BN["see"].startswith("2025 年底附註合計") and "60% → 2025 70%" in BN["see"],
+          f"波克夏債券附註：列名照原文不合併、解析不出的年份照列、比例 ÷ 附註合計、列名變動寫出來 {BN['see']}")
     s1 = see_series([("2020 年底", 0.10), ("2021 年底", 0.30), ("2022 年底", 0.05), ("2023 年底", 0.20)], "測試")
     check(s1 == "測試：2020 年底 10% → 2023 年底 20%；最高 2021 年底 30%、最低 2022 年底 5.0%；相鄰兩期變化最大的是 2021 年底 → 2022 年底（−25.0 個百分點）。", f"規則句：起點→終點、最高最低、變化最大的一段 {s1}")
     check("每一期都是 0%" in see_series([("a", 0.0), ("b", 0.0)], "x") and "只有 1 期" in see_series([("a", 0.1)], "x") and "樣本少" in see_series([("a", 0.1), ("b", 0.2)], "x"), "規則句：全 0、只有一期、樣本少")

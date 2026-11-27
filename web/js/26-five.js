@@ -173,8 +173,36 @@ function fiveBsDetail(mk, F, host) {
       ...cols.map(([k]) => h("td", { class: "n" }, fivePct(b[k] / b.assets), h("span", { class: "sub" }, profUsd(b[k])))),
       cols.length > 1 ? h("td", { class: "n" }, fivePct(cols.reduce((a, [k]) => a + b[k], 0) / b.assets)) : null))))),
   mk === "equity" ? h("p", { class: "note prof-tight" }, "上市股票的逐檔明細見下面的「13F 持股明細」卡（13F 只涵蓋美國上市的部分）。") : null,
-  mk === "bond" ? h("p", { class: "note prof-tight" }, "債券依發行人類別（美國公債、外國政府、公司債）的拆分要讀 10-K 附註：第二階段才做。") : null,
+  mk === "bond" ? fiveBondNotes(F.bs.bond_notes) : null,
   mk === "cash" ? h("p", { class: "note prof-tight" }, "2018 年以前國庫券沒有單獨一列（含在現金及約當現金裡）。") : null);
+}
+
+/* 波克夏債券依類型（10-K 附註；列名照年報原文） */
+function fiveBondNotes(BN) {
+  if (!BN) return h("p", { class: "empty" }, "這個版本沒有債券附註資料。");
+  const ok = BN.years.filter((y) => y.rows);
+  const out = [h("h5", {}, "債券依類型（10-K 附註，年底公允價值；比例＝÷ 附註合計）")];
+  if (!ok.length) { out.push(h("p", { class: "empty" }, "每一年都解析不出：" + BN.bad.map((b) => `${b.year} ${b.why}`).join("；"))); return h("div", { class: "five-bn" }, out); }
+  const L = ok[ok.length - 1];
+  const pv = (y, lab) => ({ src: "10-K 附註 R 頁", acc: y.acc, url: y.url, period: `${y.year}-12-31`, denom: "附註依類型表的合計（Fair Value）", how: `列名原文：${lab}；${y.page}；${BN.how}` });
+  out.push(h("p", { class: "prof-see-line" }, h("b", {}, "看到什麼："), ...emNums(BN.see || "")),
+    h("div", { class: "tbl-wrap" }, h("table", { class: "data five-bnt" },
+      h("thead", {}, h("tr", {}, h("th", {}, `${L.year} 年底（列名照原文）`), h("th", { class: "n" }, "公允價值"), h("th", { class: "n" }, "占附註合計"))),
+      h("tbody", {}, L.rows.map((r) => h("tr", {}, h("td", {}, provSpan(r[0], pv(L, r[0])), r[1] ? h("span", { class: "sub" }, r[1]) : null),
+        h("td", { class: "n" }, profUsd(r[2])), h("td", { class: "n" }, fivePct(r[3])))),
+        h("tr", {}, h("td", {}, "合計"), h("td", { class: "n" }, profUsd(L.total)), h("td", { class: "n" }, fivePct(1)))))),
+    fiveChart(BN.labels.map((lab, i) => ({ key: `b${i}`, label: lab, color: ["var(--s1)", "var(--s10)", "var(--s8)", "var(--s4)", "var(--s7)", "var(--s2)", "var(--s3)", "var(--s9)"][i % 8],
+      dash: i >= 4 ? "4 3" : null, pts: ok.map((y) => { const r = y.rows.filter((q) => q[0] === lab); return { x: y.year, v: r.length ? r.reduce((a, q) => a + q[3], 0) : null, lab: String(y.year) }; }) })),
+    { label: "波克夏債券依類型占附註合計" }),
+    h("p", { class: "note prof-tight" }, "橫軸年底、縱軸占附註合計。", BN.label_note),
+    h("h5", {}, "逐年對帳：附註合計 vs 資產負債表的固定到期證券"),
+    h("div", { class: "tbl-wrap" }, h("table", { class: "data five-bnr" },
+      h("thead", {}, h("tr", {}, h("th", {}, "年"), h("th", { class: "n" }, "附註合計"), h("th", { class: "n" }, "資產負債表"), h("th", { class: "n" }, "差"), h("th", {}, "說明"))),
+      h("tbody", {}, BN.years.slice().reverse().map((y) => y.rows
+        ? h("tr", {}, h("td", {}, provSpan(String(y.year), pv(y, "合計"))), h("td", { class: "n" }, profUsd(y.total)), h("td", { class: "n" }, profUsd(y.bs_fixed)),
+          h("td", { class: "n" }, fin(y.bs_gap) ? (Math.abs(y.bs_gap) > 0.01 ? h("b", { class: "down" }, fmtSigned(100 * y.bs_gap, 2, "%")) : fmtSigned(100 * y.bs_gap, 2, "%")) : "—"), h("td", {}, y.bs_note || ""))
+        : h("tr", {}, h("td", {}, String(y.year)), h("td", { colspan: "4", class: "muted" }, `解析不出：${y.why}`)))))));
+  return h("div", { class: "five-bn" }, out);
 }
 
 const CLASS_ZH5 = { equity: "股市", bond: "債市", fx: "匯市", commodity: "商品", cash: "現金", other: "其他" };

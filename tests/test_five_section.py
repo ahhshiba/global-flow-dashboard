@@ -60,6 +60,9 @@ VIEWS = r"""
         X.tnp = pg.querySelectorAll(".five-card .five-det table.five-np").length;
         X.npSides = pg.querySelectorAll(".five-card .five-det .five-npd .prof-two").length;
         X.tbs = pg.querySelectorAll(".five-card .five-det table.five-bs").length;
+        var bd = pg.querySelector('.five-card .five-row[data-mk="bond"] .five-det');
+        X.bondNotes = bd ? { tbl: bd.querySelectorAll("table.five-bnt tbody tr").length, lines: bd.querySelectorAll(".five-bn svg.five-svg path.five-line").length,
+          recon: bd.querySelectorAll("table.five-bnr tbody tr").length } : null;
         var pv = card.querySelector(".mix-prov"); if (pv) pv.click();
         var pt = card.querySelector(".mix-prov-t:not([hidden])"); X.provOpen = pt ? pt.textContent.slice(0, 30) : "";
         var ps = pg.querySelector(".five-card .five-det select.five-per");
@@ -129,6 +132,9 @@ def judge(res):
                 bad.append(f"點「看標的」後 13F 表 {x.get('t13')} 張（應 5）")
             if (lab in NP_INST) and (x.get("npSides", 0) != 5 or x.get("tnp", 0) < 3):
                 bad.append(f"N-PORT 基金明細：五列畫出 {x.get('npSides')} 列多空（應 5）、表 {x.get('tnp')} 張（應 ≥ 3；沒有部位的那一邊寫「沒有」）")
+            bn = x.get("bondNotes") or {}
+            if lab == "Berkshire Hathaway" and not (bn.get("tbl", 0) >= 2 and bn.get("lines", 0) >= 2 and bn.get("recon", 0) >= 10):
+                bad.append(f"波克夏債市點開沒有債券依類型的表與折線 {bn}")
             if lab == "Berkshire Hathaway" and x.get("tbs", 0) < 3:
                 bad.append(f"資產負債表逐年表 {x.get('tbs')} 張（應 3：股、債、現金）")
             if x["prov"] < 5 or not (x.get("provOpen") or "").startswith("來源"):
