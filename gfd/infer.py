@@ -57,7 +57,29 @@ PREREG = dict(
     lead_card=("推論 3 整卡：可比（危機高點 ≥ 2 個）的量裡，至少一半是「有一點跡象」而且方向都是「先離開」＝有一點跡象；"
                "否則看不出來；可比的量 < 2＝資料不足。"),
 )
-POST_REG_CHANGES = []            # 跑過真資料之後改判準要寫在這裡（頁面常駐）；空＝沒有改過
+# 跑過真資料之後改判準要寫在這裡（頁面常駐）。2026-11-28 第一次加（主對話讀報告後要求的六項修正之中改到判準或挑選的部分）；原結果見下面每一條
+POST_REG_CHANGES = [
+    "2026-11-28（看過結果之後）價格列（S&P 500、10 年殖利率、美元、黃金、日圓）改為「背景（不評等）」：危機段本身就是用 S&P 500 下跌定義的，給等級是循環論證。"
+    "原本 S&P 500 與 10 年殖利率顯示「有一點跡象」；價格本來就不算進動作數與純運氣預期，所以推論 1 的整卡等級不變。",
+    "2026-11-27（看過結果之後才加，不改任何數字與等級）兩條顯示規則：(a) 修正組裡同一方向占 ≥ 75%、而且 n ≥ 5 的動作列進事實句（這個門檻是看到結果後才定的，它決定哪些事實被點名）；"
+    "(b) 13F 合計那時的家數 < 5 家時，在比較旁邊寫出家數。",
+    "2026-11-28（看過結果之後新增）修正組逐動作的雙尾符號檢定：持平、不一致、沒資料、共用同一筆不計入 n；n ≥ 3 才檢定；全部動作一起 BH（q＝0.10）；"
+    "隨機對照＝每段每個動作的方向隨機翻轉（種子 20261128、2000 次），看校正後成立的動作數落在第幾百分位（中位排名、平手算一半；成立數 > 0 而且 ≥ 第 95＝勝過隨機）。原本的判準對修正組只列 ↑／↓／持平的段數與「全部同向」的等級，沒有逐動作的檢定；原結果保留在矩陣的「修正組」欄。",
+    "2026-11-28（看過結果之後）同一組裡兩段用到同一筆讀數（例：2018 年兩次修正的高點前讀數都是 2017 年底）只算一次，後面那段標「共用同一筆」。"
+    "推論 1 的危機組與修正組 k/n、推論 3 的修正組計數因此重算；推論 1 的危機組沒有共用的讀數，k/n 不變。",
+    "2026-11-28（看過結果之後，不改數字與等級）推論 4 每一列常駐寫出自己的走向（年底對年底上升幾年；上升年數 ≥ 75%＝「大致逐年上升」）與是不是歷史最高／最低："
+    "百分位 100 單獨出現容易被讀成警訊，其實可能只是長期趨勢的最新一點。",
+    "2026-11-28（看過結果之後）推論 4 的 13F 合計：那時有資料（PUT÷CALL：有選擇權）的家數 < 5 家的年份不進「自己歷史的百分位」，也不拿來和高點前比"
+    "（原本 1999 年 PUT÷CALL 只有 1 家，比值 1404.8 倍留在分布裡）。",
+]
+PRICE_GRADE = "背景（不評等）"
+SIGN_MIN_N = 3                  # 登記後新增：符號檢定 n ≥ 3 才做
+SIGN_Q = 0.10
+SIGN_SEED = 20261128
+SIGN_DRAWS = 2000
+SIGN_BEAT_PCT = 95.0
+TREND_SHARE = 0.75              # 顯示規則（登記後加）：年底對年底上升的年數 ≥ 75%＝「大致逐年上升」、≤ 25%＝「大致逐年下降」
+NOW_MIN_INST = 5                # 登記後更動：13F 合計家數 < 5 的年份不進歷史分布與比較
 
 # 推論 1 的動作清單（事前定好；(id, 來源, 名稱, 持平門檻鍵)）。價格是背景，不算進「一致的動作數」與純運氣預期。
 ACTIONS = [
@@ -233,6 +255,8 @@ TRAPS = [
     "Form PF 的比例分母是淨資產，大跌時淨資產自己也在跌：比例上升可能只是分母變小。",
     "CFTC 兩個口徑（對沖基金口徑 2006 起、舊口徑 1995 起）是不同的人，不能接起來；這裡的市場合成一律用舊口徑（每一段同一口徑），逐標的那幾列 2006 年以前是舊口徑、以後是對沖基金口徑。",
 ]
+COT_ROUND_NOTE = ("這一列由 data/cot/site.json 已取兩位小數的週資料相減（原始週資料沒有存在網站檔裡），變化量可能差 0.01，"
+                  "進位到一位時末位可能差 0.1；離 ±1 個百分點的持平門檻 0.01 以內的格子方向可能不同。")
 ROUND_NOTE = "數字一律從未四捨五入的原始值只進位一次（ROUND_HALF_UP）；變化量＝兩端原始值相減後才進位，所以兩端進位後的差可能和變化量差 0.1。"
 
 
@@ -630,6 +654,104 @@ def _txt_cell(aid, c):
     return f"{c['dir']} {_fmt_d(_unit_of(aid), c['d'])}"
 
 
+def _cell_key(c):
+    """同一筆讀數的鍵：年／季／週序列用 (段前日, 低點日)，13F 用 (段前年, 低點年)，N-PORT 用各家日期。沒資料＝None。"""
+    if not c or c.get("dir") is None:
+        return None
+    if "ya" in c:
+        return ("y", c.get("ya"), c.get("yb"))
+    if "dates" in c:
+        return ("np", tuple(sorted((k, tuple(v)) for k, v in (c.get("dates") or {}).items())))
+    return ("d", c.get("da"), c.get("db"))
+
+
+def _dedup_dirs(r, ids):
+    """登記後更動 3（2026-11-28）：同一組裡兩段用到同一筆讀數（例：年資料兩段共用同一個年底）時只算一次；後面那段標「共用同一筆」、方向當沒資料。"""
+    seen, out = {}, []
+    for i in ids:
+        c = r["cells"][i]
+        k = _cell_key(c)
+        if k is not None and k in seen:
+            c["shared_with"] = seen[k]
+            out.append(None)
+            continue
+        if k is not None:
+            seen[k] = i
+        out.append((c or {}).get("dir"))
+    return out
+
+
+def binom_two_sided(k, n):
+    """雙尾符號檢定（p＝0.5）：2 × P(X ≥ max(k, n−k))，上限 1。"""
+    import math
+    if n <= 0:
+        return None
+    m = max(k, n - k)
+    tail = sum(math.comb(n, j) for j in range(m, n + 1)) / 2 ** n
+    return min(1.0, 2 * tail)
+
+
+def bh_flags(ps, q):
+    """Benjamini–Hochberg：回傳每個 p 是否在 q 之下成立（None 不參加）。"""
+    idx = [i for i, p in enumerate(ps) if p is not None]
+    m = len(idx)
+    order = sorted(idx, key=lambda i: ps[i])
+    cut = 0
+    for rank, i in enumerate(order, 1):
+        if ps[i] <= q * rank / m:
+            cut = rank
+    ok = set(order[:cut])
+    return [(i in ok) if ps[i] is not None else None for i in range(len(ps))]
+
+
+def sign_tests(rows, ids):
+    """登記後新增（2026-11-28，POST_REG_CHANGES）：修正組逐動作的雙尾符號檢定（持平、不一致、沒資料、共用同一筆不計入 n），
+    全部動作一起 BH（q＝0.10）；隨機對照＝每段每個動作的方向隨機翻轉（種子 SIGN_SEED、SIGN_DRAWS 次），看「校正後成立的動作數」落在第幾百分位。"""
+    import numpy as np
+    T = []
+    for r in rows:
+        dirs = [d for d in _dedup_dirs(r, ids) if d in ("↑", "↓")]
+        up = sum(1 for d in dirs if d == "↑")
+        n = len(dirs)
+        T.append(dict(id=r["id"], name=r["name"], n=n, up=up, down=n - up, k=max(up, n - up) if n else 0,
+                      dir=("↑" if up > n - up else "↓" if n - up > up else "平手") if n else None,
+                      p=binom_two_sided(up, n) if n >= SIGN_MIN_N else None))
+    flags = bh_flags([x["p"] for x in T], SIGN_Q)
+    for x, f in zip(T, flags):
+        x["bh"] = f
+    obs = sum(1 for f in flags if f)
+    rng = np.random.default_rng(SIGN_SEED)
+    null = []
+    for _ in range(SIGN_DRAWS):
+        ps = []
+        for x in T:
+            if x["p"] is None:
+                ps.append(None)
+                continue
+            u = int(rng.binomial(x["n"], 0.5))
+            ps.append(binom_two_sided(u, x["n"]))
+        null.append(sum(1 for f in bh_flags(ps, SIGN_Q) if f))
+    pct = 100.0 * (sum(1 for v in null if v < obs) + 0.5 * sum(1 for v in null if v == obs)) / len(null)   # 中位排名：平手算一半
+    beats = obs > 0 and pct >= SIGN_BEAT_PCT
+    for x in T:
+        if x["n"] < 2:
+            x["grade"] = "資料不足"
+        elif x["bh"] and beats and x["n"] >= 5:
+            x["grade"] = "站得住"
+        elif x["bh"] or (x["k"] == x["n"]):
+            x["grade"] = "有一點跡象"
+        else:
+            x["grade"] = "看不出來"
+        x["p_txt"] = fnum(x["p"], 3) if x["p"] is not None else "—"
+        x["kn"] = f"{x['k']}/{x['n']}（{x['dir']}）" if x["n"] else "0/0"
+    tested = sum(1 for x in T if x["p"] is not None)
+    return dict(rows=T, m=tested, n_sig=obs, null_pct=pct, beats=beats, null_max=max(null), null_med=float(np.median(null)),
+                q=SIGN_Q, seed=SIGN_SEED, draws=SIGN_DRAWS,
+                text=(f"修正組 {len(ids)} 段、資金動作一共比了 {tested} 個（同向次數 n ≥ {SIGN_MIN_N} 才檢定）：雙尾符號檢定＋BH（q＝{SIGN_Q}）後成立 {obs} 個；"
+                      f"隨機翻轉方向 {SIGN_DRAWS} 次（種子 {SIGN_SEED}），成立個數的中位數 {fnum(float(np.median(null)), 0)}、最多 {max(null)}，"
+                      f"實際的 {obs} 個落在第 {fnum(pct, 0)} 百分位（平手算一半）；隨機至少一樣多的比例 {fnum(100.0 * sum(1 for v in null if v >= obs) / len(null), 0)}%。"))
+
+
 def infer_moves(src, prices, cot):
     segs = [s for s in (cot or {}).get("crisis") or [] if s.get("group") in ("crisis", "correction")]
     segs.sort(key=lambda s: s["start"])
@@ -644,22 +766,24 @@ def infer_moves(src, prices, cot):
     for g in ("crisis", "correction"):
         ids = [s["id"] for s in segs if s["group"] == g]
         for r in rows + prow:
-            dirs = [(r["cells"][i] or {}).get("dir") for i in ids]
-            dirs = [d if d != "不一致" else "不一致" for d in dirs]
+            dirs = _dedup_dirs(r, ids)
             got = [d for d in dirs if d is not None]
             cnt = {k: sum(1 for d in got if d == k) for k in ("↑", "↓", "持平", "不一致")}
             ok, dd, n = consistent(dirs)
             r.setdefault("sum", {})[g] = dict(n=n, cnt=cnt, consistent=ok, dir=dd, n_seg=len(ids),
                                                kn=(f"{max(cnt['↑'], cnt['↓'])}/{n}" if n else "0/0"),
-                                               top=("↑" if cnt["↑"] > cnt["↓"] else "↓" if cnt["↓"] > cnt["↑"] else "持平" if cnt["持平"] and not (cnt["↑"] or cnt["↓"]) else "平手"))
-            r["sum"][g]["grade"] = grade(n, ok)
+                                               top=("↑" if cnt["↑"] > cnt["↓"] else "↓" if cnt["↓"] > cnt["↑"] else "持平" if cnt["持平"] and not (cnt["↑"] or cnt["↓"]) else "平手"),
+                                               shared=[i for i in ids if (r["cells"][i] or {}).get("shared_with")])
+            # 2026-11-28 登記後更動 1：價格列只當背景，不評等、不算進動作數
+            r["sum"][g]["grade"] = PRICE_GRADE if r["kind"] == "price" else grade(n, ok)
         groups[g] = ids
-    # 整卡等級（PREREG.chance）：危機組
+    # 整卡等級（PREREG.chance）：危機組（只算資金動作，價格不算）
     ns = [r["sum"]["crisis"]["n"] for r in rows]
     n_cons = sum(1 for r in rows if r["sum"]["crisis"]["consistent"])
     n_comp = sum(1 for n in ns if n >= 2)
     exp = chance_expect(ns)
     card_grade = "資料不足" if n_comp < 1 else ("有一點跡象" if n_cons > exp else "看不出來")
+    corr_test = sign_tests(rows, groups["correction"])
     # 跌 50%／70%
     big = [s for s in segs if (s.get("dd") or 0) >= PREREG["dd50"]]
     huge = [s for s in segs if (s.get("dd") or 0) >= PREREG["dd70"]]
@@ -684,7 +808,7 @@ def infer_moves(src, prices, cot):
     if not huge:
         dd70["answer"] = "沒有樣本，無法推論"
     return dict(segs=[_seg_meta(s) for s in segs], groups=groups, rows=rows, prices=prow, n_cons=n_cons, n_comp=n_comp, expect=exp,
-                grade=card_grade, dd50=dd50, dd70=dd70)
+                grade=card_grade, dd50=dd50, dd70=dd70, corr_test=corr_test)
 
 
 # ───────────────────────── 推論 3：大跌之前，機構有沒有先動 ─────────────────────────
@@ -817,7 +941,14 @@ def infer_lead(src, cot):
         sep = None if mp is None else (mp <= lo or mp >= hi)
         g = grade(n, ok, separable=sep)
         co = [r for r in rows if r["group"] == "correction"]
-        cd = [r["dir"] for r in co if r["dir"] is not None]
+        seen = {}
+        for r in co:                    # 登記後更動：同一筆讀數（例：2018 兩次修正都用 2017 年底）只算一次
+            key = (r.get("ya"), r.get("yb"), r.get("da"), r.get("db"))
+            if r["dir"] is not None and key in seen:
+                r["shared_with"] = seen[key]
+            elif r["dir"] is not None:
+                seen[key] = r["id"]
+        cd = [r["dir"] for r in co if r["dir"] is not None and not r.get("shared_with")]
         out.append(dict(id=lid, name=name, want=want, rows=rows, n_crisis=n, consistent=ok, dir=dd, mean_pct=mp, separable=sep, grade=g,
                         leave=(ok and dd == want), n_pool=npool, n_null=len(null),
                         corr=dict(n=len(cd), leave=sum(1 for d in cd if d == want), other=sum(1 for d in cd if d != want))))
@@ -875,7 +1006,8 @@ def infer_now(src):
         elif key in ("f13_tech", "f13_def", "f13_pc"):
             agg = f13_agg(src.get("f13") or {})
             fld = {"f13_tech": "tech", "f13_def": "dfn", "f13_pc": "pc"}[key]
-            ds = [d for d in agg if agg[d][fld] is not None]
+            nk = "n_opt" if fld == "pc" else "n"
+            ds = [d for d in agg if agg[d][fld] is not None and agg[d][nk] >= NOW_MIN_INST]   # 登記後更動：家數 < 5 的年份不進分布與比較
             S[nid] = dict(freq="y", dates=ds, vals=[agg[d][fld] for d in ds], ninst=[agg[d]["n_opt" if fld == "pc" else "n"] for d in ds],
                           prov=dict(src=f"{SRC['prof']}＋data/inst13f/holdings_*.json", unit="%" if fld != "pc" else "倍",
                                     field={"tech": "institutions[].years[].sectors（科技＋通訊與網路媒體）× equity",
@@ -902,7 +1034,21 @@ def infer_now(src):
                 continue
             refs[rid] = dict(v=s["vals"][j], date=s["dates"][j], ninst=s["ninst"][j] if s.get("ninst") else None, cmp=("現在較高" if cur > s["vals"][j] else "現在較低" if cur < s["vals"][j] else "一樣"),
                              d=cur - s["vals"][j])
-        rows.append(dict(id=nid, name=name, cur=cur, date=cd, freq=f, unit=s["prov"].get("unit"), pct=_hist_pct(s["vals"], cur),
+        # 年底對年底的走向（事實；每年取最後一筆）
+        ye = {}
+        for d, v in zip(s["dates"], s["vals"]):
+            ye[d[:4]] = v
+        yv = list(ye.values())
+        ups = sum(1 for a, b in zip(yv, yv[1:]) if b > a)
+        nyy = max(0, len(yv) - 1)
+        word = ("大致逐年上升" if nyy and ups >= TREND_SHARE * nyy else "大致逐年下降" if nyy and ups <= (1 - TREND_SHARE) * nyy else "有升有降")
+        top = "最新值是歷史最高" if cur >= max(s["vals"]) else "最新值是歷史最低" if cur <= min(s["vals"]) else ""
+        lab0 = _qlab(s['dates'][0]) if f == 'q' else s['dates'][0][:4]
+        trend = (f"{lab0} 以來這個指標{word}（年底對年底上升 {ups}/{nyy} 年；{lab0} {_lvl(s['vals'][0], s['prov'].get('unit'))} → 最新 {_lvl(cur, s['prov'].get('unit'))}）"
+                 + (f"，{top}" if top else "") + "。")
+        ni = s.get("ninst")
+        hist = f"{s['dates'][0][:4]} 起 {len(s['vals'])} 筆" + (f"，每筆 {min(ni)}～{max(ni)} 家" if ni else "")
+        rows.append(dict(id=nid, name=name, cur=cur, date=cd, freq=f, trend=trend, hist=hist, unit=s["prov"].get("unit"), pct=_hist_pct(s["vals"], cur),
                          first=s["dates"][0], n_hist=len(s["vals"]), refs=refs, prov=s["prov"], ninst=(s.get("ninst") or [None])[i] if s.get("ninst") else None,
                          stopped=nid.startswith("n_fed")))
     return dict(rows=rows, refs=[dict(id=a, name=b, date=c) for a, b, c in PREREG["now_refs"]], grade=PREREG["now_grade"])
@@ -938,7 +1084,7 @@ def moves_text(R):
         s = r["sum"]["crisis"]
         ds = [r["cells"][i].get("d") for i in cr if r["cells"][i].get("d") is not None]
         if s["n"]:
-            F.append(f"價格（背景）{r['name']}：危機組 {s['n']} 段裡 ↑ {s['cnt']['↑']} 段、↓ {s['cnt']['↓']} 段、持平 {s['cnt']['持平']} 段"
+            F.append(f"價格（背景，不評等）{r['name']}：危機組 {s['n']} 段裡 ↑ {s['cnt']['↑']} 段、↓ {s['cnt']['↓']} 段、持平 {s['cnt']['持平']} 段"
                      + (f"（{_fmt_d(r['unit'], min(ds))}～{_fmt_d(r['unit'], max(ds))}）" if len(ds) >= 2 else "") + "。")
     cons = [r for r in R["rows"] if r["sum"]["crisis"]["consistent"]]
     F.append(f"資金動作 {len(R['rows'])} 個，危機組有 2 段以上可比的 {R['n_comp']} 個；其中每段方向都相同的 {R['n_cons']} 個"
@@ -950,6 +1096,11 @@ def moves_text(R):
             F.append(f"修正組：{r['name']} {s['n']} 段裡 {'↑' if s['cnt']['↑'] >= s['cnt']['↓'] else '↓'} {top} 段。")
     INF.append(f"推論：危機組可比的 {R['n_comp']} 個動作裡 {R['n_cons']} 個三段（或兩段）同向；如果每段方向都是擲銅板，純運氣一致的個數約 {fnum(R['expect'], 1)} 個。"
                f"等級：{R['grade']}（樣本：危機 {len(cr)} 段、修正 {len(R['groups']['correction'])} 段；比了 {R['n_comp']} 個動作）。")
+    CT = R.get("corr_test")
+    if CT:
+        best = [x for x in CT["rows"] if x["grade"] == "站得住"]
+        INF.append(f"修正組（登記後新增的逐動作檢定）：{CT['text']}"
+                   f"等級：{'站得住' if best else '有一點跡象' if CT['n_sig'] else '看不出來'}（樣本：修正 {len(R['groups']['correction'])} 段；比了 {CT['m']} 個動作）。")
     if R["grade"] != "有一點跡象":
         INF.append("所以「大跌時錢固定去哪裡」這個說法，這批資料撐不住；同向的那幾個也只有 2～3 段，不能當規律。")
     return F, INF
@@ -1001,8 +1152,8 @@ def now_text(N):
         few = "家有選擇權" if r["id"] == "n_f13_pc" else "家有資料"
         cmp = "；".join(f"比 {x['date']} {'高' if x['cmp'] == '現在較高' else '低' if x['cmp'] == '現在較低' else '一樣'}"
                        + (f"（那時只有 {x['ninst']} {few}）" if x.get("ninst") is not None and x["ninst"] < FEW_INST else "") for x in r["refs"].values() if x)
-        F.append(f"{r['name']}：{_lvl(r['cur'], r['unit'])}（{r['date']}），在 {r['first'][:4]} 起自己的歷史（{r['n_hist']} 筆）第 {fnum(r['pct'], 0)} 百分位"
-                 + (f"；{cmp}" if cmp else "") + "。")
+        F.append(f"{r['name']}：{_lvl(r['cur'], r['unit'])}（{r['date']}），在自己的歷史（{r['hist']}）第 {fnum(r['pct'], 0)} 百分位"
+                 + (f"；{cmp}" if cmp else "") + "。" + r["trend"])
     return F
 
 
@@ -1013,7 +1164,8 @@ def summaries(R, L, N):
     s1 = dict(question="股市大跌時，錢往哪裡移？（含跌 50%／70%）",
               answer=(f"看不出固定的去處：危機組可比的 {R['n_comp']} 個資金動作只有 {R['n_cons']} 個每段同向"
                       + (f"（{'、'.join(r['name'] for r in cons)}）" if cons else "")
-                      + f"，純運氣約 {fnum(R['expect'], 1)} 個。價格面：S&P 500 {px['px_spx']['sum']['crisis']['kn']} 段跌、10 年殖利率 {px['px_us10y']['sum']['crisis']['kn']} 段降。"
+                      + f"，純運氣約 {fnum(R['expect'], 1)} 個。修正組逐動作符號檢定：比了 {R['corr_test']['m']} 個，BH 校正後成立 {R['corr_test']['n_sig']} 個。"
+                      f"價格（背景，不評等）：S&P 500 {px['px_spx']['sum']['crisis']['kn']} 段跌（危機段本來就是用它定義的）、10 年殖利率 {px['px_us10y']['sum']['crisis']['kn']} 段降。"
                       f"跌 50%：只有 {len(R['dd50']['segs'])} 段可看；跌 70%：{R['dd70'].get('answer') or R['dd70']['text']}。")
               if R["grade"] != "有一點跡象" else f"危機組 {R['n_cons']} 個動作每段同向（純運氣約 {fnum(R['expect'], 1)} 個）。",
               grade=R["grade"], n=f"危機 {len(cr)} 段、修正 {len(R['groups']['correction'])} 段")
@@ -1128,6 +1280,8 @@ def _txt_lead(L):
                 r["txt"] = (f"{r['dir']}（前一年{verb} {r['first']}/{r['n']} 家；高點後才{verb} {r['after_only']} 家）" if r["n"] else "沒資料")
             else:
                 r["txt"] = (f"{r['dir']} {_fmt_d('pp', r['d'])}（{r['da']}→{r['db']}）" if r.get("d") is not None else "沒資料")
+            if r.get("shared_with"):
+                r["txt"] += "（和前一段共用同一筆讀數，不重複計）"
             r["pct_txt"] = f"隨機第 {fnum(r['pct'], 0)} 百分位" if r.get("pct") is not None else ""
         m["mean_pct_txt"] = fnum(m["mean_pct"], 0) if m.get("mean_pct") is not None else "—"
         m["prov"] = dict(src=SRC["prof"] if m["id"].startswith(("l_f13", "l_brk")) else SRC["hfagg"] if m["id"].startswith("l_pf") else SRC["cot"],
@@ -1159,6 +1313,9 @@ def build_site(root=ROOT, src=None, prices=None, meta=None):
     for r in R["rows"]:
         if r["kind"] not in ("13f", "cftc", "price", "nport") or r["id"] in ("cot_equity", "cot_bond", "cot_fx", "cot_commodity"):
             r["prov"] = (src.get(r["id"]) or {}).get("prov")
+    for r in R["rows"]:
+        if r["id"] in ("cot_equity", "cot_bond", "cot_fx", "cot_commodity"):
+            r["note"] = COT_ROUND_NOTE
     _txt_rows(R)
     L = infer_lead(src, cot)
     N = infer_now(src)
@@ -1228,8 +1385,12 @@ def markdown(site, extra=None):
     for r in M["rows"] + M["prices"]:
         sc, so = r["sum"]["crisis"], r["sum"]["correction"]
         o.append(f"| {r['name']} | " + " | ".join(r["txt"][i] for i in cr)
-                 + f" | {sc['kn']}（{sc['top']}） | ↑{so['cnt']['↑']}／↓{so['cnt']['↓']}／持平{so['cnt']['持平']}"
+                 + f" | {sc['kn']}（{sc['top']}）{'，背景（不評等）' if r['kind'] == 'price' else ''} | ↑{so['cnt']['↑']}／↓{so['cnt']['↓']}／持平{so['cnt']['持平']}"
                  + (f"／不一致{so['cnt']['不一致']}" if so["cnt"].get("不一致") else "") + f"（{so['n']}） |")
+    CT = M.get("corr_test")
+    if CT:
+        o += ["", f"**修正組逐動作（登記後新增）**：{CT['text']}", "", "| 動作 | k/n | 原始 p | BH 校正後 | 等級 |", "|---|---|---|---|---|"]
+        o += [f"| {x['name']} | {x['kn']} | {x['p_txt']} | {'成立' if x['bh'] else '不成立' if x['bh'] is False else '未檢定（n < 3）'} | {x['grade']} |" for x in CT["rows"]]
     o += ["", "## 推論 3：大跌之前，機構有沒有先動？", "", "**資料顯示（事實）**", ""] + [f"- {t}" for t in L["facts"]]
     o += ["", "**推論與等級**", ""] + [f"- {t}" for t in L["infer"]]
     o += ["", f"- 窗口與對照：{PREREG['lead_text']}{PREREG['null_text']}", f"- {PREREG['lead_cap']}"]
@@ -1370,6 +1531,25 @@ def selftest():
     ok(L["grade"] in GRADES and all(m["grade"] in GRADES for m in L["measures"]), "推論 3 每個量的等級由規則給")
     site_b = build_site(src=src, prices=prices, meta=meta)
     ok(json.dumps(site_b["lead"], sort_keys=True) == json.dumps(L, sort_keys=True), "推論 3 重跑一模一樣（隨機對照固定種子）")
+    # 2026-11-28 修正：價格不評等、同一筆只算一次、13F 家數門檻、符號檢定與 BH
+    ok(all(r["sum"][g]["grade"] == PRICE_GRADE for r in M["prices"] for g in ("crisis", "correction")), "價格列等級一律「背景（不評等）」")
+    ok(all(r["kind"] != "price" for r in M["rows"]) and M["n_comp"] <= len(ACTIONS), "價格列不算進動作數與 k/n 的動作清單")
+    dup = dict(cells={"a": dict(dir="↑", ya=2017, yb=2018), "b": dict(dir="↑", ya=2017, yb=2018), "c": dict(dir="↓", ya=2019, yb=2020)})
+    ok(_dedup_dirs(dup, ["a", "b", "c"]) == ["↑", None, "↓"] and dup["cells"]["b"]["shared_with"] == "a", "同一組兩段用同一筆讀數只算一次，後面那段標共用")
+    ok(abs(binom_two_sided(11, 13) - 0.0224609375) < 1e-12 and binom_two_sided(3, 6) == 1.0 and abs(binom_two_sided(5, 5) - 0.0625) < 1e-12, "雙尾符號檢定（11/13＝0.0225、5/5＝0.0625）")
+    ok(bh_flags([0.01, 0.04, 0.2, None], 0.10) == [True, True, False, None] and bh_flags([0.05, 0.5], 0.10) == [True, False], "BH（q＝0.10）")
+    CT = M["corr_test"]
+    ok(CT["m"] == sum(1 for x in CT["rows"] if x["p"] is not None) and all(x["grade"] in GRADES for x in CT["rows"]), "修正組逐動作：比了幾個、等級照四級規則")
+    ok(json.dumps(sign_tests(M["rows"], M["groups"]["correction"]), sort_keys=True) == json.dumps(CT, sort_keys=True), "符號檢定的隨機翻轉固定種子可重現")
+    agg_rows = {r["id"]: r for r in site["now"]["rows"]}
+    ok(agg_rows["n_f13_tech"].get("cur") is None, "13F 合計家數 < 5 的讀數不進分布與比較（假資料只有 2 家＝沒資料）")
+    big = {k: dict(label=k, years={y: dict(report=f"{y}-12-31", eq=1e9, n_pos=50, tech_w=0.1 * (y % 3), def_w=0.0, eq5=1e9, put=1.0, call=1.0) for y in (2019, 2020, 2021)}, latest=None)
+           for k in ("a", "b", "c", "d", "e")}
+    big["a"]["years"][2018] = dict(report="2018-12-31", eq=1e9, n_pos=50, tech_w=0.99, def_w=0.0, eq5=1e9, put=1.0, call=1.0)
+    rr = {r["id"]: r for r in infer_now(dict(f13=big))["rows"]}["n_f13_tech"]
+    ok(rr["first"] == "2019-12-31" and rr["n_hist"] == 3 and "5～5 家" in rr["hist"], f"13F 合計：只有 1 家的 2018 不進歷史（{rr.get('hist')}）")
+    ok(all("以來這個指標" in r["trend"] for r in site["now"]["rows"] if r.get("cur") is not None), "推論 4 每列常駐走向（年底對年底上升幾年）")
+    ok(len(POST_REG_CHANGES) >= 5 and all("2026-11-2" in x for x in POST_REG_CHANGES), "登記後的改動寫進 POST_REG_CHANGES")
     md = markdown(site)
     ok("## 總表" in md and "推論 1" in md and "推論 3" in md and "推論 4" in md, "--md 有總表與三條推論")
     ok(all(w not in md for w in ("@", "mailto")), "--md 沒有 email")

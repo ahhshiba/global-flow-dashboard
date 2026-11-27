@@ -60,6 +60,17 @@ STAGE = r"""
       var top = tab.querySelector(".inf-top");
       X.top = vis(top) ? top.textContent : "";
       X.fake = !!tab.querySelector("#inf-fake .fake-body");
+      var pr = tab.querySelectorAll('#inf-moves tr[data-act^="px_"]');
+      X.pxRows = pr.length;
+      X.pxGraded = Array.prototype.filter.call(pr, function (r) { return r.querySelector(".inf-grade"); }).length;
+      X.pxBg = Array.prototype.filter.call(pr, function (r) { var b = r.querySelector(".inf-bg"); return b && b.textContent.indexOf("不評等") >= 0; }).length;
+      var pg = tab.querySelector(".inf-top .inf-postreg");
+      X.postreg = vis(pg) ? pg.textContent : "";
+      var ctm = tab.querySelector("#inf-moves .inf-ct-m");
+      X.ctText = vis(ctm) ? ctm.textContent : "";
+      X.ctRows = tab.querySelectorAll("#inf-moves table.inf-corr tbody tr").length;
+      X.ctVis = vis(tab.querySelector("#inf-moves table.inf-corr"));
+      X.trend = Array.prototype.filter.call(tab.querySelectorAll("#inf-now .inf-trend"), vis).length;
       Array.prototype.forEach.call(tab.querySelectorAll("details"), function (d) { d.open = true; });
     }
     setTimeout(finish, 600);
@@ -121,6 +132,14 @@ def judge(res):
     lead = C.get("lead") or {}
     if lead and lead["rows"] < 8:
         f.append(f"推論 3：表格只有 {lead['rows']} 列（應 8 個量）")
+    if X.get("pxRows") != 10 or X.get("pxGraded") or X.get("pxBg") != 10:
+        f.append(f"價格列（危機組＋修正組各 5 列）應沒有等級標籤、寫「背景（不評等）」：{X.get('pxRows')} 列、有標籤 {X.get('pxGraded')}、背景 {X.get('pxBg')}")
+    if "登記後的改動" not in (X.get("postreg") or "") or "2026-11-28" not in (X.get("postreg") or ""):
+        f.append(f"POST_REG_CHANGES 沒有常駐顯示：{(X.get('postreg') or '')[:60]}")
+    if not X.get("ctVis") or (X.get("ctRows") or 0) < 20 or "一共比了" not in (X.get("ctText") or ""):
+        f.append(f"修正組逐動作表：可見 {X.get('ctVis')}、{X.get('ctRows')} 列、說明 {(X.get('ctText') or '')[:40]}")
+    if (X.get("trend") or 0) < 10:
+        f.append(f"推論 4 的走向說明常駐只有 {X.get('trend')} 列")
     return f
 
 

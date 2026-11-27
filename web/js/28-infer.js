@@ -131,10 +131,10 @@ function infMatrix(M, ids, withPost) {
   const groupRow = (label) => h("tr", { class: "cot-grp" }, h("th", { colspan: ids.length + 3, scope: "colgroup" }, label));
   const rowOf = (r) => {
     const s = r.sum[g];
-    return h("tr", { "data-act": r.id }, h("td", {}, r.name),
+    return h("tr", { "data-act": r.id }, h("td", {}, r.name, r.note ? h("span", { class: "sub inf-rownote" }, r.note) : null),
       ...ids.map((i) => h("td", {}, r.txt[i] || "沒資料", withPost && r.txt_post && r.txt_post[i] ? h("span", { class: "sub" }, `段後：${r.txt_post[i]}`) : null)),
       h("td", { class: "n" }, g === "crisis" ? `${s.kn}（${s.top}）` : `↑${s.cnt["↑"]}／↓${s.cnt["↓"]}／持平${s.cnt["持平"]}${s.cnt["不一致"] ? `／不一致${s.cnt["不一致"]}` : ""}（${s.n}）`),
-      h("td", {}, infGrade(s.grade)));
+      h("td", {}, s.grade === "背景（不評等）" ? h("span", { class: "inf-bg" }, s.grade) : infGrade(s.grade)));
   };
   body.push(groupRow("資金動作"), ...M.rows.map(rowOf), groupRow("價格（背景，不是資金）"), ...M.prices.map(rowOf));
   return h("div", { class: "tbl-wrap" }, h("table", { class: "data inf-matrix" }, h("thead", {}, head), h("tbody", {}, body)));
@@ -181,11 +181,26 @@ window.INFER_SECTIONS.push({
       h("p", { class: "inf-warn ces-warn inf-dd70" }, M.dd70.text),
       h("h4", { class: "inf-h4" }, "動作 × 事件（危機組；格子＝段前 → 低點附近，下面小字是段前 → 段後）"),
       infMatrix(M, M.groups.crisis, true),
+      infCorrTest(M),
       moreBox(`修正組 ${M.groups.correction.length} 段逐段（跌 10～30%）`, infMatrix(M, M.groups.correction, false)),
       h("h4", { class: "inf-h4" }, "每段的折線（橫軸時間、縱軸淨部位占比）"), infSegCharts(M),
       h("p", { class: "note" }, D.round_note));
   },
 });
+
+/* 修正組逐動作的符號檢定（登記後新增，見 POST_REG_CHANGES） */
+function infCorrTest(M) {
+  const CT = M.corr_test;
+  if (!CT) return null;
+  const rows = CT.rows.map((x) => h("tr", { "data-ct": x.id }, h("td", {}, x.name), h("td", { class: "n" }, x.kn), h("td", { class: "n" }, x.p_txt),
+    h("td", {}, x.bh === true ? "成立" : x.bh === false ? "不成立" : "未檢定（n < 3）"), h("td", {}, infGrade(x.grade))));
+  return h("div", { class: "inf-ct" }, h("h4", { class: "inf-h4" }, "修正組逐動作：雙尾符號檢定＋BH 校正（登記後新增）"),
+    h("p", { class: "inf-warn ces-warn inf-ct-m" }, ...emNums(CT.text)),
+    h("div", { class: "tbl-wrap" }, h("table", { class: "data inf-corr" },
+      h("thead", {}, h("tr", {}, h("th", {}, "動作"), h("th", {}, "k/n（多數方向）"), h("th", {}, "原始 p"), h("th", {}, `BH（q＝${CT.q}）`), h("th", {}, "等級"))),
+      h("tbody", {}, rows))),
+    h("p", { class: "note" }, "n 只算 ↑ 與 ↓（持平、不一致、沒資料、和前一段共用同一筆讀數的都不算）。等級照四級規則：校正後成立、勝過隨機對照而且 n ≥ 5 才是「站得住」。"));
+}
 
 /* 推論 3：大跌之前，機構有沒有先動（order 30） */
 window.INFER_SECTIONS.push({
@@ -226,7 +241,8 @@ window.INFER_SECTIONS.push({
     const head = h("tr", {}, h("th", {}, "指標"), h("th", {}, "現在（日期）"), h("th", {}, "自己歷史的百分位"), ...N.refs.map((x) => h("th", {}, x.name, h("span", { class: "sub" }, x.date))));
     const rows = N.rows.map((r) => h("tr", { "data-now": r.id }, h("td", {}, r.name),
       r.cur == null ? h("td", { colspan: 2 + N.refs.length }, "沒資料")
-        : [h("td", {}, r.cur_txt, h("span", { class: "sub" }, r.date)), h("td", { class: "n" }, r.pct_txt, h("span", { class: "sub" }, `${r.first.slice(0, 4)} 起 ${r.n_hist} 筆`)),
+        : [h("td", {}, r.cur_txt, h("span", { class: "sub" }, r.date)),
+          h("td", {}, h("b", {}, r.pct_txt), h("span", { class: "sub" }, r.hist), h("span", { class: "inf-trend" }, r.trend)),
           ...N.refs.map((x) => { const v = r.refs[x.id]; return h("td", {}, v ? v.txt : h("span", { class: "muted" }, "沒資料")); })]));
     host.append(warn, h("div", { class: "tbl-wrap" }, h("table", { class: "data inf-now" }, h("thead", {}, head), h("tbody", {}, rows))));
   },

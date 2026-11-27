@@ -1779,3 +1779,7 @@ table.data.inf-matrix td, table.data.inf-lead td, table.data.inf-now td { min-wi
 table.data.inf-matrix td:first-child, table.data.inf-lead td:first-child, table.data.inf-now td:first-child { min-width: 11em; }
 table.data.inf-sum td { vertical-align: top; }
 table.data.inf-sum td:first-child { min-width: 9em; }
+.inf-bg { font-size: 12.5px; color: var(--ink-2); white-space: nowrap; }
+.inf-rownote { font-size: 11.5px; }
+.inf-trend { display: block; font-size: 12.5px; color: var(--ink-2); line-height: 1.5; margin-top: 2px; }
+table.data.inf-now td .inf-trend { min-width: 12em; }
