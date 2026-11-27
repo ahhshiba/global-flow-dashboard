@@ -75,6 +75,13 @@ STAGE = r"""
       X.ctVis = vis(tab.querySelector("#inf-moves table.inf-corr"));
       var cc = tab.querySelector("#inf-moves .inf-ct-card");
       X.ctCard = vis(cc) ? cc.textContent : "";
+      var sc = tab.querySelector("#inf-lead .inf-scope");
+      X.scope = vis(sc) ? sc.textContent : "";
+      X.pubMarks = Array.prototype.filter.call(tab.querySelectorAll("#inf-lead .inf-pubmark"), vis).length;
+      X.notPub = tab.querySelectorAll("#inf-lead .inf-pubmark.inf-notpub").length;
+      X.twoVer = !!tab.querySelector("#inf-lead table.inf-lead-orig") && !!tab.querySelector("#inf-lead table.inf-lead-pub");
+      var pc = tab.querySelector("#inf-lead .inf-pubcount");
+      X.pubCount = vis(pc) ? pc.textContent : "";
       X.trend = Array.prototype.filter.call(tab.querySelectorAll("#inf-now .inf-trend"), vis).length;
       Array.prototype.forEach.call(tab.querySelectorAll("details"), function (d) { d.open = true; });
     }
@@ -150,6 +157,10 @@ def judge(res):
     m2 = (X.get("cards") or {}).get("moves") or {}
     if not m2.get("dd50Same") or m2.get("dd50Bg") != 5:
         f.append(f"跌 50% 應是一張表、有「兩段方向是否相同」欄、價格 5 列當背景：{ {k: m2.get(k) for k in ('dd50', 'dd50Same', 'dd50Bg')} }")
+    if "機構自己有沒有先動" not in (X.get("scope") or "") or "外人當時看不看得到" not in (X.get("scope") or ""):
+        f.append("推論 3 沒有常駐「機構自己有沒有先動 vs 外人當時看不看得到」的說明")
+    if (X.get("pubMarks") or 0) < 10 or not X.get("notPub") or not X.get("twoVer") or "外人看得到" not in (X.get("pubCount") or ""):
+        f.append(f"推論 3 公布標記／兩個版本並列／看得到幾筆：標記 {X.get('pubMarks')}、未公布 {X.get('notPub')}、兩版 {X.get('twoVer')}、{(X.get('pubCount') or '')[:30]}")
     if (X.get("trend") or 0) < 10:
         f.append(f"推論 4 的走向說明常駐只有 {X.get('trend')} 列")
     return f
