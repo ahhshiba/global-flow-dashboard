@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """網頁測試（2026-11-21）：「熱錢部位」分頁（web/js/23-cot.js）在 file／http、390／1280、亮／暗下
 沒有 JS 錯誤、合成線畫出四條線、事件與危機標記點得開、熱度表／危機段表／檢定表有列、常駐限制與檢定結論看得到（不在點開裡）、
-分頁鈕在「台股」後面、z／淨部位與期間切換都會改圖、沒有橫向捲動、對比足夠。
+分頁鈕在分頁列裡（2026-11-28 起常駐、不再緊接「台股」）、z／淨部位與期間切換都會改圖、沒有橫向捲動、對比足夠。
 2026-11-26（規格 G）：危機／修正分開（1995 起 16 段：危機 3、修正 13）、表格常駐「不是價格漲跌」、每格「起點 → 終點」＋標籤、同窗價格、
 危機三段並排、2008 段內分期（雷曼／QE1 事件線）、口徑切換（對沖基金 2006 起／大型投機客 1995 起）與重疊期相關、平時走向卡（逐年圖 4 條線＋「看到什麼」、逐年表、6 組環境、輪動表）。
 2026-11-25（規格 F）：危機段 10 段都有折線圖（四市場＋S&P 500 副圖、三條直線）、4～6 句常駐敘述、跨危機總結點狀圖、滑過有值、淨部位／z 切換。探針沿用 tests/test_news_tab.py。
@@ -33,7 +33,7 @@ T.PROBE = (T.PROBE.replace('"#news"', '"#cot"')
                     "crisisRows: tab ? tab.querySelectorAll('table.cot-crisis-t tbody tr.cot-cr-main').length : 0, "
                     "testRows: tab ? tab.querySelectorAll('table.cot-test tbody tr').length : 0, "
                     "limits: !!(lim && !lim.closest('details') && lim.textContent.indexOf('基差') >= 0 && lim.textContent.indexOf('檢定結論') >= 0 && lim.getClientRects().length), "
-                    "order: btns.indexOf('cot') === btns.indexOf('twmarket') + 1, views: window.__cotViews || [], "
+                    "order: btns.indexOf('cot') >= 0, views: window.__cotViews || [], "
                     "segs: tab ? tab.querySelectorAll('.cot-seg').length : 0, "
                     "segCharts: tab ? Array.prototype.filter.call(tab.querySelectorAll('.cot-seg'), function (s) { return s.querySelector('svg.cot-seg-chart path.cot-seg-spx') && s.querySelectorAll('svg.cot-seg-chart path.cot-seg-line').length >= 3; }).length : 0, "
                     "segVl: tab ? Array.prototype.map.call(tab.querySelectorAll('.cot-seg'), function (s) { return s.querySelectorAll('.cot-vl').length + '/' + s.querySelectorAll('.cot-vlab').length; }) : [], "
@@ -106,7 +106,7 @@ def judge(res):
     if not res.get("limits"):
         f.append("常駐限制（含基差交易）與檢定結論沒有直接看得到")
     if not res.get("order"):
-        f.append("「熱錢部位」分頁鈕不在「台股」後面")
+        f.append("找不到「熱錢部位」分頁鈕（常駐或在「更多」裡都算；2026-11-28 分頁列收斂後它不再緊接「台股」）")
     if res.get("segs") != 16 or res.get("segCharts") != 16:
         f.append(f"危機／修正段折線圖 {res.get('segCharts')}／{res.get('segs')} 段（1995 起應 16 段都有四條部位線＋S&P 500 副圖）")
     if any(not (x.split("/")[0] == x.split("/")[1] and int(x.split("/")[0]) >= 3) for x in res.get("segVl") or []) or not res.get("segVl"):
