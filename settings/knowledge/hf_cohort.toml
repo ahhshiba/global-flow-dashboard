@@ -1,0 +1,90 @@
+# 11 家機構各歸 Form PF 的哪一種策略分群（2026-11-27，規格 N）。
+# 讀這份的程式：gfd/hfagg.py（load_cohort；python3 -m gfd.hfagg --md 印分群表）。網頁：機構檔案分頁每家一段「同類基金合計」、熱錢部位分頁 #hfagg。
+#
+# 這是我們依各家官網的策略描述做的歸類，不是 Form PF 的實際申報：
+#   - Form PF 是「每一檔基金」各自申報、各自歸一種策略（OFR：單一策略不到 75% 的基金歸多策略）；一家公司旗下的不同基金可能分在不同群，
+#     這裡只能挑「看起來最主要的那一種」，合計數字不是這一家的數字。
+#   - 出處不另外上網查：style、style_url、style_quality、style_quote 由程式直接從 settings/knowledge/inst_scale.toml 同一家讀出來（逐字原文），這裡不重抄。
+#
+# 規則（格式錯 → 讀檔時丟例外，不會靜默略過）：
+#   - key 只能是 inst_scale.toml 的 11 家、每家一筆、順序同 inst_scale.toml。
+#   - cohort：EQUITY／MACRO／MULTI／RV／CREDIT／EVENT／FUTURES／FOF／OTHER（OFR 九種策略）或 none（不是對沖基金，不歸群）。
+#   - alt：也說得通的另一群（可空）；confidence：high／medium／low（我們對這個歸類有多確定，不是資料品質）。
+#   - reason：一句話，只能根據 style 原文推。
+
+[[inst]]
+key = "bridgewater"
+cohort = "MACRO"
+alt = ""
+confidence = "high"
+reason = "官網自稱 global macro（全球總經）公司；Form PF 的總經策略群最接近。"
+
+[[inst]]
+key = "millennium"
+cohort = "MULTI"
+alt = ""
+confidence = "high"
+reason = "多經理人平台、很多團隊各做不同策略，單一策略很難超過 75%，最可能歸多策略。"
+
+[[inst]]
+key = "citadel"
+cohort = "MULTI"
+alt = ""
+confidence = "high"
+reason = "出處稱它為 multi-strategy manager（多策略），對沖基金本體歸多策略群。"
+
+[[inst]]
+key = "renaissance"
+cohort = "EQUITY"
+alt = "MULTI"
+confidence = "low"
+reason = "描述只寫「用數學與統計方法交易」、沒寫是哪種 Form PF 策略；對外基金 RIEF（Institutional Equities）指向股票，暫歸股票策略，信心低。"
+
+[[inst]]
+key = "twosigma"
+cohort = "MULTI"
+alt = "EQUITY"
+confidence = "low"
+reason = "描述是系統化量化，且同時有股票量化、總經、多策略基金；各檔基金可能分在不同群，暫歸多策略，信心低。"
+
+[[inst]]
+key = "deshaw"
+cohort = "MULTI"
+alt = ""
+confidence = "medium"
+reason = "描述是多策略（系統化＋主觀判斷兩種都做），歸多策略群。"
+
+[[inst]]
+key = "aqr"
+cohort = "MULTI"
+alt = "EQUITY"
+confidence = "low"
+reason = "描述是系統化因子投資、涵蓋股票、總經、套利、多策略；旗下基金很可能分在不同群，暫歸多策略，信心低。"
+
+[[inst]]
+key = "elliott"
+cohort = "MULTI"
+alt = "EVENT"
+confidence = "medium"
+reason = "描述是多策略、事件驅動（行動主義、不良債權、私募信用、商品都做），整個資本結構都做，較可能歸多策略、其次事件驅動。"
+
+[[inst]]
+key = "man"
+cohort = "FUTURES"
+alt = "MULTI"
+confidence = "low"
+reason = "上市資產管理公司、旗下很多基金；描述點名的 Man AHL 趨勢追蹤屬管理期貨，暫歸管理期貨，但主觀策略的基金會在別的群，信心低。"
+
+[[inst]]
+key = "point72"
+cohort = "MULTI"
+alt = "EQUITY"
+confidence = "medium"
+reason = "多經理人平台但以基本面股票多空為主；股票占比若達 75% 就會歸股票策略，暫歸多策略。"
+
+[[inst]]
+key = "berkshire"
+cohort = "none"
+alt = ""
+confidence = "high"
+reason = "波克夏是上市控股公司（用保險浮存金買公司與股票），不是對沖基金、不申報 Form PF，不歸群。"

@@ -1715,3 +1715,46 @@ table.data td .sub { overflow-wrap: anywhere; }
 .five-lg i { display: inline-block; width: 10px; height: 3px; margin-right: 4px; vertical-align: middle; }
 .five-det { margin: 6px 0 4px; padding: 6px 10px; border-left: 3px solid var(--line-strong); min-width: 0; }
 .five-tbl td .sub, .five-np td .sub { overflow-wrap: anywhere; }
+
+/* 對沖基金業整體（2026-11-27，27-hfagg.js）：熱錢部位分頁 #hfagg 與機構檔案「同類基金合計」。版面以清楚為主：每個市場一列（數字＋小折線＋看到什麼） */
+.hf-card .hf-limits ul { margin: 4px 0 6px; padding-left: 1.2em; font-weight: 400; }
+.hf-card .hf-limits li { margin: 2px 0; }
+.hf-quote { margin: 4px 0 0; font-weight: 400; font-size: 13px; overflow-wrap: anywhere; }
+.hf-quote q, .hf-peer-why q, .hf-coh-t q { font-style: italic; }
+.hf-lead { margin: 0 0 10px; color: var(--ink); line-height: 1.6; }
+.hf-rows { display: grid; grid-template-columns: 1fr; gap: 14px; }
+@media (min-width: 900px) { .hf-rows { grid-template-columns: 1fr 1fr; } }
+.hf-row { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; min-width: 0; background: var(--surface); }
+.hf-rt { margin: 0 0 4px; font-size: 15px; color: var(--ink); }
+.hf-vals { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: 0 0 6px; }
+.hf-v { display: inline-flex; align-items: baseline; gap: 5px; }
+.hf-v .lab { color: var(--ink-2); font-size: 12px; }
+.hf-v b { font: 600 16px var(--f-mono); color: var(--ink); }
+.hf-when { flex: 1 1 100%; font-size: 12px; color: var(--ink-2); }
+.hf-warn { margin: 6px 0 8px; font-size: 13px; max-width: none; }
+.hf-seen { margin: 6px 0 0; font-size: 13px; line-height: 1.6; color: var(--ink); overflow-wrap: anywhere; }
+.hf-plotwrap { margin: 4px 0; min-width: 0; }
+.hf-legend { margin: 0 0 2px; }
+.hf-lg { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-2); margin-right: 10px; }
+.hf-lg i { width: 10px; height: 3px; border-radius: 1px; flex: none; }
+.hf-line { fill: none; stroke-width: 1.7; stroke-linejoin: round; }
+.hf-cross { stroke: var(--ink-2); stroke-width: 1; opacity: 0.45; }
+.hf-part { margin: 8px 0 12px; }
+.hf-part h5, .hf-peer-plots h5 { margin: 0 0 2px; font-size: 13px; color: var(--ink); }
+.hf-part h5 .sub { color: var(--ink-2); font-weight: 400; }
+.hf-sec { margin-top: 22px; padding-top: 12px; border-top: 1px solid var(--line); min-width: 0; }
+.hf-h { margin: 0 0 8px; font-size: 15px; color: var(--ink); }
+.hf-list { margin: 4px 0; padding-left: 1.2em; font-size: 13px; line-height: 1.6; }
+.hf-defs { margin: 4px 0; padding-left: 1.2em; font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere; }
+.hf-defs .sub { display: block; color: var(--ink-2); }
+.hf-defs code { font-size: 12px; }
+.hf-strat-t td, .hf-size-t td, .hf-fed-t td { font-size: 13px; }
+.hf-coh-t td { vertical-align: top; font-size: 12.5px; overflow-wrap: anywhere; }
+.hf-fed-t tr.hf-tot td { font-weight: 600; }
+.hf-recon { margin: 18px 0 4px; font-size: 13px; color: var(--ink-2); }
+.hf-na, .hf-na-t { margin: 6px 0; }
+.hf-peer-why { margin: 6px 0 10px; line-height: 1.6; }
+.hf-peer-why .sub { display: block; color: var(--ink-2); font-size: 12.5px; overflow-wrap: anywhere; }
+.hf-peer-plots { display: grid; grid-template-columns: 1fr; gap: 10px; margin-top: 10px; }
+@media (min-width: 700px) { .hf-peer-plots { grid-template-columns: 1fr 1fr; } }
+.hf-row-none .hf-none { margin: 2px 0 6px; font-size: 14px; color: var(--ink); }
