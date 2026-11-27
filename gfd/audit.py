@@ -10,10 +10,11 @@
   4. 發現不符不改網站程式，列出來由主對話決定。
 類別：13f（A）、nport（B）、shorts（C）、cot（D）、cite（E，知識檔出處）、config（F，設定表本身）、holdings／bs／alloc（G）、
       five（H，每家機構的五大市場卡）、brknote（I，波克夏債券附註）、hfagg（J，熱錢部位分頁的對沖基金業整體卡）；H～J 的檢查清單寫在 gfd/audit_five.py、audit_hfagg.py 檔頭。
+      infer（P，推論分頁的推論 1／3／4）、infertest（Q，推論分頁的兩個事前登記檢定）：檢查清單寫在 gfd/audit_infer.py、audit_infertest.py 檔頭（2026-11-28）。
 
 指令：
   python3 -m gfd.audit                  全部離線檢查（約 2～3 分鐘），寫 data/audit/site.json、audit_checks.csv
-  python3 -m gfd.audit --only 13f       只跑一類（13f|nport|shorts|cot|holdings|bs|alloc|five|brknote|hfagg|cite|config；只印結果、不寫檔）
+  python3 -m gfd.audit --only 13f       只跑一類（13f|nport|shorts|cot|holdings|bs|alloc|five|brknote|hfagg|infer|infertest|cite|config；只印結果、不寫檔）
   python3 -m gfd.audit --online         另外連線核對知識檔出處（抓一般網頁，不連 SEC／Yahoo／CFTC；結果存 data/audit/cite_online.json，之後的離線執行會一起列）
   python3 -m gfd.audit --md             摘要＋全部不符／無法驗證的 Markdown（讀上一次的 data/audit/site.json，不重算）
   python3 -m gfd.audit --selftest       封閉自我測試（假原始檔、不連網、不寫正式 data/）
@@ -42,18 +43,19 @@ OUT = DATA / "audit"
 KNOW = ROOT / "settings" / "knowledge"
 VERSION = "audit-1"
 TPE = dt.timezone(dt.timedelta(hours=8))
-CATS = ("13f", "nport", "shorts", "cot", "holdings", "bs", "alloc", "five", "brknote", "hfagg", "cite", "config")
+CATS = ("13f", "nport", "shorts", "cot", "holdings", "bs", "alloc", "five", "brknote", "hfagg", "infer", "infertest", "cite", "config")
 CAT_ZH = {"13f": "13F 持股", "nport": "N-PORT 基金持股", "shorts": "具名空單", "cot": "熱錢部位（CFTC）", "holdings": "持股瀏覽器與 N-PORT 明細",
           "bs": "波克夏資產負債表", "alloc": "總資產配置與跨機構總表", "five": "五大市場（13F 看穿 ETF／N-PORT／資產負債表）",
-          "brknote": "波克夏債券附註（依發行人類別）", "hfagg": "對沖基金業整體（Form PF 合計＋聯準會）", "cite": "知識檔出處", "config": "設定表"}
-CAT_TAB = {"cot": "cot", "hfagg": "cot"}    # 類別主要在哪個分頁（網頁稽核橫條的類別表用）；沒列的＝機構檔案
-TAB_ZH = {"profiles": "機構檔案", "cot": "熱錢部位"}
+          "brknote": "波克夏債券附註（依發行人類別）", "hfagg": "對沖基金業整體（Form PF 合計＋聯準會）", "infer": "推論 1／3／4", "infertest": "推論檢定 A／B", "cite": "知識檔出處", "config": "設定表"}
+CAT_TAB = {"cot": "cot", "hfagg": "cot", "infer": "infer", "infertest": "infer"}    # 類別主要在哪個分頁（網頁稽核橫條的類別表用）；沒列的＝機構檔案
+TAB_ZH = {"profiles": "機構檔案", "cot": "熱錢部位", "infer": "推論"}
 CSV_NAME = "audit_checks.csv"
 CSV_PUBLIC = "audit_checks_public.csv"
 ONLINE_NAME = "cite_online.json"
 COT_PREV = "cot_test_prev.json"
 SITE_FILES = {"inst13f": DATA / "inst13f" / "site.json", "profiles": DATA / "inst13f" / "profiles.json", "nport": DATA / "nport" / "site.json",
-              "shorts": DATA / "shorts" / "site.json", "cot": DATA / "cot" / "site.json", "hfagg": DATA / "hfagg" / "site.json"}
+              "shorts": DATA / "shorts" / "site.json", "cot": DATA / "cot" / "site.json", "hfagg": DATA / "hfagg" / "site.json",
+              "infer": DATA / "infer" / "site.json", "infertest": DATA / "infer" / "tests.json"}
 METHOD = [
     "每個數字由獨立程式（gfd/audit_*.py）從原始檔重算：SEC 13F 與 N-PORT 原始申報、英德荷日主管機關的空單原始檔、CFTC 持倉報告壓縮檔；不呼叫產生網站數字的程式，只共用設定表（機構清單、分割表、SIC 對照表、標的代碼）。例外（抽樣）：具名空單的「每月揭露中檔數」每家抽 24 個月（固定種子）加最近 12 個月，不是每個月都重算；現行清單則是每一筆都重算。",
     "容許誤差事前寫死：整數與檔數完全相等；金額相對差 ≤ 1e-9（網站存整數美元的，四捨五入後相同）；比重 |差| ≤ 0.005 個百分點，網站存的位數較粗時取半個顯示單位；13F 封面總值對帳照原規則 ±0.5%。",
@@ -63,6 +65,10 @@ METHOD = [
     "五大市場、波克夏債券附註、對沖基金業整體（2026-11-27 加）：13F 看穿 ETF 用稽核自己的 13F 解析＋自己套一次規則表 settings/etf_asset_class.toml；N-PORT 與資產負債表沿用本稽核的獨立重算；"
     "債券附註用自己的表格讀取器讀 10-K 附註頁；Form PF 與聯準會數字從 data/raw/hfagg/ 的原始回應重算。規則產生的句子照印出來的位數比（半個顯示單位）。"
     "這三類的「待人工核對」另包含：用和規則表無關的名稱線索找到的可疑分類、同一 CUSIP 寫法衝突、規則表檔頭說明與程式行為不同而判到不同類別的 CUSIP——只列出、不判錯。",
+    "推論分頁（2026-11-28 加）：推論 1／3／4 與兩個事前登記檢定的每一個數字、等級、統計量由 gfd/audit_infer.py、audit_infertest.py 從上游重算（CFTC 原始 zip、"
+    "data/raw/daily_cascade.json、profiles.json、hfagg、nport），不呼叫 gfd/infer.py、infer_tests.py 的函式，只用它們的登記常數（常數本身和登記 commit 逐項比對）。"
+    "隨機模擬的量兩種都做：用登記種子重現（逐位元）、用另一個種子獨立重做同樣次數（落在事前寫死的蒙地卡羅誤差帶內＝統計一致）。"
+    "可得性：自己從日期算報酬窗口的起點（13F 年底＋45 天、Form PF 季末＋180 天、CFTC 部位日＋7 天），並把窗口故意提前一期重算，確認結果會不同。",
 ]
 
 
@@ -276,6 +282,18 @@ def run_all(only=None, log=print, data=DATA, know=KNOW, out=OUT):
                     bk.unverifiable("hfagg", "對沖基金業整體網站資料", None, "data/hfagg/site.json 讀不到", tab="cot")
                 else:
                     A.audit(bk, data / "raw" / "hfagg", sites["hfagg"], ROOT / "settings" / "knowledge", log=lg)
+            elif cat == "infer":
+                from . import audit_infer as A
+                if sites["infer"] is None:
+                    bk.unverifiable("infer", "推論分頁網站資料", None, "data/infer/site.json 讀不到", tab="infer")
+                else:
+                    A.audit(bk, sites["infer"], A.load_up(data, log=lg), root=ROOT, log=lg)
+            elif cat == "infertest":
+                from . import audit_infertest as A
+                if sites["infertest"] is None:
+                    bk.unverifiable("infertest", "推論檢定網站資料", None, "data/infer/tests.json 讀不到", tab="infer")
+                else:
+                    A.audit(bk, sites["infertest"], A.load_up(data), root=ROOT, log=lg)
             elif cat == "cite":
                 from . import audit_cite as A
                 A.audit(bk, know, log=lg)
@@ -366,6 +384,8 @@ def fingerprint(data=DATA, know=KNOW):
         q = data / p.relative_to(DATA)
         h.update(hashlib.sha256(q.read_bytes()).digest() if q.exists() else b"-")
     for f in sorted((data / "inst13f").glob("five_*.json")) + [data / "inst13f" / "etf_class_review.csv", ROOT / "settings" / "etf_asset_class.toml"]:
+        h.update(hashlib.sha256(f.read_bytes()).digest() if f.exists() else b"-")
+    for f in (data / "raw" / "daily_cascade.json", data / "raw" / "infer_sectors.json"):      # 推論分頁兩類用的價格
         h.update(hashlib.sha256(f.read_bytes()).digest() if f.exists() else b"-")
     for sub in ("raw/inst13f", "raw/sic", "raw/nport", "raw/shorts", "raw/cot", "raw/berkshire_bs", "raw/hfagg"):
         d = data / sub
@@ -578,6 +598,9 @@ def selftest():
        f"持股瀏覽器：列出 {len(Hp['rows'])} 列＋其他 {Hp['other']['n']} 檔＝全部、比重合計 100%")
     selftest_five(ok)
     selftest_hfagg(ok)
+    from . import audit_infer as AIN, audit_infertest as AIT
+    AIN.selftest(ok)
+    AIT.selftest(ok)
     print(f"[audit selftest] {'通過' if not fails else f'{len(fails)} 項失敗'}")
     return 0 if not fails else 1
 

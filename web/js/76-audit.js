@@ -1,5 +1,5 @@
 /* 數字稽核橫條（2026-11-26，規格 K；資料在延後載入鍵 audit＝data/audit/site.json，gfd/audit.py 產生）。
-   機構檔案分頁與熱錢部位分頁最上面各一條常駐橫條：這一頁多少數字由獨立程式從原始申報重算、通過／不符／無法驗證各幾筆；
+   機構檔案、熱錢部位、推論（2026-11-28 加）三個分頁最上面各一條常駐橫條：這一頁多少數字由獨立程式從原始申報重算、通過／不符／無法驗證各幾筆；
    點開看不符與無法驗證的明細（每次 100 筆，可篩類別與結果）、下載 CSV。不符 > 0 時橫條用警示色。
    每家機構的頁面另有一段「數字稽核（這家機構）」（PROF_EXTRA_SECTIONS）。 */
 (function () {
@@ -81,22 +81,27 @@
     return el;
   }
 
+  // 分頁自己還在「載入中」（推論分頁自己載入資料、畫完才換掉整個內容）時先等一下再插，不然橫條會被換掉
+  function place(root, id, tries) {
+    if (root.querySelector(":scope .aud-bar")) return;
+    if (root.querySelector(".loading") && tries < 300) { setTimeout(() => place(root, id, tries + 1), 100); return; }
+    const head = root.firstElementChild;
+    const b = bar(id);
+    if (head && head.nextSibling) root.insertBefore(b, head.nextSibling); else root.prepend(b);
+  }
   function attach(id) {
     const orig = TABS[id];
     if (!orig) return;
     TABS[id] = (root, redo) => {
       const r = orig(root, redo);
-      Promise.all((TAB_NEEDS[id] || []).map(needData)).then(() => {
-        if (root.querySelector(":scope .aud-bar")) return;
-        const head = root.firstElementChild;
-        const b = bar(id);
-        if (head && head.nextSibling) root.insertBefore(b, head.nextSibling); else root.prepend(b);
-      }).catch(() => {});
+      const needs = [...new Set([...(TAB_NEEDS[id] || []), "audit"])];
+      Promise.all(needs.map(needData)).then(() => place(root, id, 0)).catch(() => {});
       return r;
     };
   }
   attach("profiles");
   attach("cot");
+  attach("infer");             // 推論分頁（2026-11-28）：類別 infer、infertest
 
   window.PROF_EXTRA_SECTIONS = window.PROF_EXTRA_SECTIONS || [];
   window.PROF_EXTRA_SECTIONS.push({ id: "audit", title: "數字稽核（這家機構）", order: -10, render(host, ctx) {

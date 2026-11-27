@@ -16,7 +16,7 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_news_tab as T     # noqa: E402
 
-TABS = ("profiles", "cot")
+TABS = ("profiles", "cot", "infer")
 _ORIG_JUDGE = T.judge
 EXTRA = r"""
   function audOpen(tab) { var d = tab ? tab.querySelectorAll(".aud-bar details, .prof-extra[data-extra=audit] details") : []; for (var i = 0; i < d.length; i++) d[i].open = true; }
