@@ -27,6 +27,8 @@ python3 -m gfd.hfagg --check FPF-ASSETCLASS_FX_LGNE_SUM 2026-06-30   抽查：�
 import argparse
 import csv
 import datetime as dt
+import decimal
+from decimal import Decimal, ROUND_HALF_UP
 import io
 import json
 import os
@@ -415,7 +417,7 @@ def load_ofr(cache=RAW):
     d = pathlib.Path(cache) / "ofr"
     for p in sorted(d.glob("FPF-*.json")) if d.exists() else []:
         code = p.stem
-        v = json.loads(p.read_text(encoding="utf-8"))[code]
+        v = json.loads(p.read_text(encoding="utf-8"), parse_float=Decimal)[code]   # 原文的十進位數字原樣保留（不經二進位浮點）
         out[code] = dict(obs={a: b for a, b in v["timeseries"]["aggregation"]}, meta=v["metadata"])
     return out
 
@@ -442,7 +444,7 @@ def load_fed(cache=RAW):
         x = {"Date": _fed_q(r[0])}
         for h, v in zip(head[1:], r[1:]):
             v = v.strip()
-            x[h] = float(v) if v not in ("", "NA", "ND") else None
+            x[h] = Decimal(v) if v not in ("", "NA", "ND") else None
         rows.append(x)
     dic = {}
     dp = pathlib.Path(cache) / FED_DICT_NAME
@@ -450,8 +452,17 @@ def load_fed(cache=RAW):
         for line in dp.read_text(encoding="utf-8", errors="replace").splitlines():
             if ":" in line and "\t" in line:
                 k, v = line.split(":\t", 1) if ":\t" in line else line.split(":", 1)
-                dic[k.strip()] = v.strip()
+                dic[_colkey(k)] = v.strip()
     return head, rows, dic
+
+
+def _colkey(name):
+    """欄名正規化（CSV 與 Data Dictionary 的空白不一致，例：「…domestic prime brokerages ; liability」）：連續空白變一個、分號前的空白拿掉。"""
+    return re.sub(r"\s+;", ";", re.sub(r"\s+", " ", name.strip()))
+
+
+def fed_def(dic, col):
+    return dic.get(_colkey(col))
 
 
 def qlabel(d):
@@ -465,8 +476,52 @@ def r2(v, nd=2):
     return None if v is None else round(float(v), nd)
 
 
+# 四捨五入規則（全檔一致，2026-11-27 稽核後）：數字一律用 decimal 的 ROUND_HALF_UP（.x5 進位、負數往離 0 的方向），
+# 從「沒有四捨五入過」的值格式化一次：OFR／Fed 原始數字用 Decimal 讀進來，比例＝Decimal(原始)×100÷Decimal(分母)（28 位有效數字），
+# 變化量＝兩端原始比例相減後才四捨五入。site.json 存的比例是「比例四捨五入到小數 10 位」的數字（給圖表與網頁）；
+# 網頁顯示時用同一規則對 JSON 數字的十進位字串做 .x5 進位（27-hfagg.js 的 hfRound）。
+DCTX = decimal.Context(prec=28)
+Q10 = Decimal("1e-10")
+
+
+def D(v):
+    if v is None or isinstance(v, Decimal):
+        return v
+    if isinstance(v, int):
+        return Decimal(v)
+    return Decimal(repr(float(v)))
+
+
+def dq(v, nd=1):
+    """ROUND_HALF_UP 到 nd 位；四捨五入成 0 時不帶負號。"""
+    if v is None:
+        return None
+    x = D(v).quantize(Decimal(1).scaleb(-nd), rounding=ROUND_HALF_UP)
+    return abs(x) if x == 0 else x
+
+
+def fnum(v, nd=1, suf="", sign=False, comma=False):
+    x = dq(v, nd)
+    if x is None:
+        return "—"
+    return (f"{x:+,}" if sign and comma else f"{x:+}" if sign else f"{x:,}" if comma else f"{x}") + suf
+
+
 def pct(a, b):
-    return None if a is None or b in (None, 0) else round(100.0 * a / b, 2)
+    """精確比例（Decimal，未四捨五入）；寫進 site.json 前由 _jsonable 轉成小數 10 位的 float。"""
+    if a is None or b is None or b == 0:
+        return None
+    return DCTX.divide(D(a) * 100, D(b))
+
+
+def _jsonable(o):
+    if isinstance(o, Decimal):
+        return float(o.quantize(Q10, rounding=ROUND_HALF_UP)) if o == o.to_integral_value() or abs(o) < Decimal("1e15") else float(o)
+    if isinstance(o, dict):
+        return {k: _jsonable(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_jsonable(v) for v in o]
+    return o
 
 
 def _seen(label, dates, vals, unit="%", nd=1):
@@ -474,16 +529,17 @@ def _seen(label, dates, vals, unit="%", nd=1):
     pts = [(d, v) for d, v in zip(dates, vals) if v is not None]
     if len(pts) < 2:
         return f"{label}：資料不足（{len(pts)} 季）。"
-    f = lambda v: f"{v:.{nd}f}{unit}"
+    pts = [(d, D(v)) for d, v in pts]
+    f = lambda v: fnum(v, nd, unit)
     (d0, v0), (d1, v1) = pts[0], pts[-1]
     hi = max(pts, key=lambda x: x[1])
     lo = min(pts, key=lambda x: x[1])
     pp = "個百分點" if unit == "%" else unit
-    s = f"{label}：{qlabel(d0)} {f(v0)} → {qlabel(d1)} {f(v1)}（{v1 - v0:+.{nd}f} {pp}）；最高 {f(hi[1])}（{qlabel(hi[0])}）、最低 {f(lo[1])}（{qlabel(lo[0])}）"
+    s = f"{label}：{qlabel(d0)} {f(v0)} → {qlabel(d1)} {f(v1)}（{fnum(v1 - v0, nd, sign=True)} {pp}）；最高 {f(hi[1])}（{qlabel(hi[0])}）、最低 {f(lo[1])}（{qlabel(lo[0])}）"
     m = dict(pts)
     for a, b in (("2019-12-31", "2020-03-31"), ("2021-12-31", "2022-12-31")):
         if m.get(a) is not None and m.get(b) is not None:
-            s += f"；{qlabel(a)}→{qlabel(b)} {f(m[a])}→{f(m[b])}（{m[b] - m[a]:+.{nd}f}）"
+            s += f"；{qlabel(a)}→{qlabel(b)} {f(m[a])}→{f(m[b])}（{fnum(m[b] - m[a], nd, sign=True)}）"
     return s + "。"
 
 
@@ -497,7 +553,7 @@ def _def(code, ofr, fetched):
 
 def _recon(name, rows, tol, unit):
     """rows＝[(季, 左, 右)]：|左−右| ≤ tol 算相符。回傳摘要（逐季不相符的列出來）。"""
-    ok = [(q, a, b) for q, a, b in rows if a is not None and b is not None]
+    ok = [(q, D(a), D(b)) for q, a, b in rows if a is not None and b is not None]
     bad = [dict(q=qlabel(q), left=r2(a, 3), right=r2(b, 3), diff=r2(a - b, 3)) for q, a, b in ok if abs(a - b) > tol]
     return dict(check=name, n=len(ok), n_bad=len(bad), max_abs_diff=r2(max((abs(a - b) for _, a, b in ok), default=None), 3),
                 tol=tol, unit=unit, bad=bad[:12], ok=not bad and len(ok) > 0)
@@ -565,8 +621,8 @@ def make_site(cache=RAW, cohort_path=COHORT_TOML, scale_path=SCALE_TOML, today=N
         miss = [f"FPF-STRATEGY_{x['id']}_{k}" for x in strategies for k, v in (("CASHRATIO_GAVWMEAN", x["cash_gav"][i]), ("GAV_SUM", x["gav"][i])) if v is None]
         if miss:
             cash_gaps.append(dict(q=qlabel(dates[i]), date=dates[i], missing=miss))
-        cash_g.append(None if any(r is None or w is None for r, w in a) else sum(r / 100.0 * w for r, w in a))
-        cash_n.append(None if any(r is None or w is None for r, w in b) else sum(r / 100.0 * w for r, w in b))
+        cash_g.append(None if any(r is None or w is None for r, w in a) else sum(D(r) / 100 * D(w) for r, w in a))
+        cash_n.append(None if any(r is None or w is None for r, w in b) else sum(D(r) / 100 * D(w) for r, w in b))
     cash = dict(id="cash", gaps=cash_gaps, usd=cash_g, usd_navw=cash_n, long=to_pct(cash_g), of_gav=[pct(a, b) for a, b in zip(cash_g, gav)],
                 codes=[f"FPF-STRATEGY_{s}_{k}" for s in STRATS for k in ("CASHRATIO_GAVWMEAN", "GAV_SUM")])
 
@@ -647,9 +703,9 @@ def make_site(cache=RAW, cohort_path=COHORT_TOML, scale_path=SCALE_TOML, today=N
     recon.append(_recon("股票：現貨空＋衍生品空＝股票空方", [(d, a + b if a is not None and b is not None else None, c) for d, a, b, c in
                                               zip(dates, eq_parts[0]["short_usd"], eq_parts[1]["short_usd"], cls["EQUITIES"]["short_usd"])], 1.5e9, "美元"))
     recon.append(_recon("美國公債多方 ≤ 美國政府債多方（差＝政府債多方−公債多方，負數才算不符）",
-                        [(d, min(0.0, b - a) if a is not None and b is not None else None, 0.0) for d, a, b in zip(dates, LT, cls["USGOV"]["long_usd"])], 0.0, "美元"))
+                        [(d, min(Decimal(0), b - a) if a is not None and b is not None else None, 0.0) for d, a, b in zip(dates, LT, cls["USGOV"]["long_usd"])], 0.0, "美元"))
     recon.append(_recon("美國公債空方 ≤ 美國政府債空方",
-                        [(d, min(0.0, b - a) if a is not None and b is not None else None, 0.0) for d, a, b in zip(dates, ST, cls["USGOV"]["short_usd"])], 0.0, "美元"))
+                        [(d, min(Decimal(0), b - a) if a is not None and b is not None else None, 0.0) for d, a, b in zip(dates, ST, cls["USGOV"]["short_usd"])], 0.0, "美元"))
     for k, tot, tol, unit in (("nav", nav, 4e9, "美元"), ("gav", gav, 4e9, "美元"), ("gne", gne, 8e9, "美元"), ("count", cnt, 0.5, "檔")):
         ss = [sum(x[k][i] for x in strategies) if all(x[k][i] is not None for x in strategies) else None for i in range(len(dates))]
         recon.append(_recon(f"九種策略的 {k.upper()} 相加＝全體", list(zip(dates, ss, tot)), tol, unit))
@@ -668,7 +724,7 @@ def make_site(cache=RAW, cohort_path=COHORT_TOML, scale_path=SCALE_TOML, today=N
         for gid, gname, cols in FED_GROUPS:
             vals = [sum(r[c] for c in cols) if all(r.get(c) is not None for c in cols) else None for r in rows]
             groups.append(dict(id=gid, name=gname, cols=list(cols), usd_bn=vals, pct=[pct(v, t) for v, t in zip(vals, ta)],
-                               defs={c: dic.get(c) for c in cols}))
+                               defs={c: fed_def(dic, c) for c in cols}))
         for gg in groups:
             gg["seen"] = _seen(f"{gg['name'].split('（')[0]}占總資產", fd, gg["pct"])
         der = col(FED_DERIV)
@@ -687,13 +743,14 @@ def make_site(cache=RAW, cohort_path=COHORT_TOML, scale_path=SCALE_TOML, today=N
         ]
         li = len(rows) - 1
         fed = dict(dates=fd, total_assets_bn=ta, net_assets_bn=net_a, liabilities_bn=liab, groups=groups,
-                   deriv=dict(name="衍生品（多方價值）", col=FED_DERIV, usd_bn=der, pct=[pct(v, t) for v, t in zip(der, ta)], in_total=False, defn=dic.get(FED_DERIV),
+                   deriv=dict(name="衍生品（多方價值）", col=FED_DERIV, usd_bn=der, pct=[pct(v, t) for v, t in zip(der, ta)], in_total=False, defn=fed_def(dic, FED_DERIV),
                               seen=_seen("衍生品多方價值 ÷ 總資產（不在總資產裡）", fd, [pct(v, t) for v, t in zip(der, ta)])),
                    net_pct=[pct(a, b) for a, b in zip(net_a, ta)], recon=f_recon, unit="十億美元（billions of dollars，未經季節調整；Data Dictionary 原文）",
-                   defs={c: dic.get(c) for c in head[1:]}, columns=head,
+                   defs={c: fed_def(dic, c) for c in head[1:]}, columns=head,
+                   defs_missing=[c for c in head[1:] if not fed_def(dic, c)],
                    latest=dict(q=qlabel(fd[li]), date=fd[li], total_bn=ta[li], net_bn=net_a[li],
                                rows=[dict(id=g["id"], name=g["name"], bn=g["usd_bn"][li], pct=g["pct"][li]) for g in groups],
-                               deriv_bn=der[li], deriv_pct=pct(der[li], ta[li])),
+                               deriv_bn=der[li], deriv_pct=pct(der[li], ta[li]), net_pct=pct(net_a[li], ta[li])),
                    quotes=_quotes(fed_text, FED_QUOTES, FED_PAGE),
                    prov=dict(source="聯準會 Enhanced Financial Accounts：Hedge Funds’ Balance Sheet（全體申報 Form PF 的對沖基金，含境內外）",
                              url=FED_CSV, page=FED_PAGE, dict_url=FED_DICT, fetched=(st.get("pages") or {}).get(FED_CSV_NAME)))
@@ -709,8 +766,8 @@ def make_site(cache=RAW, cohort_path=COHORT_TOML, scale_path=SCALE_TOML, today=N
         x["seen_share"] = _seen(f"{x['name']}策略占全體淨資產", dates, x["nav_share"])
     top = lambda k, f: "、".join(f"{x['name']} {f(x['latest'][k])}" for x in sorted((x for x in strategies if x["latest"][k] is not None),
                                                                                   key=lambda x: -x["latest"][k])[:3])
-    strat_lead = (f"{qlabel(dates[li])} 淨資產最多的三群：{top('nav_share', lambda v: f'{v:.1f}%')}；"
-                  f"槓桿（總資產加權）最高：{top('lev_gav', lambda v: f'{v:.1f} 倍')}；未設質現金比（占總資產）最高：{top('cash_gav', lambda v: f'{v:.1f}%')}。")
+    strat_lead = (f"{qlabel(dates[li])} 淨資產最多的三群：{top('nav_share', lambda v: fnum(v, 1, '%'))}；"
+                  f"槓桿（總資產加權）最高：{top('lev_gav', lambda v: fnum(v, 1, ' 倍'))}；未設質現金比（占總資產）最高：{top('cash_gav', lambda v: fnum(v, 1, '%'))}。")
     for z in sizes:
         z["seen"] = _seen(f"{z['name']}的槓桿（簡單平均）", dates, z["lev"], unit=" 倍", nd=2) if z["lev"] else "沒有資料。"
         z["seen_cash"] = _seen(f"{z['name']}的未設質現金比", dates, z["cash"]) if z["cash"] else "沒有資料。"
@@ -746,7 +803,7 @@ def make_site(cache=RAW, cohort_path=COHORT_TOML, scale_path=SCALE_TOML, today=N
                 prov=dict(ofr=dict(source="美國財政部 OFR Hedge Fund Monitor（SEC Form PF 合格對沖基金合計）", api=OFR_BASE, page=OFR_PAGE, fetched=f_ofr,
                                    series_url=OFR_SERIES + "<代碼>", note="每個代碼的原文定義在 defs；值是美元（ratio 類是 % 或倍數，見 defs.unit）"),
                           fed=(fed or {}).get("prov")))
-    return site
+    return _jsonable(site)
 
 
 # ───────────────────────── 分群知識檔 ─────────────────────────
@@ -853,11 +910,11 @@ def build(log=print, out_dir=None, fetcher=None, offline=None, cache=RAW, now=No
 # ───────────────────────── Markdown（給團隊） ─────────────────────────
 
 def _p(v, nd=1):
-    return "—" if v is None else f"{v:.{nd}f}%"
+    return fnum(v, nd, "%")
 
 
 def _t(v):
-    return "—" if v is None else f"{v / 1e12:.2f}"
+    return "—" if v is None else fnum(D(v) / 10 ** 12, 2)
 
 
 def markdown(site):
@@ -899,25 +956,25 @@ def markdown(site):
             L.append(f"- 註（{m['name']}）：{m['note']}")
     L += ["", f"## 策略分群（{site['latest_q']}）", "", "| 策略 | 檔數 | 淨資產（十億美元） | 占全體淨資產 | 總資產 | 總名目 | 借款 | 槓桿（總資產加權） | 槓桿（淨資產加權） | 現金比（占總資產） | 現金比（占淨資產） |",
           "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
-    bn = lambda v: "—" if v is None else f"{v / 1e9:,.0f}"
+    bn = lambda v: fnum(None if v is None else D(v) / 10 ** 9, 0, comma=True)
     for x in site["strategies"]:
         y = x["latest"]
-        L.append(f"| {x['name']}（{x['en']}） | {y['count']:.0f} | {bn(y['nav'])} | {_p(y['nav_share'])} | {bn(y['gav'])} | {bn(y['gne'])} | "
-                 f"{bn(y['borrowing']) if x['has_borrowing'] else '沒有這個代碼'} | {y['lev_gav']:.2f} | {y['lev_nav']:.2f} | {_p(y['cash_gav'])} | {_p(y['cash_nav'])} |")
+        L.append(f"| {x['name']}（{x['en']}） | {fnum(y['count'], 0)} | {bn(y['nav'])} | {_p(y['nav_share'])} | {bn(y['gav'])} | {bn(y['gne'])} | "
+                 f"{bn(y['borrowing']) if x['has_borrowing'] else '沒有這個代碼'} | {fnum(y['lev_gav'], 2)} | {fnum(y['lev_nav'], 2)} | {_p(y['cash_gav'])} | {_p(y['cash_nav'])} |")
     L += ["", f"## 規模分群（依總資產每季排名；{site['latest_q']}）", "", "| 分群 | 槓桿（簡單平均） | 未設質現金比（總資產加權） | 平均債權人數 | 前 3 大債權人占借款 | 占全體總資產 |", "|---|---:|---:|---:|---:|---:|"]
     for z in site["sizes"]:
         g = lambda k: (z.get(k) or [None] * (i + 1))[i]
-        L.append(f"| {z['name']} | {g('lev'):.2f} | {_p(g('cash'))} | {g('creditors'):.0f} | {_p(g('top3'))} | {_p(g('gav_share')) if z.get('gav_share') else '沒有這個代碼'} |")
+        L.append(f"| {z['name']} | {fnum(g('lev'), 2)} | {_p(g('cash'))} | {fnum(g('creditors'), 0)} | {_p(g('top3'))} | {_p(g('gav_share')) if z.get('gav_share') else '沒有這個代碼'} |")
     L.append(f"\n前 10 大（依總資產）占全體總名目曝險 {_p(site['n10_gne_pct'][i])}。")
     F = site.get("fed")
     if F:
         x = F["latest"]
         L += ["", f"## 聯準會資產負債表（{x['q']}；單位 {F['unit']}）", "", "| 項目 | 十億美元 | 占總資產 |", "|---|---:|---:|"]
         for r in x["rows"]:
-            L.append(f"| {r['name']} | {r['bn']:,.1f} | {_p(r['pct'])} |")
-        L.append(f"| 合計（Total assets） | {x['total_bn']:,.1f} | 100% |")
-        L.append(f"| 衍生品多方價值（不在總資產裡，另列） | {x['deriv_bn']:,.1f} | {_p(x['deriv_pct'])} |")
-        L.append(f"| 淨資產（Total net assets） | {x['net_bn']:,.1f} | {_p(pct(x['net_bn'], x['total_bn']))} |")
+            L.append(f"| {r['name']} | {fnum(r['bn'], 1, comma=True)} | {_p(r['pct'])} |")
+        L.append(f"| 合計（Total assets） | {fnum(x['total_bn'], 1, comma=True)} | 100% |")
+        L.append(f"| 衍生品多方價值（不在總資產裡，另列） | {fnum(x['deriv_bn'], 1, comma=True)} | {_p(x['deriv_pct'])} |")
+        L.append(f"| 淨資產（Total net assets） | {fnum(x['net_bn'], 1, comma=True)} | {_p(x['net_pct'])} |")
         L += ["", "聯準會原文："] + [f"- [{k}] {q['quote']}（{'找到' if q['found'] else '沒找到'}）" for k, q in F["quotes"].items()]
         L += [f"- {g['seen']}" for g in F["groups"]]
     L += ["", "## 11 家機構各屬哪一群（我們依官網描述的歸類，不是 Form PF 申報）", "", "| 機構 | 歸群 | 也可能 | 信心 | 理由 | style 原文（inst_scale.toml） |", "|---|---|---|---|---|---|"]
@@ -954,7 +1011,7 @@ def check(code, date, cache=RAW):
             for k in ("long", "short"):
                 if x["codes"][k] == code:
                     print(f"site.json classes.{c}.{k}_usd[{i}] = {x[k + '_usd'][i]!r}；{k}[{i}] = {x[k][i]!r}%")
-                    return x[k + "_usd"][i] == raw and x[k][i] == pct(raw, nav)
+                    return D(x[k + "_usd"][i]) == raw and fnum(x[k][i], 6) == fnum(pct(raw, nav), 6)
     return True
 
 
@@ -1012,17 +1069,18 @@ def _fake_world(n_q=6, bump=0.0):
     resp[OFR_PAGE] = ("<html><body>" + " ".join(OFR_QUOTES.values()) + " Qualifying Hedge Fund</body></html>").encode()
     resp[FED_PAGE] = ("<html><body>Hedge Funds " + " ".join(FED_QUOTES.values()) + "</body></html>").encode()
     cols = [c for _, _, cs in FED_GROUPS for c in cs]
-    head = ["Date", FED_TOTAL] + cols + ["Total debt securities; asset", "Leveraged loans; asset", "Other loans; asset", FED_LIAB, FED_NET, FED_DERIV]
-    lines = [",".join(head)]
+    odd = "Loans, secured borrowing via domestic prime brokerages ; liability"     # 真實 CSV 就是這樣（分號前多一個空白），字典裡沒有
+    head = ["Date", FED_TOTAL] + cols + ["Total debt securities; asset", "Leveraged loans; asset", "Other loans; asset", FED_LIAB, FED_NET, FED_DERIV, odd]
+    lines = [",".join(f'"{c}"' if "," in c else c for c in head)]   # 真實 CSV 一樣用雙引號包住含逗號的欄名
     for k, q in enumerate(("2025:Q3", "2025:Q4")):
         parts = {c: 10.0 + j + k for j, c in enumerate(cols)}
         ta = sum(parts.values())
         td = parts["Treasury securities; asset"] + parts["Corporate and foreign bonds; asset"] + parts["Other debt securities; asset"]
         tl = parts["Total loans; asset"]
-        row = [q, f"{ta:.2f}"] + [f"{parts[c]:.2f}" for c in cols] + [f"{td:.2f}", f"{tl * 0.7:.2f}", f"{tl * 0.3:.2f}", f"{ta * 0.6:.2f}", f"{ta * 0.4:.2f}", f"{ta * 0.9:.2f}"]
+        row = [q, f"{ta:.2f}"] + [f"{parts[c]:.2f}" for c in cols] + [f"{td:.2f}", f"{tl * 0.7:.2f}", f"{tl * 0.3:.2f}", f"{ta * 0.6:.2f}", f"{ta * 0.4:.2f}", f"{ta * 0.9:.2f}", "1.00"]
         lines.append(",".join(row))
     resp[FED_CSV] = ("\n".join(lines) + "\n").encode()
-    resp[FED_DICT] = "\r\n".join(f"{c}:\t\tTotal value. Levels are not seasonally adjusted and are reported in billions of dollars." for c in head[1:]).encode()
+    resp[FED_DICT] = "\r\n".join(f"{c.replace(' ;', ';')}:\t\tTotal value. Levels are not seasonally adjusted and are reported in billions of dollars." for c in head[1:]).encode()
     return resp, dates, val
 
 
@@ -1092,7 +1150,7 @@ def selftest():
         i = len(dates) - 1
         eq = next(m for m in site["markets"] if m["id"] == "equity")
         nav = val["FPF-ALLQHF_NAV_SUM"]
-        chk(eq["latest"]["long"] == pct(val["FPF-ASSETCLASS_EQUITIES_LGNE_SUM"][i], nav[i]), f"股市多方％＝LGNE ÷ NAV（{eq['latest']['long']}）")
+        chk(fnum(eq["latest"]["long"], 6) == fnum(pct(val["FPF-ASSETCLASS_EQUITIES_LGNE_SUM"][i], nav[i]), 6), f"股市多方％＝LGNE ÷ NAV（{eq['latest']['long']}）")
         bd = next(m for m in site["markets"] if m["id"] == "bonds")
         want = sum(val[f"FPF-ASSETCLASS_{c}_SGNE_SUM"][i] for c in ("USGOV", "SOVEREIGN", "CREDIT"))
         chk(bd["latest"]["short_usd"] == want and len(bd["parts"]) == 4, "債市空方＝三類相加、可展開三類＋公債")
@@ -1111,6 +1169,14 @@ def selftest():
         chk(site["defs"]["FPF-ASSETCLASS_FX_GNE_SUM"]["notes"] == "假定義 FPF-ASSETCLASS_FX_GNE_SUM", "defs 存的是 metadata 原文")
         chk(all(m["seen"].count("→") >= 2 and "2019Q4→2020Q1" in m["seen"] for m in site["markets"] if not m.get("no_data")), "每個市場一句「看到什麼」（起點→最新、2020Q1）")
         chk(site["fed"]["latest"]["q"] == "2025Q4" and site["fed"]["deriv"]["in_total"] is False, "聯準會最新一季、衍生品不在總資產內")
+        chk(site["fed"]["defs_missing"] == [] and site["fed"]["defs"]["Loans, secured borrowing via domestic prime brokerages ; liability"],
+            "聯準會欄名「… ; liability」（多一個空白）也對到字典定義")
+        # 四捨五入：ROUND_HALF_UP 從原始值格式化一次；變化量用原始值相減
+        sq = _seen("測", ["2019-12-31", "2020-03-31"], [Decimal("2.25"), Decimal("7.10")])
+        chk("2.3%" in sq and "+4.9 個百分點" in sq and "+4.8" not in sq, f".x5 進位、變化量用原始值相減（{sq}）")
+        p1 = pct(Decimal("2825.0"), Decimal("10000.0"))
+        chk(fnum(p1) == "28.3" and fnum(pct(2825.0, 10000.0)) == "28.3" and fnum(_jsonable(p1)) == "28.3" and fnum(Decimal("-2.25")) == "-2.3"
+            and fnum(9.45) == "9.5" and fnum(-0.04) == "0.0", "28.25→28.3、-2.25→-2.3、9.45→9.5（經過 site.json 的數字也一樣）")
         chk(len(site["cohort"]["rows"]) == 11 and next(c for c in site["cohort"]["rows"] if c["key"] == "berkshire")["cohort"] == "none", "11 家分群、波克夏不歸群")
         md = markdown(site)
         chk("最新一季五大市場" in md and "原文定義" in md and "策略分群" in md, "--md 有五大市場表、策略分群、代碼原文定義")
