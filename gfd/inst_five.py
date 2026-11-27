@@ -400,7 +400,7 @@ def inst_five(x, F13, NP, BSp, rules_sha):
                 S.append(dict(kind="bs", label="資產負債表", value=b["pct"]["cash"] + b["pct"]["tbills"], usd=b["v"]["cash"] + b["v"]["tbills"], date=f"{b['year']}-12-31",
                               parts=[["現金及約當現金", b["pct"]["cash"], b["v"]["cash"]], ["短期美國國庫券", b["pct"]["tbills"], b["v"]["tbills"]]],
                               denom=f"總資產 {I._fmt_usd(A)}（{b['year']} 年底）", see=bs_see(BSp["series"], ("cash", "tbills"), "資產負債表的現金＋國庫券占總資產"), prov=pv,
-                              sub="2018 年以前國庫券沒有單獨一列（含在現金及約當現金裡）"))
+                              sub="2015 年度以前國庫券沒有單獨一列（含在現金及約當現金裡），2016 年度起才分開列"))
             else:
                 S.append(dict(kind="bs", label="資產負債表", none=BS_NOTE[mk], date=f"{b['year']}-12-31"))
         real = [s for s in S if s["kind"] != "13f" and not s.get("none")]

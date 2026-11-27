@@ -182,7 +182,7 @@ function fiveBsDetail(mk, F, host) {
       cols.length > 1 ? h("td", { class: "n" }, fivePct(cols.reduce((a, [k]) => a + b[k], 0) / b.assets)) : null))))),
   mk === "equity" ? h("p", { class: "note prof-tight" }, "上市股票的逐檔明細見下面的「13F 持股明細」卡（13F 只涵蓋美國上市的部分）。") : null,
   mk === "bond" ? fiveBondNotes(F.bs.bond_notes) : null,
-  mk === "cash" ? h("p", { class: "note prof-tight" }, "2018 年以前國庫券沒有單獨一列（含在現金及約當現金裡）。") : null);
+  mk === "cash" ? h("p", { class: "note prof-tight" }, "2015 年度以前國庫券沒有單獨一列（含在現金及約當現金裡），2016 年度起才分開列。") : null);
 }
 
 /* 波克夏債券依類型（10-K 附註；列名照年報原文） */
@@ -247,6 +247,7 @@ function profFiveCard(P, x) {
     sub: "股市、債市、匯市、商品、現金各一列。每個來源各自的分母（常駐寫在數字下面）；小折線橫軸時間、縱軸占該來源分母的％。點數字看來源，按「看標的」看明細。" });
   c.el.classList.add("five-card");
   c.body.append(h("div", { class: "cs-warn prof-persist five-premise" }, h("b", {}, "先看限制："), h("ul", {}, V.premise.map((t) => h("li", {}, t)))));
+  c.body.append(h("p", { class: "note prof-tight five-diffnote" }, "「看到什麼」括號裡的變化量用未四捨五入的原始值計算，和句中兩個顯示值相減可能差 0.1 個百分點。"));
   if (V.f13) c.body.append(h("p", { class: "note prof-tight" }, `13F：${V.f13.note}`));
   if (V.nport) c.body.append(h("p", { class: "note prof-tight" }, `N-PORT（${V.nport.funds.join("、")}）：${V.nport.note}`));
   if (V.bs) c.body.append(h("p", { class: "note prof-tight" }, `資產負債表：${V.bs.note}`));

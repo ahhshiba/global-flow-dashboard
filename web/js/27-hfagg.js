@@ -170,7 +170,8 @@ function hfLimits(S) {
   const q = S.quotes || {};
   return h("div", { class: "ces-warn hf-limits" }, h("b", {}, "先看限制："), h("ul", {}, S.limits.map((t) => h("li", {}, ...emNums(t)))),
     h("p", { class: "hf-quote" }, "OFR 原文（合格對沖基金）：", ...["qhf", "lhfa"].map((k) => q[k] ? h("q", {}, q[k].quote + (q[k].found ? "" : "（原文沒找到）")) : null),
-      " ", h("a", { href: (q.qhf || {}).url || "#", rel: "noopener", target: "_blank" }, "出處")));
+      " ", h("a", { href: (q.qhf || {}).url || "#", rel: "noopener", target: "_blank" }, "出處")),
+    h("p", { class: "note hf-diffnote" }, "「看到什麼」括號裡的變化量用未四捨五入的原始值計算，和句中兩個顯示值相減可能差 0.1 個百分點。"));
 }
 
 function hfFed(S) {
