@@ -888,6 +888,11 @@ def b_texts(RB):
         T.append(f"主要檢定（等權、12 個月）：{M['n']} 年（{M['years'][0]}～{M['years'][-1]} 的 13F），歷年 rank IC 平均 {sgn(M['mean'], 3)}（t 值 {rnd(M['t'], 2)}），"
                  f"在隨機打亂的第 {rnd(M['pct'], 0)} 百分位，單尾 p = {rnd(M['p'], 3)}；IC > 0 的年數 {sum(1 for v in M['ic'] if v > 0)}／{M['n']}。")
     T.append(f"一共 {RB['m']} 個檢定（主要 1 ＋ 次要 {RB['m'] - 1}）一起做 BH 校正（q = 0.10），成立 {RB['n_sig']} 個；原始 p ≤ 0.10 的 {RB['n_raw10']} 個，純運氣預期約 {rnd(0.10 * RB['m'], 1)} 個。")
+    sec = [x for x in RB["tests"][1:] if x["mean"] is not None and x["n"] >= B["min_years"]]
+    if sec:
+        lo, hi = min(sec, key=lambda x: (x["mean"], x["id"])), max(sec, key=lambda x: (x["mean"], x["id"]))
+        T.append(f"次要檢定（年數 ≥ {B['min_years']} 的）裡平均 IC 最高的是{hi['label']}（{sgn(hi['mean'], 3)}，{hi['n']} 年）、最低的是{lo['label']}（{sgn(lo['mean'], 3)}，t 值 {rnd(lo['t'], 2)}）；"
+                 "登記的是單尾（IC > 0），反方向不檢定，只是描述。")
     if R["mean"] is not None:
         T.append(f"反向檢查（主動變化 vs 之前 12 個月相對報酬，追價）：平均 IC {sgn(R['mean'], 3)}，雙尾 p = {rnd(R['p'], 3)}，{R['n']} 年。")
     return T
