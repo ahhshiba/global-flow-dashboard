@@ -52,7 +52,9 @@ STAGE = r"""
           limits: vis(lim) ? lim.querySelectorAll("li").length : 0,
           svg: c.querySelectorAll("svg.inf-chart path.inf-line").length, seen: vis(c.querySelector(".inf-seen")),
           rows: c.querySelectorAll("table.data tbody tr").length,
-          dd50: vis(c.querySelector(".inf-dd50")) ? c.querySelector(".inf-dd50").querySelectorAll("li").length : 0,
+          dd50: vis(c.querySelector("table.inf-dd50-t")) ? c.querySelectorAll("table.inf-dd50-t tbody tr").length : 0,
+          dd50Same: !!c.querySelector("table.inf-dd50-t") && Array.prototype.some.call(c.querySelectorAll("table.inf-dd50-t thead th"), function (e) { return e.textContent.indexOf("兩段方向是否相同") >= 0; }),
+          dd50Bg: c.querySelectorAll("table.inf-dd50-t tbody tr[data-dd50^=\"px_\"]").length,
           dd70: vis(c.querySelector(".inf-dd70")) ? c.querySelector(".inf-dd70").textContent : "",
           cotLink: !!c.querySelector('.inf-warn a[href="#cot"]'),
           warn: Array.prototype.some.call(c.querySelectorAll(".inf-warn"), function (e) { return vis(e) && e.textContent.indexOf("百分位高不代表接下來會跌") >= 0; }) };
@@ -66,12 +68,20 @@ STAGE = r"""
       X.pxBg = Array.prototype.filter.call(pr, function (r) { var b = r.querySelector(".inf-bg"); return b && b.textContent.indexOf("不評等") >= 0; }).length;
       var pg = tab.querySelector(".inf-top .inf-postreg");
       X.postreg = vis(pg) ? pg.textContent : "";
+      X.postregLi = pg ? Array.prototype.filter.call(pg.querySelectorAll("ul.inf-postreg-list > li"), function (li) { return vis(li) && li.firstElementChild && li.firstElementChild.tagName === "B" && /^\d{4}-\d{2}-\d{2}$/.test(li.firstElementChild.textContent); }).length : 0;
       var ctm = tab.querySelector("#inf-moves .inf-ct-m");
       X.ctText = vis(ctm) ? ctm.textContent : "";
       X.ctRows = tab.querySelectorAll("#inf-moves table.inf-corr tbody tr").length;
       X.ctVis = vis(tab.querySelector("#inf-moves table.inf-corr"));
       var cc = tab.querySelector("#inf-moves .inf-ct-card");
       X.ctCard = vis(cc) ? cc.textContent : "";
+      var sc = tab.querySelector("#inf-lead .inf-scope");
+      X.scope = vis(sc) ? sc.textContent : "";
+      X.pubMarks = Array.prototype.filter.call(tab.querySelectorAll("#inf-lead .inf-pubmark"), vis).length;
+      X.notPub = tab.querySelectorAll("#inf-lead .inf-pubmark.inf-notpub").length;
+      X.twoVer = !!tab.querySelector("#inf-lead table.inf-lead-orig") && !!tab.querySelector("#inf-lead table.inf-lead-pub");
+      var pc = tab.querySelector("#inf-lead .inf-pubcount");
+      X.pubCount = vis(pc) ? pc.textContent : "";
       X.trend = Array.prototype.filter.call(tab.querySelectorAll("#inf-now .inf-trend"), vis).length;
       Array.prototype.forEach.call(tab.querySelectorAll("details"), function (d) { d.open = true; });
     }
@@ -142,6 +152,15 @@ def judge(res):
         f.append(f"修正組逐動作表：可見 {X.get('ctVis')}、{X.get('ctRows')} 列、說明 {(X.get('ctText') or '')[:40]}")
     if "第 95 百分位" not in (X.get("ctCard") or "") or "修正組整體" not in (X.get("ctCard") or ""):
         f.append(f"修正組逐動作表下面沒有常駐卡片層級結論：{(X.get('ctCard') or '')[:40]}")
+    if (X.get("postregLi") or 0) < 5 or f"共 {X.get('postregLi')} 條" not in (X.get("postreg") or ""):
+        f.append(f"登記後的改動應該一條一個 <li>（日期粗體開頭）、常駐，而且第一行寫共幾條：{X.get('postregLi')} 條")
+    m2 = (X.get("cards") or {}).get("moves") or {}
+    if not m2.get("dd50Same") or m2.get("dd50Bg") != 5:
+        f.append(f"跌 50% 應是一張表、有「兩段方向是否相同」欄、價格 5 列當背景：{ {k: m2.get(k) for k in ('dd50', 'dd50Same', 'dd50Bg')} }")
+    if "機構自己有沒有先動" not in (X.get("scope") or "") or "外人當時看不看得到" not in (X.get("scope") or ""):
+        f.append("推論 3 沒有常駐「機構自己有沒有先動 vs 外人當時看不看得到」的說明")
+    if (X.get("pubMarks") or 0) < 10 or not X.get("notPub") or not X.get("twoVer") or "外人看得到" not in (X.get("pubCount") or ""):
+        f.append(f"推論 3 公布標記／兩個版本並列／看得到幾筆：標記 {X.get('pubMarks')}、未公布 {X.get('notPub')}、兩版 {X.get('twoVer')}、{(X.get('pubCount') or '')[:30]}")
     if (X.get("trend") or 0) < 10:
         f.append(f"推論 4 的走向說明常駐只有 {X.get('trend')} 列")
     return f

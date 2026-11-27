@@ -175,10 +175,9 @@ window.INFER_SECTIONS.push({
     infBlocks(host, { question: M.summary.question, facts: M.facts, infer: M.infer, grade: M.grade, n: M.summary.n,
       limits: [...D.traps, `一共比了 ${M.n_comp} 個（危機組有 2 段以上可比的）資金動作；價格只是背景、不算進去。持平門檻：期貨淨部位 ±1 個百分點、比例 ±1 個百分點、13F 總值與淨買賣 ±5%、PUT 占比 ±5 個百分點。`] });
     host.append(h("h4", { class: "inf-h4" }, "直接回答會議的問題：跌 50% 時，錢去哪裡？"),
+      infDd50(M),
       h("p", { class: "inf-warn ces-warn" }, `只有跌幅 ≥ ${infRound(M.dd50.thr, 0)}% 的段才列：${M.dd50.segs.map(infSegName).join("、")}。這是那 ${M.dd50.segs.length} 段實際發生的變化，不是預測。`),
-      infList(M.dd50_facts, "inf-dd50"),
-      h("h4", { class: "inf-h4" }, "跌 70% 時呢？"),
-      h("p", { class: "inf-warn ces-warn inf-dd70" }, M.dd70.text),
+      h("p", { class: "inf-warn ces-warn inf-dd70" }, h("b", {}, "跌 70% 時："), M.dd70.text),
       h("h4", { class: "inf-h4" }, "動作 × 事件（危機組；格子＝段前 → 低點附近，下面小字是段前 → 段後）"),
       infMatrix(M, M.groups.crisis, true),
       infCorrTest(M),
@@ -187,6 +186,40 @@ window.INFER_SECTIONS.push({
       h("p", { class: "note" }, D.round_note));
   },
 });
+
+/* 判準與登記後的改動：一條一個 <li>，日期粗體開頭（常駐，不收進點開） */
+function infPostReg(D) {
+  const L = D.post_reg || [];
+  if (!L.length) return h("div", { class: "inf-postreg" }, h("p", {}, h("b", {}, "判準："), `${D.registered} 先寫進程式並 commit，之後才對真資料跑。登記後沒有改過判準。`));
+  return h("div", { class: "inf-postreg" },
+    h("p", {}, h("b", {}, "判準："), `${D.registered} 先寫進程式並 commit，之後才對真資料跑。登記後的改動共 ${L.length} 條（都在看過結果之後，逐條如下）：`),
+    h("ul", { class: "tw-notes inf-postreg-list" }, L.map((x) => {
+      const m = String(x).match(/^(\d{4}-\d{2}-\d{2})(.*)$/s);
+      return h("li", {}, ...(m ? [h("b", {}, m[1]), m[2]] : [x]));
+    })));
+}
+/* 跌 50%：一張表（列＝動作，價格背景放最上面；欄＝兩段＋兩段方向是否相同）。格子文字直接用矩陣裡 Python 進位好的文字 */
+function infDd50(M) {
+  const segs = M.dd50.segs;
+  const byId = Object.fromEntries([...M.prices, ...M.rows].map((r) => [r.id, r]));
+  const order = [...M.dd50.rows.filter((r) => r.kind === "price"), ...M.dd50.rows.filter((r) => r.kind !== "price")];
+  const same = (r) => {
+    const ds = segs.map((s) => ((r.cells || {})[s.id] || {}).dir);
+    const got = ds.filter((d) => d != null);
+    if (got.length < 2) return "只有一段有資料";
+    if (got.every((d) => d === "↑")) return "↑↑";
+    if (got.every((d) => d === "↓")) return "↓↓";
+    return "不同";
+  };
+  const rows = order.map((x) => {
+    const r = byId[x.id];
+    return h("tr", { "data-dd50": x.id }, h("td", {}, x.name, x.kind === "price" ? h("span", { class: "sub" }, "背景（價格，不是資金）") : null),
+      ...segs.map((s) => h("td", {}, (r && r.txt && r.txt[s.id]) || "沒資料")), h("td", { class: "n" }, r ? same(r) : "—"));
+  });
+  return h("div", { class: "tbl-wrap inf-dd50" }, h("table", { class: "data inf-dd50-t" },
+    h("thead", {}, h("tr", {}, h("th", {}, "動作"), ...segs.map((s) => h("th", {}, infSegName(s))), h("th", {}, "兩段方向是否相同"))),
+    h("tbody", {}, rows)));
+}
 
 /* 修正組逐動作的符號檢定（登記後新增，見 POST_REG_CHANGES） */
 function infCorrTest(M) {
@@ -215,14 +248,26 @@ window.INFER_SECTIONS.push({
       limits: [D.prereg.lead_cap, D.prereg.lead_text, D.prereg.null_text + D.prereg.lead_null_stat,
         `比了 ${L.measures.length} 個量；年資料的隨機對照可抽的年份很少（13F 只有 ${(L.measures[0] || {}).n_pool ?? "—"} 個），百分位很粗。`,
         "13F 是年底對年底：高點前一年的「主動減」包含高點前幾個月以外的買賣；季中的進出看不到。"] });
+    if (L.scope) host.append(h("p", { class: "inf-warn ces-warn inf-scope" }, h("b", {}, "這一節問什麼："), L.scope));
     const cr = L.peaks.filter((p) => p.group === "crisis");
-    const head = h("tr", {}, h("th", {}, "量（「先離開」的方向）"), ...cr.map((p) => h("th", {}, `${p.peak.slice(0, 4)} 高點`, h("span", { class: "sub" }, p.peak))),
-      h("th", {}, "危機高點平均百分位"), h("th", {}, "等級"), h("th", {}, "修正組往先離開方向"));
-    const rows = L.measures.map((m) => h("tr", { "data-lead": m.id }, h("td", {}, m.name, h("span", { class: "sub" }, `先離開＝${m.want}`)),
-      ...cr.map((p) => { const r = m.rows.find((x) => x.peak === p.peak && x.id === p.id); return h("td", {}, r ? r.txt : "沒資料", r && r.pct_txt ? h("span", { class: "sub" }, r.pct_txt) : null); }),
-      h("td", { class: "n" }, m.mean_pct_txt), h("td", {}, infGrade(m.grade)), h("td", { class: "n" }, `${m.corr.leave}/${m.corr.n}`)));
-    host.append(h("h4", { class: "inf-h4" }, "三個危機高點前的讀數與隨機對照"),
-      h("div", { class: "tbl-wrap" }, h("table", { class: "data inf-lead" }, h("thead", {}, head), h("tbody", {}, rows))),
+    const table = (key, G, cls) => {
+      const head = h("tr", {}, h("th", {}, "量（「先離開」的方向）"), ...cr.map((p) => h("th", {}, `${p.peak.slice(0, 4)} 高點`, h("span", { class: "sub" }, p.peak))),
+        h("th", {}, "危機高點平均百分位"), h("th", {}, "等級"), h("th", {}, "修正組往先離開方向"));
+      const rows = L.measures.map((m) => { const g = G(m); return h("tr", { "data-lead": m.id }, h("td", {}, m.name, h("span", { class: "sub" }, `先離開＝${m.want}`)),
+        ...cr.map((p) => { const r = (m[key] || []).find((x) => x.peak === p.peak && x.id === p.id);
+          return h("td", {}, r ? r.txt : "沒資料", r && r.pct_txt ? h("span", { class: "sub" }, r.pct_txt) : null,
+            r && r.pub_txt ? h("span", { class: `sub inf-pubmark${r.public_before_peak ? "" : " inf-notpub"}` }, r.pub_txt) : null); }),
+        h("td", { class: "n" }, g.mean_pct_txt || "—"), h("td", {}, infGrade(g.grade)), h("td", { class: "n" }, `${g.corr.leave}/${g.corr.n}`)); });
+      return h("div", { class: "tbl-wrap" }, h("table", { class: `data inf-lead ${cls}` }, h("thead", {}, head), h("tbody", {}, rows)));
+    };
+    host.append(h("div", { class: "inf-twover" },
+      h("h4", { class: "inf-h4" }, "版本一：機構自己有沒有先動（部位日期早於高點）", " ", infGrade(L.grade)),
+      table("rows", (m) => m, "inf-lead-orig"),
+      h("p", { class: "inf-pubcount" }, h("b", {}, `${L.n_read} 筆高點前讀數裡，高點前外人看得到（已公布）的有 ${L.n_public} 筆。`),
+        ` 公布日規則：${Object.values(L.pub_rules || {}).join("；")}。`),
+      h("h4", { class: "inf-h4" }, "版本二：只用高點前已公布的讀數（登記後新增）", " ", infGrade(L.grade_pub)),
+      table("rows_pub", (m) => m.pub, "inf-lead-pub"),
+      h("p", { class: "note" }, "版本二：高點前還沒公布的讀數換成當時已公布的最近一筆（13F 用再前一期）；隨機對照用同一組抽樣，等級照同一套規則。")),
       h("p", { class: "note" }, "百分位＝同樣的量在隨機挑的非高點日期上算 500 次，高點的讀數排第幾（0＝比全部隨機日期都低、100＝都高）。「先離開」的方向：科技比重↓、防禦類↑、PUT 占比↑、現金↑、股票淨部位↓。"));
   },
 });
@@ -262,8 +307,7 @@ function infDraw(root) {
   if (D) {
     g.append(h("div", { class: "span-12 inf-top ces-warn" }, h("b", {}, "先看限制（常駐）："), infList(D.limits),
       h("p", {}, h("b", {}, "等級規則："), D.grade_rules.map((x) => `「${x.grade}」＝${x.rule}`).join(" ")),
-      h("p", { class: "inf-postreg" }, h("b", {}, "判準："), `${D.registered} 先寫進程式並 commit，之後才對真資料跑。`,
-        D.post_reg && D.post_reg.length ? `登記後的改動：${D.post_reg.join("；")}` : "登記後沒有改過判準。")));
+      infPostReg(D)));
   } else {
     g.append(h("p", { class: "empty span-12" }, "推論分頁還沒有資料（先執行 python3 gfd.py analyze）。"));
   }

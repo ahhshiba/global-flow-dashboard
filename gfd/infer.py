@@ -68,6 +68,11 @@ POST_REG_CHANGES = [
     "2026-11-28（看過結果之後，第 3 條的補充）修正組逐動作的等級照一張明確的表給：BH 校正後成立而且整體勝過隨機＝站得住；有做檢定、原始 p ≤ 0.10 但校正後不成立＝有一點跡象；"
     "有做檢定、原始 p > 0.10＝看不出來；n < 3 沒做檢定：全部同向（2/2）＝資料不足（2 段同向），其他＝資料不足。原本 2/2 給「有一點跡象」、11/13（p＝0.022）給「看不出來」，證據強的反而等級低，所以改。"
     "卡片層級：原始 p ≤ 0.10 的動作數超過方向隨機翻轉對照（同樣動作數）的第 95 百分位，修正組整體才算「有一點跡象」，否則「看不出來」（和規格 Q 同一條規則）。危機組的規則不變。",
+    "2026-11-28（獨立稽核後修正錯誤）推論 1 的 CFTC 列改用沒有進位的原始值判方向與相減：data/cot/site.json 只新增 crisis[].raw_insts 與 long.pos_raw（既有鍵的值不變）。"
+    "原本拿已進位到一位的值和 ±1 門檻比，長債在 1998 LTCM 那段 +0.9997 被判成 ↑（應為持平）；市場合成原本由已取兩位的值相減。推論 3 的 CFTC 讀數也一起改用原始值。",
+    "2026-11-28（看過結果之後新增）推論 3 分清楚「機構自己有沒有先動」與「外人當時看不看得到」：每一筆高點前讀數加公布日與 public_before_peak"
+    "（13F 年底 ＋ 45 天、Form PF 季末 ＋ 180 天、CFTC 部位日 ＋ 7 天後第一個收盤、波克夏 10-K 申報日，沒有就年底 ＋ 60 天）；"
+    "另外並列「只用高點前已公布的讀數」版本（還沒公布的換成當時已公布的最近一筆，13F 用再前一期），隨機對照用同一組抽樣，等級照同一套規則。原版本保留。",
     "2026-11-28（看過結果之後）同一組裡兩段用到同一筆讀數（例：2018 年兩次修正的高點前讀數都是 2017 年底）只算一次，後面那段標「共用同一筆」。"
     "推論 1 的危機組與修正組 k/n、推論 3 的修正組計數因此重算；推論 1 的危機組沒有共用的讀數，k/n 不變。",
     "2026-11-28（看過結果之後，不改數字與等級）推論 4 每一列常駐寫出自己的走向（年底對年底上升幾年；上升年數 ≥ 75%＝「大致逐年上升」）與是不是歷史最高／最低："
@@ -316,8 +321,11 @@ def load_sources(root=ROOT):
     if cot and cot.get("long"):
         W = cot["long"]["weekly"]
         for m in ("equity", "bond", "fx", "commodity"):
-            src[f"cot_{m}"] = _ser("w", W["dates"], W["pos"][m], dict(src=SRC["cot"], field=f"long.weekly.pos.{m}", unit="個百分點",
-                                   how="CFTC 舊口徑（非商業＝大型投機客）市場內各標的淨部位占未平倉比的平均（site.json 存到小數 2 位）"))
+            raw = (cot["long"].get("pos_raw") or {}).get(m)       # 2026-11-28：有原始值就用原始值（沒有進位）；舊檔沒有這個鍵才退回兩位小數
+            src[f"cot_{m}"] = _ser("w", W["dates"], raw if raw else W["pos"][m],
+                                   dict(src=SRC["cot"], field=f"long.pos_raw.{m}" if raw else f"long.weekly.pos.{m}", unit="個百分點", rounded=not raw,
+                                        how="CFTC 舊口徑（非商業＝大型投機客）市場內各標的淨部位占未平倉比的平均"
+                                            + ("（原始值，沒有進位）" if raw else "（site.json 存到小數 2 位）")))
             src[f"cotz_long_{m}"] = _ser("w", W["dates"], W["comp"][m], dict(src=SRC["cot"], field=f"long.weekly.comp.{m}", unit="z",
                                          how="舊口徑市場合成 z（各標的 3 年 z 的平均）"))
     if cot and cot.get("weekly"):
@@ -560,9 +568,12 @@ def action_cells(src, seg, aid, kind, thr_key, cot_site=None):
         return out
     if kind == "cftc":
         x = (seg.get("insts") or {}).get(aid[4:])
+        xr = (seg.get("raw_insts") or {}).get(aid[4:])         # 2026-11-28：用沒有進位的原始值判方向與相減
+        if xr:
+            return _cell(xr["b"] - xr["a"], thr, a=xr["a"], b=xr["b"], da=seg["pre_rep"], db=seg["trough_rep"], basis=seg.get("basis"), raw=True)
         if not x or x.get("d") is None:
             return dict(dir=None, why="這一段沒有這個標的")
-        return _cell(x["d"], thr, a=x.get("a"), b=x.get("b"), da=seg["pre_rep"], db=seg["trough_rep"], basis=seg.get("basis"))
+        return _cell(x["d"], thr, a=x.get("a"), b=x.get("b"), da=seg["pre_rep"], db=seg["trough_rep"], basis=seg.get("basis"), raw=False)
     if kind == "13f":
         P = f13_points(seg)
         what = F13_WHAT[aid]
@@ -866,26 +877,74 @@ def _far(day, peaks, days):
     return all(abs(_ddays(day, p)) > days for p in peaks)
 
 
-def lead_series_reading(S, peak, back):
-    """單一序列：高點（含）以前最後一筆 vs 往前 back 筆（週／季）或 back 年（年）。回傳 (變化, 日期 a, 日期 b)。"""
+def lead_series_reading(S, peak, back, pub=None):
+    """單一序列：高點（含）以前最後一筆 vs 往前 back 筆（週／季）或 back 年（年）。回傳 (變化, 日期 a, 日期 b)。
+    pub＝公布日函式（2026-11-28 登記後新增「只用高點前已公布的讀數」版本）：給了就往前退到公布日 ≤ 高點的那一筆。"""
     ds, v = S["dates"], S["vals"]
     i = _idx_le(ds, peak)
     if i is None:
         return None, None, None
-    if S["freq"] == "y":
-        if ds[i] == peak:
+    if S["freq"] in ("y", "q") and ds[i] == peak:
+        i -= 1
+    if pub is not None:
+        while i >= 0 and pub(ds[i]) > peak:
             i -= 1
-        tgt = f"{int(ds[i][:4]) - back}-12-31" if i >= 0 else None
+    if i < 0:
+        return None, None, None
+    if S["freq"] == "y":
+        tgt = f"{int(ds[i][:4]) - back}-12-31"
         j = ds.index(tgt) if tgt in ds else None
     else:
-        if S["freq"] == "q" and ds[i] == peak:
-            i -= 1
         j = i - back if i - back >= 0 else None
         if j is not None and S["freq"] == "q" and _qlab(ds[j]) != _qlab_shift(ds[i], -back):
             j = None             # 中間缺季（例如 2013Q2）就不算
-    if i < 0 or j is None:
+    if j is None:
         return None, None, None
     return v[i] - v[j], ds[j], ds[i]
+
+
+# ───────────────────────── 公布日（2026-11-28 登記後新增：機構自己有沒有先動 vs 外人當時看不看得到） ─────────────────────────
+PUB_RULES = dict(
+    f13="13F：季末（這裡是年底）＋ 45 天",
+    pf=f"Form PF（OFR 合計）：季末 ＋ {180} 天（規格 Q 登記的延遲）",
+    cot="CFTC：部位日（週二）＋ 7 天後第一個收盤日（S&P 500 有收盤的日子）",
+    brk="波克夏：當年度 10-K 的申報日（快取的 SEC submissions）；查不到申報日的年度用年底 ＋ 60 天（表上標明）",
+)
+PF_LAG_DAYS = 180
+F13_LAG_DAYS = 45
+BRK_FALLBACK_DAYS = 60
+
+
+def _plus(day, n):
+    return (_day(day) + dt.timedelta(days=n)).isoformat()
+
+
+def make_pub(kind, trade_days=None, brk_filed=None):
+    """回傳 公布日(讀數日期) 的函式。"""
+    if kind == "f13":
+        return lambda d: _plus(d, F13_LAG_DAYS)
+    if kind == "pf":
+        return lambda d: _plus(d, PF_LAG_DAYS)
+    if kind == "cot":
+        td = trade_days or []
+        def f(d):
+            x = _plus(d, 7)
+            k = bisect.bisect_left(td, x)
+            return td[k] if k < len(td) else x
+        return f
+    if kind == "brk":
+        fl = brk_filed or {}
+        return lambda d: fl.get(int(d[:4])) or _plus(d, BRK_FALLBACK_DAYS)
+    raise ValueError(kind)
+
+
+def load_brk_filed():
+    """波克夏 10-K 申報日 {年度: 申報日}（快取的 submissions，不連網）；讀不到就是空的（改用年底 ＋ 60 天）。"""
+    try:
+        from . import brk_bs as BB
+        return {r["year"]: r["filed"] for r in BB.tenks()}
+    except Exception:  # noqa: BLE001
+        return {}
 
 
 def _qlab_shift(d, k):
@@ -899,51 +958,94 @@ def _ye_before(peak):
     return y - 1 if peak[5:] != "12-31" else y
 
 
-def infer_lead(src, cot):
+def _lead_grade(rows, want):
+    cr = [r for r in rows if r["group"] == "crisis"]
+    ok, dd, n = consistent([r["dir"] for r in cr])
+    pcts = [r["pct"] for r in cr if r.get("pct") is not None]
+    mp = sum(pcts) / len(pcts) if pcts else None
+    lo, hi = PREREG["separable"]
+    sep = None if mp is None else (mp <= lo or mp >= hi)
+    co = [r for r in rows if r["group"] == "correction"]
+    seen = {}
+    for r in co:                    # 登記後更動：同一筆讀數（例：2018 兩次修正都用 2017 年底）只算一次
+        key = (r.get("ya"), r.get("yb"), r.get("da"), r.get("db"))
+        if r["dir"] is not None and key in seen:
+            r["shared_with"] = seen[key]
+        elif r["dir"] is not None:
+            seen[key] = r["id"]
+    cd = [r["dir"] for r in co if r["dir"] is not None and not r.get("shared_with")]
+    return dict(n_crisis=n, consistent=ok, dir=dd, mean_pct=mp, separable=sep, grade=grade(n, ok, separable=sep), leave=(ok and dd == want),
+                corr=dict(n=len(cd), leave=sum(1 for d in cd if d == want), other=sum(1 for d in cd if d != want)))
+
+
+def _card(ms, key=None):
+    G = [m if key is None else m[key] for m in ms]
+    comp = [g for g in G if g["n_crisis"] >= 2]
+    good = [g for g in comp if g["grade"] == "有一點跡象" and g["leave"]]
+    return len(comp), len(good), ("資料不足" if len(comp) < 2 else ("有一點跡象" if len(good) * 2 >= len(comp) else "看不出來"))
+
+
+def infer_lead(src, cot, trade_days=None, brk_filed=None):
     segs = sorted([s for s in (cot or {}).get("crisis") or [] if s.get("peak_date")], key=lambda s: s["peak_date"])
     peaks = [dict(id=s["id"], name=s["name"], group=s["group"], peak=s["peak_date"], dd=s["dd"]) for s in segs]
     pdays = [p["peak"] for p in peaks]
     f13 = src.get("f13") or {}
     out = []
     for li, (lid, name, want) in enumerate(LEAD):
-        rows, pool, unit = [], [], "pp"
+        rows, rows_pub, pool = [], [], []
         if lid.startswith("l_f13"):
             what = {"l_f13_tech": "tech", "l_f13_def": "def", "l_f13_put": "put"}[lid]
             thr = PREREG["flat"]["putshare_pp" if what == "put" else "share_pp"]
+            pub = make_pub("f13")
+            cut = "↓" if want == "↓" else "↑"     # 「先離開」的方向
+
+            def f13_row(p, y0, with_post):
+                pre = {k: f13_span(I["years"], y0 - 1, y0, what) for k, I in f13.items()}
+                dpre = {k: direction(v, thr) for k, v in pre.items() if v is not None}
+                md, cnt, n = majority(list(dpre.values()))
+                r = dict(p, ya=y0 - 1, yb=y0, n=n, cnt=cnt, dir=md, stat=_median([v for v in pre.values() if v is not None]),
+                         first=sum(1 for k in dpre if dpre[k] == cut), per={k: dict(pre=pre[k]) for k in pre if pre[k] is not None},
+                         public_date=pub(f"{y0}-12-31"), pub_rule=PUB_RULES["f13"])
+                r["public_before_peak"] = r["public_date"] <= p["peak"]
+                if with_post:
+                    post = {k: f13_span(I["years"], y0, y0 + 1, what) for k, I in f13.items()}
+                    dpost = {k: direction(v, thr) for k, v in post.items() if v is not None}
+                    both = [k for k in dpre if k in dpost]
+                    r.update(yc=y0 + 1, after_only=sum(1 for k in both if dpre[k] != cut and dpost[k] == cut),
+                             neither=sum(1 for k in both if dpre[k] != cut and dpost[k] != cut), n_both=len(both))
+                    for k in r["per"]:
+                        r["per"][k]["post"] = post.get(k)
+                return r
             for p in peaks:
                 y0 = _ye_before(p["peak"])
-                pre = {k: f13_span(I["years"], y0 - 1, y0, what) for k, I in f13.items()}
-                post = {k: f13_span(I["years"], y0, y0 + 1, what) for k, I in f13.items()}
-                dpre = {k: direction(v, thr) for k, v in pre.items() if v is not None}
-                dpost = {k: direction(v, thr) for k, v in post.items() if v is not None}
-                both = [k for k in dpre if k in dpost]
-                cut = "↓" if want == "↓" else "↑"     # 「先離開」的方向
-                md, cnt, n = majority(list(dpre.values()))
-                rows.append(dict(p, ya=y0 - 1, yb=y0, yc=y0 + 1, n=n, cnt=cnt, dir=md,
-                                 stat=_median([v for v in pre.values() if v is not None]),
-                                 first=sum(1 for k in dpre if dpre[k] == cut),
-                                 after_only=sum(1 for k in both if dpre[k] != cut and dpost[k] == cut),
-                                 neither=sum(1 for k in both if dpre[k] != cut and dpost[k] != cut),
-                                 n_both=len(both), per={k: dict(pre=pre[k], post=post.get(k)) for k in pre if pre[k] is not None}))
-            years = sorted({y for I in f13.values() for y in I["years"]})
-            for y in years:
+                rows.append(f13_row(p, y0, True))
+                y1 = y0
+                while pub(f"{y1}-12-31") > p["peak"]:
+                    y1 -= 1
+                rows_pub.append(f13_row(p, y1, False))
+            for y in sorted({y for I in f13.values() for y in I["years"]}):
                 if not _far(f"{y}-12-31", pdays, 365):
                     continue
-                vals = [f13_span(I["years"], y - 1, y, what) for I in f13.values()]
-                vals = [v for v in vals if v is not None]
+                vals = [v for v in (f13_span(I["years"], y - 1, y, what) for I in f13.values()) if v is not None]
                 if len(vals) >= 2:
                     pool.append(_median(vals))
-            npool = len(pool)
         else:
             if lid == "l_brk_cash":
-                S, back, thr, gap = src.get("brk_cash"), PREREG["lead"]["brk_years"], PREREG["flat"]["share_pp"], 365
+                S, back, thr, gap, pub, rule = src.get("brk_cash"), PREREG["lead"]["brk_years"], PREREG["flat"]["share_pp"], 365, make_pub("brk", brk_filed=brk_filed), "brk"
             elif lid in ("l_pf_eq_net", "l_pf_cash"):
-                S, back, thr, gap = src.get(lid[2:]), PREREG["lead"]["pf_quarters"], PREREG["flat"]["share_pp"], 183
+                S, back, thr, gap, pub, rule = src.get(lid[2:]), PREREG["lead"]["pf_quarters"], PREREG["flat"]["share_pp"], 183, make_pub("pf"), "pf"
             else:
-                S, back, thr, gap = src.get("cot_equity"), (13 if lid == "l_cot13" else 26), PREREG["flat"]["cftc_pp"], 26 * 7
+                S, back, thr, gap, pub, rule = src.get("cot_equity"), (13 if lid == "l_cot13" else 26), PREREG["flat"]["cftc_pp"], 26 * 7, make_pub("cot", trade_days), "cot"
             for p in peaks:
-                d, a, b = lead_series_reading(S, p["peak"], back) if S else (None, None, None)
-                rows.append(dict(p, d=d, da=a, db=b, dir=direction(d, thr), stat=d))
+                for version, lst in ((None, rows), (pub, rows_pub)):
+                    d, a, b = lead_series_reading(S, p["peak"], back, pub=version) if S else (None, None, None)
+                    r = dict(p, d=d, da=a, db=b, dir=direction(d, thr), stat=d, pub_rule=PUB_RULES[rule])
+                    if b:
+                        r["public_date"] = pub(b)
+                        r["public_before_peak"] = r["public_date"] <= p["peak"]
+                        if rule == "brk":
+                            r["pub_fallback"] = int(b[:4]) not in (brk_filed or {})
+                    lst.append(r)
             if S:
                 for k in range(len(S["dates"])):
                     day = S["dates"][k]
@@ -952,34 +1054,22 @@ def infer_lead(src, cot):
                     d, _, _ = lead_series_reading(S, (_day(day) + dt.timedelta(days=1)).isoformat() if S["freq"] != "w" else day, back)
                     if d is not None:
                         pool.append(d)
-            npool = len(pool)
         null = draw_null(pool, li)
-        for r in rows:
+        for r in rows + rows_pub:
             r["pct"] = pct_rank(null, r.get("stat"))
-        cr = [r for r in rows if r["group"] == "crisis"]
-        dirs = [r["dir"] for r in cr]
-        ok, dd, n = consistent(dirs)
-        pcts = [r["pct"] for r in cr if r.get("pct") is not None]
-        mp = sum(pcts) / len(pcts) if pcts else None
-        lo, hi = PREREG["separable"]
-        sep = None if mp is None else (mp <= lo or mp >= hi)
-        g = grade(n, ok, separable=sep)
-        co = [r for r in rows if r["group"] == "correction"]
-        seen = {}
-        for r in co:                    # 登記後更動：同一筆讀數（例：2018 兩次修正都用 2017 年底）只算一次
-            key = (r.get("ya"), r.get("yb"), r.get("da"), r.get("db"))
-            if r["dir"] is not None and key in seen:
-                r["shared_with"] = seen[key]
-            elif r["dir"] is not None:
-                seen[key] = r["id"]
-        cd = [r["dir"] for r in co if r["dir"] is not None and not r.get("shared_with")]
-        out.append(dict(id=lid, name=name, want=want, rows=rows, n_crisis=n, consistent=ok, dir=dd, mean_pct=mp, separable=sep, grade=g,
-                        leave=(ok and dd == want), n_pool=npool, n_null=len(null),
-                        corr=dict(n=len(cd), leave=sum(1 for d in cd if d == want), other=sum(1 for d in cd if d != want))))
-    comp = [m for m in out if m["n_crisis"] >= 2]
-    good = [m for m in comp if m["grade"] == "有一點跡象" and m["leave"]]
-    card = "資料不足" if len(comp) < 2 else ("有一點跡象" if len(good) * 2 >= len(comp) else "看不出來")
-    return dict(peaks=peaks, measures=out, n_comp=len(comp), n_good=len(good), grade=card)
+        G = _lead_grade(rows, want)
+        GP = _lead_grade(rows_pub, want)
+        have = [r for r in rows if r.get("dir") is not None]
+        out.append(dict(id=lid, name=name, want=want, rows=rows, rows_pub=rows_pub, n_pool=len(pool), n_null=len(null), pub=GP,
+                        n_read=len(have), n_public=sum(1 for r in have if r.get("public_before_peak")), **G))
+    n_comp, n_good, card = _card(out)
+    pc, pg, card_pub = _card(out, "pub")
+    n_read = sum(m["n_read"] for m in out)
+    n_public = sum(m["n_public"] for m in out)
+    return dict(peaks=peaks, measures=out, n_comp=n_comp, n_good=n_good, grade=card, n_comp_pub=pc, n_good_pub=pg, grade_pub=card_pub,
+                n_read=n_read, n_public=n_public, pub_rules=PUB_RULES,
+                scope=("這一節問的是機構自己有沒有先動（部位日期早於高點），不是外人當時看不看得到。13F 在季末後 45 天才公布、Form PF 約半年後才公布（登記的延遲），"
+                       "所以即使機構先動了，外人在高點前多半看不到——能不能靠公開資料跟上，見「熱錢領先還是落後」那張卡的公布後版本。"))
 
 
 # ───────────────────────── 推論 4：現在的位置 ─────────────────────────
@@ -1164,6 +1254,10 @@ def lead_text(L):
                  + (f"修正組 {m['corr']['n']} 個高點裡往「先離開」方向的 {m['corr']['leave']} 個。" if m["corr"]["n"] else ""))
     INF.append(f"推論：危機高點可比的 {L['n_comp']} 個量裡，{L['n_good']} 個三個（或兩個）危機高點前都往「先離開」方向、而且和隨機對照分得開。"
                f"等級：{L['grade']}（樣本：危機高點 3 個、修正 {sum(1 for p in L['peaks'] if p['group'] == 'correction')} 個；比了 {len(L['measures'])} 個量）。")
+    if "grade_pub" in L:
+        F.append(f"公布日：{L['n_read']} 筆高點前讀數裡，高點前外人看得到（已公布）的 {L['n_public']} 筆。")
+        INF.append(f"只用高點前已公布的讀數（登記後新增的版本）：可比的 {L['n_comp_pub']} 個量裡 {L['n_good_pub']} 個在危機高點前都往「先離開」方向、而且和隨機對照分得開。"
+                   f"等級：{L['grade_pub']}（樣本：危機高點 3 個；比了 {len(L['measures'])} 個量）。")
     return F, INF
 
 
@@ -1195,8 +1289,10 @@ def summaries(R, L, N):
               if R["grade"] != "有一點跡象" else f"危機組 {R['n_cons']} 個動作每段同向（純運氣約 {fnum(R['expect'], 1)} 個）。",
               grade=R["grade"], n=f"危機 {len(cr)} 段、修正 {len(R['groups']['correction'])} 段")
     s3 = dict(question="大跌之前，機構有沒有先動？",
-              answer=(f"看不出「先知」：{L['n_comp']} 個可比的量裡 {L['n_good']} 個在危機高點前都先往撤退方向動、又和隨機日期分得開。"
-                      if L["grade"] != "有一點跡象" else f"{L['n_good']}／{L['n_comp']} 個量在危機高點前先往撤退方向動。"),
+              answer=((f"看不出「先知」：{L['n_comp']} 個可比的量裡 {L['n_good']} 個在危機高點前都先往撤退方向動、又和隨機日期分得開。"
+                       if L["grade"] != "有一點跡象" else f"{L['n_good']}／{L['n_comp']} 個量在危機高點前先往撤退方向動。")
+                      + (f"只用高點前已公布的讀數：{L['n_comp_pub']} 個裡 {L['n_good_pub']} 個（{L['grade_pub']}）；"
+                         f"{L['n_read']} 筆高點前讀數裡外人在高點前看得到的只有 {L['n_public']} 筆。" if "grade_pub" in L else "")),
               grade=L["grade"], n=f"危機高點 3 個、修正 {sum(1 for p in L['peaks'] if p['group'] == 'correction')} 個")
     hi = [r for r in N["rows"] if r.get("pct") is not None and r["pct"] >= 90]
     lo = [r for r in N["rows"] if r.get("pct") is not None and r["pct"] <= 10]
@@ -1288,12 +1384,19 @@ def _txt_rows(R):
                                     "f13_def": "five.f13.series[].w.bond＋cash＋commodity", "f13_put": "holdings years[].opts.PUT ÷（PUT＋CALL）"}[r["id"]],
                              how="每家一格：段前年底 → 低點附近年底（年資料規則）；持股 < 10 檔的年份不用")
         elif r["kind"] == "cftc" and r["id"] not in ("cot_equity", "cot_bond", "cot_fx", "cot_commodity"):
-            r["prov"] = dict(src=SRC["cot"], field=f"crisis[].insts.{r['id'][4:]}.d", how="段前 4 週（pre_rep）→ 段內低點（trough_rep）的淨部位占未平倉比變化；2006 年以前舊口徑、以後對沖基金口徑（crisis[].basis）")
+            r["prov"] = dict(src=SRC["cot"], field=f"crisis[].raw_insts.{r['id'][4:]}（b − a，原始值）", how="段前 4 週（pre_rep）→ 段內低點（trough_rep）的淨部位占未平倉比變化；2006 年以前舊口徑、以後對沖基金口徑（crisis[].basis）")
         elif r["kind"] == "price":
             r["prov"] = dict(src="data/raw/daily_cascade.json（Yahoo 日線，gfd/cot.py load_prices）", field=r["id"][3:],
                              how="部位日那一週的週五收盤；殖利率是 bp 變化，日圓是 USD/JPY 取倒數")
         elif r["kind"] == "nport":
             r["prov"] = dict(src=SRC["nport"], field=f"institutions[aqr,man].family[].markets.{r['id'][3:]}", how="（多 − 空）÷ 淨資產；季資料規則")
+
+
+def _pub_txt(r):
+    if not r.get("public_date") or r.get("dir") is None:
+        return ""
+    fb = "（沒有申報日，用年底 ＋ 60 天）" if r.get("pub_fallback") else ""
+    return (f"高點前已公布（{r['public_date']}）" if r["public_before_peak"] else f"高點時尚未公布（{r['public_date']} 才公布）") + fb
 
 
 def _txt_lead(L):
@@ -1308,6 +1411,16 @@ def _txt_lead(L):
             if r.get("shared_with"):
                 r["txt"] += "（和前一段共用同一筆讀數，不重複計）"
             r["pct_txt"] = f"隨機第 {fnum(r['pct'], 0)} 百分位" if r.get("pct") is not None else ""
+            r["pub_txt"] = _pub_txt(r)
+        for r in m.get("rows_pub") or []:
+            if m["id"].startswith("l_f13"):
+                r["txt"] = (f"{r['dir']}（{r['yb']} 年底：前一年{verb} {r['first']}/{r['n']} 家）" if r["n"] else "沒資料")
+            else:
+                r["txt"] = (f"{r['dir']} {_fmt_d('pp', r['d'])}（{r['da']}→{r['db']}）" if r.get("d") is not None else "沒資料")
+            r["pct_txt"] = f"隨機第 {fnum(r['pct'], 0)} 百分位" if r.get("pct") is not None else ""
+            r["pub_txt"] = _pub_txt(r)
+        if m.get("pub"):
+            m["pub"]["mean_pct_txt"] = fnum(m["pub"]["mean_pct"], 0) if m["pub"].get("mean_pct") is not None else "—"
         m["mean_pct_txt"] = fnum(m["mean_pct"], 0) if m.get("mean_pct") is not None else "—"
         m["prov"] = dict(src=SRC["prof"] if m["id"].startswith(("l_f13", "l_brk")) else SRC["hfagg"] if m["id"].startswith("l_pf") else SRC["cot"],
                          how=PREREG["lead_text"], null=PREREG["null_text"] + PREREG["lead_null_stat"])
@@ -1329,6 +1442,7 @@ def _txt_now(N):
 def build_site(root=ROOT, src=None, prices=None, meta=None):
     if src is None:
         src, meta = load_sources(root)
+        meta["brk_filed"] = load_brk_filed()
     if prices is None:
         prices = load_prices(root)
     cot = meta.get("cot")
@@ -1339,10 +1453,12 @@ def build_site(root=ROOT, src=None, prices=None, meta=None):
         if r["kind"] not in ("13f", "cftc", "price", "nport") or r["id"] in ("cot_equity", "cot_bond", "cot_fx", "cot_commodity"):
             r["prov"] = (src.get(r["id"]) or {}).get("prov")
     for r in R["rows"]:
-        if r["id"] in ("cot_equity", "cot_bond", "cot_fx", "cot_commodity"):
+        if r["id"] in ("cot_equity", "cot_bond", "cot_fx", "cot_commodity") and (src.get(r["id"]) or {}).get("prov", {}).get("rounded", True):
             r["note"] = COT_ROUND_NOTE
+        elif r["kind"] == "cftc" and any(c and c.get("raw") is False for c in r["cells"].values()):
+            r["note"] = "這一列有格子沒有原始值，是從 data/cot/site.json 已進位到一位的值判方向。"
     _txt_rows(R)
-    L = infer_lead(src, cot)
+    L = infer_lead(src, cot, trade_days=list((prices.get("spx") or [[]])[0] or []), brk_filed=meta.get("brk_filed") or {})
     N = infer_now(src)
     _txt_lead(L)
     _txt_now(N)
@@ -1420,6 +1536,9 @@ def markdown(site, extra=None):
     o += ["", "## 推論 3：大跌之前，機構有沒有先動？", "", "**資料顯示（事實）**", ""] + [f"- {t}" for t in L["facts"]]
     o += ["", "**推論與等級**", ""] + [f"- {t}" for t in L["infer"]]
     o += ["", f"- 窗口與對照：{PREREG['lead_text']}{PREREG['null_text']}", f"- {PREREG['lead_cap']}"]
+    if L.get("scope"):
+        o += [f"- **{L['scope']}**", "", "| 量 | 原版本等級 | 只用已公布讀數的等級 | 高點前讀數中已公布的 |", "|---|---|---|---|"]
+        o += [f"| {m['name']} | {m['grade']} | {m['pub']['grade']} | {m['n_public']}/{m['n_read']} |" for m in L["measures"]]
     o += ["", "## 推論 4：現在的位置（描述，不是預測）", "", f"**{N['warn']}**", ""]
     o += ["| 指標 | 現在 | 日期 | 自己歷史的百分位 | " + " | ".join(x["name"] for x in N["refs"]) + " |", "|---|---|---|---|" + "---|" * len(N["refs"])]
     for r in N["rows"]:
@@ -1583,6 +1702,30 @@ def selftest():
     ok(rr["first"] == "2019-12-31" and rr["n_hist"] == 3 and "5～5 家" in rr["hist"], f"13F 合計：只有 1 家的 2018 不進歷史（{rr.get('hist')}）")
     ok(all("以來這個指標" in r["trend"] for r in site["now"]["rows"] if r.get("cur") is not None), "推論 4 每列常駐走向（年底對年底上升幾年）")
     ok(len(POST_REG_CHANGES) >= 5 and all("2026-11-2" in x for x in POST_REG_CHANGES), "登記後的改動寫進 POST_REG_CHANGES")
+    # 2026-11-28 稽核後：方向用原始值、公布日規則、只用已公布讀數的版本
+    segx = dict(pre_rep="1998-08-25", trough_rep="1998-10-06", insts=dict(tbond=dict(a=8.6, b=9.6, d=1.0)),
+                raw_insts=dict(tbond=dict(a=8.604572806531467, b=9.604319676661515)))
+    cx = action_cells({}, segx, "cot_tbond", "cftc", "cftc_pp")
+    ok(cx["dir"] == "持平" and abs(cx["d"] - 0.999746870130048) < 1e-12, f"邊界值：原始 +0.9997 判持平（進位後的 +1.0 不拿來判）（{cx['dir']}）")
+    cy = action_cells({}, dict(segx, raw_insts={}), "cot_tbond", "cftc", "cftc_pp")
+    ok(cy["raw"] is False, "沒有原始值時標明是從已進位的值判的")
+    ok(make_pub("f13")("2019-12-31") == "2020-02-14", "公布日 13F：年底 ＋ 45 天（2019 年底 → 2020-02-14）")
+    ok(make_pub("pf")("2019-12-31") == "2020-06-28", "公布日 Form PF：季末 ＋ 180 天（2019Q4 → 2020-06-28）")
+    ok(make_pub("cot", ["2020-02-24", "2020-02-26", "2020-02-27"])("2020-02-18") == "2020-02-26" and make_pub("cot", [])("2020-02-18") == "2020-02-25",
+       "公布日 CFTC：部位日 ＋ 7 天後第一個收盤日（02-25 沒收盤 → 02-26）")
+    ok(make_pub("brk", brk_filed={2019: "2020-02-24"})("2019-12-31") == "2020-02-24" and make_pub("brk", brk_filed={})("2018-12-31") == "2019-03-01",
+       "公布日 波克夏：10-K 申報日；沒有申報日用年底 ＋ 60 天")
+    Sq = dict(freq="q", dates=[_qend(f"{y}Q{q}") for y in (2018, 2019) for q in (1, 2, 3, 4)], vals=[float(k) for k in range(8)])
+    d0, a0, b0 = lead_series_reading(Sq, "2020-02-19", 4)
+    d1, a1, b1 = lead_series_reading(Sq, "2020-02-19", 4, pub=make_pub("pf"))
+    ok(b0 == "2019-12-31" and b1 == "2019-06-30" and a1 == "2018-06-30", f"只用已公布讀數：Form PF 退到 2019Q2（{b1}）")
+    m13 = next(m for m in L["measures"] if m["id"] == "l_f13_tech")
+    rp = {r["id"]: r for r in m13["rows_pub"]}
+    ro = {r["id"]: r for r in m13["rows"]}
+    ok(ro["r2"]["yb"] == 2021 and not ro["r2"]["public_before_peak"] and rp["r2"]["yb"] == 2020 and rp["r2"]["public_before_peak"],
+       "只用已公布讀數：13F 高點 2022-01-04 時 2021 年底還沒公布 → 用再前一期 2020 年底")
+    ok(ro["c3"]["public_before_peak"] and ro["c3"]["public_date"] == "2020-02-14", "13F 2019 年底在 2020-02-14 公布、高點 2020-02-18 前看得到")
+    ok("grade_pub" in L and L["grade_pub"] in GRADES and all(m["pub"]["grade"] in GRADES for m in L["measures"]), "兩個版本都照同一套等級規則")
     md = markdown(site)
     ok("## 總表" in md and "推論 1" in md and "推論 3" in md and "推論 4" in md, "--md 有總表與三條推論")
     ok(all(w not in md for w in ("@", "mailto")), "--md 沒有 email")

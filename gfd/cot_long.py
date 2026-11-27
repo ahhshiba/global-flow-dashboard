@@ -682,6 +682,11 @@ def assemble(Pt, Pl, prices, fed_events, segs, spx_dd_of, extras, events, files)
         c = got[0]
         c["basis"] = basis
         enrich(c, g, P, prices, spx_dd_of, extras, lib)
+        # 2026-11-28（推論分頁稽核）：只新增鍵 raw_insts＝段前 4 週與低點那週的淨部位占未平倉比原始值（沒有進位），既有鍵的值不變；
+        # 推論分頁用它判方向（insts 的 d 已進位到一位，拿來和 ±1 門檻比會判錯，例：+0.9997 → +1.0）
+        i0, i1 = P["dates"].index(c["pre_rep"]), P["dates"].index(c["trough_rep"])
+        c["raw_insts"] = {x["id"]: dict(a=float(P["S"][x["id"]]["npct"][i0]), b=float(P["S"][x["id"]]["npct"][i1]))
+                          for x in C.INSTRUMENTS if P["S"][x["id"]]["npct"][i0] is not None and P["S"][x["id"]]["npct"][i1] is not None}
         rows.append(c)
         if basis == "tff" and Pl["dates"]:
             la = C.crisis_table(Pl, [g], None)
@@ -719,6 +724,8 @@ def assemble(Pt, Pl, prices, fed_events, segs, spx_dd_of, extras, events, files)
                            z_first=next((Pl["dates"][i] for i in range(len(Pl["dates"])) if any(Pl["comp"][m][i] is not None for m, _ in C.MARKETS)), None),
                            weekly=dict(dates=Pl["dates"], comp={m: [C.r(v, 2) for v in Pl["comp"][m]] for m, _ in C.MARKETS},
                                        pos={m: [C.r(v, 2) for v in Pl["pos"][m]] for m, _ in C.MARKETS}),
+                           # 2026-11-28 只新增：市場合成淨部位的原始值（沒有進位；推論分頁判方向與相減用），weekly.pos 不變
+                           pos_raw={m: [float(v) if v is not None and v == v else None for v in Pl["pos"][m]] for m, _ in C.MARKETS},
                            insts=[dict(id=x["id"], codes=[dict(code=c, a=a, b=b, w=w) for c, a, b, w in LEGACY.get(x["id"], [])],
                                        first=next((Pl["dates"][i] for i, v in enumerate(Pl["S"][x["id"]]["npct"]) if v is not None), None),
                                        weeks=sum(1 for v in Pl["S"][x["id"]]["npct"] if v is not None)) for x in C.INSTRUMENTS],
