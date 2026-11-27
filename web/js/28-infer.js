@@ -175,10 +175,9 @@ window.INFER_SECTIONS.push({
     infBlocks(host, { question: M.summary.question, facts: M.facts, infer: M.infer, grade: M.grade, n: M.summary.n,
       limits: [...D.traps, `一共比了 ${M.n_comp} 個（危機組有 2 段以上可比的）資金動作；價格只是背景、不算進去。持平門檻：期貨淨部位 ±1 個百分點、比例 ±1 個百分點、13F 總值與淨買賣 ±5%、PUT 占比 ±5 個百分點。`] });
     host.append(h("h4", { class: "inf-h4" }, "直接回答會議的問題：跌 50% 時，錢去哪裡？"),
+      infDd50(M),
       h("p", { class: "inf-warn ces-warn" }, `只有跌幅 ≥ ${infRound(M.dd50.thr, 0)}% 的段才列：${M.dd50.segs.map(infSegName).join("、")}。這是那 ${M.dd50.segs.length} 段實際發生的變化，不是預測。`),
-      infList(M.dd50_facts, "inf-dd50"),
-      h("h4", { class: "inf-h4" }, "跌 70% 時呢？"),
-      h("p", { class: "inf-warn ces-warn inf-dd70" }, M.dd70.text),
+      h("p", { class: "inf-warn ces-warn inf-dd70" }, h("b", {}, "跌 70% 時："), M.dd70.text),
       h("h4", { class: "inf-h4" }, "動作 × 事件（危機組；格子＝段前 → 低點附近，下面小字是段前 → 段後）"),
       infMatrix(M, M.groups.crisis, true),
       infCorrTest(M),
@@ -187,6 +186,40 @@ window.INFER_SECTIONS.push({
       h("p", { class: "note" }, D.round_note));
   },
 });
+
+/* 判準與登記後的改動：一條一個 <li>，日期粗體開頭（常駐，不收進點開） */
+function infPostReg(D) {
+  const L = D.post_reg || [];
+  if (!L.length) return h("div", { class: "inf-postreg" }, h("p", {}, h("b", {}, "判準："), `${D.registered} 先寫進程式並 commit，之後才對真資料跑。登記後沒有改過判準。`));
+  return h("div", { class: "inf-postreg" },
+    h("p", {}, h("b", {}, "判準："), `${D.registered} 先寫進程式並 commit，之後才對真資料跑。登記後的改動共 ${L.length} 條（都在看過結果之後，逐條如下）：`),
+    h("ul", { class: "tw-notes inf-postreg-list" }, L.map((x) => {
+      const m = String(x).match(/^(\d{4}-\d{2}-\d{2})(.*)$/s);
+      return h("li", {}, ...(m ? [h("b", {}, m[1]), m[2]] : [x]));
+    })));
+}
+/* 跌 50%：一張表（列＝動作，價格背景放最上面；欄＝兩段＋兩段方向是否相同）。格子文字直接用矩陣裡 Python 進位好的文字 */
+function infDd50(M) {
+  const segs = M.dd50.segs;
+  const byId = Object.fromEntries([...M.prices, ...M.rows].map((r) => [r.id, r]));
+  const order = [...M.dd50.rows.filter((r) => r.kind === "price"), ...M.dd50.rows.filter((r) => r.kind !== "price")];
+  const same = (r) => {
+    const ds = segs.map((s) => ((r.cells || {})[s.id] || {}).dir);
+    const got = ds.filter((d) => d != null);
+    if (got.length < 2) return "只有一段有資料";
+    if (got.every((d) => d === "↑")) return "↑↑";
+    if (got.every((d) => d === "↓")) return "↓↓";
+    return "不同";
+  };
+  const rows = order.map((x) => {
+    const r = byId[x.id];
+    return h("tr", { "data-dd50": x.id }, h("td", {}, x.name, x.kind === "price" ? h("span", { class: "sub" }, "背景（價格，不是資金）") : null),
+      ...segs.map((s) => h("td", {}, (r && r.txt && r.txt[s.id]) || "沒資料")), h("td", { class: "n" }, r ? same(r) : "—"));
+  });
+  return h("div", { class: "tbl-wrap inf-dd50" }, h("table", { class: "data inf-dd50-t" },
+    h("thead", {}, h("tr", {}, h("th", {}, "動作"), ...segs.map((s) => h("th", {}, infSegName(s))), h("th", {}, "兩段方向是否相同"))),
+    h("tbody", {}, rows)));
+}
 
 /* 修正組逐動作的符號檢定（登記後新增，見 POST_REG_CHANGES） */
 function infCorrTest(M) {
@@ -262,8 +295,7 @@ function infDraw(root) {
   if (D) {
     g.append(h("div", { class: "span-12 inf-top ces-warn" }, h("b", {}, "先看限制（常駐）："), infList(D.limits),
       h("p", {}, h("b", {}, "等級規則："), D.grade_rules.map((x) => `「${x.grade}」＝${x.rule}`).join(" ")),
-      h("p", { class: "inf-postreg" }, h("b", {}, "判準："), `${D.registered} 先寫進程式並 commit，之後才對真資料跑。`,
-        D.post_reg && D.post_reg.length ? `登記後的改動：${D.post_reg.join("；")}` : "登記後沒有改過判準。")));
+      infPostReg(D)));
   } else {
     g.append(h("p", { class: "empty span-12" }, "推論分頁還沒有資料（先執行 python3 gfd.py analyze）。"));
   }
