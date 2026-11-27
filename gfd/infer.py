@@ -73,6 +73,8 @@ POST_REG_CHANGES = [
     "2026-11-28（看過結果之後新增）推論 3 分清楚「機構自己有沒有先動」與「外人當時看不看得到」：每一筆高點前讀數加公布日與 public_before_peak"
     "（13F 年底 ＋ 45 天、Form PF 季末 ＋ 180 天、CFTC 部位日 ＋ 7 天後第一個收盤、波克夏 10-K 申報日，沒有就年底 ＋ 60 天）；"
     "另外並列「只用高點前已公布的讀數」版本（還沒公布的換成當時已公布的最近一筆，13F 用再前一期），隨機對照用同一組抽樣，等級照同一套規則。原版本保留。",
+    "2026-11-28（獨立稽核後修正錯誤）推論 3 的 CFTC 公布日原本誤用回測進場延遲（部位日 ＋ 7 天後第一個收盤），因此頁面寫「CFTC 高點前外人看得到 0 筆」是錯的；"
+    "改成部位日 ＋ 3 天（當週週五公布），政府停擺期間取 SHUTDOWNS 清單的結束日。「只用高點前已公布的讀數」版本的 CFTC 讀數改取公布日 ≤ 高點的最近一個部位日重算；原版本（機構自己有沒有先動）的數字不變。",
     "2026-11-28（看過結果之後）同一組裡兩段用到同一筆讀數（例：2018 年兩次修正的高點前讀數都是 2017 年底）只算一次，後面那段標「共用同一筆」。"
     "推論 1 的危機組與修正組 k/n、推論 3 的修正組計數因此重算；推論 1 的危機組沒有共用的讀數，k/n 不變。",
     "2026-11-28（看過結果之後，不改數字與等級）推論 4 每一列常駐寫出自己的走向（年底對年底上升幾年；上升年數 ≥ 75%＝「大致逐年上升」）與是不是歷史最高／最低："
@@ -907,11 +909,13 @@ def lead_series_reading(S, peak, back, pub=None):
 PUB_RULES = dict(
     f13="13F：季末（這裡是年底）＋ 45 天",
     pf=f"Form PF（OFR 合計）：季末 ＋ {180} 天（規格 Q 登記的延遲）",
-    cot="CFTC：部位日（週二）＋ 7 天後第一個收盤日（S&P 500 有收盤的日子）",
+    cot=("CFTC：部位日（週二）＋ 3 天＝當週週五公布；部位日落在政府停擺期間（gfd/cot.py SHUTDOWNS）的，公布日取停擺清單記的結束日（補發的確切日期沒有查證，這是最早可能的日子）；"
+         "清單沒有涵蓋的假日延後（例：週五假日延到下週一）不處理。這是公布日，和「熱錢部位」檢定卡用的回測進場延遲（部位日 ＋ 7 天後第一個收盤）是兩件事"),
     brk="波克夏：當年度 10-K 的申報日（快取的 SEC submissions）；查不到申報日的年度用年底 ＋ 60 天（表上標明）",
 )
 PF_LAG_DAYS = 180
 F13_LAG_DAYS = 45
+COT_PUB_DAYS = 3                # CFTC 週二部位、當週週五公布（2026-11-28 稽核後修正：原本誤用回測進場延遲 ＋ 7 天）
 BRK_FALLBACK_DAYS = 60
 
 
@@ -926,11 +930,13 @@ def make_pub(kind, trade_days=None, brk_filed=None):
     if kind == "pf":
         return lambda d: _plus(d, PF_LAG_DAYS)
     if kind == "cot":
-        td = trade_days or []
+        from . import cot as CT
         def f(d):
-            x = _plus(d, 7)
-            k = bisect.bisect_left(td, x)
-            return td[k] if k < len(td) else x
+            x = _plus(d, COT_PUB_DAYS)
+            for a, b, _ in CT.SHUTDOWNS:          # 停擺期間：公布日取清單記的結束日
+                if a <= d <= b:
+                    x = max(x, b)
+            return x
         return f
     if kind == "brk":
         fl = brk_filed or {}
@@ -1066,8 +1072,16 @@ def infer_lead(src, cot, trade_days=None, brk_filed=None):
     pc, pg, card_pub = _card(out, "pub")
     n_read = sum(m["n_read"] for m in out)
     n_public = sum(m["n_public"] for m in out)
+    by = {}
+    for m in out:
+        k = "13F" if m["id"].startswith("l_f13") else "波克夏" if m["id"] == "l_brk_cash" else "Form PF" if m["id"].startswith("l_pf") else "CFTC"
+        a = by.setdefault(k, [0, 0])
+        a[0] += m["n_public"]
+        a[1] += m["n_read"]
+    pub_count_txt = (f"{n_read} 筆高點前讀數裡，高點前外人看得到（已公布）的有 {n_public} 筆："
+                     + "、".join(f"{k} {a}/{b}" for k, (a, b) in by.items()) + "。")
     return dict(peaks=peaks, measures=out, n_comp=n_comp, n_good=n_good, grade=card, n_comp_pub=pc, n_good_pub=pg, grade_pub=card_pub,
-                n_read=n_read, n_public=n_public, pub_rules=PUB_RULES,
+                n_read=n_read, n_public=n_public, pub_by=by, pub_count_txt=pub_count_txt, pub_rules=PUB_RULES,
                 scope=("這一節問的是機構自己有沒有先動（部位日期早於高點），不是外人當時看不看得到。13F 在季末後 45 天才公布、Form PF 約半年後才公布（登記的延遲），"
                        "所以即使機構先動了，外人在高點前多半看不到——能不能靠公開資料跟上，見「熱錢領先還是落後」那張卡的公布後版本。"))
 
@@ -1255,7 +1269,7 @@ def lead_text(L):
     INF.append(f"推論：危機高點可比的 {L['n_comp']} 個量裡，{L['n_good']} 個三個（或兩個）危機高點前都往「先離開」方向、而且和隨機對照分得開。"
                f"等級：{L['grade']}（樣本：危機高點 3 個、修正 {sum(1 for p in L['peaks'] if p['group'] == 'correction')} 個；比了 {len(L['measures'])} 個量）。")
     if "grade_pub" in L:
-        F.append(f"公布日：{L['n_read']} 筆高點前讀數裡，高點前外人看得到（已公布）的 {L['n_public']} 筆。")
+        F.append(f"公布日：{L['pub_count_txt']}")
         INF.append(f"只用高點前已公布的讀數（登記後新增的版本）：可比的 {L['n_comp_pub']} 個量裡 {L['n_good_pub']} 個在危機高點前都往「先離開」方向、而且和隨機對照分得開。"
                    f"等級：{L['grade_pub']}（樣本：危機高點 3 個；比了 {len(L['measures'])} 個量）。")
     return F, INF
@@ -1539,6 +1553,7 @@ def markdown(site, extra=None):
     if L.get("scope"):
         o += [f"- **{L['scope']}**", "", "| 量 | 原版本等級 | 只用已公布讀數的等級 | 高點前讀數中已公布的 |", "|---|---|---|---|"]
         o += [f"| {m['name']} | {m['grade']} | {m['pub']['grade']} | {m['n_public']}/{m['n_read']} |" for m in L["measures"]]
+        o += ["", f"- {L['pub_count_txt']}", "- 公布日規則：" + "；".join(L["pub_rules"].values()) + "。"]
     o += ["", "## 推論 4：現在的位置（描述，不是預測）", "", f"**{N['warn']}**", ""]
     o += ["| 指標 | 現在 | 日期 | 自己歷史的百分位 | " + " | ".join(x["name"] for x in N["refs"]) + " |", "|---|---|---|---|" + "---|" * len(N["refs"])]
     for r in N["rows"]:
@@ -1711,8 +1726,11 @@ def selftest():
     ok(cy["raw"] is False, "沒有原始值時標明是從已進位的值判的")
     ok(make_pub("f13")("2019-12-31") == "2020-02-14", "公布日 13F：年底 ＋ 45 天（2019 年底 → 2020-02-14）")
     ok(make_pub("pf")("2019-12-31") == "2020-06-28", "公布日 Form PF：季末 ＋ 180 天（2019Q4 → 2020-06-28）")
-    ok(make_pub("cot", ["2020-02-24", "2020-02-26", "2020-02-27"])("2020-02-18") == "2020-02-26" and make_pub("cot", [])("2020-02-18") == "2020-02-25",
-       "公布日 CFTC：部位日 ＋ 7 天後第一個收盤日（02-25 沒收盤 → 02-26）")
+    ok(make_pub("cot")("2020-02-18") == "2020-02-21", "公布日 CFTC：週二部位 → 當週週五公布（2020-02-18 → 02-21）")
+    ok(make_pub("cot")("2019-01-08") == "2019-03-05" and make_pub("cot")("2019-03-12") == "2019-03-15", "公布日 CFTC：停擺期間取清單的結束日（2019-01-08 → 2019-03-05），停擺後照常週五")
+    Sw = dict(freq="w", dates=["2020-01-28", "2020-02-04", "2020-02-11", "2020-02-18"], vals=[0.0, 1.0, 2.0, 3.0])
+    ok(lead_series_reading(Sw, "2020-02-19", 1, pub=make_pub("cot"))[2] == "2020-02-11" and lead_series_reading(Sw, "2020-02-21", 1, pub=make_pub("cot"))[2] == "2020-02-18",
+       "只用已公布讀數：CFTC 高點 02-19 時 02-18 的部位還沒公布（02-21）→ 用 02-11；高點在 02-21 就用 02-18")
     ok(make_pub("brk", brk_filed={2019: "2020-02-24"})("2019-12-31") == "2020-02-24" and make_pub("brk", brk_filed={})("2018-12-31") == "2019-03-01",
        "公布日 波克夏：10-K 申報日；沒有申報日用年底 ＋ 60 天")
     Sq = dict(freq="q", dates=[_qend(f"{y}Q{q}") for y in (2018, 2019) for q in (1, 2, 3, 4)], vals=[float(k) for k in range(8)])
