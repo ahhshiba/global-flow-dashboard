@@ -28,7 +28,8 @@
      沒有命中任何 CUSIP 的規則只列出（通過，附註）。
   A10 分類合理性（待人工核對，不判不符）：用和規則表無關的獨立線索（名稱／title 含 BOND、TREASURY、GOLD、CURRENCY、BITCOIN…）
      找「線索說是 X、被判成 Y」的 CUSIP，逐一列出、依歷年最大市值排序；etf_class_review.csv 標「寫法衝突」的 CUSIP 也逐一列出（依市值）；
-     規則表檔頭的說明（取市值最大的那種寫法）與程式行為（取規則表排最前面的那條）不同而判到不同類別的 CUSIP 也列出。
+     （第二輪：規則表檔頭已改成和程式一致，原本「檔頭說明 vs 程式」的列表拿掉；另加 [fund_issuer] 的正反測例重跑與兩份可疑清單：
+     被 [fund_issuer] 認成基金但 title／名稱像一般公司、名稱像 ETF 發行信託卻仍被當個股。）
  brknote（類別 I）
   B1 每年：附註頁檔名＝本檔自己從 FilingSummary.xml 找到的「Investments in fixed maturity securities」全文頁；受理號＝資產負債表那一年的受理號。
   B2 每年每類：列名、小標（group）完全相等；當年底一段 Fair Value 欄（money）；占附註合計（frac）；類數完全相等。
@@ -128,6 +129,21 @@ def load_rules(path):
     return rules, cus
 
 
+def load_issuer(path):
+    """規則表的 [fund_issuer]（2026-11-27 加）：ETF 發行信託名稱的正規式、正反測例。名稱那一段（| 之前）命中就認成基金。"""
+    d = tomllib.loads(pathlib.Path(path).read_text(encoding="utf-8")).get("fund_issuer") or {}
+    bad = []
+    try:
+        rx = re.compile(d["pattern"]) if d.get("pattern") else None
+    except re.error as x:
+        rx, _ = None, bad.append(f"pattern 編譯不過：{x}")
+    return dict(rx=rx, pattern=d.get("pattern"), ex=list(d.get("examples") or []), not_=list(d.get("not_examples") or []), bad=bad)
+
+
+def issuer_hit(I_, text):
+    return bool(I_ and I_.get("rx") is not None and I_["rx"].search(text.split(" | ", 1)[0]))
+
+
 def text_of(name, title):
     # 規則表檔頭：比對文字＝「發行人名稱 | titleOfClass」轉大寫、連續空白縮成一個
     return " ".join(f"{name or ''} | {title or ''}".upper().split())
@@ -143,17 +159,25 @@ def match(rules, text, fund):
 class Classes:
     """每個 CUSIP（前 8 碼）判一次：所有機構年的所有寫法一起看（照 inst_five 的規格寫法另寫一次）。"""
 
-    def __init__(self, rules, cus, stocks, S):
-        self.rules, self.cus, self.S = rules, cus, S
+    def __init__(self, rules, cus, stocks, S, issuer=None):
+        self.rules, self.cus, self.S, self.issuer = rules, cus, S, issuer
+        self.secfund = collections.defaultdict(bool)        # 產業分類認成基金
+        self.issfund = collections.defaultdict(bool)        # [fund_issuer] 名稱命中
+        self.maxv = {}
         self.var = collections.defaultdict(collections.Counter)
         self.fund = collections.defaultdict(bool)
         for st in stocks:
             for k, v in st.items():
                 if k.endswith(":PRN"):
                     continue
-                self.var[k][text_of(v["name"], v.get("cls", ""))] += v["value"]
-                if not self.fund[k] and S.sector(v, k) == FUND:
-                    self.fund[k] = True
+                tx = text_of(v["name"], v.get("cls", ""))
+                self.var[k][tx] += v["value"]
+                self.maxv[k] = max(self.maxv.get(k, 0.0), v["value"])
+                if not self.secfund[k] and S.sector(v, k) == FUND:
+                    self.secfund[k] = True
+                if not self.issfund[k] and issuer_hit(issuer, tx):
+                    self.issfund[k] = True
+                self.fund[k] = self.secfund[k] or self.issfund[k]
         self.memo = {}
         self.order = {r["id"]: r["i"] for r in rules}
 
@@ -233,9 +257,16 @@ def chk_see(book, cat, sent, what, pts, small=4, **kw):
         ok = bool(m) and m.group(1) == P[0][0] and _close_txt(m.group(2), P[0][1])
         (book.passed if ok else book.failed)(cat, item, sent, f"只有 1 期 {P[0]}", **kw)
         return
-    if max(abs(v) for _, v in P) < 0.0005:
+    if all(v == 0 for _, v in P):
         exp = f"{what}：{P[0][0]}～{P[-1][0]} 每一期都是 0%（這個來源裡沒有這一類）。"
         (book.passed if sent == exp else book.failed)(cat, item, sent, exp, **kw)
+        return
+    if max(v for _, v in P) - min(v for _, v in P) < 0.0005:
+        # 2026-11-27 規格變更：幾乎不變（最高−最低 < 0.05 個百分點）→「起點期～終點期 每一期都是 X%。」；X 照印出來的位數對每一期（最後一期）
+        m = re.fullmatch(rf"{re.escape(what)}：(.+?)～(.+?) 每一期都是 ({PCT})。", sent or "")
+        ok = bool(m) and m.group(1) == P[0][0] and m.group(2) == P[-1][0] and _close_txt(m.group(3), P[-1][1])
+        (book.passed if ok else book.failed)(cat, item + "（幾乎不變）", sent, f"{P[0][0]}～{P[-1][0]} 最後一期 {100 * P[-1][1]:.4f}%（範圍 {100 * (max(v for _, v in P) - min(v for _, v in P)):.4f}pp）",
+                                            tol="句子印出來的位數（半個顯示單位）", **kw)
         return
     m = re.fullmatch(rf"{re.escape(what)}：(?P<L0>.+?) (?P<p0>{PCT}) → (?P<L1>.+?) (?P<p1>{PCT})；最高 (?P<Lh>.+?) (?P<ph>{PCT})、最低 (?P<Ll>.+?) (?P<pl>{PCT})；"
                      rf"相鄰兩期變化最大的是 (?P<La>.+?) → (?P<Lb>.+?)（(?P<sg>[+−])(?P<d>\d+\.\d) 個百分點）。(?:只有 (?P<n>\d+) 期，樣本少。)?", sent or "")
@@ -333,8 +364,10 @@ def audit(book, prof, files, review, R13, NPO, BSM, H, rules_path, nport_site, l
     Ck = book.check
     R, S = R13["R"], R13["S"]
     rules, cus = load_rules(rules_path)
-    C = Classes(rules, cus, R["stock"].values(), S)
+    issuer = load_issuer(rules_path)
+    C = Classes(rules, cus, R["stock"].values(), S, issuer)
     audit_rules(book, rules, cus, C, review)
+    audit_issuer(book, issuer, C)
     npsite = {i["key"]: i for i in (nport_site or {}).get("institutions") or []}
     focus = prof.get("focus") or []
     my_series = {}
@@ -486,6 +519,7 @@ def audit(book, prof, files, review, R13, NPO, BSM, H, rules_path, nport_site, l
                     Ck(CAT, "13F 分母文字的日期", dm.group(2), last["report"], **lkw)
                 else:
                     book.failed(CAT, "13F 分母文字", s.get("denom"), "13F 股票部位市值 $…（日期）", **lkw)
+                Ck(CAT, "13F 整條是 0（flat0，網頁不畫圖）", s.get("flat0"), all(p["M"]["val"][m_] == 0 for p in mine if p), **lkw)
                 chk_see(book, CAT, s["see"], f"13F 看穿 ETF 後的{ZH[m_]}比重",
                         [(p["label"], p["M"]["val"][m_] / p["M"]["eq"] if p["M"]["eq"] else None) for p in mine if p], **lkw)
                 if m_ in ("equity", "bond"):
@@ -519,6 +553,7 @@ def audit(book, prof, files, review, R13, NPO, BSM, H, rules_path, nport_site, l
                     Ck(CAT, "N-PORT 分母文字的季", dm.group(3), q, **lkw)
                 else:
                     book.failed(CAT, "N-PORT 分母文字", s.get("denom"), "這 n 檔基金淨資產合計 $…（季）", **lkw)
+                Ck(CAT, "N-PORT 多空整條是 0（flat0）", s.get("flat0"), all(not (ff["m"][m_][0] or ff["m"][m_][1]) for _, ff in npser), **lkw)
                 chk_nport_see(book, s["see"], ZH[m_], [(qq, ff["m"][m_][0] / ff["nav"], ff["m"][m_][1] / ff["nav"], (ff["m"][m_][0] - ff["m"][m_][1]) / ff["nav"],
                                                          len(ff["funds"])) for qq, ff in npser], **lkw)
                 if m_ == "fx":
@@ -675,6 +710,55 @@ def audit_rules(book, rules, cus, C, review):
                     note="沒有命中任何 CUSIP" if not n.get(r["id"]) else "", tol="只列出、不設門檻")
 
 
+# ───────────────────────── A9b：[fund_issuer] 本身 ─────────────────────────
+TITLE_CO = re.compile(r"\|\s*(COM\b|COMMON|CL [A-Z]\b|CLASS [A-Z]\b|ADR|ADS\b|SPONSORED|SPON ADR|ORD\b|ORDINARY|SH BEN INT|UNIT LTD|REIT)")
+NAME_CO = re.compile(r"\b(INC|CORP|CORPORATION|LTD|PLC|CO|COMPANY|HLDGS|HOLDINGS|GROUP|BANCORP|N ?V|S ?A|AG)\b")
+ETF_ISSUER = re.compile(r"\bETF\b|\bETN\b|\bFUNDS?\b|\bFDS?\b|ISHARES|SPDR|PROSHARES|POWERSHARES|VANGUARD|WISDOMTREE|DIREXION|IPATH|STRATEGIC TR|EXCH(ANGE)?[- ]TRAD|"
+                        r"\bETF TR|INDEX SHS|\bSER(IES)? TR|\bPORTFOLIOS?\b|\bSHARES TR|\bTR II\b")
+
+
+def audit_issuer(book, I_, C):
+    sub = "settings/etf_asset_class.toml｜[fund_issuer]"
+    if not I_ or not I_.get("pattern"):
+        book.unverifiable(CAT, "[fund_issuer]", None, "規則表沒有 [fund_issuer]", subject=sub)
+        return
+    (book.failed if I_["bad"] else book.passed)(CAT, "[fund_issuer] 格式（pattern 編譯得過、有正反測例）", I_["pattern"][:120], "；".join(I_["bad"]) or "格式正確", subject=sub)
+    for e in I_["ex"]:
+        nm, _, tl = e.partition(" | ")
+        h = issuer_hit(I_, text_of(nm, tl))
+        (book.passed if h else book.failed)(CAT, "正測例要認成基金（重跑）", e, h, subject=sub)
+    for e in I_["not_"]:
+        nm, _, tl = e.partition(" | ")
+        h = issuer_hit(I_, text_of(nm, tl))
+        (book.failed if h else book.passed)(CAT, "反測例不能認成基金（重跑）", e, h, subject=sub)
+    only = [k for k in C.var if C.issfund[k] and not C.secfund[k]]
+    book.passed(CAT, "只因為 [fund_issuer] 才認成基金的 CUSIP 數（只列出）", len(only), len(only), subject=sub, tol="只列出、不設門檻")
+    out = []
+    for k in only:
+        txt = " ‖ ".join(C.var[k])
+        why = []
+        if TITLE_CO.search(txt):
+            why.append("title 像一般公司股票（COM／CL A／ADR／ORD…）")
+        if NAME_CO.search(" ‖ ".join(t.split(" | ")[0] for t in C.var[k])):
+            why.append("名稱有公司型態字（INC／CORP／LTD…）")
+        if why:
+            out.append((C.maxv.get(k, 0), k, "；".join(why), C.decide(k)))
+    out.sort(key=lambda x: (-x[0], x[1]))
+    for mv, k, why, D in out:
+        book.review(CAT, "[fund_issuer] 認成基金、但看起來像一般公司", f"{ZH[D['cls']]}（規則 {D['rule']}）", why, subject=f"{D['top']}（{k}）",
+                    note=f"歷年最大市值 {usd_short(mv)}", source=sub, tol="獨立線索，只列出")
+    out = []
+    for k, V in C.var.items():
+        D = C.decide(k)
+        names = " ‖ ".join(t.split(" | ")[0] for t in V)
+        if D["rule"] == "stock" and ETF_ISSUER.search(names) and not NAME_CO.search(names):
+            out.append((C.maxv.get(k, 0), k, D))
+    out.sort(key=lambda x: (-x[0], x[1]))
+    for mv, k, D in out:
+        book.review(CAT, "發行人像 ETF 信託、但仍被當個股", "股市（規則 stock）", "名稱像 ETF 發行信託（獨立線索）、產業分類與 [fund_issuer] 都沒認成基金", subject=f"{D['top']}（{k}）",
+                    note=f"歷年最大市值 {usd_short(mv)}", source=sub, tol="獨立線索，只列出")
+
+
 # ───────────────────────── A7／A8／A10：跨機構摘要、覆核表、分類合理性 ─────────────────────────
 def usd_short(v):
     return f"${v / 1e9:,.2f}B" if v >= 1e9 else f"${v / 1e6:,.1f}M"
@@ -801,10 +885,7 @@ def audit_sense(book, C, meta, maxall, review):
     for mv, r in cf:
         book.review(CAT, "寫法衝突（同一 CUSIP 不同寫法判到不同類別）", f"{r['cls_zh']}（規則 {r['rule']}）", f"其他寫法判到：{r['conflict']}",
                     subject=f"{r['name']} | {r['title']}（{r['cusip8']}）", note=f"歷年最大市值 {usd_short(mv)}；出現在 {r['insts']}；寫法 {r['n_variants']} 種", source=src)
-    dd = sorted(((meta.get(kk, {}).get("maxv", 0), kk, D) for kk, D in C.memo.items() if D.get("doc_cls") and D["doc_cls"] != D["cls"]), key=lambda t: (-t[0], t[1]))
-    for mv, kk, D in dd:
-        book.review(CAT, "規則表檔頭說明與程式行為不同（取市值最大寫法 vs 取規則表最前面那條）", f"程式：{ZH[D['cls']]}（{D['rule']}）", f"照檔頭說明：{ZH[D['doc_cls']]}",
-                    subject=f"{D['top']}（{kk}）", note=f"歷年最大市值 {usd_short(mv)}", source="settings/etf_asset_class.toml 檔頭")
+    # （2026-11-27 第二輪：規則表檔頭已改成和程式一致——所有寫法裡取規則表排最前面命中的那條——「檔頭說明 vs 程式」的列表不再適用，拿掉）
 
 
 def read_review(path):

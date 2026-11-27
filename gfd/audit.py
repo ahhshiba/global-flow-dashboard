@@ -646,6 +646,26 @@ def selftest_five(ok):
     # 規則表測例重跑、合理性線索
     rl, cus = AF.load_rules(rules)
     ok(all(AF.match(rl, AF.text_of(*r["example"].partition(" | ")[::2]), True)["id"] == r["id"] for r in rl), f"規則表 {len(rl)} 條的測例用稽核自己的比對程式都命中自己")
+    iss = AF.load_issuer(rules)
+    b = K.Book()
+    AF.audit_issuer(b, iss, AF.Classes(rl, cus, keep["stock"].values(), _Sec(), iss))
+    ok(iss["rx"] is not None and not [r for r in b.rows if r["result"] == K.FAIL], f"[fund_issuer]：{len(iss['ex'])} 個正測例、{len(iss['not_'])} 個反測例用稽核自己的比對重跑都對")
+    b = K.Book()
+    AF.audit_issuer(b, dict(iss, not_=iss["not_"] + ["SCHWAB STRATEGIC TR | COM"]), AF.Classes(rl, cus, [], _Sec(), iss))
+    ok(any(r["result"] == K.FAIL and "反測例" in r["item"] for r in b.rows), "反測例被 [fund_issuer] 命中 → 不符")
+    stI = {"80852486": S("SCHWAB STRATEGIC TR", "SHT TM US TRES", 10.0, "808524862"), "11111111": S("SCHWAB STRATEGIC TR", "COM", 5.0, "111111111"),
+           "22222222": S("ANGEL OAK FUNDS TRUST", "OAK ULTRASHORT", 3.0, "222222222")}
+    CI = AF.Classes(rl, cus, [stI], _Sec(), iss)
+    ok(CI.classify("80852486") == ("bond", "bond") and CI.issfund["80852486"] and not CI.secfund["80852486"], "發行人名稱命中 [fund_issuer] → 認成基金、依規則判債市（不是個股）")
+    b = K.Book()
+    AF.audit_issuer(b, iss, CI)
+    its = {r["item"] for r in b.rows if r["result"] == K.REVIEW}
+    ok("[fund_issuer] 認成基金、但看起來像一般公司" in its and "發行人像 ETF 信託、但仍被當個股" in its, "可疑清單：title 是 COM 卻被認成基金、像 ETF 信託卻仍是個股 → 待人工核對")
+    b = K.Book()
+    AF.chk_see(b, "five", "x：1998 年底～2000 年底 每一期都是 100%。", "x", [("1998 年底", 1.0), ("1999 年底", 0.99996), ("2000 年底", 1.0)])
+    b2 = K.Book()
+    AF.chk_see(b2, "five", "x：1998 年底～2000 年底 每一期都是 99%。", "x", [("1998 年底", 1.0), ("1999 年底", 0.99996), ("2000 年底", 1.0)])
+    ok(all(r["result"] == K.PASS for r in b.rows) and any(r["result"] == K.FAIL for r in b2.rows), "幾乎不變的句型（最高−最低 < 0.05pp）：100% 通過、改成 99% 不符")
 
     print("[audit selftest] 波克夏債券附註（假 FilingSummary＋假附註頁：HTML 版與 2009 年式的跳脫 XML 版）")
     from . import brk_bs as BS
@@ -735,7 +755,11 @@ def selftest_hfagg(ok):
         b = K.Book()
         AH.audit(b, cache, HF.make_site(cache=cache), KNOW, log=lambda *a: None)
         bad = [r for r in b.rows if r["result"] == K.FAIL]
-        ok(len(bad) == 1 and "看到什麼" in bad[0]["item"], "句子用兩位小數的值再印成一位（8.352 → 8.35 → 8.3，應為 8.4）→ 稽核判不符（網站句子的雙重四捨五入）")
+        ok(not bad, "bump=0 的假資料（8.352% 這種 .x5 邊界）：網站改成從原始值格式化一次後，句子全部通過" + (f"（不符：{[(r['item'], r['page']) for r in bad[:2]]}）" if bad else ""))
+    b = K.Book()
+    AH.chk_seen(b, "x：2019Q4 8.3% → 2020Q1 8.3%（+0.0 個百分點）；最高 8.3%（2020Q1）、最低 8.3%（2019Q4）；2019Q4→2020Q1 8.3%→8.3%（+0.0）。", "x",
+                ["2019-12-31", "2020-03-31"], [8.333, 8.352])
+    ok(any(r["result"] == K.FAIL and "最新" in r["item"] for r in b.rows), "句子把 8.352% 印成 8.3%（雙重四捨五入，應為 8.4%）→ 不符")
 
 
 def main(argv=None):

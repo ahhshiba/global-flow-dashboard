@@ -485,14 +485,19 @@ def audit_fed(book, site, raw):
         Ck(CAT, f"最新一季：{gid} 十億美元", r.get("bn"), v[li], "money", **lkw)
         Ck(CAT, f"最新一季：{gid} 占總資產", r.get("pct"), pct(v[li], ta[li]), "pct", nd=2, **lkw)
     # 全部欄位定義
+    nodef = []
     for c in head[1:]:
         p, mine = (F.get("defs") or {}).get(c), dic.get(c)
+        note = ""
         if mine is None:
             near = next((k for k in dic if re.sub(r"\s+", "", k) == re.sub(r"\s+", "", c)), None)
             if near:
-                book.review(CAT, f"欄定義：{c}", p, f"Data Dictionary 有「{near}」的定義（只差空白），頁面是空值", note="CSV 欄名和字典欄名差一個空白，網站對不上、定義留白", **kw)
-                continue
-        Ck(CAT, f"欄定義：{c}", p, mine, **kw)
+                mine, note = dic[near], f"CSV 欄名和 Data Dictionary 的「{near}」只差空白，視為同一欄"
+        if mine is None:
+            nodef.append(c)
+        Ck(CAT, f"欄定義：{c}", p, mine, note=note, **kw)
+    Ck(CAT, "Data Dictionary 找不到定義的欄（defs_missing）", F.get("defs_missing"), nodef, **kw)
+    Ck(CAT, "最新一季：淨資產 ÷ 總資產", L.get("net_pct"), pct(col("Total net assets")[li], ta[li]), "pct", nd=2, **lkw)
     unit_ok = all("reported in billions of dollars" in (dic.get(c) or "") for c in ("Total assets", "Total net assets", "Derivatives (long value)"))
     (book.passed if unit_ok and "十億美元" in (F.get("unit") or "") else book.failed)(CAT, "單位（Data Dictionary：billions of dollars）", F.get("unit"), "billions of dollars" if unit_ok else "字典沒寫", **kw)
 
