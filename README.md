@@ -840,3 +840,11 @@ web/                版面、樣式、前端程式（純 SVG 圖表，無外部�
 - 每個代碼的原文定義（API metadata）存進 `defs`；21 項對帳（多＋空＝總名目、七類＝全體、九策略＝全體、聯準會各項＝總資產…）寫在 `recon`。原始回應在 `data/raw/hfagg/`（OFR 每代碼一檔＋目錄＋說明頁、Fed CSV＋說明頁＋Data Dictionary、`requests.jsonl`）。
 - analyze 只讀快取；上次成功超過 7 天才試更新（探測只送 1～2 次：OFR 的 FPF-ALLQHF_NAV_SUM 比 (last_update, 最後一季)，一樣就不重抓；聯準會 CSV 逐位元組比，連續 2 次一樣後改 90 天才查；逾時 15 秒、上限約 150 秒、失敗 20 小時內不再試；`GFD_HFAGG_OFFLINE=1` 不連網），失敗只記 SOFT_FAILS；快取整個不在時網頁顯示「資料暫時取不到」。
 - 指令：`python3 -m gfd.hfagg --plan／--refresh（約 141 次請求、約 90 秒）／--report／--md／--selftest／--check 代碼 日期`；網頁測試 `python3 tests/test_hfagg_section.py [--expect-unavailable]`。
+
+## 推論分頁（2026-11-27，`gfd/infer.py`、`web/js/28-infer.js`）
+
+「推論」分頁（在「機構檔案」後面）：分清楚哪些說法資料撐得住、哪些撐不住。只讀既有 data/ 產出（cot、hfagg、機構檔案、N-PORT、價格），不連網，寫 `data/infer/site.json`（延後載入鍵 `infer`）；analyze 失敗只記 `SOFT_FAILS("infer")`。
+- 推論 1（order 10）大跌時錢往哪裡移（含跌 50%／70%）、推論 3（order 30）大跌前機構有沒有先動（500 次隨機對照、種子 20261127）、推論 4（order 40）現在的位置（描述，不是預測）。
+- 判準（門檻、窗口、等級規則、種子）在 `PREREG`，先 commit 再跑；之後改判準要寫進 `POST_REG_CHANGES`（頁面常駐）。等級由 `grade()` 依規則給：站得住／有一點跡象／看不出來／資料不足。
+- 掛點：`window.INFER_SECTIONS` 每項 `{id, title, order, render(host, ctx), summary(ctx)}`（可選 `ready()`），分頁依 order 排、總表列出每項的 summary。
+- 指令：`python3 -m gfd.infer --selftest／--md／--report`；網頁測試 `python3 tests/test_infer_tab.py`。
