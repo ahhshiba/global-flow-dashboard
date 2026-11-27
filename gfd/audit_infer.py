@@ -294,6 +294,8 @@ def registration(book, cat, tab, root, path, reg_commits, impl_commit, post_reg,
                         note=f"登記版：{str(A0.get(k.split('.')[0], '<沒有>'))[:120]}｜現在：{str(A1.get(k.split('.')[0], '<沒有>'))[:120]}")
             continue
         i, why = m
+        if isinstance(i, str):               # 關鍵字：找含這段字的那一條（條目增加後位置會變）
+            i = next((n + 1 for n, x in enumerate(post_reg) if i in x), -1)
         if i == 0:
             book.passed(cat, "登記後的判準差異有揭露", k, "不是判準（紀錄）", subject=path, tab=tab, note=why)
             continue
@@ -313,6 +315,9 @@ def load_up(data, year_now=None, raw_cot=True, log=print):
             up["hold"][j.get("key") or f.stem[9:]] = j
     P, fx = load_daily(data / "raw", ("^GSPC", "^TNX", "DX-Y.NYB", "GC=F", "JPY=X"))
     up["px"] = {"spx": P.get("^GSPC"), "us10y": P.get("^TNX"), "dxy": P.get("DX-Y.NYB"), "gold": P.get("GC=F"), "jpy": P.get("JPY=X")}
+    sp = P.get("^GSPC")
+    up["trade_days"] = [d for d, v in zip(*sp) if v == v and v > 0] if sp else []
+    up["brk_filed"] = brk_10k_filed(data / "raw" / "inst13f" / "submissions")
     up["raw"] = None
     cache = data / "raw" / "cot"
     if raw_cot and cache.exists() and any(cache.glob("*.zip")):
@@ -325,6 +330,42 @@ def load_up(data, year_now=None, raw_cot=True, log=print):
         _, posl = AC.composite(dl, Sl)
         up["raw"] = dict(tff=(dt_, St), long=(dl, Sl), comp_long=(dl, posl), cache=cache)
     return up
+
+
+def brk_10k_filed(subs, cik="0001067983"):
+    """波克夏 10-K 的申報日 {年度: 申報日}：快取的 SEC submissions（不連網），表格 10-K（不含 10-K/A）、reportDate 是 12-31，同一年度取最早。"""
+    out = {}
+    for f in sorted(pathlib.Path(subs).glob(f"CIK{cik}*.json")):
+        d = load_json(f) or {}
+        b = (d.get("filings") or {}).get("recent") if "filings" in d else d
+        for i, form in enumerate((b or {}).get("form") or []):
+            rep = (b.get("reportDate") or [""] * (i + 1))[i] or ""
+            if form != "10-K" or len(rep) != 10 or rep[5:] != "12-31":
+                continue
+            y, fd = int(rep[:4]), b["filingDate"][i]
+            if y not in out or fd < out[y]:
+                out[y] = fd
+    return out
+
+
+def pub_fn(kind, up):
+    """公布日規則（2026-11-28 規格，自己寫）：13F 年底＋45 天；Form PF 季末＋180 天；CFTC 部位日＋7 天後第一個收盤（^GSPC 有效收盤日）；
+    波克夏 10-K 申報日（沒有就年底＋60 天）。回傳 (函式, 是否用了替代規則的函式)。"""
+    plus = lambda d, n: (day(d) + dt.timedelta(days=n)).isoformat()   # noqa: E731
+    if kind == "f13":
+        return (lambda d: plus(d, 45)), (lambda d: False)
+    if kind == "pf":
+        return (lambda d: plus(d, 180)), (lambda d: False)
+    if kind == "cot":
+        td = up.get("trade_days") or []
+
+        def f(d):
+            x = plus(d, 7)
+            k = bisect.bisect_left(td, x)
+            return td[k] if k < len(td) else x
+        return f, (lambda d: False)
+    fl = up.get("brk_filed") or {}
+    return (lambda d: fl.get(int(d[:4])) or plus(d, 60)), (lambda d: int(d[:4]) not in fl)
 
 
 def f13_build(prof, hold):
@@ -408,8 +449,15 @@ def sources(up):
     cot, prof, hf, npt = up["cot"], up["prof"], up["hf"], up["npt"]
     if cot and cot.get("long"):
         W = cot["long"]["weekly"]
+        raw = up.get("raw")
         for m in ("equity", "bond", "fx", "commodity"):
-            S[f"cot_{m}"] = ser("w", W["dates"], W["pos"][m])
+            S[f"cot_rnd_{m}"] = ser("w", W["dates"], W["pos"][m])          # 網站檔兩位小數版（只拿來列「方向因為進位而不同」的格子）
+            if raw:                                                          # 2026-11-28：自己從 CFTC 原始 zip 重算的市場合成（沒有進位）
+                dl, posl = raw["comp_long"]
+                S[f"cot_{m}"] = ser("w", dl, posl[m])
+            else:                                                            # 沒有原始 zip（自我測試）：退回網站檔的 pos_raw／weekly.pos
+                S[f"cot_{m}"] = ser("w", W["dates"], (cot["long"].get("pos_raw") or {}).get(m) or W["pos"][m])
+        S["_cot_from_raw"] = bool(raw)
     if cot and cot.get("weekly"):
         W = cot["weekly"]
         for m in ("equity", "bond", "fx", "commodity"):
@@ -550,6 +598,9 @@ def cell_calc(S, up, seg, aid, kind, thr_key, shift=0):
             out.update(d_post=v[P["post"]] - v[P["pre"]], dc=s["dates"][P["post"]], dir_post=dirn(v[P["post"]] - v[P["pre"]], thr))
         return out
     if kind == "cftc":
+        va, vb = raw_npct(up, seg, aid[4:])
+        if va is not None and vb is not None:                                # 自己從 CFTC 原始 zip 重算（沒有進位）
+            return dict(dir=dirn(vb - va, thr), d=vb - va, a=va, b=vb, da=seg["pre_rep"], db=seg["trough_rep"], basis=seg.get("basis"))
         x = (seg.get("insts") or {}).get(aid[4:])
         if not x or x.get("d") is None:
             return dict(dir=None)
@@ -578,6 +629,20 @@ def cell_calc(S, up, seg, aid, kind, thr_key, shift=0):
         return dict(dir=md, cnt=cnt, n_inst=n, per={k: v for k, v in per.items() if v is not None}, dates=dd,
                     dir_post=major([dirn(v, thr) for v in perp.values()])[0])
     raise ValueError(kind)
+
+
+def raw_npct(up, seg, iid):
+    """段前與低點那兩個部位日的淨部位占未平倉（原始值）：有原始 zip 用自己的讀取器；沒有（自我測試）用網站檔 raw_insts。"""
+    raw = up.get("raw")
+    if raw:
+        key = "tff" if seg.get("basis") == "tff" else "long"
+        dl, SS = raw[key]
+        ix = raw.setdefault("ix_" + key, {d: i for i, d in enumerate(dl)})
+        npct = (SS.get(iid) or {}).get("npct") or []
+        ia, ib = ix.get(seg["pre_rep"]), ix.get(seg["trough_rep"])
+        return (npct[ia] if ia is not None and ia < len(npct) else None), (npct[ib] if ib is not None and ib < len(npct) else None)
+    x = (seg.get("raw_insts") or {}).get(iid)
+    return (x["a"], x["b"]) if x else (None, None)
 
 
 def price_calc(px, seg, pid, thr_key):
@@ -730,8 +795,9 @@ def qshift(d, k):
     return f"{t // 4}Q{t % 4 + 1}"
 
 
-def reading(s, peak, back, shift=0):
-    """高點（含）以前最後一筆 vs 往前 back 筆（年資料：back 年前的年底；季資料：中間不能缺季）。shift＝整個窗口往前移幾筆。"""
+def reading(s, peak, back, shift=0, pub=None):
+    """高點（含）以前最後一筆 vs 往前 back 筆（年資料：back 年前的年底；季資料：中間不能缺季）。shift＝整個窗口往前移幾筆；
+    pub＝公布日函式（「只用高點前已公布的讀數」版本：終點往前退到公布日 ≤ 高點的那一筆）。"""
     ds, v = s["dates"], s["vals"]
     i = bisect.bisect_right(ds, peak) - 1
     if i < 0:
@@ -739,6 +805,9 @@ def reading(s, peak, back, shift=0):
     if s["freq"] in ("y", "q") and ds[i] == peak:
         i -= 1
     i -= shift
+    if pub is not None:
+        while i >= 0 and pub(ds[i]) > peak:
+            i -= 1
     if i < 0:
         return None, None, None
     if s["freq"] == "y":
@@ -762,28 +831,40 @@ def ye_before(peak):
     return y - 1 if peak[5:] != "12-31" else y
 
 
-def compute_lead(S, segs_all, shift=0):
+def compute_lead(S, segs_all, shift=0, up=None):
     segs = sorted([s for s in segs_all if s.get("peak_date")], key=lambda s: s["peak_date"])
     peaks = [dict(id=s["id"], group=s["group"], peak=s["peak_date"]) for s in segs]
     pdays = [p["peak"] for p in peaks]
     out = []
     for li, (lid, name, want) in enumerate(IF.LEAD):
-        rows, pool = [], []
+        rows, rows_pub, pool = [], [], []
         if lid.startswith("l_f13"):
             what = {"l_f13_tech": "tech", "l_f13_def": "def", "l_f13_put": "put"}[lid]
             thr = thr_of("putshare_pp" if what == "put" else "share_pp")
+            pubf, _ = pub_fn("f13", up or {})
+
+            def f13row(p, y0, post_too):
+                pre = {k: f13_span(I["years"], y0 - 1, y0, what) for k, I in S["f13"].items()}
+                dpre = {k: dirn(v, thr) for k, v in pre.items() if v is not None}
+                md, cnt, n = major(list(dpre.values()))
+                r = dict(p, ya=y0 - 1, yb=y0, n=n, cnt=cnt, dir=md, stat=median([v for v in pre.values() if v is not None]),
+                         first=sum(1 for k in dpre if dpre[k] == want), per={k: (pre[k], None) for k in pre if pre[k] is not None},
+                         public_date=pubf(f"{y0}-12-31"), public_before_peak=pubf(f"{y0}-12-31") <= p["peak"], kind="f13")
+                if post_too:
+                    post = {k: f13_span(I["years"], y0, y0 + 1, what) for k, I in S["f13"].items()}
+                    dpost = {k: dirn(v, thr) for k, v in post.items() if v is not None}
+                    both = [k for k in dpre if k in dpost]
+                    r.update(yc=y0 + 1, after_only=sum(1 for k in both if dpre[k] != want and dpost[k] == want),
+                             neither=sum(1 for k in both if dpre[k] != want and dpost[k] != want), n_both=len(both),
+                             per={k: (pre[k], post.get(k)) for k in pre if pre[k] is not None})
+                return r
             for p in peaks:
                 y0 = ye_before(p["peak"]) - shift
-                pre = {k: f13_span(I["years"], y0 - 1, y0, what) for k, I in S["f13"].items()}
-                post = {k: f13_span(I["years"], y0, y0 + 1, what) for k, I in S["f13"].items()}
-                dpre = {k: dirn(v, thr) for k, v in pre.items() if v is not None}
-                dpost = {k: dirn(v, thr) for k, v in post.items() if v is not None}
-                both = [k for k in dpre if k in dpost]
-                md, cnt, n = major(list(dpre.values()))
-                rows.append(dict(p, ya=y0 - 1, yb=y0, yc=y0 + 1, n=n, cnt=cnt, dir=md, stat=median([v for v in pre.values() if v is not None]),
-                                 first=sum(1 for k in dpre if dpre[k] == want), after_only=sum(1 for k in both if dpre[k] != want and dpost[k] == want),
-                                 neither=sum(1 for k in both if dpre[k] != want and dpost[k] != want), n_both=len(both),
-                                 per={k: (pre[k], post.get(k)) for k in pre if pre[k] is not None}))
+                rows.append(f13row(p, y0, True))
+                y1 = y0
+                while pubf(f"{y1}-12-31") > p["peak"]:
+                    y1 -= 1
+                rows_pub.append(f13row(p, y1, False))
             for y in sorted({y for I in S["f13"].values() for y in I["years"]}):
                 if not far(f"{y}-12-31", pdays, 365):
                     continue
@@ -792,22 +873,29 @@ def compute_lead(S, segs_all, shift=0):
                     pool.append(median(vals))
         else:
             if lid == "l_brk_cash":
-                s, back, thr, gap = S.get("brk_cash"), IF.PREREG["lead"]["brk_years"], thr_of("share_pp"), 365
+                s, back, thr, gap, kind = S.get("brk_cash"), IF.PREREG["lead"]["brk_years"], thr_of("share_pp"), 365, "brk"
             elif lid in ("l_pf_eq_net", "l_pf_cash"):
-                s, back, thr, gap = S.get(lid[2:]), IF.PREREG["lead"]["pf_quarters"], thr_of("share_pp"), 183
+                s, back, thr, gap, kind = S.get(lid[2:]), IF.PREREG["lead"]["pf_quarters"], thr_of("share_pp"), 183, "pf"
             else:
-                s, back, thr, gap = S.get("cot_equity"), IF.PREREG["lead"]["cot_weeks"][0 if lid == "l_cot13" else 1], thr_of("cftc_pp"), 26 * 7
+                s, back, thr, gap, kind = S.get("cot_equity"), IF.PREREG["lead"]["cot_weeks"][0 if lid == "l_cot13" else 1], thr_of("cftc_pp"), 26 * 7, "cot"
+            pubf, fb = pub_fn(kind, up or {})
             for p in peaks:
-                d, a, b = reading(s, p["peak"], back, shift) if s else (None, None, None)
-                rows.append(dict(p, d=d, da=a, db=b, dir=dirn(d, thr), stat=d, back=back, freq=(s or {}).get("freq")))
+                for lst, pv in ((rows, None), (rows_pub, pubf)):
+                    d, a, b = reading(s, p["peak"], back, shift, pub=pv) if s else (None, None, None)
+                    r = dict(p, d=d, da=a, db=b, dir=dirn(d, thr), stat=d, back=back, freq=(s or {}).get("freq"), kind=kind)
+                    if b:
+                        r.update(public_date=pubf(b), public_before_peak=pubf(b) <= p["peak"])
+                        if kind == "brk":
+                            r["pub_fallback"] = fb(b)
+                    lst.append(r)
             if s:
-                for k, dd in enumerate(s["dates"]):
+                for dd in s["dates"]:
                     if not far(dd, pdays, gap):
                         continue
                     d, _, _ = reading(s, (day(dd) + dt.timedelta(days=1)).isoformat() if s["freq"] != "w" else dd, back)
                     if d is not None:
                         pool.append(d)
-        out.append(dict(id=lid, name=name, want=want, rows=rows, pool=pool, li=li))
+        out.append(dict(id=lid, name=name, want=want, rows=rows, rows_pub=rows_pub, pool=pool, li=li))
     return dict(peaks=peaks, measures=out)
 
 
@@ -826,32 +914,46 @@ def le_pct(null, x):
     return 100.0 * sum(1 for v in null if v <= x) / len(null)
 
 
+def lead_grade(rows, want):
+    cr = [r for r in rows if r["group"] == "crisis"]
+    ok, dd, n = consistent([r["dir"] for r in cr])
+    pc = [r["pct"] for r in cr if r.get("pct") is not None]
+    mp = sum(pc) / len(pc) if pc else None
+    lo, hi = IF.PREREG["separable"]
+    sep = None if mp is None else (mp <= lo or mp >= hi)
+    seen = {}
+    for r in [r for r in rows if r["group"] == "correction"]:
+        key = (r.get("ya"), r.get("yb"), r.get("da"), r.get("db"))
+        if r["dir"] is not None and key in seen:
+            r["shared_with"] = seen[key]
+        elif r["dir"] is not None:
+            seen[key] = r["id"]
+    cd = [r["dir"] for r in rows if r["group"] == "correction" and r["dir"] is not None and not r.get("shared_with")]
+    return dict(n_crisis=n, consistent=ok, dir=dd, mean_pct=mp, separable=sep, grade=my_grade(n, ok, sep), leave=(ok and dd == want),
+                corr=dict(n=len(cd), leave=sum(1 for d in cd if d == want), other=sum(1 for d in cd if d != want)))
+
+
+def card_of(G):
+    comp = [g for g in G if g["n_crisis"] >= 2]
+    good = [g for g in comp if g["grade"] == "有一點跡象" and g["leave"]]
+    return len(comp), len(good), "資料不足" if len(comp) < 2 else ("有一點跡象" if len(good) * 2 >= len(comp) else "看不出來")
+
+
 def lead_finish(L):
     for m in L["measures"]:
         null = lead_null_registered(m["pool"], m["li"])
         m["null_n"] = len(null)
-        for r in m["rows"]:
+        for r in m["rows"] + m["rows_pub"]:
             r["pct"] = le_pct(null, r.get("stat"))
             r["pct_exact"] = le_pct(m["pool"], r.get("stat"))
-        cr = [r for r in m["rows"] if r["group"] == "crisis"]
-        ok, dd, n = consistent([r["dir"] for r in cr])
-        pc = [r["pct"] for r in cr if r.get("pct") is not None]
-        mp = sum(pc) / len(pc) if pc else None
-        lo, hi = IF.PREREG["separable"]
-        sep = None if mp is None else (mp <= lo or mp >= hi)
-        m.update(n_crisis=n, consistent=ok, dir=dd, mean_pct=mp, separable=sep, grade=my_grade(n, ok, sep), leave=(ok and dd == m["want"]))
-        seen = {}
-        for r in [r for r in m["rows"] if r["group"] == "correction"]:
-            key = (r.get("ya"), r.get("yb"), r.get("da"), r.get("db"))
-            if r["dir"] is not None and key in seen:
-                r["shared_with"] = seen[key]
-            elif r["dir"] is not None:
-                seen[key] = r["id"]
-        cd = [r["dir"] for r in m["rows"] if r["group"] == "correction" and r["dir"] is not None and not r.get("shared_with")]
-        m["corr"] = dict(n=len(cd), leave=sum(1 for d in cd if d == m["want"]), other=sum(1 for d in cd if d != m["want"]))
-    comp = [m for m in L["measures"] if m["n_crisis"] >= 2]
-    good = [m for m in comp if m["grade"] == "有一點跡象" and m["leave"]]
-    L.update(n_comp=len(comp), n_good=len(good), grade="資料不足" if len(comp) < 2 else ("有一點跡象" if len(good) * 2 >= len(comp) else "看不出來"))
+        m.update(lead_grade(m["rows"], m["want"]))
+        m["pub"] = lead_grade(m["rows_pub"], m["want"])
+        have = [r for r in m["rows"] if r.get("dir") is not None]
+        m["n_read"], m["n_public"] = len(have), sum(1 for r in have if r.get("public_before_peak"))
+    L["n_comp"], L["n_good"], L["grade"] = card_of(L["measures"])
+    L["n_comp_pub"], L["n_good_pub"], L["grade_pub"] = card_of([m["pub"] for m in L["measures"]])
+    L["n_read"] = sum(m["n_read"] for m in L["measures"])
+    L["n_public"] = sum(m["n_public"] for m in L["measures"])
     return L
 
 
@@ -1019,6 +1121,9 @@ def sent_lead(L, names):
     n_co = sum(1 for p in L["peaks"] if p["group"] == "correction")
     INF = [f"推論：危機高點可比的 {L['n_comp']} 個量裡，{L['n_good']} 個三個（或兩個）危機高點前都往「先離開」方向、而且和隨機對照分得開。"
            f"等級：{L['grade']}（樣本：危機高點 3 個、修正 {n_co} 個；比了 {len(L['measures'])} 個量）。"]
+    F.append(f"公布日：{L['n_read']} 筆高點前讀數裡，高點前外人看得到（已公布）的 {L['n_public']} 筆。")
+    INF.append(f"只用高點前已公布的讀數（登記後新增的版本）：可比的 {L['n_comp_pub']} 個量裡 {L['n_good_pub']} 個在危機高點前都往「先離開」方向、而且和隨機對照分得開。"
+               f"等級：{L['grade_pub']}（樣本：危機高點 3 個；比了 {len(L['measures'])} 個量）。")
     return F, INF
 
 
@@ -1047,8 +1152,10 @@ def summaries(M, CT, L, rows_now, dd50_n, dd70_ans):
     s1 = dict(question="股市大跌時，錢往哪裡移？（含跌 50%／70%）", answer=a1, grade=M["grade"], n=f"危機 {len(cr)} 段、修正 {len(co)} 段")
     n_co = sum(1 for p in L["peaks"] if p["group"] == "correction")
     s3 = dict(question="大跌之前，機構有沒有先動？",
-              answer=(f"看不出「先知」：{L['n_comp']} 個可比的量裡 {L['n_good']} 個在危機高點前都先往撤退方向動、又和隨機日期分得開。"
-                      if L["grade"] != "有一點跡象" else f"{L['n_good']}／{L['n_comp']} 個量在危機高點前先往撤退方向動。"),
+              answer=((f"看不出「先知」：{L['n_comp']} 個可比的量裡 {L['n_good']} 個在危機高點前都先往撤退方向動、又和隨機日期分得開。"
+                       if L["grade"] != "有一點跡象" else f"{L['n_good']}／{L['n_comp']} 個量在危機高點前先往撤退方向動。")
+                      + f"只用高點前已公布的讀數：{L['n_comp_pub']} 個裡 {L['n_good_pub']} 個（{L['grade_pub']}）；"
+                      f"{L['n_read']} 筆高點前讀數裡外人在高點前看得到的只有 {L['n_public']} 筆。"),
               grade=L["grade"], n=f"危機高點 3 個、修正 {n_co} 個")
     hi = [r for r in rows_now if r.get("pct") is not None and r["pct"] >= 90]
     lo = [r for r in rows_now if r.get("pct") is not None and r["pct"] <= 10]
@@ -1083,7 +1190,8 @@ def audit(book, site, up, root=None, log=print, registration_check=True):
     C("動作清單和 ACTIONS 相同", jnorm(M.get("actions")), [dict(id=a, kind=k, name=n, thr_key=t) for a, k, n, t in IF.ACTIONS], subject="A1 動作清單")
     if registration_check and root is not None:
         registration(book, CAT, TAB, root, "gfd/infer.py", ["6fb5757", "3baa588"], "dc19069", IF.POST_REG_CHANGES, REG_MAP,
-                     below=["CORR_GRADE_TABLE", "SIGN_RAW_P", "FEW_INST", "CORR_SHOW"])
+                     below=["CORR_GRADE_TABLE", "SIGN_RAW_P", "FEW_INST", "CORR_SHOW", "PUB_RULES", "PF_LAG_DAYS", "F13_LAG_DAYS", "BRK_FALLBACK_DAYS"])
+        C("登記後更動「CFTC 改用原始值」有揭露", any("raw_insts" in x and "原始值" in x for x in IF.POST_REG_CHANGES), True, subject="A2 登記紀律")
     # B 分段
     cot = up["cot"] or {}
     segs = sorted([s for s in cot.get("crisis") or [] if s.get("group") in ("crisis", "correction")], key=lambda s: s["start"])
@@ -1138,48 +1246,12 @@ def audit(book, site, up, root=None, log=print, registration_check=True):
             C("格子文字", (P.get("txt") or {}).get(sid), txt_cell(r["id"], c), subject=sub)
             if c.get("dir_post"):
                 C("段後格子文字", (P.get("txt_post") or {}).get(sid), c["dir_post"] + (f" {fmt_d(r['unit'], c['d_post'])}" if c.get("d_post") is not None else ""), subject=sub)
-            # C1／C2 從 CFTC 原始檔重算
-            if r["id"] in COMPOSITE:
-                if raw is None:
-                    book.unverifiable(CAT, "市場合成從 CFTC 原始檔重算", c["d"], "沒有 data/raw/cot 的原始 zip", subject=sub, tab=TAB)
-                else:
-                    dl, posl = raw["comp_long"]
-                    ix = {d: i for i, d in enumerate(dl)}
-                    m = r["id"][4:]
-                    ia, ib = ix.get(c["da"]), ix.get(c["db"])
-                    va = posl[m][ia] if ia is not None else None
-                    vb = posl[m][ib] if ib is not None else None
-                    if va is None or vb is None:
-                        book.unverifiable(CAT, "市場合成從 CFTC 原始檔重算", c["d"], "原始檔在這兩個部位日沒有合成值", subject=sub, tab=TAB)
-                    else:
-                        dr = vb - va
-                        C("變化量 vs CFTC 原始檔重算（未四捨五入）", pc.get("d"), dr, "ends", nd=2, subject=sub, source="data/raw/cot deacot*.zip（audit_cot 讀取器）")
-                        thr = P.get("thr")
-                        near = abs(abs(dr) - thr) <= 0.01 + 1e-9
-                        C("方向 vs 原始檔重算的方向", pc.get("dir"), dirn(dr, thr), subject=sub, disclosed=near,
-                          note=f"原始值變化 {dr:.4f}" + ("；離持平門檻 0.01 以內，COT_ROUND_NOTE 已揭露" if near else ""))
-            elif r["kind"] == "cftc":
-                if raw is None:
-                    book.unverifiable(CAT, "逐標的淨部位從 CFTC 原始檔重算", c["d"], "沒有原始 zip", subject=sub, tab=TAB)
-                else:
-                    basis = sd[sid].get("basis")
-                    dl, SS = raw["tff" if basis == "tff" else "long"]
-                    ix = {d: i for i, d in enumerate(dl)}
-                    npct = (SS.get(r["id"][4:]) or {}).get("npct") or []
-                    ia, ib = ix.get(c["da"]), ix.get(c["db"])
-                    va = npct[ia] if ia is not None and ia < len(npct) else None
-                    vb = npct[ib] if ib is not None and ib < len(npct) else None
-                    if va is None or vb is None:
-                        book.unverifiable(CAT, "逐標的淨部位從 CFTC 原始檔重算", c["d"], "原始檔在這兩個部位日沒有值", subject=sub, tab=TAB)
-                    else:
-                        src_ = "data/raw/cot（audit_cot 讀取器，" + ("對沖基金口徑" if basis == "tff" else "舊口徑") + "）"
-                        C("段前淨部位占未平倉 vs 原始檔（不乘方向）", pc.get("a"), va, "num", nd=1, subject=sub, source=src_)
-                        C("低點淨部位占未平倉 vs 原始檔（不乘方向）", pc.get("b"), vb, "num", nd=1, subject=sub, source=src_)
-                        C("變化量 vs 原始檔（b − a）", pc.get("d"), vb - va, "num", nd=1, subject=sub, source=src_)
-                        thr = P.get("thr")
-                        near = abs(abs(vb - va) - thr) <= 0.05 + 1e-9
-                        C("方向 vs 原始檔重算的方向", pc.get("dir"), dirn(vb - va, thr), subject=sub,
-                          note=f"原始值變化 {vb - va:.4f}" + ("（離門檻 0.05 以內：cot crisis 的 d 存到一位小數，推論 1 用進位後的值判方向；逐標的列沒有 COT_ROUND_NOTE 之類的揭露）" if near else ""))
+            if r["kind"] == "cftc":
+                rawp = pc.get("raw")
+                if r["id"] not in COMPOSITE and rawp is not True:
+                    book.failed(CAT, "逐標的格子用原始值判方向（raw＝True）", rawp, True, subject=sub, tab=TAB, note="2026-11-28 規格：逐標的列改讀 crisis[].raw_insts")
+                if not S.get("_cot_from_raw"):
+                    book.unverifiable(CAT, "CFTC 格子從原始 zip 重算", c.get("d"), "沒有 data/raw/cot 的原始 zip，稽核退回網站檔的原始值欄位", subject=sub, tab=TAB)
         # D 列彙總
         for g in ("crisis", "correction"):
             ps, ms = (P.get("sum") or {}).get(g) or {}, r["sum"][g]
@@ -1190,6 +1262,7 @@ def audit(book, site, up, root=None, log=print, registration_check=True):
             C("共用同一筆讀數的段", ps.get("shared"), ms["shared"], subject=sub)
         for sid, w in r["shared"].items():
             C("共用同一筆：shared_with", (P["cells"].get(sid) or {}).get("shared_with"), w, subject=f"推論 1｜{r['name']}｜{sd[sid]['name']}")
+    cftc_raw_checks(book, up, S, R, M, segs)
     # E 整卡
     C("資金動作數", len(M["rows"]), len(IF.ACTIONS), subject="E 推論 1 整卡")
     C("危機組可比的動作數（多重比較的分母）", M["n_comp"], R["n_comp"], subject="E 推論 1 整卡", note="頁面常駐寫的數字；自己數 n ≥ 2 的資金動作")
@@ -1280,61 +1353,42 @@ def audit(book, site, up, root=None, log=print, registration_check=True):
         for i, (a, b) in enumerate(zip(pa, ca)):
             C(f"推論 1 {nm_}", a, b, subject=f"J 句子｜推論 1 {nm_}第 {i + 1} 句")
     # H 推論 3
-    L = lead_finish(compute_lead(S, cot.get("crisis") or []))
+    L = lead_finish(compute_lead(S, cot.get("crisis") or [], up=up))
     Lp = site["lead"]
     C("高點清單", [(p["id"], p["peak"]) for p in Lp["peaks"]], [(p["id"], p["peak"]) for p in L["peaks"]], subject="H 推論 3")
     names = {m["id"]: m["name"] for m in Lp["measures"]}
-    Ls = lead_finish(compute_lead(S, cot.get("crisis") or [], shift=1))
+    Ls = lead_finish(compute_lead(S, cot.get("crisis") or [], shift=1, up=up))
+    scope = bool(Lp.get("scope"))
+    C("卡片常駐說明「機構自己有沒有先動 vs 外人看不看得到」（lead.scope，28-infer.js 畫在點開以外）", scope, True, subject="H 推論 3 可得性")
     for m, mp in zip(L["measures"], Lp["measures"]):
         sub0 = f"推論 3｜{m['name']}"
         C("量的 id", mp["id"], m["id"], subject=sub0)
         C("可抽的讀數個數", mp["n_pool"], len(m["pool"]), subject=sub0)
         C("抽樣次數", mp["n_null"], m["null_n"], subject=sub0)
-        for r, rp in zip(m["rows"], mp["rows"]):
-            sub = f"{sub0}｜{r['id']}（高點 {r['peak']}）"
-            if m["id"].startswith("l_f13"):
-                C("年底 ya／yb／yc", [rp.get("ya"), rp.get("yb"), rp.get("yc")], [r["ya"], r["yb"], r["yc"]], subject=sub)
-                C("可得性：高點前那個年底的 13F 申報期限（年底＋45 天）≤ 高點", (day(f"{r['yb']}-12-31") + dt.timedelta(days=45)).isoformat() <= r["peak"], True,
-                  subject=sub, period=f"{r['yb']}-12-31＋45 天 vs 高點 {r['peak']}", note="機構自己的動作在年底已經發生；這裡另外確認外人在高點前看得到這份申報")
-                C("有資料家數、↑↓持平、多數方向", [rp.get("n"), jnorm(rp.get("cnt")), rp.get("dir")], [r["n"], r["cnt"], r["dir"]], subject=sub)
-                C("先離開家數／高點後才離開／都沒有／兩年都有", [rp.get("first"), rp.get("after_only"), rp.get("neither"), rp.get("n_both")],
-                  [r["first"], r["after_only"], r["neither"], r["n_both"]], subject=sub)
-                C("讀數（各家中位數）", rp.get("stat"), r["stat"], "copy", subject=sub)
-                for k, (a, b) in r["per"].items():
-                    pp = (rp.get("per") or {}).get(k) or {}
-                    C(f"每家高點前／後（{k}）", [pp.get("pre"), pp.get("post")], [a, b], subject=sub, note="照抄的浮點值要完全相同")
-            else:
-                C("讀數 d、起訖日、方向", [rp.get("d"), rp.get("da"), rp.get("db"), rp.get("dir")], [r["d"], r["da"], r["db"], r["dir"]], subject=sub)
-                if r["db"] is not None:
-                    C("可得性：讀數日期 ≤ 高點日", r["db"] <= r["peak"], True, subject=sub, period=f"{r['db']} ≤ {r['peak']}")
-                    if m["id"].startswith("l_pf"):
-                        pub = (day(r["db"]) + dt.timedelta(days=180)).isoformat()
-                        if pub > r["peak"]:
-                            book.review(CAT, "可得性：Form PF 高點前讀數在高點時還沒公布（季末＋180 天，取 infer_tests 登記的延遲）", f"{r['db']}＋180 天＝{pub}", f"高點 {r['peak']}",
-                                        subject=sub, tab=TAB, note="清單外、看到結果後才加的觀察：推論 3 問的是「機構有沒有先動」，讀數本身沒錯；"
-                                        "但外人在高點前看不到這一筆，頁面推論 3 沒有寫明（推論 4 的限制有寫 Form PF 落後約兩季）")
-                    if r["freq"] == "w":
-                        gap = ddays(r["da"], r["db"])
-                        (book.passed if gap == 7 * r["back"] else book.review)(CAT, "週資料往前 N 筆＝N 週（中間沒有缺週）", gap, 7 * r["back"], subject=sub, tab=TAB,
-                                                                              note="程式往前數筆數、不檢查日期；缺週時窗口會比登記的長")
-            C("隨機對照百分位（登記種子重現）", rp.get("pct"), r.get("pct"), "corr", subject=sub, note="逐位元重現（numpy default_rng([20261127, 序號]).integers）")
-            if r.get("pct_exact") is not None and rp.get("pct") is not None:
-                C("隨機對照百分位 vs 可抽讀數的精確累積分布", rp.get("pct"), r["pct_exact"], "mcpct", nd=IF.DRAWS, subject=sub,
-                  note="統計一致：不抽樣、直接用整個池算 ≤ 的比例")
-            C("共用同一筆", rp.get("shared_with"), r.get("shared_with"), subject=sub)
-        for k in ("n_crisis", "consistent", "dir", "separable", "grade", "leave"):
-            C(f"整列 {k}", mp.get(k), m[k], subject=sub0)
-        C("危機高點平均百分位", mp.get("mean_pct"), m["mean_pct"], "corr", subject=sub0)
-        C("修正組：可比／先離開／其他", jnorm(mp.get("corr")), m["corr"], subject=sub0)
+        for ver, rows, prow in (("原版本", m["rows"], mp["rows"]), ("只用已公布", m["rows_pub"], mp.get("rows_pub") or [])):
+            C(f"{ver}：列數", len(prow), len(rows), subject=sub0)
+            for r, rp in zip(rows, prow):
+                lead_row(C, book, m, r, rp, f"{sub0}｜{ver}｜{r['id']}（高點 {r['peak']}）", ver, scope)
+        for ver, G, Gp in (("原版本", m, mp), ("只用已公布", m["pub"], mp.get("pub") or {})):
+            for k in ("n_crisis", "consistent", "dir", "separable", "grade", "leave"):
+                C(f"{ver}：整列 {k}", Gp.get(k), G[k], subject=sub0)
+            C(f"{ver}：危機高點平均百分位", Gp.get("mean_pct"), G["mean_pct"], "corr", subject=sub0)
+            C(f"{ver}：修正組 可比／先離開／其他", jnorm(Gp.get("corr")), G["corr"], subject=sub0)
+        C("高點前讀數筆數、其中高點前已公布", [mp.get("n_read"), mp.get("n_public")], [m["n_read"], m["n_public"]], subject=sub0)
         sm = next(x for x in Ls["measures"] if x["id"] == m["id"])
         a0 = [r.get("stat") for r in m["rows"] if r["group"] == "crisis"]
         a1 = [r.get("stat") for r in sm["rows"] if r["group"] == "crisis"]
         same = all((x is None and y is None) or (x is not None and y is not None and abs(x - y) < 1e-9) for x, y in zip(a0, a1))
         (book.failed if same else book.passed)(CAT, "「提前一期」重算：危機高點讀數和頁面不同（窗口位置真的被用到）", json.dumps([None if v is None else round(v, 4) for v in a0]),
                                                 json.dumps([None if v is None else round(v, 4) for v in a1]), subject=sub0, tab=TAB, tol="至少一個不同")
-    C("可比的量（危機高點 ≥ 2 個）", Lp["n_comp"], L["n_comp"], subject="H 推論 3 整卡")
-    C("先離開而且分得開的量", Lp["n_good"], L["n_good"], subject="H 推論 3 整卡")
-    C("整卡等級", Lp["grade"], L["grade"], subject="H 推論 3 整卡")
+    for k in ("n_comp", "n_good", "grade", "n_comp_pub", "n_good_pub", "grade_pub", "n_read", "n_public"):
+        C(f"整卡 {k}", Lp.get(k), L[k], subject="H 推論 3 整卡", note="n_read／n_public＝高點前讀數總筆數／其中高點前已公布" if k.startswith("n_re") or k == "n_public" else "")
+    cpub = [(m["id"], r["id"], r["db"]) for m in L["measures"] if m["rows"][0]["kind"] == "cot" for r in m["rows"] if r.get("db")]
+    fri = sum(1 for _m, sid, db in cpub if (day(db) + dt.timedelta(days=3)).isoformat() <= next(p["peak"] for p in L["peaks"] if p["id"] == sid))
+    book.review(CAT, "CFTC 的公布日規則：部位日＋7 天後第一個收盤（交易用的延遲）vs 實際公布（部位日週二 → 同週五）", f"規則下高點前看得到 0/{len(cpub)}",
+                f"若用週五公布（部位日＋3 天）{fri}/{len(cpub)}", subject="H 推論 3 可得性｜CFTC", tab=TAB,
+                note="高點前最後一個部位日離高點都 ≤ 6 天，所以「＋7 天」規則下必然 0 筆看得到；那 13／26 週前的起點早就公布，但讀數的終點沒有。"
+                     "規格寫的是 cot.py 的進場延遲（entry_lag_days），不是 CFTC 的公布日；用哪一個是規格要決定的")
     F3, I3 = sent_lead(L, names)
     for nm_, pa, ca in (("事實句", Lp["facts"], F3), ("推論句", Lp["infer"], I3)):
         C(f"推論 3 {nm_}句數", len(pa), len(ca), subject="J 句子")
@@ -1411,6 +1465,130 @@ def audit(book, site, up, root=None, log=print, registration_check=True):
     return dict(R=R, L=L, N=N)
 
 
+PUB_RULE_TXT = dict(f13="13F：季末（這裡是年底）＋ 45 天", pf="Form PF（OFR 合計）：季末 ＋ 180 天（規格 Q 登記的延遲）",
+                    cot="CFTC：部位日（週二）＋ 7 天後第一個收盤日（S&P 500 有收盤的日子）",
+                    brk="波克夏：當年度 10-K 的申報日（快取的 SEC submissions）；查不到申報日的年度用年底 ＋ 60 天（表上標明）")
+
+
+def pub_txt(r):
+    if not r.get("public_date") or r.get("dir") is None:
+        return ""
+    fb = "（沒有申報日，用年底 ＋ 60 天）" if r.get("pub_fallback") else ""
+    return (f"高點前已公布（{r['public_date']}）" if r["public_before_peak"] else f"高點時尚未公布（{r['public_date']} 才公布）") + fb
+
+
+def lead_row(C, book, m, r, rp, sub, ver, scope):
+    verb = "減" if m["want"] == "↓" else "升"
+    if m["id"].startswith("l_f13"):
+        C("年底 ya／yb" + ("／yc" if ver == "原版本" else ""), [rp.get("ya"), rp.get("yb")] + ([rp.get("yc")] if ver == "原版本" else []),
+          [r["ya"], r["yb"]] + ([r["yc"]] if ver == "原版本" else []), subject=sub)
+        C("有資料家數、↑↓持平、多數方向", [rp.get("n"), jnorm(rp.get("cnt")), rp.get("dir")], [r["n"], r["cnt"], r["dir"]], subject=sub)
+        C("先離開家數", rp.get("first"), r["first"], subject=sub)
+        if ver == "原版本":
+            C("高點後才離開／都沒有／兩年都有", [rp.get("after_only"), rp.get("neither"), rp.get("n_both")], [r["after_only"], r["neither"], r["n_both"]], subject=sub)
+        C("讀數（各家中位數）", rp.get("stat"), r["stat"], "copy", subject=sub)
+        for k, (a, b) in r["per"].items():
+            pp = (rp.get("per") or {}).get(k) or {}
+            C(f"每家高點前" + ("／後" if ver == "原版本" else "") + f"（{k}）", [pp.get("pre")] + ([pp.get("post")] if ver == "原版本" else []),
+              [a] + ([b] if ver == "原版本" else []), subject=sub, note="照抄的浮點值要完全相同")
+        txt = ((f"{r['dir']}（前一年{verb} {r['first']}/{r['n']} 家；高點後才{verb} {r['after_only']} 家）" if ver == "原版本" else
+                f"{r['dir']}（{r['yb']} 年底：前一年{verb} {r['first']}/{r['n']} 家）") if r["n"] else "沒資料")
+    else:
+        C("讀數 d、起訖日、方向", [rp.get("d"), rp.get("da"), rp.get("db"), rp.get("dir")], [r["d"], r["da"], r["db"], r["dir"]], subject=sub,
+          tol="exact")
+        if r["db"] is not None:
+            C("可得性：讀數日期 ≤ 高點日", r["db"] <= r["peak"], True, subject=sub, period=f"{r['db']} ≤ {r['peak']}")
+            if r["freq"] == "w":
+                gap = ddays(r["da"], r["db"])
+                (book.passed if gap == 7 * r["back"] else book.review)(CAT, "週資料往前 N 筆＝N 週（中間沒有缺週）", gap, 7 * r["back"], subject=sub, tab=TAB,
+                                                                      note="程式往前數筆數、不檢查日期；缺週時窗口會比登記的長")
+        txt = f"{r['dir']} {fmt_d('pp', r['d'])}（{r['da']}→{r['db']}）" if r.get("d") is not None else "沒資料"
+    if r.get("public_date"):
+        C(f"公布日（自己算：{PUB_RULE_TXT[r['kind']]}）", rp.get("public_date"), r["public_date"], subject=sub)
+        C("public_before_peak 標示", rp.get("public_before_peak"), r["public_before_peak"], subject=sub)
+        if r["kind"] == "brk":
+            C("波克夏：有沒有用替代規則（年底＋60 天）", bool(rp.get("pub_fallback")), r["pub_fallback"], subject=sub)
+        if r.get("dir") is not None:
+            ok_mark = rp.get("public_before_peak") == r["public_before_peak"]
+            C("可得性：這筆讀數在高點前已公布", rp.get("public_before_peak"), True, subject=sub, period=f"公布 {r['public_date']} vs 高點 {r['peak']}",
+              disclosed=(ok_mark and scope and ver == "原版本"),
+              note=("網站標示「高點時尚未公布」正確、卡片常駐說明這一節問的是機構自己有沒有先動" if ok_mark and scope else "標示錯或沒有常駐說明"))
+    if ver == "原版本" and r.get("shared_with"):
+        txt += "（和前一段共用同一筆讀數，不重複計）"
+    C("格子文字", rp.get("txt"), txt, subject=sub)
+    C("公布標示文字", rp.get("pub_txt"), pub_txt(r), subject=sub)
+    C("隨機對照百分位（登記種子重現）", rp.get("pct"), r.get("pct"), "corr", subject=sub, note="逐位元重現（numpy default_rng([20261127, 序號]).integers）")
+    if r.get("pct_exact") is not None and rp.get("pct") is not None:
+        C("隨機對照百分位 vs 可抽讀數的精確累積分布", rp.get("pct"), r["pct_exact"], "mcpct", nd=IF.DRAWS, subject=sub, note="統計一致：不抽樣、直接用整個池算 ≤ 的比例")
+    C("共用同一筆", rp.get("shared_with"), r.get("shared_with"), subject=sub)
+
+
+CLAIMED_FLIPS = {("cot_tbond", "ltcm98", "低點"), ("cot_commodity", "ltcm98", "段後")}   # 網站（6448bb7）聲稱方向改變的格子
+
+
+def cftc_raw_checks(book, up, S, R, M, segs):
+    """2026-11-28：網站新增的原始值欄位逐筆對 CFTC 原始 zip；列出「進位值 vs 原始值」方向不同的全部格子，和網站聲稱的兩格比。"""
+    C = _chk(book)
+    cot = up["cot"] or {}
+    raw = up.get("raw")
+    pr = (cot.get("long") or {}).get("pos_raw")
+    if raw and pr:
+        dl, posl = raw["comp_long"]
+        W = cot["long"]["weekly"]["dates"]
+        C("long.pos_raw 的週數與日期＝原始檔", [len(W), W[0], W[-1]], [len(dl), dl[0], dl[-1]], subject="C 原始值欄位｜long.pos_raw", source="data/cot/site.json long.pos_raw")
+        if W == dl:
+            for m in ("equity", "bond", "fx", "commodity"):
+                bad = [(W[i], x, y) for i, (x, y) in enumerate(zip(pr.get(m) or [], posl[m])) if not ((x is None and y is None) or
+                       (x is not None and y is not None and abs(x - y) <= 1e-9))]
+                n = sum(1 for x in pr.get(m) or [] if x is not None)
+                (book.passed if not bad else book.failed)(CAT, f"long.pos_raw.{m} 逐週＝CFTC 原始 zip 重算（|差| ≤ 1e-9）", f"{n} 週有值", f"不同 {len(bad)} 週" + (f"，例 {bad[0]}" if bad else ""),
+                                                          subject="C 原始值欄位｜long.pos_raw", tab=TAB, source="data/raw/cot deacot*.zip（audit_cot 讀取器）", tol="|差|≤1e-9（逐週）")
+    elif not pr:
+        book.failed(CAT, "data/cot/site.json 有 long.pos_raw", None, "應該要有（2026-11-28 規格）", subject="C 原始值欄位", tab=TAB)
+    for s in cot.get("crisis") or []:
+        ri = s.get("raw_insts")
+        if ri is None:
+            if s.get("group") in ("crisis", "correction"):
+                book.failed(CAT, "crisis[] 有 raw_insts", None, "應該要有", subject=f"C 原始值欄位｜{s['id']}", tab=TAB)
+            continue
+        if not raw:
+            continue
+        for iid, x in sorted(ri.items()):
+            va, vb = raw_npct(up, s, iid)
+            C("raw_insts 段前、低點的淨部位占未平倉＝CFTC 原始 zip", [x.get("a"), x.get("b")], [va, vb], subject=f"C 原始值欄位｜{s['id']}｜{iid}",
+              source="data/raw/cot（audit_cot 讀取器，" + ("對沖基金口徑" if s.get("basis") == "tff" else "舊口徑") + "）",
+              note="比較用 json 正規化後完全相等（兩邊都是同一個公式的浮點值）")
+            ins = (s.get("insts") or {}).get(iid) or {}
+            if ins.get("d") is not None and va is not None and vb is not None:
+                C("既有鍵 insts.d＝原始值相減後進位到一位", ins["d"], vb - va, "num", nd=1, subject=f"C 原始值欄位｜{s['id']}｜{iid}")
+    # 方向因為進位而不同的格子（自己算：進位值版 vs 原始值版）
+    flips = set()
+    for r in R["rows"]:
+        if r["kind"] != "cftc":
+            continue
+        thr = thr_of("cftc_pp")
+        for s in segs:
+            c = r["cells"][s["id"]]
+            if r["id"] in COMPOSITE:
+                sr = S.get(f"cot_rnd_{r['id'][4:]}")
+                P = points(sr, s) if sr else dict(pre=None, low=None, post=None)
+                v = (sr or {}).get("vals") or []
+                old = dirn(v[P["low"]] - v[P["pre"]], thr) if P["pre"] is not None and P["low"] is not None else None
+                oldp = dirn(v[P["post"]] - v[P["pre"]], thr) if P["pre"] is not None and P["post"] is not None else None
+                if c.get("dir_post") is not None and oldp != c.get("dir_post"):
+                    flips.add((r["id"], s["id"], "段後"))
+            else:
+                x = (s.get("insts") or {}).get(r["id"][4:]) or {}
+                old = dirn(x.get("d"), thr)
+            if c.get("dir") is not None and old != c.get("dir"):
+                flips.add((r["id"], s["id"], "低點"))
+    if raw:
+        C("方向因為改用原始值而改變的格子（自己算的全部）＝網站聲稱的兩格", sorted("｜".join(f) for f in flips), sorted("｜".join(f) for f in CLAIMED_FLIPS),
+          subject="C 原始值欄位｜方向改變", note="進位值版：市場合成用 long.weekly.pos（兩位小數）、逐標的用 insts.d（一位小數）；原始值版：CFTC 原始 zip")
+    else:
+        book.passed(CAT, "方向因為改用原始值而改變的格子（只列出；沒有原始 zip）", sorted("｜".join(f) for f in flips), len(flips), subject="C 原始值欄位｜方向改變", tab=TAB, tol="只列出")
+
+
 def R_cell(R, rid, sid):
     for r in R["rows"] + R["prices"]:
         if r["id"] == rid:
@@ -1480,8 +1658,12 @@ REG_MAP = {
     "SIGN_BEAT_PCT": (3, "成立數 ≥ 第 95＝勝過隨機"),
     "CORR_GRADE_TABLE": (4, "修正組逐動作等級表"),
     "SIGN_RAW_P": (4, "卡片層級：原始 p ≤ 0.10 個數 vs 隨機第 95 百分位"),
-    "TREND_SHARE": (6, "推論 4 走向的 75% 規則"),
-    "NOW_MIN_INST": (7, "推論 4 13F 合計家數 < 5 的年份不進分布"),
+    "TREND_SHARE": ("推論 4 每一列常駐寫出自己的走向", "推論 4 走向的 75% 規則"),
+    "NOW_MIN_INST": ("推論 4 的 13F 合計：那時有資料", "推論 4 13F 合計家數 < 5 的年份不進分布"),
+    "PUB_RULES": ("public_before_peak", "推論 3 公布日規則（13F＋45、Form PF＋180、CFTC＋7 天後第一個收盤、波克夏 10-K）"),
+    "PF_LAG_DAYS": ("public_before_peak", "Form PF 公布延遲 180 天"),
+    "F13_LAG_DAYS": ("public_before_peak", "13F 公布延遲 45 天"),
+    "BRK_FALLBACK_DAYS": ("public_before_peak", "波克夏查不到 10-K 申報日時用年底＋60 天"),
 }
 
 
@@ -1506,14 +1688,14 @@ def fake_world(root):
         pre = at((day(st) - dt.timedelta(days=28)).isoformat())
         trr = at(tr)
         aft = W[W.index(trr) + 12]
-        ins = {k: dict(a=round(rnd.uniform(-20, 20), 1), b=round(rnd.uniform(-20, 20), 1)) for k in ("es", "ust10", "tbond", "jpy", "gold", "dxy")}
-        for v in ins.values():
-            v["d"] = round(v["b"] - v["a"], 1)
+        rawi = {k: dict(a=rnd.uniform(-20, 20), b=rnd.uniform(-20, 20)) for k in ("es", "ust10", "tbond", "jpy", "gold", "dxy")}
+        ins = {k: dict(a=round(v["a"], 1), b=round(v["b"], 1), d=round(v["b"] - v["a"], 1)) for k, v in rawi.items()}
         segs.append(dict(id=sid, name=nm, group=g, dd=dd, peak_date=pk, start=st, trough_date=tr, pre_rep=pre, trough_rep=trr,
-                         after=dict(weeks=12, date=aft), win=[at((day(st) - dt.timedelta(days=84)).isoformat()), aft], basis=basis, insts=ins))
-    pos = {m: [round(10 * math.sin(k / (17 + i)) + rnd.uniform(-2, 2), 2) for k in range(len(W))] for i, m in enumerate(("equity", "bond", "fx", "commodity"))}
+                         after=dict(weeks=12, date=aft), win=[at((day(st) - dt.timedelta(days=84)).isoformat()), aft], basis=basis, insts=ins, raw_insts=rawi))
+    pos_raw = {m: [10 * math.sin(k / (17 + i)) + rnd.uniform(-2, 2) for k in range(len(W))] for i, m in enumerate(("equity", "bond", "fx", "commodity"))}
+    pos = {m: [round(v, 2) for v in vs] for m, vs in pos_raw.items()}
     comp = {m: [round(math.sin(k / (23 + i)), 2) for k in range(len(W))] for i, m in enumerate(("equity", "bond", "fx", "commodity"))}
-    cot = dict(crisis=segs, long=dict(weekly=dict(dates=W, pos=pos, comp=comp)), weekly=dict(dates=W, comp=comp), test=dict(verdict="假的"), now=[])
+    cot = dict(crisis=segs, long=dict(weekly=dict(dates=W, pos=pos, comp=comp), pos_raw=pos_raw), weekly=dict(dates=W, comp=comp), test=dict(verdict="假的"), now=[])
     (data / "cot" / "site.json").write_text(json.dumps(cot, ensure_ascii=False), encoding="utf-8")
     insts, holds = [], []
     for i, k in enumerate(("aqr", "man", "deshaw", "elliott", "berkshire")):
@@ -1566,6 +1748,11 @@ def selftest(ok):
     print("[audit selftest] 推論 1／3／4（假的上游檔 → gfd/infer.py 產生頁面）")
     with tempfile.TemporaryDirectory() as td:
         data = fake_world(td)
+        # gfd/infer.py 的波克夏 10-K 申報日固定讀 repo 的 data/raw/inst13f（不跟著 root）：把那兩個快取檔複製進假世界，兩邊才看到同一份
+        import shutil
+        (data / "raw" / "inst13f" / "submissions").mkdir(parents=True, exist_ok=True)
+        for f in (pathlib.Path(__file__).resolve().parent.parent / "data" / "raw" / "inst13f" / "submissions").glob("CIK0001067983*.json"):
+            shutil.copy(f, data / "raw" / "inst13f" / "submissions" / f.name)
         site = jnorm(IF.build_site(root=pathlib.Path(td)))
         up = load_up(data, raw_cot=False)
 
@@ -1584,7 +1771,7 @@ def selftest(ok):
         m = next(x for x in s3["lead"]["measures"] if x["id"] == "l_cot13")
         m["grade"] = "有一點跡象" if m["grade"] == "看不出來" else "看不出來"
         _, bad = run(s3)
-        ok(any(r["item"] == "整列 grade" for r in bad), "改壞一個等級（推論 3 投機客股票 13 週）→ 不符")
+        ok(any(r["item"] == "原版本：整列 grade" for r in bad), "改壞一個等級（推論 3 投機客股票 13 週）→ 不符")
         s4 = jnorm(site)
         r0 = next(x for x in s4["moves"]["rows"] if x["id"] == "cot_equity")
         r0["sum"]["crisis"]["grade"] = "有一點跡象" if r0["sum"]["crisis"]["grade"] != "有一點跡象" else "看不出來"
@@ -1605,5 +1792,31 @@ def selftest(ok):
             c["da"] = f"{int(c['da'][:4]) - 1}-12-31"
         _, bad = run(s6)
         ok(any(r["item"] == "段前日／低點日" for r in bad), "把推論 1 波克夏的段前那一筆提前一年 → 不符")
+        s7 = jnorm(site)
+        m = next(x for x in s7["lead"]["measures"] if x["id"] == "l_f13_tech")
+        rr = next(r for r in m["rows"] if r["id"] == "r2")
+        rr["public_before_peak"] = not rr["public_before_peak"]
+        _, bad = run(s7)
+        ok(any(r["item"] == "public_before_peak 標示" for r in bad), "public_before_peak 標錯（13F 2022 戊）→ 不符")
+        s8 = jnorm(site)
+        m = next(x for x in s8["lead"]["measures"] if x["id"] == "l_pf_cash")
+        rr = next(r for r in m["rows_pub"] if r["id"] == "c3")
+        ds = S["pf_cash"]["dates"]
+        i, j = ds.index(rr["db"]), ds.index(rr["da"])
+        rr.update(da=ds[j + 1], db=ds[i + 1], d=S["pf_cash"]["vals"][i + 1] - S["pf_cash"]["vals"][j + 1])
+        _, bad = run(s8)
+        ok(any(r["item"] == "讀數 d、起訖日、方向" and "只用已公布" in r["subject"] for r in bad), "「只用已公布」版本取錯期（Form PF 多取一季、還沒公布的那一季）→ 不符")
+        s9 = jnorm(site)
+        m = next(x for x in s9["lead"]["measures"] if x["id"] == "l_f13_def")
+        rr = next(r for r in m["rows_pub"] if r["id"] == "r2")
+        rr["yb"], rr["ya"] = rr["yb"] + 1, rr["ya"] + 1
+        _, bad = run(s9)
+        ok(any("年底 ya" in r["item"] and "只用已公布" in r["subject"] for r in bad), "「只用已公布」版本 13F 取到還沒公布的年底 → 不符")
+        s10 = jnorm(site)
+        c = next(r for r in s10["moves"]["rows"] if r["id"] == "cot_tbond")["cells"]["r1"]
+        c["dir"] = dirn(round(c["d"], 1), 1.0) if c.get("d") is not None else c["dir"]
+        c["d"] = round(c["d"], 1)
+        _, bad = run(s10)
+        ok(any(r["item"] == "變化量 d" and "長債" in r["subject"] for r in bad), "逐標的格子改回進位後的值（長債 2018 丁）→ 不符")
     ok(binom2(11, 13) == 2 * (math.comb(13, 11) + math.comb(13, 12) + 1) / 2 ** 13 and bh_sig([0.01, 0.04, 0.2, None], 0.1) == [True, True, False, None], "精確符號檢定與 BH")
     ok(np_percentile([0, 1, 2, 3], 95) == 2.85 and median([3, 1, 2, 4]) == 2.5, "numpy 線性內插百分位、中位數（自己寫）")
