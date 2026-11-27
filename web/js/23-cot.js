@@ -557,6 +557,7 @@ TABS.cot = lazyTab("cot", (root) => {
   if (!S || !S.weekly || !S.weekly.dates || !S.weekly.dates.length) {
     root.replaceChildren(tabHead("熱錢部位：四大市場的投機資金"),
       h("p", { class: "empty" }, "熱錢部位還沒有資料（先執行 python3 -m gfd.cot --backfill，再 python3 gfd.py analyze）。"));
+    if (typeof hfaggCard === "function") root.append(h("div", { class: "grid" }, hfaggCard()));   // 對沖基金業整體（27-hfagg.js）不靠 CFTC 資料
     return;
   }
   const T = S.test;
@@ -613,6 +614,7 @@ TABS.cot = lazyTab("cot", (root) => {
     ? "擁擠不代表接下來會反轉或延續，歷史上看不出來（見下方檢定）。" : T.verdict)), cotHeat(S),
   h("p", { class: "note" }, "會議看法對照（只引用檢定，不是建議）：", ...emNums(S.meeting)));
   g.append(c2.el);
+  if (typeof hfaggCard === "function") g.append(hfaggCard());   // 對沖基金業整體：Form PF 合計（27-hfagg.js，錨點 #hfagg）
 
   // (c0) 平時走向（規格 G，放在危機段之前）
   const cn = cotNormal(S);

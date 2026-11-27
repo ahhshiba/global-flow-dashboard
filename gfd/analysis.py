@@ -831,6 +831,16 @@ def run(log=print):
         tb = " ⏎ ".join(x for x in traceback.format_exc().strip().splitlines()[-6:] if x.strip())
         log(f"[cot] 警告：熱錢部位失敗，這次略過（其他分析不受影響）：{exc!r}｜{tb}")
         SOFT_FAILS.append(("cot", exc))
+    # 對沖基金業整體（2026-11-27，gfd/hfagg.py）：OFR Form PF 合計＋聯準會資產負債表。只讀快取；上次成功超過 7 天才嘗試更新
+    # （逾時短、最多約 150 秒、失敗 20 小時內不再試；GFD_HFAGG_OFFLINE=1 不連網），寫 data/hfagg/site.json（不進 analysis.json）。失敗只記 SOFT_FAILS
+    try:
+        from . import hfagg as HFA
+        upd_err = HFA.build(log=log)
+        if upd_err is not None:
+            SOFT_FAILS.append(("hfagg", upd_err))
+    except Exception as exc:  # noqa: BLE001
+        log(f"[hfagg] 警告：對沖基金業整體失敗，這次略過（其他分析不受影響）：{exc!r}")
+        SOFT_FAILS.append(("hfagg", exc))
     # 機構具名空單（2026-11-23，gfd/shorts.py）：歐洲／英國／日本主管機關的 ≥0.5% 具名揭露。只讀快取＋每次最多補 5 次請求
     # （快取是空的＝還沒手動回補，略過不連網），寫 data/shorts/site.json（不進 analysis.json）。失敗只記 SOFT_FAILS
     try:
