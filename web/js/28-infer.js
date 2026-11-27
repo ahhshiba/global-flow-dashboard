@@ -199,7 +199,9 @@ function infCorrTest(M) {
     h("div", { class: "tbl-wrap" }, h("table", { class: "data inf-corr" },
       h("thead", {}, h("tr", {}, h("th", {}, "動作"), h("th", {}, "k/n（多數方向）"), h("th", {}, "原始 p"), h("th", {}, `BH（q＝${CT.q}）`), h("th", {}, "等級"))),
       h("tbody", {}, rows))),
-    h("p", { class: "note" }, "n 只算 ↑ 與 ↓（持平、不一致、沒資料、和前一段共用同一筆讀數的都不算）。等級照四級規則：校正後成立、勝過隨機對照而且 n ≥ 5 才是「站得住」。"));
+    h("p", { class: "inf-warn ces-warn inf-ct-card" }, h("b", {}, "修正組整體 "), infGrade(CT.card_grade), " ", ...emNums(CT.card_text)),
+    h("p", { class: "inf-ct-rules" }, h("b", {}, "等級規則表（登記後更動）："), CT.grade_table.map((g) => `${g.rule}＝${g.grade}`).join("；") + "。"),
+    h("p", { class: "note" }, "n 只算 ↑ 與 ↓（持平、不一致、沒資料、和前一段共用同一筆讀數的都不算）。"));
 }
 
 /* 推論 3：大跌之前，機構有沒有先動（order 30） */

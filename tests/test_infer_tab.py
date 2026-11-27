@@ -70,6 +70,8 @@ STAGE = r"""
       X.ctText = vis(ctm) ? ctm.textContent : "";
       X.ctRows = tab.querySelectorAll("#inf-moves table.inf-corr tbody tr").length;
       X.ctVis = vis(tab.querySelector("#inf-moves table.inf-corr"));
+      var cc = tab.querySelector("#inf-moves .inf-ct-card");
+      X.ctCard = vis(cc) ? cc.textContent : "";
       X.trend = Array.prototype.filter.call(tab.querySelectorAll("#inf-now .inf-trend"), vis).length;
       Array.prototype.forEach.call(tab.querySelectorAll("details"), function (d) { d.open = true; });
     }
@@ -138,6 +140,8 @@ def judge(res):
         f.append(f"POST_REG_CHANGES 沒有常駐顯示：{(X.get('postreg') or '')[:60]}")
     if not X.get("ctVis") or (X.get("ctRows") or 0) < 20 or "一共比了" not in (X.get("ctText") or ""):
         f.append(f"修正組逐動作表：可見 {X.get('ctVis')}、{X.get('ctRows')} 列、說明 {(X.get('ctText') or '')[:40]}")
+    if "第 95 百分位" not in (X.get("ctCard") or "") or "修正組整體" not in (X.get("ctCard") or ""):
+        f.append(f"修正組逐動作表下面沒有常駐卡片層級結論：{(X.get('ctCard') or '')[:40]}")
     if (X.get("trend") or 0) < 10:
         f.append(f"推論 4 的走向說明常駐只有 {X.get('trend')} 列")
     return f

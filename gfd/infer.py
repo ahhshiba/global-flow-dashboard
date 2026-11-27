@@ -65,6 +65,9 @@ POST_REG_CHANGES = [
     "(b) 13F 合計那時的家數 < 5 家時，在比較旁邊寫出家數。",
     "2026-11-28（看過結果之後新增）修正組逐動作的雙尾符號檢定：持平、不一致、沒資料、共用同一筆不計入 n；n ≥ 3 才檢定；全部動作一起 BH（q＝0.10）；"
     "隨機對照＝每段每個動作的方向隨機翻轉（種子 20261128、2000 次），看校正後成立的動作數落在第幾百分位（中位排名、平手算一半；成立數 > 0 而且 ≥ 第 95＝勝過隨機）。原本的判準對修正組只列 ↑／↓／持平的段數與「全部同向」的等級，沒有逐動作的檢定；原結果保留在矩陣的「修正組」欄。",
+    "2026-11-28（看過結果之後，第 3 條的補充）修正組逐動作的等級照一張明確的表給：BH 校正後成立而且整體勝過隨機＝站得住；有做檢定、原始 p ≤ 0.10 但校正後不成立＝有一點跡象；"
+    "有做檢定、原始 p > 0.10＝看不出來；n < 3 沒做檢定：全部同向（2/2）＝資料不足（2 段同向），其他＝資料不足。原本 2/2 給「有一點跡象」、11/13（p＝0.022）給「看不出來」，證據強的反而等級低，所以改。"
+    "卡片層級：原始 p ≤ 0.10 的動作數超過方向隨機翻轉對照（同樣動作數）的第 95 百分位，修正組整體才算「有一點跡象」，否則「看不出來」（和規格 Q 同一條規則）。危機組的規則不變。",
     "2026-11-28（看過結果之後）同一組裡兩段用到同一筆讀數（例：2018 年兩次修正的高點前讀數都是 2017 年底）只算一次，後面那段標「共用同一筆」。"
     "推論 1 的危機組與修正組 k/n、推論 3 的修正組計數因此重算；推論 1 的危機組沒有共用的讀數，k/n 不變。",
     "2026-11-28（看過結果之後，不改數字與等級）推論 4 每一列常駐寫出自己的走向（年底對年底上升幾年；上升年數 ≥ 75%＝「大致逐年上升」）與是不是歷史最高／最低："
@@ -704,6 +707,27 @@ def bh_flags(ps, q):
     return [(i in ok) if ps[i] is not None else None for i in range(len(ps))]
 
 
+CORR_GRADE_TABLE = [
+    ("BH 校正後成立，而且整體勝過隨機對照", "站得住"),
+    ("有做檢定（n ≥ 3）、原始 p ≤ 0.10 但校正後不成立", "有一點跡象"),
+    ("有做檢定、原始 p > 0.10", "看不出來"),
+    ("n < 3 沒做檢定、全部同向（例 2/2）", "資料不足（2 段同向）"),
+    ("n < 3 沒做檢定、其他", "資料不足"),
+]
+SIGN_RAW_P = 0.10
+
+
+def corr_grade(x, beats):
+    """修正組逐動作的等級（CORR_GRADE_TABLE，2026-11-28 登記後更動）。"""
+    if x["p"] is None:
+        return "資料不足（2 段同向）" if x["n"] >= 2 and x["k"] == x["n"] else "資料不足"
+    if x["bh"] and beats:
+        return "站得住"
+    if x["p"] <= SIGN_RAW_P:
+        return "有一點跡象"
+    return "看不出來"
+
+
 def sign_tests(rows, ids):
     """登記後新增（2026-11-28，POST_REG_CHANGES）：修正組逐動作的雙尾符號檢定（持平、不一致、沒資料、共用同一筆不計入 n），
     全部動作一起 BH（q＝0.10）；隨機對照＝每段每個動作的方向隨機翻轉（種子 SIGN_SEED、SIGN_DRAWS 次），看「校正後成立的動作數」落在第幾百分位。"""
@@ -721,7 +745,7 @@ def sign_tests(rows, ids):
         x["bh"] = f
     obs = sum(1 for f in flags if f)
     rng = np.random.default_rng(SIGN_SEED)
-    null = []
+    null, null_raw = [], []
     for _ in range(SIGN_DRAWS):
         ps = []
         for x in T:
@@ -731,21 +755,21 @@ def sign_tests(rows, ids):
             u = int(rng.binomial(x["n"], 0.5))
             ps.append(binom_two_sided(u, x["n"]))
         null.append(sum(1 for f in bh_flags(ps, SIGN_Q) if f))
+        null_raw.append(sum(1 for v in ps if v is not None and v <= SIGN_RAW_P))
     pct = 100.0 * (sum(1 for v in null if v < obs) + 0.5 * sum(1 for v in null if v == obs)) / len(null)   # 中位排名：平手算一半
     beats = obs > 0 and pct >= SIGN_BEAT_PCT
     for x in T:
-        if x["n"] < 2:
-            x["grade"] = "資料不足"
-        elif x["bh"] and beats and x["n"] >= 5:
-            x["grade"] = "站得住"
-        elif x["bh"] or (x["k"] == x["n"]):
-            x["grade"] = "有一點跡象"
-        else:
-            x["grade"] = "看不出來"
+        x["grade"] = corr_grade(x, beats)
         x["p_txt"] = fnum(x["p"], 3) if x["p"] is not None else "—"
         x["kn"] = f"{x['k']}/{x['n']}（{x['dir']}）" if x["n"] else "0/0"
     tested = sum(1 for x in T if x["p"] is not None)
-    return dict(rows=T, m=tested, n_sig=obs, null_pct=pct, beats=beats, null_max=max(null), null_med=float(np.median(null)),
+    raw_obs = sum(1 for x in T if x["p"] is not None and x["p"] <= SIGN_RAW_P)
+    raw_p95 = float(np.percentile(null_raw, 95))
+    card = "有一點跡象" if raw_obs > raw_p95 else "看不出來"
+    card_text = (f"修正組整體：原始 p ≤ {SIGN_RAW_P} 的動作 {raw_obs} 個；方向隨機翻轉對照（同樣 {tested} 個動作、{SIGN_DRAWS} 次）的第 95 百分位是 "
+                 f"{fnum(raw_p95, 1)} 個，中位數 {fnum(float(np.median(null_raw)), 0)} 個；{'超過' if card == '有一點跡象' else '沒有超過'}，整體等級：{card}。")
+    return dict(rows=T, m=tested, raw_obs=raw_obs, raw_p95=raw_p95, raw_null_med=float(np.median(null_raw)), card_grade=card, card_text=card_text,
+                grade_table=[dict(rule=a, grade=b) for a, b in CORR_GRADE_TABLE], n_sig=obs, null_pct=pct, beats=beats, null_max=max(null), null_med=float(np.median(null)),
                 q=SIGN_Q, seed=SIGN_SEED, draws=SIGN_DRAWS,
                 text=(f"修正組 {len(ids)} 段、資金動作一共比了 {tested} 個（同向次數 n ≥ {SIGN_MIN_N} 才檢定）：雙尾符號檢定＋BH（q＝{SIGN_Q}）後成立 {obs} 個；"
                       f"隨機翻轉方向 {SIGN_DRAWS} 次（種子 {SIGN_SEED}），成立個數的中位數 {fnum(float(np.median(null)), 0)}、最多 {max(null)}，"
@@ -1099,8 +1123,8 @@ def moves_text(R):
     CT = R.get("corr_test")
     if CT:
         best = [x for x in CT["rows"] if x["grade"] == "站得住"]
-        INF.append(f"修正組（登記後新增的逐動作檢定）：{CT['text']}"
-                   f"等級：{'站得住' if best else '有一點跡象' if CT['n_sig'] else '看不出來'}（樣本：修正 {len(R['groups']['correction'])} 段；比了 {CT['m']} 個動作）。")
+        INF.append(f"修正組（登記後新增的逐動作檢定）：{CT['text']}{CT['card_text']}"
+                   f"等級：{CT['card_grade']}（樣本：修正 {len(R['groups']['correction'])} 段；比了 {CT['m']} 個動作）。")
     if R["grade"] != "有一點跡象":
         INF.append("所以「大跌時錢固定去哪裡」這個說法，這批資料撐不住；同向的那幾個也只有 2～3 段，不能當規律。")
     return F, INF
@@ -1164,7 +1188,8 @@ def summaries(R, L, N):
     s1 = dict(question="股市大跌時，錢往哪裡移？（含跌 50%／70%）",
               answer=(f"看不出固定的去處：危機組可比的 {R['n_comp']} 個資金動作只有 {R['n_cons']} 個每段同向"
                       + (f"（{'、'.join(r['name'] for r in cons)}）" if cons else "")
-                      + f"，純運氣約 {fnum(R['expect'], 1)} 個。修正組逐動作符號檢定：比了 {R['corr_test']['m']} 個，BH 校正後成立 {R['corr_test']['n_sig']} 個。"
+                      + f"，純運氣約 {fnum(R['expect'], 1)} 個。修正組逐動作符號檢定：比了 {R['corr_test']['m']} 個，BH 校正後成立 {R['corr_test']['n_sig']} 個，"
+                      f"原始 p ≤ 0.10 的 {R['corr_test']['raw_obs']} 個（隨機第 95 百分位 {fnum(R['corr_test']['raw_p95'], 1)} 個），修正組整體{R['corr_test']['card_grade']}。"
                       f"價格（背景，不評等）：S&P 500 {px['px_spx']['sum']['crisis']['kn']} 段跌（危機段本來就是用它定義的）、10 年殖利率 {px['px_us10y']['sum']['crisis']['kn']} 段降。"
                       f"跌 50%：只有 {len(R['dd50']['segs'])} 段可看；跌 70%：{R['dd70'].get('answer') or R['dd70']['text']}。")
               if R["grade"] != "有一點跡象" else f"危機組 {R['n_cons']} 個動作每段同向（純運氣約 {fnum(R['expect'], 1)} 個）。",
@@ -1391,6 +1416,7 @@ def markdown(site, extra=None):
     if CT:
         o += ["", f"**修正組逐動作（登記後新增）**：{CT['text']}", "", "| 動作 | k/n | 原始 p | BH 校正後 | 等級 |", "|---|---|---|---|---|"]
         o += [f"| {x['name']} | {x['kn']} | {x['p_txt']} | {'成立' if x['bh'] else '不成立' if x['bh'] is False else '未檢定（n < 3）'} | {x['grade']} |" for x in CT["rows"]]
+        o += ["", CT["card_text"], "", "等級規則表：" + "；".join(f"{g['rule']}＝{g['grade']}" for g in CT["grade_table"])]
     o += ["", "## 推論 3：大跌之前，機構有沒有先動？", "", "**資料顯示（事實）**", ""] + [f"- {t}" for t in L["facts"]]
     o += ["", "**推論與等級**", ""] + [f"- {t}" for t in L["infer"]]
     o += ["", f"- 窗口與對照：{PREREG['lead_text']}{PREREG['null_text']}", f"- {PREREG['lead_cap']}"]
@@ -1539,7 +1565,14 @@ def selftest():
     ok(abs(binom_two_sided(11, 13) - 0.0224609375) < 1e-12 and binom_two_sided(3, 6) == 1.0 and abs(binom_two_sided(5, 5) - 0.0625) < 1e-12, "雙尾符號檢定（11/13＝0.0225、5/5＝0.0625）")
     ok(bh_flags([0.01, 0.04, 0.2, None], 0.10) == [True, True, False, None] and bh_flags([0.05, 0.5], 0.10) == [True, False], "BH（q＝0.10）")
     CT = M["corr_test"]
-    ok(CT["m"] == sum(1 for x in CT["rows"] if x["p"] is not None) and all(x["grade"] in GRADES for x in CT["rows"]), "修正組逐動作：比了幾個、等級照四級規則")
+    ok(CT["m"] == sum(1 for x in CT["rows"] if x["p"] is not None) and all(x["grade"] in GRADES + ("資料不足（2 段同向）",) for x in CT["rows"]), "修正組逐動作：比了幾個、等級在規則表裡")
+    ok(corr_grade(dict(p=0.001, bh=True, n=13, k=13), True) == "站得住", "規則表 1：BH 成立而且整體勝過隨機＝站得住")
+    ok(corr_grade(dict(p=0.001, bh=True, n=13, k=13), False) == "有一點跡象", "規則表 1 反例：BH 成立但整體沒勝過隨機＝有一點跡象（原始 p ≤ 0.10）")
+    ok(corr_grade(dict(p=0.022, bh=False, n=13, k=11), False) == "有一點跡象", "規則表 2：原始 p ≤ 0.10、校正後不成立＝有一點跡象（11/13）")
+    ok(corr_grade(dict(p=0.125, bh=False, n=4, k=4), False) == "看不出來", "規則表 3：原始 p > 0.10＝看不出來（4/4）")
+    ok(corr_grade(dict(p=None, bh=None, n=2, k=2), False) == "資料不足（2 段同向）", "規則表 4：n < 3、2/2 同向＝資料不足（2 段同向）")
+    ok(corr_grade(dict(p=None, bh=None, n=2, k=1), False) == "資料不足" and corr_grade(dict(p=None, bh=None, n=0, k=0), False) == "資料不足", "規則表 5：n < 3 其他＝資料不足")
+    ok(CT["card_grade"] == ("有一點跡象" if CT["raw_obs"] > CT["raw_p95"] else "看不出來") and "第 95 百分位" in CT["card_text"], "卡片層級：原始 p ≤ 0.10 的個數要超過隨機第 95 百分位")
     ok(json.dumps(sign_tests(M["rows"], M["groups"]["correction"]), sort_keys=True) == json.dumps(CT, sort_keys=True), "符號檢定的隨機翻轉固定種子可重現")
     agg_rows = {r["id"]: r for r in site["now"]["rows"]}
     ok(agg_rows["n_f13_tech"].get("cur") is None, "13F 合計家數 < 5 的讀數不進分布與比較（假資料只有 2 家＝沒資料）")
