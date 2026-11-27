@@ -8,6 +8,12 @@
           |差| ≤ 半個顯示單位（＝重算值四捨五入到網站的位數後相同），這是「配合顯示位數」
   pct     百分比（100＝100%）：同 frac，單位是個百分點
   num     其他四捨五入過的數字（相關係數、z 分數、天數比）：|差| ≤ 半個顯示單位
+  copy    原始檔照抄的數值（OFR 的比率、聯準會 CSV 的十億美元值）：相對差 ≤ 1e-9（和 money 同一條，只是名稱不同）
+  rel1    兩個獨立來源互相對帳（波克夏債券附註合計 vs 資產負債表固定到期證券）：|頁面÷重算 − 1| ≤ 1%；
+          超過 1% 而網站已寫明原因的記「已揭露的差異」，沒寫原因的記不符
+  句子裡的數字（規則產生的「看到什麼」）：照句子裡印出來的位數，|差| ≤ 半個顯示單位（num）；最高／最低／變化最大的那一期，
+          只要句子點名的那一期的值和真正的最大（最小）值在半個顯示單位內就算對（並列不算錯）
+（2026-11-27 加 copy、rel1 與句子規則：五大市場、波克夏債券附註、對沖基金業整體三類稽核用；先寫死再跑）
 只用標準庫。
 """
 import math
@@ -33,6 +39,10 @@ def tol_text(tol, nd=None):
         return f"|差|≤{0.5 * 10 ** -nd:g}（半個顯示單位）"
     if tol == "cover":
         return "|加總÷封面−1|≤0.5%"
+    if tol == "copy":
+        return "原值照抄（相對差≤1e-9）"
+    if tol == "rel1":
+        return "|頁面÷重算−1|≤1%"
     return tol
 
 
@@ -48,8 +58,10 @@ def _close(page, calc, tol, nd):
     if not (math.isfinite(p) and math.isfinite(c)):
         return False
     d = abs(p - c)
-    if tol == "money":
+    if tol in ("money", "copy"):
         return d <= 1e-9 * max(abs(p), abs(c)) or d <= 1e-6
+    if tol == "rel1":
+        return (abs(p / c - 1) <= 0.01 + 1e-12) if c else p == 0
     if tol == "usd0":
         return d <= 0.5 + 1e-9 * max(abs(p), abs(c))
     if tol == "frac":
