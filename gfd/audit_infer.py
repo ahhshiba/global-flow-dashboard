@@ -349,7 +349,7 @@ def brk_10k_filed(subs, cik="0001067983"):
 
 
 def pub_fn(kind, up):
-    """公布日規則（2026-11-28 規格，自己寫）：13F 年底＋45 天；Form PF 季末＋180 天；CFTC 部位日＋7 天後第一個收盤（^GSPC 有效收盤日）；
+    """公布日規則（2026-11-28 規格，自己寫）：13F 年底＋45 天；Form PF 季末＋180 天；CFTC 部位日＋3 天（週五；停擺期間取清單結束日）；
     波克夏 10-K 申報日（沒有就年底＋60 天）。回傳 (函式, 是否用了替代規則的函式)。"""
     plus = lambda d, n: (day(d) + dt.timedelta(days=n)).isoformat()   # noqa: E731
     if kind == "f13":
@@ -357,12 +357,15 @@ def pub_fn(kind, up):
     if kind == "pf":
         return (lambda d: plus(d, 180)), (lambda d: False)
     if kind == "cot":
-        td = up.get("trade_days") or []
+        from . import cot as CO              # 只用常數（停擺清單）
+        days = IF.COT_PUB_DAYS               # 設定：週二部位 → 當週週五公布
 
         def f(d):
-            x = plus(d, 7)
-            k = bisect.bisect_left(td, x)
-            return td[k] if k < len(td) else x
+            x = plus(d, days)
+            for a, b, _ in CO.SHUTDOWNS:     # 部位日在停擺期間：最早可能的公布日＝清單記的結束日
+                if a <= d <= b and b > x:
+                    x = b
+            return x
         return f, (lambda d: False)
     fl = up.get("brk_filed") or {}
     return (lambda d: fl.get(int(d[:4])) or plus(d, 60)), (lambda d: int(d[:4]) not in fl)
@@ -1121,7 +1124,7 @@ def sent_lead(L, names):
     n_co = sum(1 for p in L["peaks"] if p["group"] == "correction")
     INF = [f"推論：危機高點可比的 {L['n_comp']} 個量裡，{L['n_good']} 個三個（或兩個）危機高點前都往「先離開」方向、而且和隨機對照分得開。"
            f"等級：{L['grade']}（樣本：危機高點 3 個、修正 {n_co} 個；比了 {len(L['measures'])} 個量）。"]
-    F.append(f"公布日：{L['n_read']} 筆高點前讀數裡，高點前外人看得到（已公布）的 {L['n_public']} 筆。")
+    F.append(f"公布日：{L['pub_count_txt']}")
     INF.append(f"只用高點前已公布的讀數（登記後新增的版本）：可比的 {L['n_comp_pub']} 個量裡 {L['n_good_pub']} 個在危機高點前都往「先離開」方向、而且和隨機對照分得開。"
                f"等級：{L['grade_pub']}（樣本：危機高點 3 個；比了 {len(L['measures'])} 個量）。")
     return F, INF
@@ -1383,12 +1386,17 @@ def audit(book, site, up, root=None, log=print, registration_check=True):
                                                 json.dumps([None if v is None else round(v, 4) for v in a1]), subject=sub0, tab=TAB, tol="至少一個不同")
     for k in ("n_comp", "n_good", "grade", "n_comp_pub", "n_good_pub", "grade_pub", "n_read", "n_public"):
         C(f"整卡 {k}", Lp.get(k), L[k], subject="H 推論 3 整卡", note="n_read／n_public＝高點前讀數總筆數／其中高點前已公布" if k.startswith("n_re") or k == "n_public" else "")
-    cpub = [(m["id"], r["id"], r["db"]) for m in L["measures"] if m["rows"][0]["kind"] == "cot" for r in m["rows"] if r.get("db")]
-    fri = sum(1 for _m, sid, db in cpub if (day(db) + dt.timedelta(days=3)).isoformat() <= next(p["peak"] for p in L["peaks"] if p["id"] == sid))
-    book.review(CAT, "CFTC 的公布日規則：部位日＋7 天後第一個收盤（交易用的延遲）vs 實際公布（部位日週二 → 同週五）", f"規則下高點前看得到 0/{len(cpub)}",
-                f"若用週五公布（部位日＋3 天）{fri}/{len(cpub)}", subject="H 推論 3 可得性｜CFTC", tab=TAB,
-                note="高點前最後一個部位日離高點都 ≤ 6 天，所以「＋7 天」規則下必然 0 筆看得到；那 13／26 週前的起點早就公布，但讀數的終點沒有。"
-                     "規格寫的是 cot.py 的進場延遲（entry_lag_days），不是 CFTC 的公布日；用哪一個是規格要決定的")
+    C("CFTC 公布日延遲設定（週二部位 → 當週週五）", IF.COT_PUB_DAYS, 3, subject="H 推論 3 可得性｜CFTC", source="gfd/infer.py COT_PUB_DAYS（設定）")
+    by = {}
+    for m in L["measures"]:
+        k = "13F" if m["id"].startswith("l_f13") else "波克夏" if m["id"] == "l_brk_cash" else "Form PF" if m["id"].startswith("l_pf") else "CFTC"
+        a_ = by.setdefault(k, [0, 0])
+        a_[0] += m["n_public"]
+        a_[1] += m["n_read"]
+    C("各來源：高點前已公布／高點前讀數", jnorm(Lp.get("pub_by")), jnorm(by), subject="H 推論 3 整卡")
+    L["pub_count_txt"] = (f"{L['n_read']} 筆高點前讀數裡，高點前外人看得到（已公布）的有 {L['n_public']} 筆："
+                          + "、".join(f"{k} {x}/{y}" for k, (x, y) in by.items()) + "。")
+    C("公布筆數說明句", Lp.get("pub_count_txt"), L["pub_count_txt"], subject="J 句子")
     F3, I3 = sent_lead(L, names)
     for nm_, pa, ca in (("事實句", Lp["facts"], F3), ("推論句", Lp["infer"], I3)):
         C(f"推論 3 {nm_}句數", len(pa), len(ca), subject="J 句子")
@@ -1466,7 +1474,7 @@ def audit(book, site, up, root=None, log=print, registration_check=True):
 
 
 PUB_RULE_TXT = dict(f13="13F：季末（這裡是年底）＋ 45 天", pf="Form PF（OFR 合計）：季末 ＋ 180 天（規格 Q 登記的延遲）",
-                    cot="CFTC：部位日（週二）＋ 7 天後第一個收盤日（S&P 500 有收盤的日子）",
+                    cot="CFTC：部位日（週二）＋ 3 天＝當週週五；停擺期間取 SHUTDOWNS 清單的結束日",
                     brk="波克夏：當年度 10-K 的申報日（快取的 SEC submissions）；查不到申報日的年度用年底 ＋ 60 天（表上標明）")
 
 
