@@ -20,9 +20,31 @@ function hfNeed() {
 
 const HF_COL = { long: "var(--s1)", short: "var(--s2)", a: "var(--s3)", b: "var(--s7)" };
 const HF_STRAT_COL = ["var(--s1)", "var(--s2)", "var(--s3)", "var(--s4)", "var(--s5)", "var(--s6)", "var(--s7)", "var(--s8)", "var(--s12)"];
-const hfP = (v, d = 1) => (fin(v) ? `${v.toFixed(d)}%` : "—");
-const hfT = (v) => (fin(v) ? `${(v / 1e12).toFixed(2)} 兆美元` : "—");
-const hfB = (v) => (fin(v) ? `${Math.round(v / 1e9).toLocaleString()}` : "—");
+/* 四捨五入規則同 gfd/hfagg.py（ROUND_HALF_UP，.x5 進位、負數往離 0 的方向）：不用 toFixed（二進位誤差會讓 4.85 變 4.8），
+   而是對 JSON 數字的最短十進位字串做進位。site.json 的比例存到小數 10 位，所以和 Python 句子裡的數字一致。 */
+function hfRound(v, d) {
+  if (!fin(v)) return null;
+  const a = Math.abs(v);
+  let str = String(a);
+  if (/e/i.test(str)) str = a.toFixed(12);
+  const [ip, fp0 = ""] = str.split(".");
+  const fp = fp0.padEnd(d + 1, "0");
+  const digits = (ip + fp.slice(0, d)).split("").map(Number);
+  if (fp[d] >= "5") {
+    let k = digits.length - 1;
+    while (k >= 0 && digits[k] === 9) { digits[k] = 0; k--; }
+    if (k < 0) digits.unshift(1); else digits[k]++;
+  }
+  let out = digits.join("");
+  if (d) out = out.slice(0, out.length - d) + "." + out.slice(out.length - d);
+  out = out.replace(/^0+(?=\d)/, "");
+  return (v < 0 && /[1-9]/.test(out) ? "-" : "") + out;
+}
+const hfN = (v, d = 1) => { const r = hfRound(v, d); if (r == null) return "—"; const [a, b] = r.split("."); return a.replace(/\B(?=(\d{3})+(?!\d))/g, ",") + (b != null ? "." + b : ""); };
+const hfP = (v, d = 1) => (fin(v) ? `${hfRound(v, d)}%` : "—");
+const hfScaled = (v, div, d) => (fin(v) ? hfN(Number((v / div).toPrecision(12)), d) : "—");   // 除法後先收掉浮點尾巴再進位
+const hfT = (v) => (fin(v) ? `${hfScaled(v, 1e12, 2)} 兆美元` : "—");
+const hfB = (v) => hfScaled(v, 1e9, 0);
 const hfQ = (d) => `${d.slice(0, 4)}Q${Math.floor((Number(d.slice(5, 7)) + 2) / 3)}`;
 const hfX = (d) => Number(d.slice(0, 4)) + (Number(d.slice(5, 7)) - 1.5) / 12;
 const hfUnavailable = (why) => h("p", { class: "empty hf-na" }, "資料暫時取不到", why ? `（${why}）` : "", "。");
@@ -63,7 +85,7 @@ function hfChart(host, dates, lines, o = {}) {
     cur = Math.max(0, Math.min(n - 1, i));
     const x = X(xs[cur]);
     cross.setAttribute("x1", x); cross.setAttribute("x2", x); cross.setAttribute("visibility", "visible");
-    const html = `<div class="tip-h">${hfQ(dates[cur])}</div>` + lines.map((l) => tipRow(l.color, l.name, fin(l.values[cur]) ? `${l.values[cur].toFixed(nd)}${unit}` : "—")).join("");
+    const html = `<div class="tip-h">${hfQ(dates[cur])}</div>` + lines.map((l) => tipRow(l.color, l.name, fin(l.values[cur]) ? `${hfRound(l.values[cur], nd)}${unit}` : "—")).join("");
     const b = svg.getBoundingClientRect();
     showTip(html, cx ?? b.left + (x / W) * b.width, cy ?? b.top + 20);
   };
@@ -166,10 +188,10 @@ function hfFed(S) {
   const L = F.latest;
   box.append(h("div", { class: "tbl-wrap" }, h("table", { class: "data hf-fed-t" },
     h("thead", {}, h("tr", {}, h("th", {}, `項目（${L.q}）`), h("th", { class: "n" }, "十億美元"), h("th", { class: "n" }, "占總資產"))),
-    h("tbody", {}, ...L.rows.map((r) => h("tr", {}, h("td", {}, r.name), h("td", { class: "n" }, fmtNum(r.bn, 1)), h("td", { class: "n" }, hfP(r.pct)))),
-      h("tr", { class: "hf-tot" }, h("td", {}, "合計（Total assets）"), h("td", { class: "n" }, fmtNum(L.total_bn, 1)), h("td", { class: "n" }, "100%")),
-      h("tr", {}, h("td", {}, "衍生品（多方價值）", h("span", { class: "sub" }, "不在總資產裡，另列（聯準會：memo item）")), h("td", { class: "n" }, fmtNum(L.deriv_bn, 1)), h("td", { class: "n" }, hfP(L.deriv_pct))),
-      h("tr", {}, h("td", {}, "淨資產（Total net assets）"), h("td", { class: "n" }, fmtNum(L.net_bn, 1)), h("td", { class: "n" }, hfP(100 * L.net_bn / L.total_bn)))))),
+    h("tbody", {}, ...L.rows.map((r) => h("tr", {}, h("td", {}, r.name), h("td", { class: "n" }, hfN(r.bn, 1)), h("td", { class: "n" }, hfP(r.pct)))),
+      h("tr", { class: "hf-tot" }, h("td", {}, "合計（Total assets）"), h("td", { class: "n" }, hfN(L.total_bn, 1)), h("td", { class: "n" }, "100%")),
+      h("tr", {}, h("td", {}, "衍生品（多方價值）", h("span", { class: "sub" }, "不在總資產裡，另列（聯準會：memo item）")), h("td", { class: "n" }, hfN(L.deriv_bn, 1)), h("td", { class: "n" }, hfP(L.deriv_pct))),
+      h("tr", {}, h("td", {}, "淨資產（Total net assets）"), h("td", { class: "n" }, hfN(L.net_bn, 1)), h("td", { class: "n" }, hfP(L.net_pct)))))),
   moreBox("欄位原文定義與出處", h("ul", { class: "hf-defs" }, F.groups.map((g) => h("li", {}, h("b", {}, g.name), "＝", g.cols.join(" ＋ "),
     h("span", { class: "sub" }, g.cols.map((c) => `${c}：${g.defs[c] || "（字典裡沒有）"}`).join(" ")))),
     h("li", {}, h("b", {}, "衍生品"), h("span", { class: "sub" }, F.deriv.defn || "")),
@@ -186,8 +208,8 @@ function hfStrats(S) {
     h("thead", {}, h("tr", {}, h("th", {}, `策略（${S.latest_q}）`), h("th", { class: "n" }, "檔數"), h("th", { class: "n" }, "淨資產（十億美元）"), h("th", { class: "n" }, "占全體淨資產"),
       h("th", { class: "n" }, "槓桿（總資產加權）"), h("th", { class: "n" }, "槓桿（淨資產加權）"), h("th", { class: "n" }, "現金比（占總資產）"))),
     h("tbody", {}, S.strategies.map((x) => h("tr", { "data-s": x.id }, h("td", {}, x.name, h("span", { class: "sub" }, x.en)),
-      h("td", { class: "n" }, fmtNum(x.latest.count, 0)), h("td", { class: "n" }, hfB(x.latest.nav)), h("td", { class: "n" }, hfP(x.latest.nav_share)),
-      h("td", { class: "n" }, fmtNum(x.latest.lev_gav, 2)), h("td", { class: "n" }, fmtNum(x.latest.lev_nav, 2)), h("td", { class: "n" }, hfP(x.latest.cash_gav))))))));
+      h("td", { class: "n" }, hfN(x.latest.count, 0)), h("td", { class: "n" }, hfB(x.latest.nav)), h("td", { class: "n" }, hfP(x.latest.nav_share)),
+      h("td", { class: "n" }, hfN(x.latest.lev_gav, 2)), h("td", { class: "n" }, hfN(x.latest.lev_nav, 2)), h("td", { class: "n" }, hfP(x.latest.cash_gav))))))));
   box.append(hfPlot(S.dates, S.strategies.map((x, i) => ({ name: x.name.split("（")[0], values: x.nav_share, color: HF_STRAT_COL[i] })), { label: "各策略占全體淨資產" }),
     moreBox("各策略逐年的「看到什麼」（占淨資產、槓桿、現金比）", h("ul", { class: "hf-list" }, S.strategies.map((x) => h("li", {}, ...emNums(`${x.seen_share} ${x.seen} ${x.seen_cash}`))))));
   return box;
@@ -200,8 +222,8 @@ function hfSizes(S) {
   box.append(h("div", { class: "tbl-wrap" }, h("table", { class: "data hf-size-t" },
     h("thead", {}, h("tr", {}, h("th", {}, `分群（${S.latest_q}）`), h("th", { class: "n" }, "槓桿（簡單平均）"), h("th", { class: "n" }, "未設質現金比（總資產加權）"),
       h("th", { class: "n" }, "平均債權人數"), h("th", { class: "n" }, "前 3 大債權人占借款"))),
-    h("tbody", {}, S.sizes.map((z) => h("tr", {}, h("td", {}, z.name), h("td", { class: "n" }, fmtNum(g(z, "lev"), 2)), h("td", { class: "n" }, hfP(g(z, "cash"))),
-      h("td", { class: "n" }, fmtNum(g(z, "creditors"), 0)), h("td", { class: "n" }, hfP(g(z, "top3")))))))),
+    h("tbody", {}, S.sizes.map((z) => h("tr", {}, h("td", {}, z.name), h("td", { class: "n" }, hfN(g(z, "lev"), 2)), h("td", { class: "n" }, hfP(g(z, "cash"))),
+      h("td", { class: "n" }, hfN(g(z, "creditors"), 0)), h("td", { class: "n" }, hfP(g(z, "top3")))))))),
   h("p", { class: "note" }, `前 10 大（依總資產）占全體總資產 ${hfP(g(S.sizes[0], "gav_share"))}、占全體總名目曝險 ${hfP(S.n10_gne_pct[i])}；第 11～50 大、51 名以後的占比 OFR 沒有提供。債權人數只算占淨資產 5% 以上的債權人（原文），會低估。`),
   hfPlot(S.dates, S.sizes.map((z, j) => ({ name: z.name, values: z.lev, color: HF_STRAT_COL[j] })), { label: "依規模分群的槓桿", unit: " 倍", nd: 2 }),
   h("p", { class: "hf-seen" }, h("b", {}, "看到什麼："), ...emNums(S.sizes.map((z) => z.seen).join(" "))),
@@ -224,7 +246,7 @@ function hfDraw(body, S) {
   if (!S || !S.ok) { body.replaceChildren(hfUnavailable(S && S.why)); return; }
   const i = S.dates.length - 1, rs = S.recon_summary;
   const kids = [hfLimits(S),
-    h("p", { class: "hf-lead" }, ...emNums(`${S.latest_q} 全體合格對沖基金 ${fmtNum(S.count[i], 0)} 檔、淨資產 ${hfT(S.nav_usd[i])}、總名目曝險 ${hfT(S.gne_usd[i])}（淨資產的 ${hfP(S.gne_pct[i], 0)}）。`
+    h("p", { class: "hf-lead" }, ...emNums(`${S.latest_q} 全體合格對沖基金 ${hfN(S.count[i], 0)} 檔、淨資產 ${hfT(S.nav_usd[i])}、總名目曝險 ${hfT(S.gne_usd[i])}（淨資產的 ${hfP(S.gne_pct[i], 0)}）。`
       + `下面每一列的分母都是淨資產合計；多＝漲了會賺的曝險、空＝跌了會賺的曝險（OFR 原文 long／short notional exposure）。`)),
     h("div", { class: "hf-rows" }, S.markets.map((m) => hfRow(S, m))),
     h("p", { class: "note" }, `附買回（基金借入現金、送出證券；OFR 記為空方）占淨資產 ${hfP(S.repo.repo[i])}、附賣回（借出現金）${hfP(S.repo.reverse[i])}，不在上面任何一列。`),
@@ -266,9 +288,9 @@ function hfPeerDraw(host, key, S) {
     h("p", { class: "hf-peer-why" }, `歸在「${x.name}」策略群（信心 ${row.confidence}${row.alt_name ? `；也可能是「${row.alt_name}」` : ""}）：${row.reason}`,
       h("span", { class: "sub" }, "官網描述：", h("q", {}, row.style_quote), " ", h("a", { href: row.style_url, rel: "noopener", target: "_blank" }, "出處"))),
     statTiles([
-      { label: `檔數（${S.latest_q}）`, value: fmtNum(L.count, 0), sub: `全體 ${fmtNum(S.count[S.count.length - 1], 0)} 檔` },
+      { label: `檔數（${S.latest_q}）`, value: hfN(L.count, 0), sub: `全體 ${hfN(S.count[S.count.length - 1], 0)} 檔` },
       { label: "淨資產合計", value: hfB(L.nav), sub: `十億美元；占全體 ${hfP(L.nav_share)}` },
-      { label: "槓桿（總資產加權）", value: `${fmtNum(L.lev_gav, 2)} 倍`, sub: `淨資產加權 ${fmtNum(L.lev_nav, 2)} 倍` },
+      { label: "槓桿（總資產加權）", value: `${hfN(L.lev_gav, 2)} 倍`, sub: `淨資產加權 ${hfN(L.lev_nav, 2)} 倍` },
       { label: "未設質現金比", value: hfP(L.cash_gav), sub: "占總資產（總資產加權）" },
     ]),
     h("div", { class: "hf-peer-plots" },
