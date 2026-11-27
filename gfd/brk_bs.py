@@ -690,9 +690,181 @@ def selftest(check=None):
     check("現金＋國庫券占總資產從 2019 年" in see_text(dict(years=[year_row(2019, e), year_row(2020, e2)])), "看到什麼：規則句")
     ec = early_cash(dict(cash=[dict(year="2004", usd_bn=40.0, basis_note="x", url="u", source_quality="high"), dict(year="bad")]))
     check(ec == [dict(year=2004, usd=40e9, basis_note="x", url="u", source_quality="high")], "早年現金：股東信／年報（十億美元 → 美元），壞的列略過")
+    selftest_notes(check)              # 2026-11-27（規格 M 第二階段）：債券附註（假頁面）
     if check is chk:
         print("selftest:", "OK" if ok[0] else "FAILED")
     return 0 if ok[0] else 1
+
+
+# ── 第二階段（2026-11-27，規格 M）：債券依發行人類別（10-K 附註「Investments in fixed maturity securities」）──
+# 每份 10-K 先抓 FilingSummary.xml（列出這份申報所有 R 頁的名稱），再抓名稱像「固定到期證券附註（明細）」的 R 頁（每份 ≤ NOTE_PER_FILING 頁）。
+# 只有 --refresh-notes 才連網（主對話執行；規則同 --refresh）；--plan-notes 只讀快取、列出要抓的網址。
+FS_NAME = "FilingSummary.xml"
+NOTE_RE = r"fixed maturit"                       # R 頁名稱（ShortName／LongName）含這個才抓
+NOTE_PREFER = r"details|amortized cost|fair value|by type|issuer"
+NOTE_PER_FILING = 2
+NOTE_MAX_REQ = 60
+FS_URL = "https://www.sec.gov/Archives/edgar/data/{cik}/{acc}/FilingSummary.xml"
+ISSUER = [   # (類別, 中文, 列名規則)：依序比對附註表的列名（小寫）
+    ("ust", "美國公債與政府機構", r"u\.?\s?s\.? treasury|government corporations|government agencies|u\.?s\.? government"),
+    ("muni", "州與地方政府", r"states|municipalit|political subdivisions"),
+    ("foreign", "外國政府", r"foreign government"),
+    ("corp", "公司債與其他", r"corporate|other"),
+    ("mbs", "房貸抵押證券", r"mortgage-backed|mortgage backed"),
+]
+
+
+def parse_fs(body):
+    """FilingSummary.xml → [dict(file, short, long)]（新版 HtmlFileName、舊版 XmlFileName 都收）。"""
+    t = body.decode("utf-8", "replace") if isinstance(body, bytes) else body
+    out = []
+    for r in re.findall(r"<Report\b[^>]*>(.*?)</Report>", t, re.S | re.I):
+        g = lambda tag: _text((re.search(rf"<{tag}>(.*?)</{tag}>", r, re.S | re.I) or [None, ""])[1])   # noqa: E731
+        f = g("HtmlFileName") or g("XmlFileName")
+        if f:
+            out.append(dict(file=f, short=g("ShortName"), long=g("LongName")))
+    return out
+
+
+def note_pages(fs):
+    """FilingSummary 的報表清單 → 要抓的附註頁（名稱含 fixed maturit；含 details 等字的排前面；最多 NOTE_PER_FILING 頁）。"""
+    hit = [r for r in fs if re.search(NOTE_RE, f"{r['short']} {r['long']}", re.I) and not re.search(r"policies|parenthetical", r["short"], re.I)]
+    hit.sort(key=lambda r: (not re.search(NOTE_PREFER, f"{r['short']} {r['long']}", re.I), r["file"]))
+    return [r["file"] for r in hit[:NOTE_PER_FILING]]
+
+
+def plan_notes(raw=RAW, subs=SUBS, log=print):
+    """不連網：列出要抓的網址（還沒有 FilingSummary 的先列 FilingSummary；有了就列它指到的附註頁）。"""
+    raw = pathlib.Path(raw)
+    urls, have = [], 0
+    for f in tenks(subs):
+        a = f["acc"].replace("-", "")
+        fp = _page_path(raw, a, FS_NAME)
+        if not fp.exists():
+            urls.append((f["year"], FS_URL.format(cik=CIK, acc=a), "FilingSummary（找附註頁的檔名）"))
+            continue
+        for pg in note_pages(parse_fs(fp.read_bytes())):
+            if _page_path(raw, a, pg).exists():
+                have += 1
+            elif not _page_path(raw, a, pg + ".404").exists():
+                urls.append((f["year"], URL.format(cik=CIK, acc=a, page=pg), "附註頁（固定到期證券明細）"))
+    n_fs = sum(1 for u in urls if "FilingSummary" in u[2])
+    log(f"[brk_bs] 債券附註：10-K {len(tenks(subs))} 份；還要抓 {len(urls)} 個網址（FilingSummary {n_fs} 個；有了 FilingSummary 之後每份再抓 ≤ {NOTE_PER_FILING} 頁附註，"
+        f"最多約 {n_fs * NOTE_PER_FILING} 次）；已快取附註頁 {have} 頁；每 {GAP} 秒 1 次；總上限 {NOTE_MAX_REQ} 次")
+    for y, u, why in urls:
+        log(f"  {y} 年度  {u}  ← {why}")
+    return dict(urls=[u for _, u, _ in urls], n_fs=n_fs, have=have)
+
+
+def refresh_notes(raw=RAW, subs=SUBS, fetcher=None, log=print, limit=NOTE_MAX_REQ):
+    """連 SEC（主對話手動執行）：FilingSummary → 附註頁；原始回應存 data/raw/berkshire_bs/<受理號>/，404 存標記。"""
+    raw = pathlib.Path(raw)
+    if fetcher is None:
+        if not I.contact():
+            raise RuntimeError(f"沒有聯絡方式（環境變數 {I.CONTACT_ENV} 或 data/inst13f/contact.txt）：依規定停下，不抓")
+        fetcher = I.Fetcher(gap=GAP, log=log)
+    n0, got = fetcher.n, 0
+    for f in tenks(subs):
+        a = f["acc"].replace("-", "")
+        fp = _page_path(raw, a, FS_NAME)
+        if not fp.exists() and not fp.with_name(FS_NAME + ".404").exists():
+            if fetcher.n - n0 >= limit:
+                break
+            b = fetcher.get(FS_URL.format(cik=CIK, acc=a))
+            I._atomic(fp if b is not None else fp.with_name(FS_NAME + ".404"), b if b is not None else b"")
+        if not fp.exists():
+            continue
+        for pg in note_pages(parse_fs(fp.read_bytes())):
+            pp = _page_path(raw, a, pg)
+            if pp.exists() or pp.with_name(pg + ".404").exists():
+                continue
+            if fetcher.n - n0 >= limit:
+                break
+            b = fetcher.get(URL.format(cik=CIK, acc=a, page=pg))
+            I._atomic(pp if b is not None else pp.with_name(pg + ".404"), b if b is not None else b"")
+            got += b is not None
+    st = dict(requests=fetcher.n - n0, note_pages=got)
+    log(f"[brk_bs] 債券附註抓取完成：{st}")
+    return st
+
+
+def parse_note_table(body):
+    """附註 R 頁（HTML）→ dict(title, cols=[欄名], rows=[(列名, [各欄數字])])。欄名＝表頭最後一列各欄（例 Amortized Cost／Fair Value），前面的表頭列（日期）接在前面。"""
+    t = body.decode("utf-8", "replace") if isinstance(body, bytes) else body
+    tab = re.search(r"<table[^>]*class=\"?report\"?[^>]*>(.*?)</table>", t, re.S | re.I)
+    if not tab:
+        return None
+    trs = re.findall(r"<tr[^>]*>(.*?)</tr>", tab.group(1), re.S | re.I)
+    heads, rows, title = [], [], ""
+    for tr in trs:
+        ths = re.findall(r"<th([^>]*)>(.*?)</th>", tr, re.S | re.I)
+        tds = re.findall(r"<td([^>]*)>(.*?)</td>", tr, re.S | re.I)
+        if ths and not tds:
+            cells = []
+            for a, c in ths:
+                m = re.search(r'colspan="?(\d+)', a)
+                cells += [_text(c)] * (int(m.group(1)) if m else 1)
+            if not title:
+                title = cells[0]
+                cells = cells[1:]
+            heads.append(cells)
+            continue
+        if tds:
+            lab = _clean_label(_text(tds[0][1]))
+            vals = [_num(c) if _text(c) else None for a, c in tds[1:] if re.search(r'class="?(nump|num|numn|text)\b', a)]
+            rows.append((lab, vals))
+    n = max((len(v) for _, v in rows), default=0)
+    cols = [" ".join(h[i] for h in heads if i < len(h) and h[i]).strip() for i in range(n)]
+    return dict(title=title, cols=cols, rows=rows, unit=title)
+
+
+def fixed_by_issuer(p, year=None):
+    """附註表 → 年底公允價值依發行人類別（只取第一個「Fair Value」欄＝當年底）。對不到欄或類別 → None。"""
+    if not p or not p["rows"]:
+        return None
+    fv = [i for i, c in enumerate(p["cols"]) if re.search(r"fair value", c, re.I) and (year is None or str(year) in c or not re.search(r"\b(19|20)\d\d\b", c))]
+    if not fv:
+        return None
+    j = fv[0]
+    mult = _zh_unit(p["unit"])
+    out, total = {}, None
+    for lab, vals in p["rows"]:
+        if j >= len(vals) or vals[j] is None:
+            continue
+        s = lab.lower()
+        if re.match(r"total", s):
+            total = vals[j] * mult if total is None else total
+            continue
+        c = next((k for k, _, pat in ISSUER if re.search(pat, s)), None)
+        if c:
+            out[c] = out.get(c, 0.0) + vals[j] * mult
+    if not out:
+        return None
+    sm = sum(out.values())
+    return dict(by=out, total=total, sum=sm, gap=(sm / total - 1) if total else None, col=p["cols"][j],
+                note="各類公允價值相加 vs 表上 Total（差 > 0.5% 要查）" if total else "表上沒有 Total 列，無法對帳")
+
+
+def selftest_notes(check):
+    fs = ("<FilingSummary><MyReports><Report instance='x'><HtmlFileName>R7.htm</HtmlFileName><ShortName>Investments in fixed maturity securities</ShortName>"
+          "<LongName>2104 - Disclosure - Investments in fixed maturity securities</LongName></Report>"
+          "<Report><HtmlFileName>R40.htm</HtmlFileName><ShortName>Investments in fixed maturity securities (Details)</ShortName><LongName>4105 - Details</LongName></Report>"
+          "<Report><HtmlFileName>R41.htm</HtmlFileName><ShortName>Investments in fixed maturity securities (Details 2)</ShortName><LongName>4106 - Details</LongName></Report>"
+          "<Report><HtmlFileName>R3.htm</HtmlFileName><ShortName>Consolidated Balance Sheets</ShortName><LongName>1003 - Statement</LongName></Report>"
+          "<Report><XmlFileName>R9.xml</XmlFileName><ShortName>Significant accounting policies - fixed maturity</ShortName><LongName>p</LongName></Report></MyReports></FilingSummary>")
+    F = parse_fs(fs)
+    check(len(F) == 5 and note_pages(F) == ["R40.htm", "R41.htm"], f"FilingSummary：列出報表、挑名稱含 fixed maturit 的明細頁（Details 排前、會計政策不抓、每份 ≤ {NOTE_PER_FILING}）{note_pages(F)}")
+    hd = ('<table class="report"><tr><th class="tl" colspan="1" rowspan="2"><strong>Investments in fixed maturity securities (Details) - USD ($) $ in Millions</strong></th>'
+          '<th class="th" colspan="2">Dec. 31, 2025</th><th class="th" colspan="2">Dec. 31, 2024</th></tr>'
+          '<tr><th class="th">Amortized Cost</th><th class="th">Fair Value</th><th class="th">Amortized Cost</th><th class="th">Fair Value</th></tr>')
+    rw = lambda lab, *v: f'<tr><td class="pl">{lab}</td>' + "".join(f'<td class="nump">$ {x:,}</td>' for x in v) + "</tr>"   # noqa: E731
+    page = hd + rw("U.S. Treasury, U.S. government corporations and agencies", 10000, 10100, 12000, 11900) + rw("Foreign governments", 4000, 3900, 5000, 5100) \
+        + rw("Corporate and other", 1000, 1050, 1500, 1480) + rw("Total", 15000, 15050, 18500, 18480) + "</table>"
+    p = parse_note_table(page)
+    r = fixed_by_issuer(p, 2025)
+    check(p and p["cols"][1] == "Dec. 31, 2025 Fair Value" and r and abs(r["by"]["ust"] - 10100e6) < 1 and abs(r["by"]["foreign"] - 3900e6) < 1 and abs(r["by"]["corp"] - 1050e6) < 1
+          and abs(r["total"] - 15050e6) < 1 and abs(r["gap"]) < 1e-12, f"附註表：取當年底的 Fair Value 欄（不是攤銷成本、不是前一年），依發行人類別相加＝Total {r and r['by']}")
+    check(fixed_by_issuer(parse_note_table(hd.replace("Fair Value", "Carrying") + rw("Total", 1, 2, 3, 4) + "</table>")) is None, "沒有 Fair Value 欄：不硬猜")
 
 
 def main(argv=None):
@@ -701,9 +873,28 @@ def main(argv=None):
     ap.add_argument("--refresh", action="store_true")
     ap.add_argument("--report", action="store_true")
     ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--plan-notes", action="store_true", help="第二階段：不連網，列出債券附註要抓的網址（FilingSummary.xml＋附註 R 頁）")
+    ap.add_argument("--refresh-notes", action="store_true", help="第二階段：連 SEC 抓債券附註（主對話手動執行）")
     a = ap.parse_args(argv)
     if a.selftest:
         return selftest()
+    if a.plan_notes:
+        plan_notes()
+        return 0
+    if a.refresh_notes:
+        try:
+            refresh_notes()
+        except I.Refused as e:
+            print(f"[brk_bs] 停下：{e}")
+            return 4
+        except RuntimeError as e:
+            print(f"[brk_bs] 停下：{I.scrub(str(e))}")
+            return 4
+        leaks = I.leak_check(roots=[RAW])
+        if leaks:
+            print(f"[brk_bs] 錯誤：聯絡信箱出現在這些檔案：{leaks}")
+            return 5
+        return 0
     if a.report:
         report()
         return 0

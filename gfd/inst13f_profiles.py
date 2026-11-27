@@ -594,6 +594,16 @@ def payload(site, keep, raw=I.RAW, know=None, log=print):
     # 2026-11-26（規格 J）：每家「總資產配置（公開看得到的部分）」、持股明細檔、波克夏資產負債表、跨機構總表
     focus = site.get("focus") or I.load_focus()
     H, alloc_site = AL.build_all(insts, site, keep, Qfull, pathlib.Path(raw), focus, log=log)
+    from . import inst_five as FV          # 2026-11-27（規格 M）：五大市場；失敗只讓這一塊沒有（FV.LAST_ERROR → analysis 記 SOFT_FAILS），其餘照常產出
+    FV.LAST_ERROR = None
+    try:
+        FH, five_site, five_rev = FV.build_all(insts, H, keep, pathlib.Path(raw), focus, log=log)
+    except Exception as exc:  # noqa: BLE001
+        FV.LAST_ERROR = exc
+        log(f"[five] 警告：五大市場失敗，這次機構檔案不含這一塊：{exc!r}")
+        FH = five_site = five_rev = None
+        for x in insts:
+            x.pop("five", None)
     bsx = next((x.get("bs") for x in insts if x["key"] == "berkshire"), None)
     crash_alloc = alloc
     if bsx and bsx["years"]:       # 大跌卡的波克夏現金改用資產負債表的「現金＋國庫券占總資產」
@@ -607,7 +617,8 @@ def payload(site, keep, raw=I.RAW, know=None, log=print):
                 sector_basis=site.get("sector_basis") or dict(text=SIC.BASIS), sic_rules=[dict(lo=a, hi=b, sector=c, why=d) for a, b, c, d in SIC.SIC_RULES],
                 overrides=[dict(ticker=t, sector=v[0], why=v[1]) for t, v in SIC.OVERRIDES.items()],
                 focus=focus, crash=crash_rows(insts, crash_alloc), crash_index=_index_moves(_daily(raw)),
-                crash_limit=CRASH_LIMIT, crash_min_pos=CRASH_MIN_POS, decomp_rule=DECOMP_RULE, alloc_site=alloc_site, _holdings=H)
+                crash_limit=CRASH_LIMIT, crash_min_pos=CRASH_MIN_POS, decomp_rule=DECOMP_RULE, alloc_site=alloc_site, _holdings=H,
+                **(dict(five_site=five_site, _five=FH, _five_review=five_rev) if five_site is not None else {}))
 
 
 def _daily(raw):
@@ -631,9 +642,12 @@ def write(P, out=I.OUT):
     out = pathlib.Path(out)
     out.mkdir(parents=True, exist_ok=True)
     H = P.get("_holdings")
-    I._atomic(out / OUT_NAME, json.dumps({k: v for k, v in P.items() if k != "_holdings"}, ensure_ascii=False, separators=(",", ":")))
+    I._atomic(out / OUT_NAME, json.dumps({k: v for k, v in P.items() if k not in ("_holdings", "_five", "_five_review")}, ensure_ascii=False, separators=(",", ":")))
     if H is not None:
         AL.write_holdings(H, out)
+    if P.get("_five") is not None:         # 2026-11-27（規格 M）：五大市場標的明細 five_<key>.json＋覆核表
+        from . import inst_five as FV
+        FV.write(P["_five"], P["_five_review"], out)
 
 
 def fingerprint(raw=I.RAW, know_path=KNOW):
@@ -658,6 +672,9 @@ def fingerprint(raw=I.RAW, know_path=KNOW):
     for part in AL.fingerprint_parts(raw):
         h.update(part.encode("utf-8", "replace"))
     h.update(json.dumps(_index_moves(_daily(raw)), sort_keys=True).encode())
+    from . import inst_five as FV          # 2026-11-27（規格 M）：規則表 settings/etf_asset_class.toml、程式與版本號
+    for part in FV.fingerprint_parts():
+        h.update(part.encode("utf-8", "replace"))
     for src in (pathlib.Path(I.__file__), pathlib.Path(__file__), pathlib.Path(SIC.__file__)):
         h.update(src.read_bytes())
     return h.hexdigest()[:16]
@@ -673,7 +690,9 @@ def build(log=print, raw=I.RAW, out=I.OUT, know_path=KNOW, force=False):
         return None
     P, _ = compute(raw, know_path, log=log)
     write(P, pathlib.Path(out))
-    I._atomic(stamp, fp + "\n")
+    from . import inst_five as FV
+    if FV.LAST_ERROR is None:              # 五大市場失敗時不蓋指紋：下一次照樣重算
+        I._atomic(stamp, fp + "\n")
     log(f"[profiles] 機構檔案 {len(P['institutions'])} 家（最新一季：{sum(1 for x in P['institutions'] if x['quarter'])} 家）→ {pathlib.Path(out) / OUT_NAME}")
     return P
 

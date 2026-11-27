@@ -856,6 +856,9 @@ def run(log=print):
     try:
         from . import inst13f_profiles as PRF
         PRF.build(log=log)
+        from . import inst_five as FV        # 2026-11-27（規格 M）：五大市場失敗不擋機構檔案，只記 SOFT_FAILS
+        if FV.LAST_ERROR is not None:
+            SOFT_FAILS.append(("five", FV.LAST_ERROR))
     except Exception as exc:  # noqa: BLE001
         import traceback
         tb = " ⏎ ".join(x for x in traceback.format_exc().strip().splitlines()[-6:] if x.strip())

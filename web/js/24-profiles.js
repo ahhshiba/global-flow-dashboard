@@ -416,11 +416,13 @@ function profPage(P, x) {
     const c = card({ title: "13F 資料", span: 12 });
     c.body.append(h("p", { class: "empty prof-nodata" }, `${x.label} 還沒有 13F 資料（快取裡沒有它的申報；主對話跑 python3 -m gfd.inst13f --refresh --only ${x.key} 之後重算）。`));
     const mix = typeof profMixCards === "function" ? profMixCards(P, x) : [];
-    return [profBrief(P, x), ...mix, c.el, ...(x.key === "berkshire" && !mix.length ? [profAlloc(P, x)] : []), profEvents(P, x)];
+    const five = typeof profFiveCards === "function" ? profFiveCards(P, x) : [];     // 2026-11-27 五大市場卡（26-five.js）
+    return [profBrief(P, x), ...five, ...mix, c.el, ...(x.key === "berkshire" && !mix.length ? [profAlloc(P, x)] : []), profEvents(P, x)];
   }
   // 2026-11-26（規格 J，25-alloc.js）：「一句話看懂」之後是總資產配置卡、持股明細（＋N-PORT 基金明細）、波克夏資產負債表（取代原本 companyfacts 的現金圖）
   const mix = typeof profMixCards === "function" ? profMixCards(P, x) : [];
-  return [profBrief(P, x), ...mix, profHabits(P, x), profSectors(P, x), profDecomp(P, x),
+  const five = typeof profFiveCards === "function" ? profFiveCards(P, x) : [];       // 2026-11-27 五大市場卡（26-five.js）：在「13F 持股明細」之前、越上面越好
+  return [profBrief(P, x), ...five, ...mix, profHabits(P, x), profSectors(P, x), profDecomp(P, x),
     ...(x.key === "berkshire" && !mix.length ? [profAlloc(P, x)] : []), profRegulars(P, x), profQuarter(P, x), ...profExtras(P, x), profEvents(P, x)];
 }
 

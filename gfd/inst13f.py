@@ -1622,6 +1622,8 @@ def _selftest():
     from . import brk_bs as BSX
     AL.selftest(check)
     BSX.selftest(check)
+    from . import inst_five as FVX          # 2026-11-27（規格 M）：五大市場（規則表逐條測例、六類加總、N-PORT 多空淨、波克夏五類＋其餘）
+    FVX.selftest(check)
     # 2026-11-26：波克夏 1998～2011 的多列接續格式、機密另報的後補 13F-HR/A
     bk = ("<DOCUMENT>\n<TYPE>13F-HR\n<TEXT>\nForm 13F Information Table Entry Total: 5\nForm 13F Information Table Value Total: $3,600\n"
           "Confidential Information has been omitted from the public Form 13F and filed separately with the Commission.\n"

@@ -75,7 +75,8 @@ NEWS_DIR = ROOT / "data" / "news_events"
 NEWS_CSVS = ("news_events.csv", "news_judgments.csv", "news_stats.csv")
 # 大型對沖基金 13F 年度整理（gfd/inst13f.py，2026-11-12）：site.json＝延後載入鍵 inst13f（沒有就是 null），五份 CSV 公開版複製到 docs/data/
 INST13F_DIR = ROOT / "data" / "inst13f"
-INST13F_CSVS = ("inst13f_years.csv", "inst13f_top10.csv", "inst13f_changes.csv", "inst13f_common.csv", "inst13f_coverage.csv")
+INST13F_CSVS = ("inst13f_years.csv", "inst13f_top10.csv", "inst13f_changes.csv", "inst13f_common.csv", "inst13f_coverage.csv",
+                "etf_class_review.csv")    # 2026-11-27（規格 M）：13F 看穿 ETF 的覆核表
 # 總覽 KPI 用到的日線尾巴：走勢小圖取日線最後 120 點（留 130）；「12 月」漲跌往回找「最新收盤日 − 365 天」以前
 # 最後一個週收盤，所以週線依日期截：最後一週往前 450 天，再多留一點在那之前（週線有缺口也找得到同一點）
 DETAIL_TAIL_D = 130
@@ -203,6 +204,17 @@ def run(log=print, public=False, run_status=None):
         if hold_text:
             prof_site = dict(prof_site, holdings_src={k: (f"data/holdings_{k}.json?v={hashlib.sha256(t.encode('utf-8')).hexdigest()[:10]}" if public
                                                           else f"#gfd-hold-{k}") for k, t in hold_text.items()})
+    # 五大市場的標的明細（2026-11-27，規格 M）：data/inst13f/five_<機構>.json，寫法同持股明細（公開版 docs/data/five_<機構>.json；本機版同頁 JSON 區塊）
+    five_text = {}
+    if prof_site is not None:
+        for fp in sorted(INST13F_DIR.glob("five_*.json")):
+            try:
+                five_text[fp.stem[len("five_"):]] = _json(json.loads(fp.read_text(encoding="utf-8")))
+            except (ValueError, OSError, UnicodeDecodeError) as e:      # 只讓那一家的五大市場明細顯示載入失敗
+                log(f"[build] 警告：{fp.name} 讀不到，那一家的五大市場明細這次沒有：{e}")
+        if five_text:
+            prof_site = dict(prof_site, five_src={k: (f"data/five_{k}.json?v={hashlib.sha256(t.encode('utf-8')).hexdigest()[:10]}" if public
+                                                      else f"#gfd-five-{k}") for k, t in five_text.items()})
     audit_site = None
     try:
         if AUDIT_SITE.exists():
@@ -236,6 +248,8 @@ def run(log=print, public=False, run_status=None):
             _write(OUT_PUBLIC_DATA / f"casestudy_{k}.json", text)
         for k, text in hold_text.items():                     # 持股明細同樣在清舊檔之後寫
             _write(OUT_PUBLIC_DATA / f"holdings_{k}.json", text)
+        for k, text in five_text.items():                     # 五大市場明細同樣在清舊檔之後寫
+            _write(OUT_PUBLIC_DATA / f"five_{k}.json", text)
         # 預測帳本的四份 CSV、沙盤推演帳本的五份 CSV 與簡表 xlsx、每週 xlsx 原樣複製（位元組不動：試算表靠列位置對齊）；上面只清 *.json，不會動到這些檔
         weekly = sorted(FORECAST_WEEKLY.glob("forecast_*.xlsx")) if FORECAST_WEEKLY.exists() else []
         scen_dir = ROOT / "data" / "scenario"
@@ -263,6 +277,7 @@ def run(log=print, public=False, run_status=None):
         lazy_tags = "".join('<script id="gfd-lazy-%s" type="application/json">%s</script>\n' % (k, lazy_text[k].replace("</", "<\\/"))
                             for k in LAZY_KEYS)
         lazy_tags += "".join('<script id="gfd-hold-%s" type="application/json">%s</script>\n' % (k, t.replace("</", "<\\/")) for k, t in hold_text.items())
+        lazy_tags += "".join('<script id="gfd-five-%s" type="application/json">%s</script>\n' % (k, t.replace("</", "<\\/")) for k, t in five_text.items())
     core = {k: v for k, v in analysis.items() if k not in ("cascade", "playbook", "scenario")}
     # 報頭、報價跑馬燈、KPI 只用最新一天的收盤（不含走勢小圖）與重點則數；新聞列表在鉅亨每日分頁載入完整資料後才畫
     latest = dict(date=daily[0]["date"], quotes=[{k: v for k, v in q.items() if k != "spark"} for q in daily[0]["quotes"]],
@@ -292,6 +307,7 @@ def run(log=print, public=False, run_status=None):
         _write(OUT_PUBLIC, gate.wrap(full, gate.password()))
         extra = sum((OUT_PUBLIC_DATA / f"{k}.json").stat().st_size for k in LAZY_KEYS) / 1024
         extra += sum(len(t.encode("utf-8")) for t in hold_text.values()) / 1024
+        extra += sum(len(t.encode("utf-8")) for t in five_text.values()) / 1024
         log(f"[build] 公開版 {OUT_PUBLIC}（{OUT_PUBLIC.stat().st_size / 1024:.0f} KB，前面有登入頁；新聞不含摘要；"
             f"用到才載入的 docs/data/ 另 {extra:.0f} KB）")
         return OUT_PUBLIC

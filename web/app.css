@@ -1689,3 +1689,29 @@ table.data td .sub { overflow-wrap: anywhere; }
 .aud-tbl tr.aud-fail td:first-child { color: var(--up); font-weight: 600; }
 .aud-cats td, .aud-cats th { font-size: 13px; }
 .aud-tbl tr.aud-review td:first-child { color: var(--warn-ink); font-weight: 600; }
+
+/* 五大市場卡（2026-11-27，26-five.js）：每個市場一列、每個來源一格（分母常駐），小折線各畫各的 */
+.five-row { border-top: 1px solid var(--line); padding: 10px 0 6px; min-width: 0; }
+.five-rh { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.five-rh .sub-h { margin: 0; }
+.five-srcs { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px 18px; margin-top: 6px; }
+.five-src { min-width: 0; }
+.five-src h5, .five-det h5 { margin: 4px 0 2px; font-size: 13.5px; color: var(--ink); }
+.five-val { margin: 2px 0; font-size: 17px; color: var(--ink); overflow-wrap: anywhere; }
+.five-date { font-size: 13px; color: var(--ink-2); }
+.five-den, .five-sub { margin: 2px 0; font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
+.five-den b { color: var(--ink); }
+.five-nodata { margin: 2px 0; font-size: 13.5px; color: var(--ink); }
+.five-see { font-size: 13.5px; }
+.five-gap { margin: 6px 0; }
+.five-chw { min-width: 0; margin: 4px 0; }
+.five-ch { min-width: 0; }
+.five-svg { display: block; width: 100%; }
+.five-svg text { font-size: 10.5px; fill: var(--ink-2); }
+.five-svg .five-grid { stroke: var(--grid); stroke-width: 1; }
+.five-svg .five-zero { stroke: var(--ink-2); stroke-width: 1; }
+.five-svg .five-line { fill: none; stroke-width: 1.8; stroke-linejoin: round; }
+.five-lg { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12.5px; color: var(--ink-2); }
+.five-lg i { display: inline-block; width: 10px; height: 3px; margin-right: 4px; vertical-align: middle; }
+.five-det { margin: 6px 0 4px; padding: 6px 10px; border-left: 3px solid var(--line-strong); min-width: 0; }
+.five-tbl td .sub, .five-np td .sub { overflow-wrap: anywhere; }

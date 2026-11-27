@@ -344,6 +344,10 @@ ETF 與期貨大多 1999–2000 年才有日線，所以 1980–1999 的事件�
   - 每個數字帶 `prov`（來源、受理號、期間、分母、怎麼算），網頁滑過或點一下看；每期帶 `recon` 對帳值（13F 加總 vs 封面、列＋其他＝100%、產業合計、N-PORT 市值 vs 淨資產與各類合計 vs site.json、波克夏 companyfacts 逐科目與負債＋權益）。
   - 波克夏資產負債表：`python3 -m gfd.brk_bs --plan／--refresh（手動，17 份 10-K × ≤ 4 頁、上限 80 次）／--report／--selftest`，R 頁快取在 `data/raw/berkshire_bs/`；抓完再 `python3 -m gfd.inst13f --profiles`。2008 年度以前只畫 berkshire_profile.toml 的年報現金。
   - `analysis.run` 的機構檔案步驟移到空單與 N-PORT 之後（配置卡讀它們的 site.json）；指紋多算規模知識、兩份 site.json、R 頁快取與兩支新程式。網頁測試 `tests/test_alloc_section.py`。
+- **2026-11-27（規格 M）五大市場：比例、走勢與標的**（`gfd/inst_five.py`、`settings/etf_asset_class.toml`、`web/js/26-five.js`）：
+  - 每家一張卡（「一句話看懂」之後）：股市／債市／匯市／商品／現金各一列，每個來源（13F 看穿 ETF、N-PORT 公開基金多／空／淨、波克夏資產負債表）各自的最新值、分母常駐、小折線、規則句；「看標的」點開才載入 `five_<機構>.json`（N-PORT 明細沿用 holdings 檔）。沒有來源的市場寫「沒有公開資料（Form PF 不公開）」。
+  - 13F 看穿 ETF：個股＝股市、PRN＝債市、「ETF／基金」列依規則表（名稱＋titleOfClass；同一 CUSIP 所有寫法一起看，取規則表最前面命中的那條）分類，判不出 → 其他（基金未細分，不當股票）。覆核表 `data/inst13f/etf_class_review.csv`（每 CUSIP 一列、依歷年最大市值排序）。指令：`python3 -m gfd.inst_five --selftest／--md`。
+  - 第二階段（債券依發行人類別）：`python3 -m gfd.brk_bs --plan-notes`（不連網，列網址）／`--refresh-notes`（手動連 SEC）。網頁測試 `tests/test_five_section.py`。
 - **指令**：`python3 -m gfd.inst13f --profiles`（強制重算寫檔）、`--profiles --md`（Markdown 給團隊：摘要表、每家一節）、`--selftest`（含持有年數、換手、季對季、換代碼、門檻的封閉測試）。網頁測試 `tests/test_profiles_tab.py`。
 - **限制（頁面常駐）**：13F 只有美股多頭、季末快照、晚 45 天，看不到債券／外匯／期貨／空單／槓桿；年底快照之間的進出看不到；量化與多經理人平台換手高，單季變化參考價值有限；選擇權名目會放大 Citadel／Millennium 等的總額；換代碼偵測可能漏掉（股數差太多、改名又換號）或誤配（同發行人不同股別、同一信託的不同 ETF）；分割只靠申報判斷（對不上的標「分割不確定」）；產業粗分的未分類多在 40～50%。CFTC 熱錢部位只有類別、沒有個別機構，頁面只放一行連結。
 
@@ -806,6 +810,7 @@ gfd/scenario.py     沙盤推演（亮燈訊號 → 傳導鏈下一層 → 期�
 gfd/settings.py     沙盤推演的可調設定：讀 settings/、驗證、退回上一版、版本與 history（--check／--add-proposals／--selftest）
 gfd/xsection.py     橫斷面排名帳本：31 資產依綜合機率排名、到期算 IC，對照動能、平常報酬與隨機；--history 用重播算歷史 IC／IR → data/xsection/（--selftest）
 gfd/shrink.py       綜合機率往氣候基準收縮（方法升級第四期）：w 的估計、收縮後機率；歷史＝重播 base 的列＋帳本已結算列（--selftest）
+gfd/inst_five.py    機構檔案的五大市場（13F 看穿 ETF、N-PORT 多空淨、波克夏資產負債表）、標的明細檔 five_<機構>.json、覆核表 etf_class_review.csv（由 inst13f_profiles 呼叫）
 gfd/inst_alloc.py   機構檔案的總資產配置（公開看得到的部分）、持股明細檔 holdings_<機構>.json、跨機構總表（由 inst13f_profiles 呼叫）
 gfd/brk_bs.py       波克夏 10-K 資產負債表（R 頁；--plan／--refresh 手動／--report／--selftest）
 gfd/inst13f.py      大型對沖基金 13F 年度整理：EDGAR 申報 → 每年 Q4 持股、年度變化、跨機構共同加碼 → data/inst13f/（--refresh 才連網；--selftest）
