@@ -2,8 +2,8 @@
 /* 推論分頁的兩個事前登記檢定（2026-11-27，gfd/infer_tests.py → data/infer/tests.json，延後載入鍵 infer_tests）
    (A) order 20：熱錢部位的變化走在價格前面還是後面？公布之後外人還剩多少資訊？
    (B) order 50：機構在 13F 主動加碼的產業，之後一年相對大盤有沒有比較好？
-   掛在 window.INFER_SECTIONS（分頁骨架在 28-infer.js，不在這裡）：{id, title, order, render(host, ctx), summary(ctx), load()}。
-   summary(ctx) 在資料還沒載入時回 null；load() 回傳 Promise，載入後再呼叫 summary 就有值。
+   掛在 window.INFER_SECTIONS（分頁骨架在 28-infer.js，不在這裡）：{id, title, order, render(host, ctx), summary(ctx), ready()}（load 是 ready 的別名）。
+   ready() 回傳 Promise；summary(ctx) 直接回傳 tests.json 的 sections[].summary（Python 產生，JS 不另外組字串），還沒載入時回 null。
    資料自己載入（不經 applyLazy，同 27-hfagg.js），圖是純 SVG。數字從 JSON 的原始值只四捨五入一次（ROUND_HALF_UP，同 Python）。 */
 
 let IT_P = null;
@@ -130,10 +130,14 @@ function itDrawA(host, S) {
       h("p", { class: "note" }, "相關＝部位變化 × 報酬（Pearson）。追價是單尾（> 0）、其他雙尾。隨機對照百分位＝實際值在 500 條同樣自相關（AR(1)）的隨機部位序列裡排第幾（追價比相關、其他比絕對值）。")),
     h("div", { class: "it-sec" }, h("h4", {}, "資料顯示"), h("ul", { class: "it-list" }, X.seen.map((t) => h("li", {}, ...emNums(t))))),
     h("div", { class: "it-sec it-verdict" }, h("h4", {}, "推論與等級"),
-      h("p", {}, "部位走在價格前面（領先）：", itGrade(SM.grade_lead), "　跟在價格後面（追價）：", itGrade(SM.grade_chase), "　公布後外人能用：", itGrade(SM.grade_avail)),
-      h("p", {}, X.answer),
+      h("p", {}, "跟在價格後面（追價）：", itGrade(SM.grade_chase), "　走在價格前面（領先）：", itGrade(SM.grade_lead), "　公布後外人能用：", itGrade(SM.grade_avail)),
+      h("p", { class: "it-effect" }, ...emNums(X.effect)),
+      h("p", {}, ...emNums(X.answer)),
+      h("p", { class: "it-v1" }, `原規則（登記時）的卡片等級：追價 ${SM.grade_chase_v1}、領先 ${SM.grade_lead_v1}、公布後可用 ${SM.grade_avail_v1}。`
+        + `登記後的更動 1（更保守）：原始 p ≤ 0.10 的組數要超過隨機對照的第 95 百分位才算「有一點跡象」——追價 ${SM.raw10_chase} 組（門檻 ${SM.null_p95_chase}）、`
+        + `領先 ${SM.raw10_lead} 組（門檻 ${SM.null_p95_lead}）、公布後 ${SM.raw10_avail} 組（門檻 ${SM.null_p95_avail}）。`),
       h("p", { class: "note" }, "等級規則（事前寫死）：BH 校正後成立而且勝過隨機對照第 95 百分位＝站得住；原始 p ≤ 0.10 但沒過校正＝有一點跡象；其他＝看不出來；配對少於 20 期＝資料不足。"
-        + "卡片的總等級取最高的那一組，但「有一點跡象」的組數沒有超過純運氣預期（0.10 × 16）就算看不出來。")),
+        + "卡片的總等級：任一組站得住＝站得住；「有一點跡象」要原始 p ≤ 0.10 的組數超過隨機對照的第 95 百分位（登記後的更動 1），否則看不出來。")),
     itLimits(X.limits, S.post_reg),
     moreBox("判準全文與對帳", h("ul", { class: "it-list" },
       Object.entries(S.prereg.A.hypotheses).map(([k, v]) => h("li", {}, `${k}：${v}`)),
@@ -156,7 +160,7 @@ function itDrawB(host, S) {
     h("p", { class: "it-q" }, h("b", {}, "問題："), X.question),
     h("p", { class: "it-how" }, h("b", {}, "做法："), X.method),
     h("p", { class: "ces-warn it-count" }, `一共 ${X.m} 個檢定一起做多重比較校正（BH，q = 0.10）：主要 1 個（等權、12 個月、全部機構）＋次要 ${X.m - 1} 個（3 個月、市值加權、11 家各自、focus 五家）；`
-      + `反向檢查（追價）另算 1 個。只用 13F 公布後的報酬（隔年 3 月起）。判準 ${S.registered} 先 commit 再跑。`),
+      + `反向檢查（追價）另算 1 個。${X.ext ? `另外並列「加進醫療、通訊、房地產」的版本（登記後的更動 2）再 ${X.ext.m} ＋ 1 個，檢定 B 一共 ${X.n_tests_all} 個。` : ""}只用 13F 公布後的報酬（隔年 3 月起）。判準 ${S.registered} 先 commit 再跑。`),
     h("div", { class: "it-sec" }, h("h4", {}, "歷年 IC（主要檢定：等權、12 個月）"),
       itPlot(M.years.map((y, i) => ({ x: y, v: M.ic[i], n: 8 })), { label: "主要檢定的歷年 rank IC（橫軸是 13F 的年份，縱軸是等級相關）", xName: "13F 年份", yName: "rank IC", min: 0.3 }),
       h("p", { class: "it-seen" }, h("b", {}, "看到什麼："), ...emNums(seen), h("span", { class: "sub" }, "（橫軸是 13F 的年底，報酬是隔年 3 月起 12 個月）"))),
@@ -169,16 +173,35 @@ function itDrawB(host, S) {
           h("td", { class: "n" }, String(x.n)), h("td", {}, itGrade(x.grade))))))),
       h("p", { class: "note" }, "IC＝每年 8 個產業「主動加碼排名」和「之後相對 S&P 500 報酬排名」的等級相關，+1＝完全一致、−1＝完全相反。p 是單尾（IC > 0）；反向檢查是雙尾。隨機對照＝每年把產業標籤打亂 2000 次。")),
     h("div", { class: "it-sec" }, h("h4", {}, "資料顯示"), h("ul", { class: "it-list" }, X.seen.map((t) => h("li", {}, ...emNums(t))))),
-    h("div", { class: "it-sec it-verdict" }, h("h4", {}, "推論與等級"), h("p", {}, "主要檢定：", itGrade(X.grade)), h("p", {}, X.answer)),
+    h("div", { class: "it-sec it-verdict" }, h("h4", {}, "推論與等級"), h("p", {}, "卡片等級：", itGrade(X.grade)), h("p", {}, ...emNums(X.answer)),
+      h("p", { class: "it-v1" }, `原規則（登記時）的等級：${X.grade_v1}。登記後的更動 1：15 個檢定裡原始 p ≤ 0.10 的有 ${X.n_raw10} 個，隨機對照的第 95 百分位是 ${X.null_p95} 個。`)),
+    X.ext ? itExt(X.ext) : null,
     h("div", { class: "it-sec" }, h("h4", {}, "會議提到的三個例子（只列事實，不是檢定）"),
       ...X.cases.map((cs) => h("div", { class: "it-case" }, h("p", { class: "it-case-h" }, h("b", {}, cs.title)), h("ul", { class: "it-list" }, cs.items.map((it) => h("li", {}, ...emNums(it.text))))))),
     h("div", { class: "it-sec" }, h("h4", {}, "產業對應的價格序列"),
       h("div", { class: "tbl-wrap" }, h("table", { class: "data it-tab it-tab-px" },
         h("thead", {}, h("tr", {}, h("th", {}, "產業"), h("th", {}, "價格序列"), h("th", {}, "日線起始"))),
         h("tbody", {}, Object.entries(X.sector_px).map(([s, v]) => h("tr", {}, h("td", {}, s), h("td", {}, v.px), h("td", {}, v.first || "—"))),
-          Object.entries(X.sector_unmatched).map(([s, w]) => h("tr", { class: "it-unm" }, h("td", {}, s), h("td", {}, "對不到"), h("td", {}, w))))))),
+          Object.keys(X.sector_unmatched_prereg || {}).map((s) => {
+            const v = X.ext && X.ext.sector_px[s];
+            return h("tr", { class: "it-unm" }, h("td", {}, s), h("td", {}, v ? `${v.px}（登記後補抓，只用在並列版與案例）` : "對不到"), h("td", {}, v ? v.first : (X.sector_unmatched[s] || "—")));
+          }))))),
     itLimits(X.limits, S.post_reg),
   );
+}
+
+/* 檢定 B 的並列版（登記後的更動 2：加進 XLV／XLC／XLRE） */
+function itExt(E) {
+  return h("div", { class: "it-sec it-ext" }, h("h4", {}, E.label),
+    h("p", { class: "ces-warn" }, "這一版是登記後才加的（更動 2），不是主要結果；XLC 2018-06、XLRE 2015-10 以前的窗口那個產業照實缺，那一年只用有價格的產業。"),
+    h("div", { class: "tbl-wrap" }, h("table", { class: "data it-tab it-tab-bx" },
+      h("thead", {}, h("tr", {}, h("th", {}, "檢定"), h("th", { class: "n" }, "平均 IC"), h("th", { class: "n" }, "t 值"), h("th", { class: "n" }, "原始 p"),
+        h("th", { class: "n" }, "校正後成立"), h("th", { class: "n" }, "隨機對照百分位"), h("th", { class: "n" }, "樣本數（年）"), h("th", {}, "等級"))),
+      h("tbody", {}, E.tests.concat([E.reverse]).map((x) => h("tr", { "data-t": x.id }, h("td", {}, x.label), h("td", { class: "n" }, itS(x.mean, 3)),
+        h("td", { class: "n" }, itN(x.t, 2)), h("td", { class: "n" }, itN(x.p, 3)), h("td", { class: "n" }, x.sig ? "是" : "否"), h("td", { class: "n" }, itN(x.pct, 0)),
+        h("td", { class: "n" }, String(x.n)), h("td", {}, itGrade(x.grade))))))),
+    h("ul", { class: "it-list" }, E.seen.map((t) => h("li", {}, ...emNums(t)))),
+    h("p", {}, "這一版的卡片等級：", itGrade(E.grade), `（原規則 ${E.grade_v1}）`));
 }
 
 function itSection(drawer) {
@@ -187,20 +210,14 @@ function itSection(drawer) {
     itNeed().then((S) => drawer(host, S), (err) => host.replaceChildren(itNA(err.message)));
   };
 }
-function itSumA() {
+/* 總表那一列：直接回傳 tests.json 的 sections[].summary（Python 產生） */
+const itSum = (id, q) => () => {
   const S = GFD.infer_tests;
   if (S === undefined) return null;
-  if (!S || !S.A) return { question: "熱錢部位走在價格前面還是後面？", answer: "資料暫時取不到", grade: "資料不足", n: "—" };
-  const ns = S.A.cells.filter((c) => c.hyp).map((c) => c.hyp.H2.n);
-  return { question: S.A.question, answer: S.A.answer, grade: S.A.summary.grade_lead, n: `${S.A.n_groups} 組；每組 ${Math.min(...ns)}～${Math.max(...ns)} 期` };
-}
-function itSumB() {
-  const S = GFD.infer_tests;
-  if (S === undefined) return null;
-  if (!S || !S.B) return { question: "機構主動加碼的產業之後有沒有比較好？", answer: "資料暫時取不到", grade: "資料不足", n: "—" };
-  return { question: S.B.question, answer: S.B.answer, grade: S.B.grade, n: `${S.B.tests[0].n} 年 × 8 個產業` };
-}
+  const sec = S && (S.sections || []).find((x) => x.id === id);
+  return sec ? sec.summary : { question: q, answer: "資料暫時取不到", grade: "資料不足", n: "—" };
+};
 window.INFER_SECTIONS = window.INFER_SECTIONS || [];
 window.INFER_SECTIONS.push(
-  { id: "leadlag", title: "熱錢領先還是落後？（事前登記檢定）", order: 20, render: itSection(itDrawA), summary: itSumA, load: itNeed },
-  { id: "rotation", title: "機構主動加碼的產業，之後有沒有比較好？（事前登記檢定）", order: 50, render: itSection(itDrawB), summary: itSumB, load: itNeed });
+  { id: "leadlag", title: "熱錢領先還是落後？（事前登記檢定）", order: 20, render: itSection(itDrawA), summary: itSum("leadlag", "熱錢部位走在價格前面還是後面？"), ready: itNeed, load: itNeed },
+  { id: "rotation", title: "機構主動加碼的產業，之後有沒有比較好？（事前登記檢定）", order: 50, render: itSection(itDrawB), summary: itSum("rotation", "機構主動加碼的產業之後有沒有比較好？"), ready: itNeed, load: itNeed });

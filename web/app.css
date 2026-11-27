@@ -1784,3 +1784,5 @@ table.data td .sub { overflow-wrap: anywhere; }
 .it-post { margin: 6px 0 0; }
 .it-case-h { margin: 8px 0 2px; }
 .it-na { margin: 6px 0; }
+.it-effect { padding: 6px 10px; border-left: 3px solid var(--warn); background: var(--warn-soft); color: var(--ink); border-radius: 4px; }
+.it-v1 { font-size: 13px; color: var(--ink-2); }

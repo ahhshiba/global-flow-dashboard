@@ -76,11 +76,16 @@ STAGE = r"""
       o.seen = Array.prototype.filter.call(root.querySelectorAll(".it-seen"), vis).map(function (e) { return e.textContent.length; });
       o.post = vis(root.querySelector(".it-post"));
       o.cases = root.querySelectorAll(".it-case").length;
+      o.effect = vis(root.querySelector(".it-effect")) ? root.querySelector(".it-effect").textContent : "";
+      o.v1 = Array.prototype.filter.call(root.querySelectorAll(".it-v1"), vis).length;
+      var bx = root.querySelector("table.it-tab-bx");
+      o.extRows = bx ? bx.querySelectorAll("tbody tr").length : 0;
     });
+    X.hasReady = secs.map(function (s) { return typeof s.ready === "function"; });
     var selA = tab ? tab.querySelector("select.it-sel") : null;
     if (selA && selA.options.length > 1) { selA.value = String(selA.options.length - 1); selA.dispatchEvent(new Event("change")); }
     X.selOpts = selA ? selA.options.length : 0;
-    Promise.all(secs.map(function (s) { return s.load ? s.load() : null; })).then(function () {
+    Promise.all(secs.map(function (s) { return s.ready ? s.ready() : null; })).then(function () {
       X.sum = secs.map(function (s) { return s.summary ? s.summary({}) : null; });
     }, function (e) { X.sumErr = String(e); }).then(function () {
       if (tab) Array.prototype.forEach.call(tab.querySelectorAll("details"), function (d) { d.open = true; });
@@ -144,7 +149,22 @@ def judge(res, data):
     if (X.get("selOpts") or 0) < 16:
         f.append(f"卡 A 的組別選單只有 {X.get('selOpts')} 項")
     S = X.get("sum") or []
-    if len(S) != 2 or not all(s and s.get("question") and s.get("answer") and s.get("grade") in ("站得住", "有一點跡象", "看不出來", "資料不足") and s.get("n") for s in S):
+    want = {s["id"]: s["summary"] for s in data.get("sections") or []}
+    if any(s != want.get(k) for s, k in zip(S, ("leadlag", "rotation"))):
+        f.append("summary() 和 tests.json 的 sections[].summary 不是同一份")
+    if X.get("hasReady") != [True, True]:
+        f.append(f"section 沒有 ready()：{X.get('hasReady')}")
+    ca, cb = (X.get("cards") or {}).get("a") or {}, (X.get("cards") or {}).get("b") or {}
+    if "r²" not in (ca.get("effect") or "") or "%" not in (ca.get("effect") or ""):
+        f.append("卡 A 推論句旁沒有常駐效果大小（r²）")
+    if not ca.get("v1") or not cb.get("v1"):
+        f.append("沒有常駐原規則的等級（登記後的更動 1 並列）")
+    if data["B"].get("ext") and cb.get("extRows") != len(data["B"]["ext"]["tests"]) + 1:
+        f.append(f"卡 B 的 11 產業並列表 {cb.get('extRows')} 列")
+    for k, w in (("a", "更動 1"), ("b", "更動 2")):
+        if w not in ((ca if k == "a" else cb).get("lim") or ""):
+            f.append(f"卡 {k.upper()} 常駐限制沒有揭露「{w}」")
+    if len(S) != 2 or not all(s and s.get("question") and s.get("answer") and s.get("grade") and s.get("n") for s in S):
         f.append(f"summary() 結果不完整：{S}（{X.get('sumErr')}）")
     return f
 
