@@ -110,7 +110,7 @@ function neJudgFig(ev, N, nums) {
     };
   });
   mount(fig.host, () => vzRowsChart(fig.host, { rows, lanes: 3, laneH: 17, domain: [0, 100], ticks: [0, 25, 50, 75, 100], tickFmt: (v) => `${v}%`, label: "AI 判斷、只用先例、氣候基準的跌／持平／漲分配", rowPad: 14 }));
-  fig.setSeen(`${J.length} 個資產各自最高機率（先例是最多次）的那一類，AI 判斷：${neCount(J, "j_ai")}；只用先例：${neCount(J, "j_prec")}；氣候基準：${neCount(J, "j_clim")}。`);
+  fig.setSeen(`${J.length} 個資產各自的分類（AI 判斷與只用先例用站上的門檻規則：漲或跌的機率要過門檻才判漲或跌，否則算持平，所以不一定是機率最高的那一類；氣候基準是最常見的那一類），AI 判斷：${neCount(J, "j_ai")}；只用先例：${neCount(J, "j_prec")}；氣候基準：${neCount(J, "j_clim")}。`);
   return fig;
 }
 
@@ -276,12 +276,12 @@ TABS.news = lazyTab("news", (root) => {
     sub: N.enabled ? `模型 ${N.model}；每天早上一次，同一天不重複呼叫。` : "目前關閉：不再產生新的一天，已記帳的判斷照樣到期對答案。" });
   if (L) {
     const ok = L.status && !L.status.startsWith("不可用");
-    sc.body.append(h("div", { class: "chips" },
+    sc.body.append(...[h("div", { class: "chips" },
       h("span", { class: `pill ${ok ? "pill-ok" : "pill-warn"}` }, ok ? L.status : "不可用"),
       h("span", { class: "pill pill-neutral" }, `新聞 ${L.news_n ?? 0} 則`),
       h("span", { class: "pill pill-neutral" }, `時事 ${L.n_events ?? 0} 件・判斷 ${L.n_judgments ?? 0} 列`)),
       ok ? null : h("p", { class: "ne-what ne-why-off" }, neOffReason(L.status)),   // 原因放在膠囊外面（膠囊不換行，長原因在手機上會撐出橫捲）
-      L.note ? h("p", { class: "ne-what" }, L.note) : null);
+      L.note ? h("p", { class: "ne-what" }, L.note) : null].filter(Boolean));   // append 不會略過 null（會印出字面上的「null」），先濾掉
   } else sc.body.append(h("p", { class: "empty" }, "還沒有任何一天的紀錄。"));
   g.append(sc.el);
   for (const ev of N.events || []) g.append(neEventCard(ev, N));
