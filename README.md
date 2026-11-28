@@ -881,3 +881,7 @@ web/                版面、樣式、前端程式（純 SVG 圖表，無外部�
 只把頁面已經有的數字換一種畫法，不新增任何統計量、不改 `gfd/*.py` 與任何數字。每張圖的順序固定：怎麼讀 → 圖 → 圖例 → 看到什麼（由規則產生，只說圖上看得到的事）→ 看數字（點開，原本的表照舊放在這裡）；原本常駐的限制、可信度、分母說明不收進點開。`data-viz` 屬性定位：推演總結 `rg-range`（可能範圍）、`rl-score`／`rl-calib`（可信度計分板）、`mc-rpss`（方法成績）、`sc-wave`、`sc-cases`、`sc-wf`；預測帳本 `fc-cred`／`fc-live`／`fc-fill`／`fc-recent`；訊號劇本 `pb-fdr`。
 - 畫法：`49v-viz.js` 的 `vizRows`（一列一項的點＋範圍圖，純 SVG，窄螢幕改成標籤在上）、`vizFrame`（外框）、`vizLegend`、`vzTip`；顏色只用站上變數（主色 `--s1`、未接住 `--s2`、基準 `--ink`、灰帶是 `--ink-2` 混表面色），調色盤驗證結果見提交說明。檔名 `49v-` 排在 `50-chains.js` 之前（`gfd/build.py` 依檔名排序組 JS）。
 - 網頁測試：`python3 tests/test_viz_scn.py`（file／http × 390／1280 × 亮／暗 × 三個檢視；原表列數用 JSON 逐一核對；要先 `python3 gfd.py build && python3 gfd.py build --public`）。
+## 機構檔案分頁加圖表（2026-11-28，S2 組；`web/js/24v-viz.js` 與機構檔案各卡片，`tests/test_viz_prof.py`）
+
+只把頁面已載入的數字換一種呈現（排序、數字畫成長度、前→後畫成兩點一線），沒有新增任何統計量、`gfd/*.py` 與資料一個字沒改。純 HTML／SVG，顏色只用站上既有的 CSS 變數；每張圖標 `data-viz="<id>"`：`crash`（科技股大跌：啞鈴＋主動／漲跌雙向橫條，兩段）、`cross-13f`／`cross-aum`／`cross-ratio`（跨機構總表三張排序橫條，口徑不同的分開畫、標明）、`mix-see`／`mix-class`（總資產配置）、`hold-sector`（13F 持股明細的產業長條，點一條＝篩那個產業）、`top20`、`chg`（加碼／減碼／新進／出清共用刻度）、`decomp`、`reg-n`／`reg-years`、`np-mk`（N-PORT 各市場多空）、`scale-rank`（規模排名）。每張圖上面有「怎麼讀」、下面原本的表退到「看數字」（點開）；原本常駐的限制、分母說明不動。
+- 順手修掉 `replaceChildren(null)` 會在頁面印出「null」、傳陣列印出「[object ...]」的舊問題（持股明細、N-PORT、五大市場看標的、空單，改用 `vizKids` 濾掉空值）。網頁測試 `python3 tests/test_viz_prof.py`（file／http × 390／1280 × 亮／暗，11 家機構逐一切換，列數對 JSON）。

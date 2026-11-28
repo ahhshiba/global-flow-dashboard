@@ -142,7 +142,21 @@ function profHabits(P, x) {
 /* (c) 常客標的 */
 function profRegulars(P, x) {
   const c = card({ title: "常客標的", span: 12, sub: "前 10 大出現次數以年底申報計（換代碼接續算同一檔）；持有最久＝連續出現在年度申報裡的年數。" });
-  c.body.append(h("div", { class: "prof-two" },
+  // 圖（S2 組）：兩張排序橫條，長條長度＝次數／年數（從 0 起），數字標在尾端；原本的兩張表退到「看數字」
+  const mxN = Math.max(1, ...x.regulars.map((t) => t.n)), mxY = Math.max(1, ...x.longest.map((t) => t.years));
+  const vRegs = vizBars(x.regulars.map((t, i) => ({ rank: i + 1, label: t.name, sub: `${t.first}～${t.last}`, v: t.n, text: `${t.n} 次・${profPct(t.avg_w, 1)}`,
+    tip: () => vizTipHtml(t.name, [{ c: VIZ.one, n: "前 10 大出現次數", v: `${t.n} 次` }, { c: VIZ.one, n: "平均權重", v: profPct(t.avg_w, 1) }, { c: VIZ.one, n: "出現年份", v: `${t.first}～${t.last}` }]) })),
+    { id: "reg-n", max: mxN, vw: 104, stack: true, label: "前 10 大出現最多次的標的（長條＝次數，標籤＝次數・平均權重）" });
+  const vLong = vizBars(x.longest.map((t, i) => ({ rank: i + 1, label: t.name, sub: `${t.first}～${t.last}${t.ongoing ? "（現在還有）" : ""}${t.left_cens ? "；資料起點就有" : ""}`, v: t.years,
+    text: `${t.years} 年・${t.value != null ? profUsd(t.value) : "—"}`,
+    tip: () => vizTipHtml(t.name, [{ c: VIZ.one, n: "連續年數", v: `${t.years} 年` }, { c: VIZ.one, n: "最新市值", v: t.value != null ? profUsd(t.value) : "—" }, { c: VIZ.one, n: "期間", v: `${t.first}～${t.last}` }],
+      `${t.ongoing ? "現在還有" : ""}${t.left_cens ? (t.ongoing ? "；" : "") + "資料起點就有（實際可能更久）" : ""}`) })),
+    { id: "reg-years", max: mxY, vw: 112, stack: true, label: "連續持有最久的標的（長條＝連續年數，標籤＝年數・最新市值）" });
+  c.body.append(vizHow("每條長條從 0 起，越長＝前 10 大出現的次數（左）／連續持有的年數（右）越多；標籤是原表的數字。滑過看細節。"),
+    h("div", { class: "prof-two viz-two" },
+      h("div", {}, h("h4", { class: "sub-h" }, "前 10 大出現最多次"), vRegs),
+      h("div", {}, h("h4", { class: "sub-h" }, "連續持有最久"), vLong)),
+    vizNumbers(h("div", { class: "prof-two" },
     h("div", {}, h("h4", { class: "sub-h" }, "前 10 大出現最多次"), h("div", { class: "tbl-wrap" }, h("table", { class: "data prof-reg" },
       h("thead", {}, h("tr", {}, h("th", {}, "標的"), h("th", { class: "n" }, "次數"), h("th", { class: "n" }, "平均權重"))),
       h("tbody", {}, x.regulars.map((t) => h("tr", {}, h("td", {}, t.name, h("span", { class: "sub" }, `${t.first}～${t.last}`)),
@@ -150,7 +164,7 @@ function profRegulars(P, x) {
     h("div", {}, h("h4", { class: "sub-h" }, "連續持有最久"), h("div", { class: "tbl-wrap" }, h("table", { class: "data prof-long" },
       h("thead", {}, h("tr", {}, h("th", {}, "標的"), h("th", { class: "n" }, "連續年數"), h("th", { class: "n" }, "最新市值"))),
       h("tbody", {}, x.longest.map((t) => h("tr", {}, h("td", {}, t.name, h("span", { class: "sub" }, `${t.first}～${t.last}${t.ongoing ? "（現在還有）" : ""}${t.left_cens ? "；資料起點就有" : ""}`)),
-        h("td", { class: "n" }, String(t.years)), h("td", { class: "n" }, t.value != null ? profUsd(t.value) : "—")))))))));
+        h("td", { class: "n" }, String(t.years)), h("td", { class: "n" }, t.value != null ? profUsd(t.value) : "—"))))))))));
   const rows = x.years.filter((r) => r.vs != null).slice().reverse();
   c.body.append(h("h4", { class: "sub-h" }, "每年最大的新進與出清（年底比前一年底；疑似換代碼不算）"),
     h("div", { class: "tbl-wrap" }, h("table", { class: "data prof-big" },
@@ -169,16 +183,41 @@ function profChgTable(rows, kind) {
     h("td", {}, t.name, t.split ? h("span", { class: "sub" }, `已調整 ${t.split >= 1 ? t.split : "1/" + Math.round(1 / t.split)} 倍分割`) : null),
     h("td", { class: "n" }, `${val(t) >= 0 ? "+" : "−"}${profUsd(Math.abs(val(t)))}`))))));
 }
+/* 圖（S2 組）：加碼／減碼／新進／出清四張排序橫條，共用同一條刻度（長度可以互相比）；紅＝增持（加碼、新進）、藍＝減持（減碼、出清），
+   金額＝表裡的數字（加碼減碼＝股數變化 × 本季每股市值、新進算本季市值、出清算上季市值）。 */
+function profChgViz(q) {
+  const KS = [["add", "加碼"], ["cut", "減碼"], ["new", "新進"], ["exit", "出清"]];
+  const val = (t, kind) => (kind === "new" ? t.value : kind === "exit" ? -t.prev_value : t.delta);
+  const txt = (v) => `${v >= 0 ? "+" : "−"}${profUsd(Math.abs(v))}`;
+  const mx = Math.max(1, ...KS.flatMap(([k]) => q[k].map((t) => Math.abs(val(t, k)))));
+  const lists = KS.map(([k, zh]) => h("div", {}, h("h4", { class: "sub-h" }, `${zh}前 ${q[k].length}（共 ${fmtNum(q.counts[k], 0)} 檔）`),
+    q[k].length ? vizBars(q[k].map((t) => ({ label: t.name, sub: t.split ? `已調整 ${t.split >= 1 ? t.split : "1/" + Math.round(1 / t.split)} 倍分割` : null, v: Math.abs(val(t, k)), text: txt(val(t, k)),
+      color: val(t, k) >= 0 ? VIZ.up : VIZ.dn,
+      tip: () => vizTipHtml(t.name, [{ c: val(t, k) >= 0 ? VIZ.up : VIZ.dn, n: `${zh}金額`, v: txt(val(t, k)) }].concat(k === "add" || k === "cut" ? [{ c: VIZ.one, n: "本季市值", v: profUsd(t.value) }, { c: VIZ.one, n: "上季市值", v: profUsd(t.prev_value) }] : []),
+        t.split ? `已調整 ${t.split >= 1 ? t.split : "1/" + Math.round(1 / t.split)} 倍分割` : "") })),
+      { id: `chg-${k}`, max: mx, vw: 88, stack: true, label: `${zh}前 ${q[k].length}` }) : h("p", { class: "muted" }, "沒有")));
+  return h("div", { class: "viz viz-chg", "data-viz": "chg", "data-series": 2 },
+    vizHow("四張清單共用同一條刻度（長條從 0 起，越長＝金額越大），所以加碼和減碼可以直接比長短；金額寫在長條尾端。"),
+    vizLegend([{ label: "增持（加碼、新進）", color: VIZ.up }, { label: "減持（減碼、出清）", color: VIZ.dn }]),
+    h("div", { class: "prof-four viz-four" }, lists));
+}
+
 /* (d) 最新一季 */
 function profQuarter(P, x) {
   const q = x.quarter;
   const c = card({ title: "最新一季持股", span: 12,
     sub: q ? `最新一份 13F：申報期間 ${q.report}（${q.filed} 申報，季末後約 45 天公布）；股票部位 ${profUsd(q.equity)}、${fmtNum(q.n_pos, 0)} 檔；申報總市值（含選擇權名目）${profUsd(q.total)}。` : null });
   if (!q) { c.body.append(h("p", { class: "empty" }, "快取裡沒有可以解析的最新申報。")); return c.el; }
-  c.body.append(h("h4", { class: "sub-h" }, "前 20 大（股票與可轉債，不含選擇權）"), h("div", { class: "tbl-wrap" }, h("table", { class: "data prof-top" },
+  // 圖（S2 組）：前 20 大排序橫條，長條＝權重（占 13F 股票部位，從 0 起），尾端＝市值・權重；產業寫在名稱下面。原表退到「看數字」
+  const vTop = vizBars(q.top.map((t, i) => ({ rank: i + 1, label: t.name, sub: [t.prn ? "債券／可轉債（PRN）" : "", t.sector].filter(Boolean).join("・"), v: t.weight, text: `${profUsd(t.value)}・${profPct(t.weight, 1)}`,
+    tip: () => vizTipHtml(`${i + 1}　${t.name}`, [{ c: VIZ.one, n: "市值", v: profUsd(t.value) }, { c: VIZ.one, n: "權重（占 13F 股票部位）", v: profPct(t.weight, 1) }, { c: VIZ.one, n: "產業", v: t.sector }], t.prn ? "債券／可轉債（PRN）" : "") })),
+    { id: "top20", vw: 118, label: "最新一季持股前 20 大（長條＝占 13F 股票部位的權重）" });
+  c.body.append(h("h4", { class: "sub-h" }, "前 20 大（股票與可轉債，不含選擇權）"),
+    vizHow("每條長條從 0 起，長度＝這檔占這家 13F 股票部位的權重（越長越重）；尾端數字是市值・權重，名稱下面小字是產業。滑過看細節。"), vTop,
+    vizNumbers(h("div", { class: "tbl-wrap" }, h("table", { class: "data prof-top" },
     h("thead", {}, h("tr", {}, h("th", { class: "n" }, "#"), h("th", {}, "標的"), h("th", { class: "n" }, "市值"), h("th", { class: "n" }, "權重"), h("th", {}, "產業"))),
     h("tbody", {}, q.top.map((t, i) => h("tr", {}, h("td", { class: "n" }, String(i + 1)), h("td", {}, t.name, t.prn ? h("span", { class: "sub" }, "債券／可轉債（PRN）") : null),
-      h("td", { class: "n" }, profUsd(t.value)), h("td", { class: "n" }, profPct(t.weight, 1)), h("td", {}, t.sector)))))));
+      h("td", { class: "n" }, profUsd(t.value)), h("td", { class: "n" }, profPct(t.weight, 1)), h("td", {}, t.sector))))))));
   // 選擇權
   if (q.opt_n.PUT || q.opt_n.CALL) {
     const ot = (kind) => h("div", {}, h("h4", { class: "sub-h" }, `${kind} 前 10（名目市值；共 ${q.opt_n[kind]} 檔、${profUsd(q.opt_total[kind])}）`),
@@ -191,8 +230,9 @@ function profQuarter(P, x) {
   if (q.prev_report) {
     c.body.append(h("h4", { class: "sub-h" }, `和上一份比：${q.prev_report} → ${q.report}${q.gap !== 1 ? `（相隔 ${q.gap} 季，快取裡沒有中間那一季）` : ""}`),
       h("p", { class: "cs-warn prof-persist" }, "季末對季末的快照：中間買賣看不到；量化與多經理人平台換手高，單季變化參考價值有限。金額＝股數變化 × 本季每股市值（已排除偵測到的分割），新進算本季市值、出清算上季市值。"),
-      h("div", { class: "prof-four" }, [["add", "加碼"], ["cut", "減碼"], ["new", "新進"], ["exit", "出清"]].map(([k, zh]) =>
-        h("div", {}, h("h4", { class: "sub-h" }, `${zh}前 ${q[k].length}（共 ${fmtNum(q.counts[k], 0)} 檔）`), profChgTable(q[k], k)))));
+      profChgViz(q),
+      vizNumbers(h("div", { class: "prof-four" }, [["add", "加碼"], ["cut", "減碼"], ["new", "新進"], ["exit", "出清"]].map(([k, zh]) =>
+        h("div", {}, h("h4", { class: "sub-h" }, `${zh}前 ${q[k].length}（共 ${fmtNum(q.counts[k], 0)} 檔）`), profChgTable(q[k], k))))));
     if ((q.counts.unsure || 0) > 0) {
       c.body.append(h("h4", { class: "sub-h" }, `分割倍數不確定，不算買賣（${q.counts.unsure} 檔）`),
         h("div", { class: "tbl-wrap" }, h("table", { class: "data prof-un" }, h("tbody", {}, (q.unsure || []).map((t) => h("tr", {},
@@ -318,6 +358,19 @@ function profSectors(P, x) {
   return c.el;
 }
 
+/* 圖（S2 組）：每個產業一列，橘＝主動買賣、藍＝股價漲跌（雙向橫條，中線＝0），灰色細條＝比重變化（dw，兩塊相加）；刻度上限沿用原表小圖的算法 */
+function profDecompViz(list, mx) {
+  const body = list.map(([k, v]) => {
+    const flow = `${v.flow >= 0 ? "+" : "−"}${profUsd(Math.abs(v.flow))}`;
+    return vizRow({ label: k, sub: `${profPct(v.w0, 1)} → ${profPct(v.w1, 1)}`, aria: `${k}：比重變化 ${profPP(v.dw)} 個百分點（主動買賣 ${profPP(v.active)}、股價漲跌 ${profPP(v.price)}）`,
+      cells: [vizDivCell([{ v: v.active, text: profPP(v.active), color: VIZ.act }, { v: v.price, text: profPP(v.price), color: VIZ.px }, { v: v.dw, text: profPP(v.dw), color: "var(--ink-2)", thin: true, nolabel: true }], mx),
+        h("div", { class: "viz-tot" }, h("b", {}, profPP(v.dw)), h("span", { class: "viz-sub" }, "變化"))],
+      tip: () => vizTipHtml(k, [{ c: "var(--ink-2)", n: "比重變化（百分點）", v: profPP(v.dw) }, { c: VIZ.act, n: "主動買賣（百分點）", v: profPP(v.active) }, { c: VIZ.px, n: "股價漲跌（百分點）", v: profPP(v.price) },
+        { c: VIZ.one, n: "比重", v: `${profPct(v.w0, 1)} → ${profPct(v.w1, 1)}` }, { c: VIZ.one, n: "淨買賣金額", v: flow }], `占前一年 ${profPP(v.flow_pct)}%`) });
+  });
+  return vizRove(h("div", { class: "viz viz-chart viz-dec", "data-viz": "decomp", "data-series": 3, role: "group", "aria-label": "各產業比重變化：主動買賣與股價漲跌" }, ...body));
+}
+
 /* 主動買賣 vs 股價漲跌（每家） */
 function profDecomp(P, x) {
   const c = card({ title: "比重變化：主動買賣 vs 股價漲跌", span: 12,
@@ -338,7 +391,11 @@ function profDecomp(P, x) {
       h("p", { class: "prof-see-line" }, h("b", {}, "看到什麼："), ...emNums(D.text || "")),
       h("p", { class: "note prof-tight" }, ...emNums(`13F 股票部位 ${profUsd(D.v0)} → ${profUsd(D.v1)}；全部淨${D.flow >= 0 ? "買進" : "賣出"} ${profUsd(Math.abs(D.flow))}（占前一年 ${profPct(Math.abs(D.flow_pct || 0), 1)}）；`
         + `假設一整年都沒買賣，部位會變化 ${profPP(D.passive_ret)}%（股價漲跌）。`)),
-      h("div", { class: "prof-dleg" }, h("span", {}, h("i", { class: "prof-d-act" }), "主動買賣"), h("span", {}, h("i", { class: "prof-d-px" }), "股價漲跌"),
+      vizHow("每個產業一列（依變化幅度排序）。橘條＝主動買賣、藍條＝股價漲跌，下面的灰色細條＝兩塊相加＝比重變化（數字在最右邊）；往右＝比重變大、往左＝變小，單位百分點，尾端數字就是表裡的值。滑過看前後比重與淨買賣金額。"),
+      vizLegend([{ label: "主動買賣", color: VIZ.act }, { label: "股價漲跌", color: VIZ.px }, { label: "比重變化（兩塊相加）", color: "var(--ink-2)" }]),
+      profDecompViz(list, mx),
+      h("p", { class: "note prof-tight" }, "單位：百分點（例：+2.0＝比重多 2 個百分點）。"),
+      vizNumbers(h("div", { class: "prof-dleg" }, h("span", {}, h("i", { class: "prof-d-act" }), "主動買賣"), h("span", {}, h("i", { class: "prof-d-px" }), "股價漲跌"),
         h("span", { class: "muted" }, "（長條：左＝比重變小、右＝變大）")),
       h("div", { class: "tbl-wrap" }, h("table", { class: "data prof-dec" },
         h("thead", {}, h("tr", {}, h("th", {}, "產業"), h("th", { class: "n" }, `${r.vs}→${r.year}`), h("th", { class: "n" }, "變化"), h("th", { class: "n" }, "主動買賣"),
@@ -346,8 +403,7 @@ function profDecomp(P, x) {
         h("tbody", {}, list.map(([k, v]) => h("tr", {}, h("td", {}, k), h("td", { class: "n" }, `${profPct(v.w0, 1)} → ${profPct(v.w1, 1)}`),
           h("td", { class: "n" }, profPP(v.dw)), h("td", { class: "n" }, profPP(v.active)), h("td", { class: "n" }, profPP(v.price)),
           h("td", { class: "prof-dbc" }, bar(v.active, "prof-d-act"), bar(v.price, "prof-d-px")),
-          h("td", { class: "n" }, `${v.flow >= 0 ? "+" : "−"}${profUsd(Math.abs(v.flow))}`, h("span", { class: "sub" }, `占前一年 ${profPP(v.flow_pct)}%`))))))),
-      h("p", { class: "note prof-tight" }, "單位：百分點（例：+2.0＝比重多 2 個百分點）。"));
+          h("td", { class: "n" }, `${v.flow >= 0 ? "+" : "−"}${profUsd(Math.abs(v.flow))}`, h("span", { class: "sub" }, `占前一年 ${profPP(v.flow_pct)}%`)))))))));
   };
   draw();
   c.body.append(box);
@@ -380,6 +436,35 @@ function profAlloc(P, x) {
   return c.el;
 }
 
+/* 科技股大跌：每一列的小字備註（表與圖共用同一句，限制不因為改成圖而消失） */
+function profCrashSub(r) {
+  return [`${r.y0}→${r.y1} 年底`, r.small ? "持股太少，不算進統計" : "", r.late ? `從 ${r.y0} 年底才有資料，錯過前一段跌幅` : "",
+    r.missing.length ? `缺 ${r.missing.join("、")}` : "", r.unc1 >= 0.1 ? `未分類 ${profPct(r.unc1)}` : "",
+    r.cash && r.cash.length ? `整體配置的${r.cash_label || "現金＋國庫券"} ${r.cash.map((q) => `${q.year} ${profPct(q.pct)}`).join(" → ")}` : "", r.cash_note || ""].filter(Boolean).join("；");
+}
+
+/* 圖（S2 組，2026-11-28）：每家一列＝啞鈴（科技＋通訊比重 前→後，0～100%）＋「比重變化拆兩塊」雙向橫條（主動買賣／股價漲跌，百分點）。
+   持股太少（不算進統計）的列不畫圖、只留文字，免得 0%→100% 被讀成真的大動作；中間缺年份拆不出的列只畫啞鈴。數字都是表裡既有的。 */
+function profCrashViz(C, rows, focus) {
+  const ok = rows.filter((r) => !r.small && r.full);
+  const mx = linTicks(0, 100 * Math.max(0.01, ...ok.flatMap((r) => [Math.abs(r.tech_active), Math.abs(r.tech_price)])), 2).max / 100;
+  const tk = linTicks(0, 100 * Math.max(0.05, ...ok.flatMap((r) => [r.tech0, r.tech1])), 4), top = tk.max / 100, ticks = tk.ticks.map((v) => v / 100);   // 座標 0～top，top 由資料決定並標在軸上
+  const head = h("div", { class: "viz-row viz-head", "aria-hidden": "true" }, h("div", {}), h("div", { class: "viz-cell" }, h("span", { class: "viz-cap" }, "科技＋通訊占 13F 股票部位"), vizDbAxis(top, ticks)),
+    h("div", { class: "viz-cell" }, h("span", { class: "viz-cap" }, "比重變化拆兩塊（百分點）"), h("span", { class: "viz-cap viz-cap2" }, "← 比重變小　　比重變大 →")));
+  const body = rows.map((r) => {
+    const cell = (c, node) => h("div", { class: "viz-cell" }, h("span", { class: "viz-capm" }, c), node);
+    const db = r.small ? vizNa("持股太少，不畫圖（不算進統計；數字在「看數字」）") : vizDumbbell(r.tech0, r.tech1, `${profPct(r.tech0)} → ${profPct(r.tech1)}`, top, ticks);
+    const sp = r.small ? null : r.full ? vizDivCell([{ v: r.tech_active, text: profPP(r.tech_active), color: VIZ.act }, { v: r.tech_price, text: profPP(r.tech_price), color: VIZ.px }], mx)
+      : vizNa("拆不出（中間缺年份）");
+    return vizRow({ label: r.label, tag: focus.includes(r.key) ? "focus" : null, sub: profCrashSub(r), dim: r.small, aria: `${r.label}：科技＋通訊 ${profPct(r.tech0)} → ${profPct(r.tech1)}`,
+      cells: [cell("科技＋通訊占 13F 股票部位", db), sp ? cell("比重變化拆兩塊（百分點）", sp) : null].filter(Boolean),
+      tip: () => vizTipHtml(`${r.label}　${r.y0}→${r.y1} 年底`, [
+        { c: VIZ.one, n: `科技＋通訊 ${r.y0} 年底`, v: profPct(r.tech0) }, { c: VIZ.one, n: `科技＋通訊 ${r.y1} 年底`, v: profPct(r.tech1) },
+        ...(!r.small && r.full ? [{ c: VIZ.act, n: "主動買賣（百分點）", v: profPP(r.tech_active) }, { c: VIZ.px, n: "股價漲跌（百分點）", v: profPP(r.tech_price) }] : [])], profCrashSub(r)) });
+  });
+  return vizRove(h("div", { class: "viz viz-chart viz-crash", "data-viz": "crash", "data-series": 4, "data-period": C.id, role: "group", "aria-label": `${C.label}：科技＋通訊比重前→後與主動買賣、股價漲跌` }, head, ...body));
+}
+
 /* 科技股大跌時怎麼跑（跨機構，分頁最上面） */
 function profCrash(P) {
   const c = card({ title: "科技股大跌時，機構的 13F 怎麼跑", span: 12,
@@ -393,19 +478,20 @@ function profCrash(P) {
     const idx = ["^NDX", "^GSPC"].filter((s) => ix[s]).map((s) => `${ix[s].name} ${ix[s].d0.slice(0, 4)} 年底 → ${ix[s].d1.slice(0, 4)} 年底 ${profPP(ix[s].chg)}%`);
     const rows = C.rows.slice().sort((a, b) => rank(a.key) - rank(b.key));
     c.body.append(h("h4", { class: "sub-h" }, C.label), h("p", { class: "note prof-tight" }, C.note, idx.length ? ` ${idx.join("；")}。` : "", ix["^NDX"] ? "" : "（系統沒有那斯達克日線，只列 S&P 500。）"),
+      ...(rows.length ? [vizHow("每家一列。左：科技＋通訊占該家 13F 股票部位的比例（空心圓＝期初年底、實心圓＝期末年底，兩點的距離＝變了多少，軸範圍標在上面）；"
+        + "右：同一個變化拆成主動買賣（橘）與股價漲跌（藍），單位百分點，往右＝比重變大、往左＝變小。"),
+        vizLegend([{ label: "期初年底", kind: "ring", color: VIZ.one }, { label: "期末年底", kind: "dot", color: VIZ.one }, { label: "主動買賣", color: VIZ.act }, { label: "股價漲跌", color: VIZ.px }]),
+        profCrashViz(C, rows, focus)] : []),
       h("p", { class: "prof-see-line" }, h("b", {}, "看到什麼："), ...emNums(C.lead)),
-      rows.length ? h("div", { class: "tbl-wrap" }, h("table", { class: "data prof-cr" },
+      rows.length ? vizNumbers(h("div", { class: "tbl-wrap" }, h("table", { class: "data prof-cr" },
         h("thead", {}, h("tr", {}, h("th", {}, "機構"), h("th", { class: "n" }, "科技＋通訊"), h("th", { class: "n" }, "主動"), h("th", { class: "n" }, "漲跌"),
           h("th", {}, "主動買進最多"), h("th", { class: "n" }, "13F 股票部位"), h("th", { class: "n" }, "ETF"))),
         h("tbody", {}, rows.map((r) => h("tr", { class: r.small ? "prof-nq4" : null },
-          h("td", {}, r.label, focus.includes(r.key) ? h("span", { class: "tag" }, "focus") : null,
-            h("span", { class: "sub" }, [`${r.y0}→${r.y1} 年底`, r.small ? "持股太少，不算進統計" : "", r.late ? `從 ${r.y0} 年底才有資料，錯過前一段跌幅` : "",
-              r.missing.length ? `缺 ${r.missing.join("、")}` : "", r.unc1 >= 0.1 ? `未分類 ${profPct(r.unc1)}` : "",
-              r.cash && r.cash.length ? `整體配置的${r.cash_label || "現金＋國庫券"} ${r.cash.map((q) => `${q.year} ${profPct(q.pct)}`).join(" → ")}` : "", r.cash_note || ""].filter(Boolean).join("；"))),
+          h("td", {}, r.label, focus.includes(r.key) ? h("span", { class: "tag" }, "focus") : null, h("span", { class: "sub" }, profCrashSub(r))),
           h("td", { class: "n" }, `${profPct(r.tech0)} → ${profPct(r.tech1)}`), h("td", { class: "n" }, r.full ? profPP(r.tech_active) : "拆不出"),
           h("td", { class: "n" }, r.full ? profPP(r.tech_price) : "—"),
           h("td", {}, r.buys.length ? r.buys.map((b) => `${b.sector} ${profPP(b.active)}`).join("、") : "—"),
-          h("td", { class: "n" }, `${profUsd(r.eq0)} → ${profUsd(r.eq1)}`), h("td", { class: "n" }, `${profPct(r.etf0)} → ${profPct(r.etf1)}`)))))) : h("p", { class: "muted" }, "沒有機構有這一段的資料。"));
+          h("td", { class: "n" }, `${profUsd(r.eq0)} → ${profUsd(r.eq1)}`), h("td", { class: "n" }, `${profPct(r.etf0)} → ${profPct(r.etf1)}`))))))) : h("p", { class: "muted" }, "沒有機構有這一段的資料。"));
   }
   c.body.append(h("p", { class: "note prof-tight" }, "主動／漲跌單位是百分點（科技＋通訊的比重變化拆成兩塊）。多年段（2000～2002）＝逐年拆完再加總；中間缺年份的拆不出。"));
   return c.el;

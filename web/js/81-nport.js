@@ -73,6 +73,23 @@ function npChart(qs, label) {
   return h("div", { class: "np-chart-wrap" }, svg, leg);
 }
 
+/* 圖（S2 組）：這一季各市場多空——每個市場一列，以 0 為中線：右邊紅＝多、左邊藍＝空（名目 ÷ 淨資產，沿用表裡的 npPct，可以超過 100%），最右是淨（多−空）。
+   列和表同一份（含美元指數期貨、現金類、其他）；刻度取各列多空的最大值。 */
+function npMarketViz(q) {
+  const ux = q.markets.usdx;
+  const extra = (ux && (ux.long || ux.short) ? [["usdx", "美元指數期貨（另列）"]] : []).concat([["cash", "現金類"], ["other", "其他"]]);
+  const list = NP_MK.concat(extra).filter(([k]) => q.markets[k]);
+  const mx = Math.max(0.01, ...list.flatMap(([k]) => [q.markets[k].long_pct, q.markets[k].short_pct]).filter(fin));
+  const body = list.map(([k, zh]) => {
+    const m = q.markets[k], net = fin(m.long_pct) ? npSigned(m.long_pct - m.short_pct, 1) : "—";
+    return vizRow({ label: zh, aria: `${zh}：多 ${npPct(m.long_pct)}、空 ${npPct(m.short_pct)}、淨 ${net}`,
+      cells: [vizDivCell([[{ v: -(m.short_pct || 0), text: npPct(m.short_pct), color: VIZ.dn, side: "neg" }, { v: m.long_pct || 0, text: npPct(m.long_pct), color: VIZ.up }]], mx, { vw: 50 }),
+        h("div", { class: "viz-tot" }, h("b", {}, net), h("span", { class: "viz-sub" }, "淨"))],
+      tip: () => vizTipHtml(zh, [{ c: VIZ.up, n: "多", v: `${npPct(m.long_pct)}（${npUsd(m.long)}）` }, { c: VIZ.dn, n: "空", v: `${npPct(m.short_pct)}（${npUsd(m.short)}）` }, { c: "var(--ink-2)", n: "淨（多−空）", v: net }], "名目 ÷ 淨資產") });
+  });
+  return vizRove(h("div", { class: "viz viz-chart viz-dec viz-np", "data-viz": "np-mk", "data-series": 2, role: "group", "aria-label": `${q.q} 各市場多空占淨資產` }, ...body));
+}
+
 function npMarketTable(q) {
   const ux = q.markets.usdx;
   const extra = (ux && (ux.long || ux.short) ? [["usdx", "美元指數期貨（另列）"]] : []).concat([["cash", "現金類"], ["other", "其他"]]);
@@ -154,7 +171,7 @@ function npDraw(host, D, key) {
     const gross = NP_MK.reduce((s, [k]) => s + (q.markets[k].long_pct || 0) + (q.markets[k].short_pct || 0), 0);
     const short = NP_MK.reduce((s, [k]) => s + (q.markets[k].short_pct || 0), 0);
     const miss = fund ? [] : (q.missing_active || []);
-    box.replaceChildren(qSel,
+    box.replaceChildren(...vizKids(qSel,
       h("p", { class: "np-lead" }, `${q.q}${fund ? `（期間 ${q.report}、受理號 ${q.acc}）` : `（${nFunds} 檔：${q.funds.map((n) => `${n} ${String(q.reports[n] || "").slice(5)}`).join("、")}；淨資產合計 ${npUsd(q.nav)}）`}：四大市場名目合計 `,
         h("b", { class: "num" }, npPct(gross)), " 的淨資產，其中空的部位 ", h("b", { class: "num" }, npPct(short)), "。",
         qs.length < 4 ? h("span", { class: "np-few" }, `只有 ${qs.length} 季資料，看不出趨勢。`) : null,
@@ -168,7 +185,10 @@ function npDraw(host, D, key) {
         bonds && fin(bonds.duration_from_dv01) ? { label: "存續期間（自報 DV01 換算）", value: `${bonds.dur_side} ${Math.abs(bonds.duration_from_dv01).toFixed(1)} 年`,
           sub: bonds.dv01_sign_mismatch ? "正負號和債券多空相反，可能是申報習慣" : (bonds.dur_side === "淨空" ? "利率上升會賺" : "利率上升會虧") } : null,
       ]),
-      h("h4", { class: "sub-h" }, `${q.q} 四大市場多空（占淨資產）`), npMarketTable(q),
+      h("h4", { class: "sub-h" }, `${q.q} 四大市場多空（占淨資產）`),
+      vizHow("每個市場一列，中線＝0：右邊紅＝多、左邊藍＝空，長度＝名目 ÷ 淨資產（可以超過 100%，期貨與交換用名目）；最右邊是淨（多−空）。名目不是風險。滑過看金額。"),
+      vizLegend([{ label: "多（名目）", color: VIZ.up }, { label: "空（名目）", color: VIZ.dn }]),
+      npMarketViz(q), vizNumbers(npMarketTable(q)),
       h("h4", { class: "sub-h" }, "最大 10 筆多"), npTop(topL, "long"),
       h("h4", { class: "sub-h" }, "最大 10 筆空"), npTop(topS, "short"),
       h("h4", { class: "sub-h" }, "幣別淨曝險（做多＋、做空−，占淨資產）"), npCurrencies(curs || []),
@@ -178,7 +198,7 @@ function npDraw(host, D, key) {
         bonds.dv01_sign_mismatch ? "。注意：DV01 的正負號和債券名目多空相反，可能是這檔基金的申報正負號習慣不同" : ""),
         bonds.countries.length ? h("p", {}, "國家：" + bonds.countries.map((c) => `${c.country} ${npPct(c.share)}`).join("、")) : null) : null,
       moreBox("怎麼算的", h("ul", {}, Object.values(D.rules).map((t) => h("li", {}, t)), h("li", {}, D.pre2019))),
-      moreBox(`基金清單與依據（${I.funds.length} 檔）`, npFundList(I)));
+      moreBox(`基金清單與依據（${I.funds.length} 檔）`, npFundList(I))));
   };
   host.replaceChildren(npLimits(D, I),
     opts.length > 2 ? h("div", { class: "chips np-chips", role: "group", "aria-label": "基金" }, h("span", { class: "lab" }, "基金"),

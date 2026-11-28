@@ -2009,3 +2009,87 @@ figure.ivz { margin: 14px 0 18px; padding: 12px 0 0; border-top: 1px solid var(-
 .scv-line { width: 18px; height: 2px; background: var(--c); }
 .scv-barline { width: 18px; height: 10px; border-radius: 3px; box-shadow: inset 0 0 0 2px var(--c); }
 @media (forced-colors: active) { .scv-sw { forced-color-adjust: none; } }
+/* S2 機構檔案圖表 */
+/* 2026-11-28，web/js/24v-viz.js 與機構檔案各卡片：顏色全用站上既有變數，亮暗由變數自己切換 */
+.viz { margin: 8px 0 6px; min-width: 0; }
+.viz-how { margin: 8px 0 4px; font-size: 12.5px; line-height: 1.6; color: var(--ink-2); max-width: 64em; }
+.viz-how b { color: var(--ink); font-weight: 600; }
+.viz-lg { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 4px 0 6px; font-size: 12.5px; color: var(--ink-2); }
+.viz-lg-i { display: inline-flex; align-items: center; gap: 6px; }
+.viz-sw { --c: var(--s1); display: inline-block; flex: none; }
+.viz-sw-box { width: 12px; height: 8px; border-radius: 2px; background: var(--c); }
+.viz-sw-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
+.viz-sw-ring { width: 10px; height: 10px; border-radius: 50%; background: var(--surface); box-shadow: inset 0 0 0 2px var(--c); }
+.viz-sw-tick { width: 3px; height: 12px; background: var(--c); }
+.viz-chart { display: grid; }
+.viz-row { display: grid; grid-template-columns: minmax(8.5em, 26%) minmax(0, 1fr); gap: 2px 14px; align-items: center; padding: 5px 6px; border-bottom: 1px solid var(--grid); border-radius: 4px; }
+.viz-row:last-child { border-bottom: 0; }
+.viz-row:not(.viz-head):hover { background: color-mix(in srgb, var(--accent-soft) 55%, transparent); }
+.viz-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.viz-act { cursor: pointer; }
+.viz-act[aria-pressed="true"] { background: var(--accent-soft); }
+.viz-dim .viz-nm { color: var(--ink-2); }
+.viz-lab { min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; font-size: 13px; line-height: 1.4; }
+.viz-nm { color: var(--ink); overflow-wrap: anywhere; text-align: left; }
+button.linkish.viz-nm { color: var(--accent); }
+.viz-rk { flex: none; min-width: 1.5em; color: var(--muted); font: 11.5px var(--f-mono); }
+.viz-sub { flex: 1 1 100%; color: var(--muted); font-size: 11.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.viz-na { color: var(--muted); font-size: 12px; font-style: italic; }
+.viz-plot { min-width: 0; }
+.viz-track { --viz-vw: var(--viz-w, 72px); position: relative; display: flex; align-items: center; gap: 6px; min-height: 18px; border-left: 1px solid var(--line-strong); }
+.viz-bar { flex: none; height: 12px; min-width: 2px; width: calc((100% - var(--viz-vw)) * var(--f, 0)); border-radius: 0 4px 4px 0; background: var(--c, var(--s1)); }
+.viz-bar.hollow { background: var(--surface); box-shadow: inset 0 0 0 2px var(--c, var(--s1)); }
+.viz-val { flex: none; font: 12.5px var(--f-mono); color: var(--ink); white-space: nowrap; }
+.viz-ref { position: absolute; top: -2px; bottom: -2px; left: calc((100% - var(--viz-vw)) * var(--f, 0)); border-left: 1.5px solid var(--ink-2); }
+.viz-cell { min-width: 0; }
+.viz-cap, .viz-capm { display: block; color: var(--muted); font-size: 11.5px; line-height: 1.4; }
+.viz-capm { display: none; margin-bottom: 2px; }
+.viz-head { border-bottom: 1px solid var(--line-strong); padding-top: 0; padding-bottom: 2px; align-items: end; }
+.viz-cap2 { margin-top: 2px; }
+/* 雙向橫條：中線＝0，右＝正、左＝負；數字標在長條尾端 */
+.viz-dp { --viz-vw: var(--viz-w, 58px); position: relative; display: grid; gap: 3px; padding: 2px 0; min-width: 0; }
+.viz-dp::before { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--line-strong); }
+.viz-dl { position: relative; height: 10px; }
+.viz-dbar { position: absolute; top: 0; height: 10px; min-width: 2px; width: calc((50% - var(--viz-vw)) * var(--f, 0)); background: var(--c, var(--s1)); }
+.viz-dbar.pos { left: 50%; border-radius: 0 4px 4px 0; }
+.viz-dbar.neg { right: 50%; border-radius: 4px 0 0 4px; }
+.viz-dv { position: absolute; top: -3px; font: 11.5px/16px var(--f-mono); color: var(--ink); white-space: nowrap; }
+.viz-dv.pos { left: calc(50% + (50% - var(--viz-vw)) * var(--f, 0) + 4px); }
+.viz-dv.neg { right: calc(50% + (50% - var(--viz-vw)) * var(--f, 0) + 4px); }
+.viz-dna { position: absolute; left: 4px; top: -3px; }
+.viz-dl.thin, .viz-dl.thin .viz-dbar { height: 6px; }
+/* 啞鈴：百分比座標的 SVG，右邊留一欄放「前 → 後」文字 */
+.viz-dbw { display: flex; align-items: center; gap: 6px; }
+.viz-db { flex: 1 1 auto; min-width: 0; display: block; overflow: visible; }
+.viz-dbv { flex: none; width: 7.4em; text-align: right; font: 12.5px var(--f-mono); color: var(--ink); white-space: nowrap; }
+.viz-gl { stroke: var(--grid); stroke-width: 1; }
+.viz-conn { stroke: var(--line-strong); stroke-width: 3; stroke-linecap: round; }
+.viz-pre { fill: var(--surface); stroke: var(--s1); stroke-width: 2; }
+.viz-post { fill: var(--s1); stroke: var(--surface); stroke-width: 2; }
+.viz-axis text { fill: var(--muted); font: 10.5px var(--f-mono); }
+.viz-crash .viz-row { grid-template-columns: minmax(9.5em, 21%) minmax(0, 1fr) minmax(0, 1fr); }
+/* 名稱在長條上面（窄欄用，例：四張並排的清單） */
+.viz-stack .viz-row { grid-template-columns: minmax(0, 1fr); gap: 1px; padding: 4px 4px 5px; }
+.viz-two { align-items: start; }
+@media (max-width: 760px) {
+  .viz-crash .viz-row, .viz-row { grid-template-columns: minmax(0, 1fr); }
+  .viz-head { display: block; padding-bottom: 0; }          /* 窄螢幕只留啞鈴的座標軸（和每列的啞鈴同寬同對齊） */
+  .viz-head > :first-child, .viz-head > :last-child { display: none; }
+  .viz-head .viz-cap { display: none; }
+  .viz-capm { display: block; }
+}
+.viz-dec .viz-row { grid-template-columns: minmax(8.5em, 22%) minmax(0, 1fr) 5.2em; }
+.viz-tot { text-align: right; }
+.viz-tot b { display: block; font: 13px var(--f-mono); color: var(--ink); }
+.viz-tot .viz-sub { display: block; }
+.viz-four { align-items: start; }
+@media (max-width: 760px) { .viz-dec .viz-row { grid-template-columns: minmax(0, 1fr); } .viz-tot { text-align: left; } .viz-tot b { display: inline; } .viz-tot .viz-sub { display: inline; margin-left: 4px; } }
+.viz-trio { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); gap: 12px 30px; align-items: start; }
+.viz-panel { min-width: 0; }
+.viz-ph { margin: 8px 0 2px; font-size: 13px; font-weight: 600; color: var(--ink); line-height: 1.45; }
+.viz-panel .viz-how { margin: 2px 0 4px; }
+.viz-panel .viz { margin-top: 2px; }
+.viz-sel { background: var(--accent-soft); }
+.viz-sel .viz-nm { font-weight: 600; }
+.viz-row.viz-sel:not(.viz-head):hover { background: var(--accent-soft); }
+.viz-sel .viz-sub, .viz-sel .viz-rk, .viz-sel .viz-na { color: var(--ink-2); }

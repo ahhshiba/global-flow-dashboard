@@ -50,6 +50,44 @@ function mixJump(sel) {
   if (el) jumpTo(el);
 }
 
+/* 圖（S2 組）：「看得到多少」——每個數字一條排序橫條（長度＝金額，從 0 起）。各列日期與口徑不同，名稱下面小字寫明；具名空單是檔數，不畫長條 */
+function mixSeeViz(V) {
+  const prov = (p) => (p ? [p.src ? `來源：${p.src}` : "", p.period ? `期間 ${p.period}` : "", p.denom ? `分母：${p.denom}` : ""].filter(Boolean).join("；") : "");
+  const rows = V.items.map((i) => {
+    const sub = [i.date || "", i.basis || "", i.n_pos != null ? `${i.n_pos} 筆部位` : "", i.n != null ? `${fmtNum(i.n, 0)} 檔` : ""].filter(Boolean).join("・");
+    if (!fin(i.usd)) return { label: i.label, sub: [i.date, i.basis || (i.id === "shorts" ? "比例 ≥ 0.5% 的部位，不是金額" : "")].filter(Boolean).join("・"), na: `${fmtNum(i.count, 0)} 檔（不是金額，不畫長條）`,
+      tip: () => vizTipHtml(i.label, [{ c: VIZ.one, n: "檔數", v: `${fmtNum(i.count, 0)} 檔` }], prov(i.prov)) };
+    return { label: i.label, sub, v: i.usd, text: profUsd(i.usd), tip: () => vizTipHtml(i.label, [{ c: VIZ.one, n: "金額", v: profUsd(i.usd) }, { c: VIZ.one, n: "日期", v: i.date || "—" }].concat(i.basis ? [{ c: VIZ.one, n: "口徑", v: i.basis }] : []), [i.funds ? `基金：${i.funds.join("、")}` : "", prov(i.prov)].filter(Boolean).join("　")) };
+  });
+  return vizBars(rows, { id: "mix-see", vw: 84, label: "看得到多少：各來源的數字大小（日期與口徑各不同）" });
+}
+
+/* 圖（S2 組）：「資產類別比例」——每個來源一張小圖，各用自己的分母；沒有資料的類別寫「看不到」，不畫成 0；有多空的來源用以 0 為中線的雙向橫條（右＝多、左＝空，名目可超過 100%） */
+function mixClassViz(V) {
+  const panels = V.cols.map((col) => {
+    const cells = col.cells || {};
+    let rows;
+    if (col.ls) {
+      const mx = Math.max(0.01, ...V.rows.flatMap((r) => (cells[r.id] ? [cells[r.id].long, cells[r.id].short] : [])).filter(fin));
+      rows = V.rows.map((r) => {
+        const e = cells[r.id];
+        const cell = e ? vizDivCell([[{ v: -(e.short || 0), text: `空 ${mixPct(e.short, 0)}`, color: VIZ.dn, side: "neg" }, { v: e.long || 0, text: `多 ${mixPct(e.long, 0)}`, color: VIZ.up }]], mx, { vw: 66 }) : h("div", { class: "viz-plot" }, vizNa("看不到"));
+        return vizRow({ label: r.label, cells: [cell], aria: e ? `${r.label}：多 ${mixPct(e.long, 0)}、空 ${mixPct(e.short, 0)}` : `${r.label}：看不到`,
+          tip: e ? () => vizTipHtml(r.label, [{ c: VIZ.up, n: "多（名目）", v: mixPct(e.long, 0) }, { c: VIZ.dn, n: "空（名目）", v: mixPct(e.short, 0) }], "分母：" + col.label) : () => vizTipHtml(r.label, [], "看不到：這個來源沒有這一類的資料（不是 0）") });
+      });
+    } else {
+      rows = V.rows.map((r) => {
+        const e = cells[r.id];
+        return vizRow({ label: r.label, sub: e && e.sub ? e.sub : null, aria: e ? `${r.label}：${mixPct(e.long)}` : `${r.label}：看不到`,
+          cells: [e ? vizBarCell(e.long, 1, mixPct(e.long)) : h("div", { class: "viz-plot" }, vizNa("看不到"))],
+          tip: e ? () => vizTipHtml(r.label, [{ c: VIZ.one, n: "占分母", v: mixPct(e.long) }], "分母：" + col.label) : () => vizTipHtml(r.label, [], "看不到：這個來源沒有這一類的資料（不是 0）") });
+      });
+    }
+    return h("div", { class: "viz-panel" }, h("h5", { class: "viz-ph" }, col.label), vizRove(h("div", { class: "viz viz-chart viz-stack viz-cls", role: "group", "aria-label": col.label }, ...rows)));
+  });
+  return h("div", { class: "viz viz-trio", "data-viz": "mix-class", "data-series": V.cols.some((col) => col.ls) ? 2 : 1 }, ...panels);
+}
+
 /* (A) 總資產配置卡 */
 function profMix(P, x, browser) {
   const V = x.mix;
@@ -63,7 +101,9 @@ function profMix(P, x, browser) {
   c.body.append(h("h4", { class: "sub-h" }, "看得到多少（各自的日期與口徑；長條只是比大小，不能相加）"),
     h("p", { class: "prof-see-line" }, h("b", {}, "看到什麼："), ...emNums(V.see)),
     V.ratio && V.ratio.flags && V.ratio.flags.length ? h("p", { class: "cs-warn prof-persist" }, h("b", {}, "倍數的限制："), V.ratio.flags.join("；"), "。") : null,
-    h("div", { class: "tbl-wrap" }, h("table", { class: "data mix-see" },
+    vizHow("每條長條從 0 起，長度＝那個數字的大小；各列的日期與口徑不同（名稱下面小字有寫），所以只能比大小、不能相加。具名空單是檔數、不是金額，不畫長條。滑過看來源。"),
+    mixSeeViz(V),
+    vizNumbers(h("div", { class: "tbl-wrap" }, h("table", { class: "data mix-see" },
       h("thead", {}, h("tr", {}, h("th", {}, "項目"), h("th", { class: "n" }, "數字"), h("th", {}, "日期"), h("th", { class: "mix-barh" }, "大小"), h("th", {}, "口徑"))),
       h("tbody", {}, V.items.map((i) => h("tr", { "data-id": i.id },
         h("td", {}, i.label, i.funds ? h("span", { class: "sub" }, i.funds.join("、")) : null),
@@ -71,7 +111,7 @@ function profMix(P, x, browser) {
           i.n != null ? h("span", { class: "sub" }, `${fmtNum(i.n, 0)} 檔`) : null),
         h("td", {}, i.date || "—"),
         h("td", { class: "mix-barc" }, fin(i.usd) ? h("span", { class: "prof-bar" }, h("i", { style: `width:${(100 * i.usd / mx).toFixed(1)}%` })) : null),
-        h("td", {}, i.basis || (i.id === "shorts" ? "比例 ≥ 0.5% 的部位，不是金額" : ""))))))),
+        h("td", {}, i.basis || (i.id === "shorts" ? "比例 ≥ 0.5% 的部位，不是金額" : "")))))))),
     V.ratio && fin(V.ratio.value) ? h("p", { class: "note prof-tight" }, "倍數規則（門檻寫死）：", (P.alloc_site.ratio_rules || []).map((r) => `${r.lo != null ? "≥ " + r.lo : ""}${r.lo != null && r.hi != null ? "、" : ""}${r.hi != null ? "< " + r.hi : ""}：${r.text}`).join(" ")) : null,
     h("div", { class: "prof-acts" },
       V.items.some((i) => i.id === "shorts" && i.count) ? h("button", { class: "tool", type: "button", onclick: () => mixJump('.prof-extra[data-extra="shorts"]') }, "看空單明細") : null,
@@ -98,9 +138,13 @@ function profMix(P, x, browser) {
       }
     }
     c.body.append(h("h4", { class: "sub-h" }, "資產類別比例（每一欄各自的分母；不同欄不加總）"),
-      h("div", { class: "tbl-wrap" }, h("table", { class: "data mix-cls" }, h("thead", {}, head), h("tbody", {}, body))),
+      vizHow("每個來源一張小圖，標題寫的是它自己的分母與日期，所以不同圖的比例不能相加。長條從 0 起；「看不到」是這個來源沒有這一類的資料，不是 0。"
+        + (V.cols.some((col) => col.ls) ? "有多空的來源（N-PORT）：中線＝0，右邊紅＝多、左邊藍＝空，名目可以超過 100%；沒有多空的來源只有一個藍色長條（占分母的比例）。" : "")),
+      ...(V.cols.some((col) => col.ls) ? [vizLegend([{ label: "多（名目）", color: VIZ.up }, { label: "空（名目）", color: VIZ.dn }])] : []),
+      mixClassViz(V),
       h("ul", { class: "hg-list mix-notes" }, V.cols.map((col) => h("li", {}, h("b", {}, col.label.split("（")[0] + "："), col.note))),
-      V.cols.some((col) => col.id === "13f") ? h("p", { class: "note prof-tight" }, "點 13F 欄的產業列，下面的持股明細會只列那個產業。") : null);
+      vizNumbers(h("div", { class: "tbl-wrap" }, h("table", { class: "data mix-cls" }, h("thead", {}, head), h("tbody", {}, body))),
+        V.cols.some((col) => col.id === "13f") ? h("p", { class: "note prof-tight" }, "點 13F 欄的產業列，下面的持股明細會只列那個產業。") : null));
   }
   // 3. 隨時間變化
   c.body.append(h("h4", { class: "sub-h" }, "隨時間變化"),
@@ -117,6 +161,19 @@ function profMix(P, x, browser) {
       h("p", { class: "note prof-tight" }, "橫軸季、縱軸名目占這幾檔基金淨資產合計（實線＝多、虛線＝空；可以超過 100%）。每季納入的基金檔數不一定相同。"));
   }
   return c.el;
+}
+
+/* 圖（S2 組）：這一年 13F 股票部位的產業構成——每個產業一條排序橫條（長度＝占 13F 股票部位的比重，從 0 起）；點一條＝只列那個產業的持股（再點取消），和下面的產業按鈕同一個篩選 */
+function holdSecViz(Y, api, redraw) {
+  const secs = Object.entries((Y.recon || {}).sectors || {}).sort((a, b) => b[1] - a[1]);
+  if (!secs.length) return null;
+  const rows = secs.map(([k, w]) => ({ label: k, v: w, text: mixPct(w, 1), on: () => { api.sector = api.sector === k ? null : k; redraw(); }, pressed: api.sector === k,
+    tip: () => vizTipHtml(k, [{ c: VIZ.one, n: "占 13F 股票部位", v: mixPct(w, 1) }], "點一下只列這個產業的持股") }));
+  return h("div", { class: "mix-secviz" },
+    vizHow("每條長條從 0 起，長度＝這個產業占這家 13F 股票部位的比重（越長越重）；點一條長條，下面的持股明細就只列那個產業，再點一次取消。"),
+    vizBars(rows, { id: "hold-sector", vw: 64, label: `${Y.year} 年 13F 股票部位的產業構成` }),
+    vizNumbers(h("div", { class: "tbl-wrap" }, h("table", { class: "data mix-sectbl" }, h("thead", {}, h("tr", {}, h("th", {}, "產業"), h("th", { class: "n" }, "占 13F 股票部位"))),
+      h("tbody", {}, secs.map(([k, w]) => h("tr", {}, h("td", {}, k), h("td", { class: "n" }, mixPct(w, 1)))))))));
 }
 
 /* (B) 13F 持股明細 */
@@ -162,8 +219,8 @@ function profHoldCard(P, x) {
         O.rows.length ? h("div", { class: "tbl-wrap" }, h("table", { class: "data mix-opt" }, h("tbody", {}, O.rows.map((r) => h("tr", {}, h("td", {}, r[0], h("span", { class: "sub" }, r[3])),
           h("td", { class: "n" }, profUsd(r[1]))))))) : h("p", { class: "muted" }, "沒有"));
     };
-    box.replaceChildren(
-      h("div", { class: "mix-ctl" }, yearSel, search), chips,
+    box.replaceChildren(...vizKids(
+      h("div", { class: "mix-ctl" }, yearSel, search), holdSecViz(Y, api, draw), chips,
       h("p", { class: "note prof-tight" }, ...emNums(`${Y.report} 申報（${Y.filed}）；13F 股票部位 ${profUsd(eq)}、${fmtNum(R.n_pos, 0)} 檔；`
         + (Y.vs ? `和${Y.vs_kind}（${Y.vs}）比。` : "沒有可比的前一期。") + (Y.trimmed ? `這一年檔案太大，只列前 ${Y.rows.length} 大。` : "")), " 來源：", provSpan(Y.prov.acc, Y.prov)),
       h("p", { class: "note prof-tight mix-recon" }, "對帳：", `列出的 ${fmtNum(R.n_rows, 0)} 列 ${mixPct(R.w_rows, 2)}＋其他 ${fmtNum(R.n_other, 0)} 檔 ${mixPct(R.w_other, 2)}＝${mixPct(R.w_sum, 2)}；`,
@@ -178,7 +235,7 @@ function profHoldCard(P, x) {
         h("div", { class: "more-b" }, h("div", { class: "tbl-wrap" }, h("table", { class: "data mix-exit" }, h("tbody", {}, Y.exits.filter((r) => (!api.sector || r[2] === api.sector) && (!needle || r[0].toUpperCase().includes(needle)))
           .map((r) => h("tr", {}, h("td", {}, r[0], h("span", { class: "sub" }, r[2])), h("td", { class: "n" }, profUsd(r[1]))))))))) : null,
       Y.opts.CALL.n || Y.opts.PUT.n ? [h("p", { class: "cs-warn prof-persist" }, h("b", {}, "選擇權另列、不在分母："), "名目是標的股票的價值，不是權利金；PUT 不一定是看空（可能是避險）。"),
-        h("div", { class: "prof-two" }, ot("CALL"), ot("PUT"))] : h("p", { class: "note prof-tight" }, "這一期沒有申報選擇權。"));
+        h("div", { class: "prof-two" }, ot("CALL"), ot("PUT"))] : h("p", { class: "note prof-tight" }, "這一期沒有申報選擇權。")));
   };
   api.setSector = (s) => { api.sector = s; if (F) draw(); };
   profHold(P, x.key).then((v) => { F = v; yi = F.years.length - 1; if (!F.years.length) box.replaceChildren(h("p", { class: "empty" }, "沒有 13F 持股。")); else draw(); },
@@ -207,7 +264,7 @@ function profNpCard(P, x) {
           h("td", { class: "n" }, profUsd(r[4])), h("td", { class: "n" }, mixPct(r[5], 2))))))) : h("p", { class: "muted" }, "沒有"));
     };
     const R = f.recon || {};
-    box.replaceChildren(
+    box.replaceChildren(...vizKids(
       h("div", { class: "mix-ctl" }, h("label", { class: "i13-pick" }, h("span", { class: "lab" }, "基金"), h("select", { class: "i13-sel mix-fund", "aria-label": "基金",
         onchange: (e) => { fi = Number(e.target.value); draw(N); } }, fs.map((y, i) => h("option", { value: String(i), selected: i === fi ? "" : null }, `${y.name}（${y.q}${y.active === false ? "，已停止申報" : ""}）`))))),
       h("div", { class: "chips mix-mk", role: "group", "aria-label": "資產類別" }, h("span", { class: "lab" }, "資產類別"),
@@ -215,7 +272,7 @@ function profNpCard(P, x) {
       h("p", { class: "note prof-tight" }, `${f.report} 申報（${f.filed}）；淨資產 ${profUsd(f.nav)}。來源：`, provSpan(f.prov.acc, f.prov)),
       f.error ? h("p", { class: "empty" }, f.error) : h("p", { class: "note prof-tight mix-recon" }, "對帳：", `持股市值合計 ${profUsd(R.holdings_value)} ÷ 淨資產 ${profUsd(R.nav)}＝${mixPct(R.value_vs_nav, 1)}（衍生品是未實現損益，不是名目）；${fmtNum(R.n_holdings, 0)} 筆；`,
         R.vs_site_ok ? "各類多空名目合計和 N-PORT 段落（site.json）相符" : h("b", { class: "down" }, "各類多空名目合計和 N-PORT 段落不符"), R.unconverted ? `；${R.unconverted} 筆幣別沒有匯率、未換算` : ""),
-      g ? h("div", { class: "prof-two" }, side("long", "多"), side("short", "空")) : null);
+      g ? h("div", { class: "prof-two" }, side("long", "多"), side("short", "空")) : null));
   };
   profHold(P, x.key).then((F) => (F.nport && F.nport.funds.length ? draw(F.nport) : box.replaceChildren(h("p", { class: "empty" }, "沒有 N-PORT 基金。"))),
     (err) => box.replaceChildren(loadFailed(err, () => profNpCard(P, x))));
@@ -276,6 +333,41 @@ function profMixCards(P, x) {
   return out;
 }
 
+/* 圖（S2 組）：跨機構總表的三張排序橫條。①13F 股票多頭：11 家都是 13F 股票部位，同口徑，可以直接比；②管理資產規模：口徑與時點各家不同，每列名稱下面標明，
+   實心＝基金淨資產／客戶資產、空心＝其他口徑（集團總額、出處沒講口徑）；波克夏的「規模」是公司股東權益、不是管理資產，不畫；③倍數：分母口徑各家不同，
+   空心＝日期或口徑有疑慮（只能當量級參考）。三張圖各用自己的刻度，不放在同一條軸上。 */
+function profCrossViz(A, pick) {
+  const T = A.table, NET = "基金淨資產／客戶資產";
+  const go = (r) => () => pick(r.key);
+  const mk = (r, extra) => Object.assign({ label: r.label, tag: r.focus ? "focus" : null, go: go(r) }, extra);
+  const rank = (rows) => rows.map((r, i) => Object.assign(r, { rank: i + 1 }));
+  // ① 13F 股票多頭
+  const a13 = rank(T.filter((r) => r.eq13f && fin(r.eq13f.usd)).sort((a, b) => b.eq13f.usd - a.eq13f.usd).map((r) => mk(r, { sub: `13F ${r.dates.eq13f || r.eq13f.date || ""}`, v: r.eq13f.usd, text: profUsd(r.eq13f.usd),
+    tip: () => vizTipHtml(r.label, [{ c: VIZ.one, n: "13F 股票多頭", v: profUsd(r.eq13f.usd) }, { c: VIZ.one, n: "日期", v: r.dates.eq13f || r.eq13f.date || "—" }], "13F 股票部位（不含選擇權）") })));
+  // ② 管理資產規模（波克夏不畫）
+  const isAum = (r) => r.aum && fin(r.aum.usd) && r.aum.label === "管理資產規模";
+  const aAum = rank(T.filter(isAum).sort((a, b) => b.aum.usd - a.aum.usd).map((r) => mk(r, { sub: `${r.aum.basis}・${r.dates.aum || r.aum.date || ""}`, v: r.aum.usd, text: profUsd(r.aum.usd), hollow: r.aum.basis !== NET,
+    tip: () => vizTipHtml(r.label, [{ c: VIZ.one, n: "管理資產規模", v: profUsd(r.aum.usd) }, { c: VIZ.one, n: "口徑", v: r.aum.basis }, { c: VIZ.one, n: "時點", v: r.dates.aum || r.aum.date || "—" }], "口徑與時點各家不同，只能當量級參考") })));
+  const skipAum = T.filter((r) => r.aum && !isAum(r)).map((r) => ({ label: r.label, tag: r.focus ? "focus" : null, go: go(r), sub: `${r.aum.basis}（${profUsd(r.aum.usd)}）`, na: "不畫：不是管理資產" }));
+  // ③ 倍數
+  const rr = T.filter((r) => fin(r.ratio));
+  const aRat = rank(rr.slice().sort((a, b) => b.ratio - a.ratio).map((r) => {
+    const flagged = r.ratio_flags.length > 0, tot = r.ratio_denom && /總資產/.test(r.ratio_denom);
+    return mk(r, { sub: [flagged ? "＊日期或口徑不同" : "", tot ? "分母＝總資產" : `分母：${r.aum.basis}`].filter(Boolean).join("・"), v: r.ratio, text: `${r.ratio.toFixed(2)} 倍`, hollow: flagged,
+      tip: () => vizTipHtml(r.label, [{ c: VIZ.one, n: "倍數（13F 股票多頭 ÷ 規模）", v: `${r.ratio.toFixed(2)} 倍` }, { c: VIZ.one, n: "13F 股票多頭", v: profUsd(r.eq13f.usd) }, { c: VIZ.one, n: tot ? "分母（總資產）" : "分母（規模）", v: profUsd((tot ? (r.assets || r.aum) : r.aum).usd) }],
+        r.ratio_flags.join("；") || null) });
+  }));
+  const panel = (id, title, how, rows, opts, leg) => h("div", { class: "viz-panel" }, h("h5", { class: "viz-ph" }, title), vizHow(how), leg || null,
+    vizBars(rows, Object.assign({ id, vw: 84, stack: true, label: title, series: leg ? 2 : 1 }, opts)));
+  const r3 = Math.max(1, ...aRat.map((r) => r.v));
+  return h("div", { class: "viz viz-trio viz-cross", "data-viz": "cross" },
+    panel("cross-13f", "① 13F 美股多頭市值", "11 家都是 13F 股票部位，同口徑，長條可以直接比長短。", a13, {}),
+    panel("cross-aum", "② 管理資產規模", "口徑與時點各家不同（名稱下面小字有寫），只能當量級參考。", aAum.concat(skipAum), {},
+      vizLegend([{ label: "基金淨資產／客戶資產", color: VIZ.one }, { label: "其他口徑（集團總額、出處沒講口徑）", kind: "ring", color: VIZ.one }])),
+    panel("cross-ratio", "③ 倍數（13F 多頭 ÷ 規模）", "分母口徑各家不同；空心＝日期或口徑有疑慮，細線＝1 倍（13F 多頭等於規模）。", aRat, { max: r3, ref: 1 },
+      vizLegend([{ label: "日期與口徑沒有疑慮", color: VIZ.one }, { label: "＊日期或口徑不同", kind: "ring", color: VIZ.one }])));
+}
+
 /* (D) 跨機構總表 */
 function profCross(P, pick) {
   const A = P.alloc_site;
@@ -284,7 +376,7 @@ function profCross(P, pick) {
   c.el.classList.add("mix-cross");
   c.body.append(mixPremise(P, false));
   const it = (o) => (o ? provSpan(fin(o.usd) ? profUsd(o.usd) : `${fmtNum(o.count, 0)}`, o.prov) : "—");
-  c.body.append(h("div", { class: "tbl-wrap" }, h("table", { class: "data mix-xt" },
+  c.body.append(profCrossViz(A, pick), vizNumbers(h("div", { class: "tbl-wrap" }, h("table", { class: "data mix-xt" },
     h("thead", {}, h("tr", {}, ["機構", "管理資產規模", "13F 股票多頭", "倍數", "選擇權名目", "公開基金淨資產", "具名空單（檔）", "看得到的資產類別", "日期"].map((t, i) => h("th", { class: i && i < 7 ? "n" : null }, t)))),
     h("tbody", {}, A.table.map((r) => h("tr", { "data-key": r.key },
       h("td", {}, h("button", { class: "linkish", type: "button", onclick: () => pick(r.key) }, r.label), r.focus ? h("span", { class: "tag" }, "focus") : null),
@@ -295,7 +387,7 @@ function profCross(P, pick) {
       h("td", { class: "n" }, it(r.nport)),
       h("td", { class: "n" }, r.shorts ? it(r.shorts) : "—"),
       h("td", {}, h("span", { class: "mix-vis" }, Object.entries(r.visible).map(([k, s]) => h("span", { class: s.length ? "tag sec" : "tag mix-off", title: s.length ? `來源：${s.join("、")}` : "看不到" }, `${MIX_ZH[k]}${s.length ? "" : "✕"}`)))),
-      h("td", {}, h("span", { class: "sub mix-dates" }, Object.entries(r.dates).map(([k, v]) => `${{ aum: "規模", eq13f: "13F", nport: "N-PORT", shorts: "空單", assets: "總資產" }[k]} ${v}`).join("；")))))))),
+      h("td", {}, h("span", { class: "sub mix-dates" }, Object.entries(r.dates).map(([k, v]) => `${{ aum: "規模", eq13f: "13F", nport: "N-PORT", shorts: "空單", assets: "總資產" }[k]} ${v}`).join("；"))))))))),
     h("p", { class: "note prof-tight" }, "倍數＝13F 股票多頭 ÷ 管理資產規模（波克夏用總資產）；＊＝兩個數字日期差超過 6 個月或規模口徑不明，只能當量級參考。資產類別小標：有顏色＝至少一個公開來源看得到（滑過看是哪個），✕＝公開資料看不到。"));
   return c.el;
 }

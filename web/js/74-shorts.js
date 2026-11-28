@@ -141,7 +141,7 @@ function shDraw(host, key) {
   if (!I.rows) {
     kids.push(h("p", { class: "sh-lead" }, `四國揭露檔裡沒有 ${I.label} 的具名空單（≥0.5%）。`,
       "這不代表沒有做空：可能都在 0.5% 以下、在美股、在期貨或我們沒抓的國家。"), shDetails(D, I));
-    return host.replaceChildren(...kids);
+    return host.replaceChildren(...vizKids(kids));
   }
   const months = D.months, last = months[months.length - 1];
   const nowN = I.current_issuers != null ? I.current_issuers : I.current.length, nowRows = I.current.length, bySrc = Object.entries(I.current_by_src || {}).map(([s, v]) => `${SH_SRC[s][0]} ${v}`).join("、");
@@ -166,7 +166,7 @@ function shDraw(host, key) {
   if (I.stale) kids.push(h("p", { class: "note" }, `另有 ${I.stale} 段最後一筆 ≥0.5% 之後超過一年沒有更新，視為過期、不算現行（多半是下市或主管機關沒清）。`));
   for (const c of I.cases || []) kids.push(shCase(c));
   kids.push(shDetails(D, I));
-  host.replaceChildren(...kids);
+  host.replaceChildren(...vizKids(kids));
   mount(chartBox, () => shChart(chartBox, D, I));
 }
 
