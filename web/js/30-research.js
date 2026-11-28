@@ -138,11 +138,16 @@ TABS.vol = (root, redo) => {
   const tc = card({ title: "VIX 區間 × 之後的報酬", span: 12, sub: "各格為對數報酬中位數；小字為上漲機率與樣本月數。", note: "樣本內統計；月份重疊、恐慌區間樣本少，不能當成交易規則。" });
   let horizon = store.get("vixH", "f3");
   const chips = h("div", { class: "chips" });
-  const body = h("div", { class: "tbl-wrap" });
+  // S4：先給圖（每項資產、每個 VIX 區間之後報酬的中位數橫條），原表在「看數字」裡；按「之後 1／3 個月」圖與表一起換
+  const tableBox = h("div", { class: "tbl-wrap" });
+  const fig = vzBucketFig("vol-buckets", { title: "VIX 區間", buckets: V.bands, nums: tableBox,
+    read: "每一列是一項資產，每一條是月底 VIX 處在某個區間時、之後報酬的中位數（右邊是數字與樣本月數 n）；往右＝漲、往左＝跌，顏色越濃＝VIX 越高。按上面的「之後 1／3 個月」切換。" });
+  const horizonLabel = { f1: "之後 1 個月", f3: "之後 3 個月" };
   const draw = () => {
     chips.replaceChildren(...[["f1", "之後 1 個月"], ["f3", "之後 3 個月"]].map(([k, l]) => h("button", { class: "chip", type: "button", "aria-pressed": String(k === horizon),
       onclick: () => { horizon = k; store.set("vixH", k); draw(); } }, l)));
-    body.replaceChildren(h("table", { class: "data" },
+    fig.draw(V.rows.map((r) => ({ name: shortName(r.id), cells: r.bands.map((b) => b[horizon]) })), horizonLabel[horizon]);
+    tableBox.replaceChildren(h("table", { class: "data" },
       h("thead", {}, h("tr", {}, h("th", {}, "資產"), V.bands.map((b) => h("th", { class: "n" }, b)))),
       h("tbody", {}, V.rows.map((r) => h("tr", {}, h("td", {}, shortName(r.id)), r.bands.map((b) => {
         const s = b[horizon];
@@ -151,7 +156,7 @@ TABS.vol = (root, redo) => {
   };
   draw();
   tc.tools.append(chips);
-  tc.body.append(body);
+  tc.body.append(fig.el);
   g.append(tc.el);
   for (const p of (A.pairs || []).filter((x) => x.a === "v_vix" || x.b === "v_vix")) g.append(pairCard(p, 12));
 };

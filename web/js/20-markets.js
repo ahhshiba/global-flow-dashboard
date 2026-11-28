@@ -132,7 +132,12 @@ TABS.overview = (root, redo) => {
     const head = h("tr", {}, h("th", {}, "資產"), C.bucket_labels.map((l) => h("th", { class: "n" }, l)));
     const rows = C.forward.map((r) => h("tr", {}, h("td", {}, A.series[r.id] ? A.series[r.id].name : r.id),
       r.buckets.map((b) => h("td", { class: "n" }, b.n ? chg(b.median, 1) : "—", b.n ? h("span", { class: "sub" }, `${fmtNum(b.hit, 0)}%・n=${b.n}`) : null))));
-    tc.body.append(h("div", { class: "tbl-wrap" }, h("table", { class: "data" }, h("thead", {}, head), h("tbody", {}, rows))));
+    const tblNode = h("div", { class: "tbl-wrap" }, h("table", { class: "data" }, h("thead", {}, head), h("tbody", {}, rows)));
+    // S4：先給圖（每項資產、每個區間之後 3 個月報酬的中位數橫條），原表退到「看數字」；樣本月數 n 寫在每條右邊
+    const fig = vzBucketFig("ov-buckets", { title: "指數分區", buckets: C.bucket_labels, nums: tblNode,
+      read: "每一列是一項資產，每一條是指數處在某個區間時、之後 3 個月報酬的中位數（右邊是數字與樣本月數 n）；往右＝漲、往左＝跌，顏色越濃＝風險偏好越強的區間。" });
+    fig.draw(C.forward.map((r) => ({ name: A.series[r.id] ? A.series[r.id].name : r.id, cells: r.buckets })), "之後 3 個月");
+    tc.body.append(fig.el);
     colR.append(tc.el);
   }
 
@@ -314,9 +319,27 @@ function curveEpisodesCard(CV) {
     h("td", { class: "n" }, fin(e.spx24) ? h("span", { class: dirClass(e.spx24) }, fmtSigned(e.spx24, 1, "%")) : "—"),
     h("td", { class: "n" }, e.noise ? h("span", { class: "muted" }, "不歸因") : e.recession ? `${e.recession}` : h("span", { class: "muted" }, "24 個月內沒有"),
       e.recession && !e.noise ? h("span", { class: "sub" }, `倒掛後 ${e.recession_lag} 個月`) : null)));
-  c.body.append(rows.length
-    ? h("div", { class: "tbl-wrap" }, h("table", { class: "data" }, h("thead", {}, h("tr", {}, head.map((t, i) => h("th", { class: i ? "n" : null }, t)))), h("tbody", {}, rows)))
-    : h("p", { class: "empty" }, "1995 年以來沒有倒掛期間"));
+  if (!rows.length) { c.body.append(h("p", { class: "empty" }, "1995 年以來沒有倒掛期間")); return c.el; }
+  const tblNode = h("div", { class: "tbl-wrap" }, h("table", { class: "data" }, h("thead", {}, h("tr", {}, head.map((t, i) => h("th", { class: i ? "n" : null }, t)))), h("tbody", {}, rows)));
+  // S4：先給圖（每段倒掛之後 12、24 個月的 S&P 500 報酬），原表（含衰退落後月數）在「看數字」；雜訊那幾段淡化、照樣畫出來
+  const fig = vzFig("bond-episodes", { nums: tblNode, numsLabel: "看數字（含下一次衰退）",
+    read: "每一列是一段曲線倒掛（10 年 − 3 個月 < 0）：上面那條是倒掛結束後 12 個月的 S&P 500 報酬、下面那條是 24 個月；往右＝漲、往左＝跌。淡色的列是被列為雜訊（只倒掛 1 個月、幅度很小）的，不歸因衰退。",
+    legend: vzLegend([{ name: "之後 12 個月", color: vzOrd(0, 2), kind: "bar" }, { name: "之後 24 個月", color: vzOrd(1, 2), kind: "bar" }]) });
+  const f = (v) => fmtSigned(v, 1, "%");
+  const series = [{ name: "之後 12 個月", color: vzOrd(0, 2) }, { name: "之後 24 個月", color: vzOrd(1, 2) }];
+  const grows = CV.episodes.map((e) => ({
+    label: `${e.start} → ${e.end}`, sub: `${e.months} 個月・最深 ${e.min.toFixed(2)}${e.ongoing ? "・進行中" : ""}${e.noise ? "・雜訊" : ""}`, dim: !!e.noise,
+    cells: [e.spx12, e.spx24].map((v) => (fin(v) ? { v, text: f(v) } : null)),
+    tip: () => `<div class="tip-h">${esc(e.start)} → ${esc(e.end)}${e.ongoing ? "（進行中）" : ""}</div>` + `<div>${e.months} 個月，最深 ${e.min.toFixed(2)}（${esc(e.min_at)}）</div>`
+      + tipRow(series[0].color, "S&P 500 之後 12 個月", fin(e.spx12) ? f(e.spx12) : "—") + tipRow(series[1].color, "S&P 500 之後 24 個月", fin(e.spx24) ? f(e.spx24) : "—")
+      + `<div class="tip-note">${e.noise ? "雜訊：只 1 個月、幅度很小，不歸因衰退" : e.recession ? `下一次衰退 ${esc(e.recession)}（倒掛後 ${e.recession_lag} 個月）` : "24 個月內沒有衰退"}</div>`,
+  }));
+  mount(fig.host, () => vzGrouped(fig.host, { series, rows: grows, fmt: f, tickFmt: (v) => `${fmtAxis(v)}%`, label: "每段曲線倒掛之後 12、24 個月的 S&P 500 報酬" }));
+  const real = CV.episodes.filter((e) => !e.noise);
+  const neg12 = real.filter((e) => fin(e.spx12) && e.spx12 < 0).length, n12 = real.filter((e) => fin(e.spx12)).length;
+  const neg24 = real.filter((e) => fin(e.spx24) && e.spx24 < 0).length, n24 = real.filter((e) => fin(e.spx24)).length;
+  fig.setSeen(`${CV.episodes.length} 段倒掛（${CV.episodes.length - real.length} 段是雜訊）。其餘 ${real.length} 段裡，之後 12 個月 S&P 500 為負的有 ${neg12}／${n12} 段、24 個月為負的有 ${neg24}／${n24} 段；段數很少，不能當規律。`);
+  c.body.append(fig.el);
   return c.el;
 }
 

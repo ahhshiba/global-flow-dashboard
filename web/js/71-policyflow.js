@@ -27,6 +27,42 @@ function pfwCell(c, unit) {
     c.small ? h("span", { class: "pill pill-meh pfw-pill" }, "樣本少") : null);
 }
 
+/* S4（2026-11-28）：每家央行的圖。每個資產兩條（升息、降息之後）：灰帶＝隨機月份的 90% 範圍，圓點＝「比平常多漲或多跌」的中位數；
+   實心＝超出隨機範圍、空心＝在範圍內。只畫 % 的資產（殖利率 bp 單位不同，數字在表裡）。圖與表的數字都來自 B.groups，格式用本檔的 pfwU。 */
+function pfwBankFig(B, win, S, nums) {
+  const G = B.groups, T = S.tests || {};
+  const assets = B.assets.filter((a) => a.unit === "%");
+  const skip = B.assets.length - assets.length;
+  const wl = (S.windows.find((w) => w.id === win) || {}).label || "";
+  const gs = [["up", "升息之後", "var(--s1)"], ["down", "降息之後", "var(--s2)"]];
+  const fig = vzFig(`pfw-${B.id}`, { nums, numsLabel: "看數字（含次數與標記）",
+    read: `每個資產兩條（上＝升息、下＝降息）：圓點＝「${wl}」比平常多漲（右）或多跌（左）的中位數；灰帶＝把月份隨機換掉後、這個數字平常會落在的 90% 範圍；`
+      + "空心＝落在範圍內，看不出和運氣的差別。" + (skip ? "殖利率（bp）單位不同，沒有畫在這張圖。" : ""),
+    legend: vzLegend([{ name: "升息之後", color: "var(--s1)", kind: "dot" }, { name: "降息之後", color: "var(--s2)", kind: "dot" },
+      { name: "空心＝在隨機範圍內", color: "var(--ink-2)", kind: "ring" }, { name: "隨機月份 90% 範圍", color: "var(--ink-2)", kind: "band" }]) });
+  const rows = [];
+  let nOut = 0, nAll = 0;
+  for (const a of assets) {
+    const cells = gs.map(([g]) => ((G[g].cells || {})[a.id] || {})[win] || null);
+    if (!cells.some(Boolean)) continue;
+    rows.push({
+      label: a.name,
+      vals: cells.map((c) => (c ? { text: pfwU(c.ex, a.unit), sub: `${c.n} 次${c.small ? "・樣本少" : ""}` } : { text: "無資料" })),
+      items: cells.flatMap((c, ln) => (c ? [{ t: "band", lo: c.lo, hi: c.hi, lane: ln, h: 9 },
+        { t: "dot", x: c.ex, fill: gs[ln][2], hollow: !c.out, r: 4.5, lane: ln }] : [])),
+      tip: () => `<div class="tip-h">${esc(a.name)}　${esc(wl)}</div>` + cells.map((c, ln) => tipRow(gs[ln][2], gs[ln][1],
+        c ? `${pfwU(c.ex, a.unit)}　<span class="muted">隨機範圍 ${pfwU(c.lo, a.unit)}～${pfwU(c.hi, a.unit)}・${c.same}/${c.n} 次同方向${c.out ? "・超出" : ""}${c.small ? "・樣本少" : ""}</span>` : "無資料")).join(""),
+    });
+    cells.forEach((c) => { if (c) { nAll++; if (c.out) nOut++; } });
+  }
+  if (!rows.length) return null;
+  const m = Math.max(...rows.flatMap((r) => r.items.flatMap((it) => [Math.abs(it.x ?? 0), Math.abs(it.lo ?? 0), Math.abs(it.hi ?? 0)])));
+  mount(fig.host, () => vzRowsChart(fig.host, { rows, lanes: 2, laneH: 15, domain: [-m * 1.05, m * 1.05], tickFmt: (v) => `${fmtAxis(v)}%`, label: `${B.name}升降息之後：各資產比平常多漲或多跌`, rowPad: 14 }));
+  fig.setSeen(`這家央行圖上 ${nAll} 格（${assets.length} 個資產 × 升息／降息，${wl}）裡，圓點跑到隨機範圍外（實心）的有 ${nOut} 格。`
+    + `全部（3 家央行、6 段時間）比了 ${T.n} 格，純運氣就預期約 ${T.expect} 格會超出、實際超出 ${T.out} 格，所以單一實心點不能當結論。`);
+  return fig;
+}
+
 function pfwBank(B, win, S) {
   const box = h("section", { class: "pfw-bank" });
   const cn = B.counts, G = B.groups;
@@ -35,7 +71,8 @@ function pfwBank(B, win, S) {
   const tbl = (gids, assets) => h("div", { class: "tbl-wrap" }, h("table", { class: "data ces-tbl pfw-tbl" },
     h("thead", {}, h("tr", {}, h("th", {}, "資產"), ...gids.map((g) => h("th", { class: "n" }, `${G[g].label}`, h("span", { class: "sub" }, `${G[g].n} 次`))))),
     h("tbody", {}, assets.map((a) => h("tr", {}, h("td", {}, a.name), ...gids.map((g) => pfwCell(((G[g].cells || {})[a.id] || {})[win], a.unit)))))));
-  box.append(tbl(["up", "down"], B.assets));
+  const fig = pfwBankFig(B, win, S, tbl(["up", "down"], B.assets));   // S4：先給圖，原表在「看數字」
+  box.append(fig ? fig.el : tbl(["up", "down"], B.assets));
   const evs = B.events || [];
   const mk = B.assets.filter((a) => !a.tic);
   box.append(
