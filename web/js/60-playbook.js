@@ -101,6 +101,40 @@ function playbookLead(P) {
   return text;
 }
 
+/* 圖（2026-11-28，S3）：「實際通過幾組」對「只靠運氣就會通過幾組」。橫條從 0 長出來（組數是計數，從 0 畫才不會誤導長短）。
+   三個 p 值門檻各三條：實際通過、純靠運氣預期、再加前後半期一致＋幅度門檻；最下面一組是虛無校準（把事件時點隨機位移後在沒有訊號的資料上重跑，空心圈＝各次結果）。
+   全部取自 playbook.stats（buckets、robust、null_runs、null_mean），沒有新算的數字。 */
+function pbFdrViz(s, tbl) {
+  const main = "var(--s1)", luck = "color-mix(in srgb, var(--ink-2) 55%, var(--surface))", inkc = "var(--ink)";
+  const rows = [];
+  const bar = (label, v, color, tip, extra) => rows.push(Object.assign({ label, val: String(v), bands: [{ lo: 0, hi: v, color, h: 12, base: true, outline: !!(extra && extra.outline) }],
+    aria: `${label} ${v} 組`, tip: () => scvTip(label, [[color, "組數", `<b>${esc(String(v))}</b>`], ...(tip || [])]) }, extra || {}));
+  for (const b of s.buckets) {
+    const tag = `p ≤ ${b.p}${b.p === s.strict_p ? "（採用）" : ""}`;
+    rows.push({ head: tag });
+    bar("實際通過", b.observed, main, [[null, "估計偽發現率", esc(`${b.fdr}%`)]]);
+    bar("純靠運氣預期", b.expected, luck, [[null, "意思", "沒有任何訊號時，光靠運氣也會通過這麼多組"]]);
+    bar("再加前後半期一致＋幅度門檻", b.with_filters, main, null, { outline: true });
+  }
+  const runs = Array.isArray(s.null_runs) ? s.null_runs.filter(fin) : [];
+  if (runs.length && fin(s.null_mean)) {
+    rows.push({ head: "虛無校準：全部門檻套用後" });
+    bar("實際資料留下", s.robust, main, [[null, "其中可投資", esc(`${s.robust_investable} 組`)]]);
+    bar("沒有訊號的資料重跑（平均）", s.null_mean, luck, [[inkc, "各次結果", esc(runs.join("、"))]],
+      { dots: runs.map((v) => ({ v, shape: "ring", color: inkc, r: 5, z: 2 })), aria: `沒有訊號的資料重跑 ${runs.length} 次，各次 ${runs.join("、")} 組，平均 ${s.null_mean} 組` });
+  }
+  const top = s.buckets.find((b) => b.p === s.strict_p) || s.buckets[s.buckets.length - 1];
+  const all = [...s.buckets.flatMap((b) => [b.observed, b.expected, b.with_filters]), s.robust, ...runs].filter(fin);
+  const see = `最嚴格的一格 p ≤ ${top.p}：實際通過 ${top.observed} 組、純靠運氣預期 ${top.expected} 組（估計偽發現率 ${top.fdr}%）。`
+    + (runs.length ? `全部門檻套用後留下 ${s.robust} 組；把事件時點隨機位移、在沒有訊號的資料上重跑 ${runs.length} 次，分別留下 ${runs.join("、")} 組（平均 ${s.null_mean}）${Math.max(...runs) >= s.robust ? `，其中有一次（${Math.max(...runs)} 組）不比實際資料留下的少` : "，每次都比實際資料留下的少"}。` : "")
+    + "所以這張清單是候選，不是結論。";
+  return scvFrame({ id: "pb-fdr",
+    read: "每一組橫條比的是「實際通過」和「光靠運氣就會通過」的組數（都從 0 長出來，越長組數越多）。兩條差得越多，才越不像是運氣。最下面一組把事件時點整體隨機位移後，在確定沒有訊號的資料上用同一套門檻重跑，空心圈是各次的結果。",
+    charts: [scvChart({ rows, domain: [0, Math.max(...all)], nopad: true, fmt: (v) => fmtNum(v, 0), labelW: 210, rightW: 52, rowH: 24, stackBelow: 560, axisTitle: "通過的組數（共檢定 " + fmtNum(s.tested, 0) + " 組）", aria: "實際通過的組數與純靠運氣預期的組數" })],
+    legend: [{ name: "實際通過", color: main, shape: "bar" }, { name: "再加前後半期一致＋幅度門檻", color: main, shape: "barline" }, { name: "純靠運氣預期／沒有訊號時的重跑平均", color: luck, shape: "bar" }, { name: "沒有訊號時每一次重跑", color: inkc, shape: "ring" }],
+    see, num: [tbl] });
+}
+
 TABS.playbook = lazyTab("playbook", (root) => {
   const P = A.playbook;
   root.replaceChildren(tabHead("訊號劇本：事件的前兆與之後該看哪些資產",
@@ -114,14 +148,14 @@ TABS.playbook = lazyTab("playbook", (root) => {
   const mc = card({ title: "先看這個：這些數字有多可信", span: 12,
     sub: "一次檢定這麼多組合，光靠運氣就會撈到一批「有效」的結果。下面是實際通過數與運氣預期值的對照。",
     note: `位移檢定的 p 值下限約 ${s.p_floor}（只有 ${A.months.length} 種位移），所以不用 Benjamini-Hochberg（會因精度不足把全部判成無效），改用運氣預期值估偽發現率。資產彼此相關，實際偽發現率可能更高。` });
-  mc.body.append(h("div", { class: "tbl-wrap" }, h("table", { class: "data" },
+  mc.body.append(pbFdrViz(s, h("div", { class: "tbl-wrap" }, h("table", { class: "data" },
     h("thead", {}, h("tr", {}, ["p 值門檻", "實際通過", "純靠運氣預期", "估計偽發現率", "再加前後半期一致＋幅度門檻"]
       .map((x, i) => h("th", { class: i ? "n" : null }, x)))),
     h("tbody", {}, s.buckets.map((b) => h("tr", { class: b.p === s.strict_p ? "sel" : null },
       h("td", {}, `p ≤ ${b.p}${b.p === s.strict_p ? "（採用）" : ""}`),
       h("td", { class: "n" }, b.observed), h("td", { class: "n muted" }, b.expected),
       h("td", { class: "n" }, `${b.fdr}%`),
-      h("td", { class: "n" }, b.with_filters)))))));
+      h("td", { class: "n" }, b.with_filters))))))));
   mc.body.append(h("h4", { class: "sub-h" }, "虛無校準：把事件時點整體隨機位移後，用同一套門檻重跑"),
     h("p", { class: "note", style: "margin:0" },
       `在「確定沒有訊號」的資料上重跑 ${s.null_runs.length} 次，通過全部門檻的組數分別是 ${s.null_runs.join("、")}（平均 ${s.null_mean}）。`

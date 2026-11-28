@@ -91,7 +91,8 @@ function fcCredCard(F) {
   const since = cred.start ? `${String(cred.start).slice(0, 4)} 年起` : "";
   const c = card({ title: "系統回測可信度（常駐）", span: 12,
     sub: `走步回測：${since}${since && cred.assets ? "、" : ""}${cred.assets ? `${cred.assets} 個資產` : ""}，每週用當時已知的資料做一次決策、到期後對答案，只算起始日以前已到期的。每一列的判定，下面預測表點開都有。` });
-  c.body.append(h("p", { class: "sc-banner t-meh fc-banner" }, h("b", {}, "先看這個："), cred.text), fcCredTable(cred));
+  c.body.append(h("p", { class: "sc-banner t-meh fc-banner" }, h("b", {}, "先看這個："), cred.text),
+    fcScoreViz(F, cred.per.map((p) => ({ x: p.x, dir: p.b.dir, up: p.b.up, maj: p.maj, band: p.b.band, n: p.b.nj, due: null })), { id: "fc-cred", tbl: fcCredTable(cred), what: "走步回測", nName: "判定" }));
   return c;
 }
 
@@ -134,14 +135,14 @@ function fcLiveCard(F) {
     c.body.append(h("p", { class: "sc-banner t-neutral fc-wait" }, h("b", {}, "目前還沒有到期的即時預測。"),
       firsts.length ? `最早 ${firsts[0]} 到期（${F.horizons.map((x) => `${x.h} 日約 ${(fcEarliest(F, x.h) || "—").slice(5)}`).join("、")}），到期後這裡會自動出現成績。` : ""));
   }
-  c.body.append(fcScoreTable(F, F.score && F.score.live, true));
+  c.body.append(fcScoreViz(F, fcScoreItems(F, F.score && F.score.live), { id: "fc-live", tbl: fcScoreTable(F, F.score && F.score.live, true), what: "即時成績", nName: "方向判定" }));
   return c;
 }
 
 function fcBackfillCard(F) {
   const c = card({ title: "回測補登（事後用同一套方法重跑，只供看格式，不是證據）", span: 6,
     sub: "帳本第一次建立時，用截至當時的資料補了過去的批次（每週期間 12 週、每月期間 12 個月、每季期間 8 季）。程式只用起始日以前的資料，防得了偷看；但設計時已經看過這段歷史，所以不能當成當時公布過的預測。補登只在網站上，不進 CSV 與試算表。" });
-  c.body.append(fcScoreTable(F, F.score && F.score.backfill, false),
+  c.body.append(fcScoreViz(F, fcScoreItems(F, F.score && F.score.backfill), { id: "fc-fill", tbl: fcScoreTable(F, F.score && F.score.backfill, false), what: "回測補登（事後重跑）", nName: "方向判定" }),
     h("p", { class: "note" }, "即時與補登的成績分開統計，不會混在一起。"));
   return c;
 }
@@ -297,7 +298,7 @@ function fcRecentCard(F) {
   const th = (t, n) => h("th", { class: n ? "n" : null }, t);
   const tone = { "是": "ok", "對": "ok", "否": "meh", "錯": "meh" };
   const pill = (w) => (w ? h("span", { class: `pill pill-${tone[w] || "bad"}` }, w) : h("span", { class: "muted" }, "—"));
-  c.body.append(h("div", { class: "tbl-wrap" }, h("table", { class: "data fc-recent" },
+  c.body.append(fcRecentViz(rec, h("div", { class: "tbl-wrap" }, h("table", { class: "data fc-recent" },
     h("thead", {}, h("tr", {}, th("資產"), th("期間", 1), th("起始日 → 到期日", 1), th("預測", 1), th("區間", 1), th("實際", 1), th("落在區間", 1), th("方向", 1))),
     h("tbody", {}, rec.map((r) => h("tr", { "data-id": r.id },
       h("td", {}, h("span", { class: "fc-asset" }, r.asset, h("span", { class: `fc-src ${r.source === "即時" ? "live" : "bf"}` }, r.source === "即時" ? "即時" : "補登")), h("span", { class: "sub" }, fcSub(r))),
@@ -307,8 +308,95 @@ function fcRecentCard(F) {
       h("td", { class: "n" }, `${fmtSigned(r.lo, 2, "%")}～${fmtSigned(r.hi, 2, "%")}`),
       h("td", { class: "n" }, fin(r.actual) ? chg(r.actual, 2) : "—"),
       h("td", { class: "n" }, pill(r.in_band)),
-      h("td", { class: "n" }, pill(r.dir_ok))))))));
+      h("td", { class: "n" }, pill(r.dir_ok)))))))));
   return c;
+}
+
+/* ───────── 圖（2026-11-28，S3）：只畫頁面已有的數字，原本的表收進圖下面的「看數字」 ───────── */
+
+// 即時成績／回測補登：把 F.score 的一個期間一列整理成和回測可信度同一種形狀
+function fcScoreItems(F, sc) {
+  return F.horizons.map((x) => { const s = (sc && sc[String(x.h)]) || {}; return { x, dir: s.dir, up: s.up, maj: s.maj, band: s.band, n: s.dir_n, due: s.due ?? 0, pending: s.pending ?? 0 }; });
+}
+
+/* 一張表（回測可信度／即時成績／回測補登）的圖：每個期間一列。
+   上組＝方向命中率：實心圓＝系統的方向命中，菱形＝永遠猜漲，直線＝永遠猜多數方向（要贏過它才算有本事）；
+   下組＝實際落在 25%～75% 區間的比例，豎線 50%＝理想值。沒有到期的期間寫「尚無到期」，不畫 0。 */
+function fcScoreViz(F, items, o) {
+  const main = "var(--s1)", inkc = "var(--ink)";
+  const has = (it) => fin(it.dir) || fin(it.band);
+  if (!items.some(has)) return o.tbl;
+  const nm = (it) => `${it.x.tier}・${fcHName(it.x)}`;
+  const rows = [], dirIdx = [], bandIdx = [];
+  rows.push({ head: "方向命中率（偏漲／偏跌的判定）" });
+  for (const it of items) {
+    const ok = fin(it.dir);
+    const r = { label: nm(it), val: ok ? fcPct(it.dir) : "",
+      aria: ok ? `${nm(it)}：方向命中 ${fcPct(it.dir)}、永遠猜漲 ${fcPct(it.up)}、多數方向 ${fcPct(it.maj)}` : `${nm(it)}：尚無到期`,
+      tip: () => scvTip(nm(it), ok ? [[main, "方向命中", `<b>${esc(fcPct(it.dir))}</b>`], [inkc, "永遠猜漲", esc(fcPct(it.up))], [inkc, "多數方向", esc(fcPct(it.maj))]] : [[null, "狀態", it.due == null ? "沒有資料" : `尚無到期（待到期 ${it.pending} 筆）`]],
+        ok && fin(it.n) ? `${o.nName} ${fmtNum(it.n, 0)} 次；要贏過「多數方向」才算有本事` : "") };
+    if (!ok) r.nodata = it.due === 0 ? "尚無到期" : "沒有方向判定";
+    else r.dots = [{ v: it.maj, shape: "tick", color: inkc, z: 1 }, { v: it.up, shape: "diamond", color: inkc, r: 4.5, z: 2 }, { v: it.dir, shape: "dot", color: main, r: 6, z: 3 }];
+    dirIdx.push(rows.length); rows.push(r);
+  }
+  rows.push({ head: "實際落在 25%～75% 區間的比例（豎線 50%＝理想）" });
+  for (const it of items) {
+    const ok = fin(it.band);
+    const r = { label: nm(it), val: ok ? fcPct(it.band) : "", aria: ok ? `${nm(it)}：落在區間 ${fcPct(it.band)}（理想約 50%）` : `${nm(it)}：尚無到期`,
+      tip: () => scvTip(nm(it), ok ? [[main, "落在區間", `<b>${esc(fcPct(it.band))}</b>`]] : [[null, "狀態", "尚無到期"]], ok ? "理想約 50%" : "") };
+    if (!ok) r.nodata = it.due === 0 ? "尚無到期" : "沒有資料";
+    else r.dots = [{ v: it.band, shape: "dot", color: main, r: 6 }];
+    bandIdx.push(rows.length); rows.push(r);
+  }
+  const vals = items.flatMap((it) => [it.dir, it.up, it.maj, it.band]).filter(fin).concat([50]);
+  const done = items.filter((it) => fin(it.dir) && fin(it.maj));
+  const worse = done.filter((it) => it.dir < it.maj), better = done.filter((it) => it.dir > it.maj);
+  const bands = items.map((it) => it.band).filter(fin);
+  const ns = items.map((it) => it.n).filter((v) => fin(v) && v > 0);
+  const gaps = done.map((it) => it.dir - it.maj);
+  const see = `${done.length} 個有方向判定的期間裡，方向命中率低於「多數方向」的有 ${worse.length} 個、高於的有 ${better.length} 個（命中率減多數方向，差距 ${gaps.length ? `${fmtSigned(Math.min(...gaps), 1)}～${fmtSigned(Math.max(...gaps), 1)}` : "—"} 個百分點）；`
+    + `區間涵蓋率 ${bands.length ? `${fcPct(Math.min(...bands))}～${fcPct(Math.max(...bands))}` : "—"}（理想 50%）。`
+    + (ns.length && Math.min(...ns) < 100 ? `方向判定最少只有 ${fmtNum(Math.min(...ns), 0)} 次，樣本很小，別單看一個點。` : "")
+    + (items.some((it) => !has(it)) ? "尚無到期的期間不畫點。" : "");
+  return scvFrame({ id: o.id,
+    read: `${o.what}：每一列是一個期間。上組的實心圓＝系統方向判斷的命中率，菱形＝永遠猜漲，直線＝永遠猜多數方向；實心圓要在直線右邊，才算贏過「猜多數」。下組是預測區間實際涵蓋的比例，豎線 50%＝理想值，越貼近越準。`,
+    charts: [scvChart({ rows, domain: [Math.min(...vals), Math.max(...vals)], fmt: (v) => `${v}%`, labelW: 150, rightW: 60, rowH: 25, stackBelow: 460,
+      refs: [{ x: 50, rows: [bandIdx[0], bandIdx[bandIdx.length - 1]] }], axisTitle: "命中率／涵蓋率（%）", aria: `${o.what}：各期間的方向命中率與區間涵蓋率` })],
+    legend: [{ name: "系統方向命中率", color: main, shape: "dot" }, { name: "永遠猜漲", color: inkc, shape: "diamond" }, { name: "永遠猜多數方向", color: inkc, shape: "tick" }],
+    see, num: [o.tbl] });
+}
+
+/* 最近到期：每一筆一條預測區間（25%～75%）加一個實際值的點，實心＝落在區間內、空心＝落在區間外；同一天到期、同一期間的歸成一組。
+   區間、實際、落在區間都是表上同一批數字（欄位 lo／hi／actual／in_band）。 */
+function fcRecentViz(rec, tbl) {
+  const main = "var(--s1)", warn = "var(--s2)", band = "color-mix(in srgb, var(--s1) 55%, transparent)";
+  const rows = [];
+  let last = null;
+  for (const r of rec) {
+    const key = `${r.settled || "—"}|${r.horizon}`;
+    if (key !== last) { rows.push({ head: `${r.settled || "—"} 到期・${r.horizon} 日${r.h_label ? `（${r.h_label}）` : ""}` }); last = key; }
+    const inB = r.in_band === "是", outB = r.in_band === "否", ok = fin(r.actual);
+    const rg = fin(r.lo) && fin(r.hi) ? `${fmtSigned(r.lo, 2, "%")}～${fmtSigned(r.hi, 2, "%")}` : "—";
+    const src = r.source === "即時" ? "即時" : "補登";
+    rows.push({ label: `${r.asset}${src === "補登" ? "（補登）" : ""}`, val: ok ? fmtSigned(r.actual, 2, "%") : "—",
+      bands: fin(r.lo) && fin(r.hi) ? [{ lo: r.lo, hi: r.hi, color: band, h: 12 }] : [],
+      dots: ok ? [{ v: r.actual, shape: outB ? "ring" : "dot", color: outB ? warn : main, r: 5.5 }] : [],
+      aria: `${r.asset}（${src}）${r.horizon} 日：預測區間 ${rg}，實際 ${ok ? fmtSigned(r.actual, 2, "%") : "—"}，落在區間：${r.in_band || "—"}，方向：${r.dir_ok || "—"}`,
+      tip: () => scvTip(`${r.asset}（${src}）`, [[band, "預測區間", esc(rg)], [outB ? warn : main, "實際", `<b>${esc(ok ? fmtSigned(r.actual, 2, "%") : "—")}</b>`], [null, "落在區間", esc(r.in_band || "—")], [null, "方向", esc(r.dir_ok || "—")]],
+        `${r.start_date} → ${r.settled || "—"}；預測 ${fin(r.pred) ? fmtSigned(r.pred, 2, "%") : "—"}（${r.verdict || "—"}）`) });
+  }
+  const pts = rec.filter((r) => fin(r.actual) && (r.in_band === "是" || r.in_band === "否"));
+  const nIn = pts.filter((r) => r.in_band === "是").length;
+  const vals = rec.flatMap((r) => [r.lo, r.hi, r.actual]).filter(fin).concat([0]);
+  const nDay = new Set(rec.map((r) => r.settled).filter(Boolean)).size;
+  const see = `這 ${rec.length} 筆裡，實心點（實際落在區間內）${nIn} 筆、空心點（落在區間外）${pts.length - nIn} 筆；理想情況是約一半在內。空心點離區間越遠，就是預測錯得越多。`
+    + `不過這 ${rec.length} 筆只來自 ${nDay} 個到期日，同一天到期的資產常一起漲跌（一次大波動會讓一整排一起落空），不是 ${rec.length} 次獨立的檢驗。`;
+  return scvFrame({ id: "fc-recent",
+    read: "每一條是一筆到期的預測：淺色條＝預測區間（25%～75%，理想上約一半的結果會落在裡面），圓點＝實際漲跌。實心點在條裡面＝預測區間接住了；空心點在條外面＝沒接住。豎線 0＝沒漲沒跌。「補登」是事後重跑的、不是證據。",
+    charts: [scvChart({ rows, domain: [Math.min(...vals), Math.max(...vals)], fmt: (v) => (v === 0 ? "0" : fmtSigned(v, 0)), labelW: 150, rightW: 74, rowH: 22, rowHStacked: 34,
+      refs: [{ x: 0, label: "0＝沒漲沒跌" }], axisTitle: "到期時的實際漲跌（%）", aria: `最近到期的 ${rec.length} 筆預測區間與實際漲跌` })],
+    legend: [{ name: "預測區間（25%～75%）", color: band, shape: "bar" }, { name: "實際（落在區間內）", color: main, shape: "dot" }, { name: "實際（落在區間外）", color: warn, shape: "ring" }],
+    see, num: [tbl] });
 }
 
 /* ── 判斷條件（規則表）：收合卡。每一條都能照著算，輸出到 CSV 的哪一欄 ── */

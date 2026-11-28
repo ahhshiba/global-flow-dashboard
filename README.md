@@ -863,3 +863,9 @@ web/                版面、樣式、前端程式（純 SVG 圖表，無外部�
 - 保底（只印一行 `[build] 警告`、不中斷）：檔案不存在／TOML 格式錯／`primary` 是空的 → 全部常駐（等於改版前）；沒列到的分頁自動歸進「更多」最後一組；不認得或重複的 id 丟掉。
 - 版面：常駐鈕在 `.tabs-row`（手機上可橫捲）、「更多」鈕固定在它右邊；面板在 ≤720px 用整寬。左右鍵只在常駐鈕之間走，「更多」按 ↓ 進面板（面板裡方向鍵只移動焦點），Esc／點外面／焦點走出去會收起。
 - 網頁測試：`python3 tests/test_nav_more.py`（要先 `python3 gfd.py build && python3 gfd.py build --public`；期望的排法寫在檔內，和 `settings/nav.toml` 不一致會直接失敗）。
+
+## 沙盤推演圖表（2026-11-28，規格 S 的 S3 組；`web/js/49v-viz.js`、`tests/test_viz_scn.py`）
+
+只把頁面已經有的數字換一種畫法，不新增任何統計量、不改 `gfd/*.py` 與任何數字。每張圖的順序固定：怎麼讀 → 圖 → 圖例 → 看到什麼（由規則產生，只說圖上看得到的事）→ 看數字（點開，原本的表照舊放在這裡）；原本常駐的限制、可信度、分母說明不收進點開。`data-viz` 屬性定位：推演總結 `rg-range`（可能範圍）、`rl-score`／`rl-calib`（可信度計分板）、`mc-rpss`（方法成績）、`sc-wave`、`sc-cases`、`sc-wf`；預測帳本 `fc-cred`／`fc-live`／`fc-fill`／`fc-recent`；訊號劇本 `pb-fdr`。
+- 畫法：`49v-viz.js` 的 `vizRows`（一列一項的點＋範圍圖，純 SVG，窄螢幕改成標籤在上）、`vizFrame`（外框）、`vizLegend`、`vzTip`；顏色只用站上變數（主色 `--s1`、未接住 `--s2`、基準 `--ink`、灰帶是 `--ink-2` 混表面色），調色盤驗證結果見提交說明。檔名 `49v-` 排在 `50-chains.js` 之前（`gfd/build.py` 依檔名排序組 JS）。
+- 網頁測試：`python3 tests/test_viz_scn.py`（file／http × 390／1280 × 亮／暗 × 三個檢視；原表列數用 JSON 逐一核對；要先 `python3 gfd.py build && python3 gfd.py build --public`）。
