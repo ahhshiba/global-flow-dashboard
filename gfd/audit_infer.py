@@ -38,6 +38,21 @@ SIGN_*、CORR_GRADE_TABLE、TREND_SHARE、NOW_MIN_INST、FEW_INST、CORR_SHOW、
   J 規則產生的句子：推論 1 的事實句與推論句、跌 50% 的事實句、推論 3／4 的事實句、三個總表答案、每段圖的「看到什麼」——用自己的數字照同樣句型重組後逐字比
   K 正負號：日圓期貨（CFTC 代碼 097741）的原始市場名稱是 JAPANESE YEN（淨多＝做多日圓）；美元指數（098662）在外匯市場合成裡方向是 −1（做多外幣為正）；
     N-PORT 與 Form PF 的匯市淨曝險正負號沒有出處＝待人工核對
+  V 圖用資料 viz（2026-11-29 加；先 commit 清單再跑；沿用既有誤差：整數／日期／旗標 exact、照抄的浮點值 copy、相關與斜率等統計量 corr）
+    V0 viz 以外的鍵：既有檢查照舊（等級、計數全部重算比對）；viz.version／changes＝程式 VIZ_VERSION／VIZ_CHANGES
+    V1 overview_lead：可比的量數＝自己算的 n_comp；need＝「至少一半」＝⌈n_comp／2⌉
+    V2 bh_need：每個有檢定的修正組動作，自己把它的 p 換成精確二項 2×P(X ≥ k) 後重跑自己的 BH，找最小 k（max(up, down)…n），沒有就是 null；p_all、m、alone＝q／m
+    V3 event：5 個序列 × 每個高點：0 期（高點（含）以前最後一筆；季／年資料剛好在高點當天退一筆；離高點超過 now_stale_days＝null）、
+       窗口內每一點的 t（週＝天數／7 四捨五入、季＝季序差、年＝年差）、日期、v、d＝v − 0 期、公布日與 public（公布規則用本檔 pub_fn）
+    V4 lead_null：登記種子重現的 500 次抽樣排序後的第 5（int(0.05n)）／50（中位數）／95（int(0.95n)−1）百分位、最小、最大，逐位元比
+    V5 now：每列迷你走勢的取點（週資料從最新一筆往回每 4 週一筆，其他全取）、n_full、lo、hi；各高點前讀數在整段歷史裡的百分位（≤ 的比例）
+    V6 tests.scatter：組別＝登記清單裡的 leg_es（規格指定，並列出 H1 相關最大的是哪一組）；每期 (日期, Δpos, 報酬) 對稽核自己從 CFTC 原始 zip 與日線重建的序列；
+       k＝−1、+1 的 n、起訖日、r（Pearson）、r²、最小平方斜率與截距自己算；r、n 另和 tests.json 的 H1／H2 比
+    V7 tests.b_groups：每年 8 個產業依主動加碼（同值依原本順序）分前三／中二／後三的成員、各組平均相對報酬、整體平均、前三 > 後三的年數；窗口起點＝隔年 3 月第一個交易日；
+       整個窗口提前一年重算要和頁面不同
+    V8 tests.b_cases：每條線：主動加碼最多的機構／產業／年（自己找）、從加碼前一年底到窗口終點每 5 個交易日一點＋窗口起訖、每點的累積相對報酬、終點＝案例 rel、起點 0
+    V9 VIZ_CHANGES 涵蓋：viz 裡每一種「新算的量」都要對到 VIZ_CHANGES 的某一項，對不到＝不符；「只是取樣或照抄既有的量」不需要列（清單：sparkline 取點、
+       event 的 v 與公布旗標、scatter 的 r 與 n、overview_lead）；event 的 d（相對 0 期的變化，新的窗口長度 VIZ_EVENT_WIN）算新算的量
 狀態：照 audit_core（通過／不符／待人工核對／無法驗證／已揭露的差異）；容許誤差寫在 audit_core 檔頭，不因結果調整。
 """
 import bisect
