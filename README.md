@@ -863,3 +863,8 @@ web/                版面、樣式、前端程式（純 SVG 圖表，無外部�
 - 保底（只印一行 `[build] 警告`、不中斷）：檔案不存在／TOML 格式錯／`primary` 是空的 → 全部常駐（等於改版前）；沒列到的分頁自動歸進「更多」最後一組；不認得或重複的 id 丟掉。
 - 版面：常駐鈕在 `.tabs-row`（手機上可橫捲）、「更多」鈕固定在它右邊；面板在 ≤720px 用整寬。左右鍵只在常駐鈕之間走，「更多」按 ↓ 進面板（面板裡方向鍵只移動焦點），Esc／點外面／焦點走出去會收起。
 - 網頁測試：`python3 tests/test_nav_more.py`（要先 `python3 gfd.py build && python3 gfd.py build --public`；期望的排法寫在檔內，和 `settings/nav.toml` 不一致會直接失敗）。
+
+## 機構檔案分頁加圖表（2026-11-28，S2 組；`web/js/24v-viz.js` 與機構檔案各卡片，`tests/test_viz_prof.py`）
+
+只把頁面已載入的數字換一種呈現（排序、數字畫成長度、前→後畫成兩點一線），沒有新增任何統計量、`gfd/*.py` 與資料一個字沒改。純 HTML／SVG，顏色只用站上既有的 CSS 變數；每張圖標 `data-viz="<id>"`：`crash`（科技股大跌：啞鈴＋主動／漲跌雙向橫條，兩段）、`cross-13f`／`cross-aum`／`cross-ratio`（跨機構總表三張排序橫條，口徑不同的分開畫、標明）、`mix-see`／`mix-class`（總資產配置）、`hold-sector`（13F 持股明細的產業長條，點一條＝篩那個產業）、`top20`、`chg`（加碼／減碼／新進／出清共用刻度）、`decomp`、`reg-n`／`reg-years`、`np-mk`（N-PORT 各市場多空）、`scale-rank`（規模排名）。每張圖上面有「怎麼讀」、下面原本的表退到「看數字」（點開）；原本常駐的限制、分母說明不動。
+- 順手修掉 `replaceChildren(null)` 會在頁面印出「null」、傳陣列印出「[object ...]」的舊問題（持股明細、N-PORT、五大市場看標的、空單，改用 `vizKids` 濾掉空值）。網頁測試 `python3 tests/test_viz_prof.py`（file／http × 390／1280 × 亮／暗，11 家機構逐一切換，列數對 JSON）。
