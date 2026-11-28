@@ -34,6 +34,9 @@ EXTRA = r"""
     out.rows = b.querySelectorAll("table.aud-tbl tbody tr").length;
     out.csv = !!b.querySelector('a[href$="audit_checks.csv"], a[href$="audit_checks_public.csv"]');
     out.seen = !!(b.querySelector(".aud-seen") && /看到什麼/.test(b.querySelector(".aud-seen").textContent));
+    out.junk = [];
+    var tw = document.createTreeWalker(b, NodeFilter.SHOW_TEXT), nd;
+    while ((nd = tw.nextNode())) { var s = nd.nodeValue.trim(); if (s === "null" || s === "undefined" || s.indexOf("[object ") >= 0) out.junk.push(s.slice(0, 40)); }
     var inst = tab.querySelector(".prof-extra[data-extra=audit] .aud-line");
     out.inst = inst ? inst.textContent.replace(/,/g, "") : null;
     out.instRows = tab.querySelectorAll(".prof-extra[data-extra=audit] table.aud-tbl tbody tr").length;
@@ -82,6 +85,8 @@ def make_judge(tab, A):
             f.append("沒有 CSV 連結")
         if not a.get("seen"):
             f.append("沒有規則產生的「看到什麼」")
+        if a.get("junk"):
+            f.append(f"稽核列或明細裡有文字等於 null／undefined 或含 [object ：{a['junk'][:3]}")
         if tab == "profiles":
             key = a.get("key")
             c = A["by_inst"].get(key) if key else None

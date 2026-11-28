@@ -26,14 +26,14 @@
     const draw = () => {
       const R = rows.filter((r) => (!cat || r.cat === cat) && (!res || r.result === res));
       const cell = (v) => (v === null || v === undefined ? "—" : typeof v === "number" ? String(v) : String(v));
-      body.replaceChildren(h("p", { class: "aud-count" }, `符合條件 ${num(R.length)} 筆，顯示前 ${num(Math.min(shown, R.length))} 筆。完整清單在 CSV。`),
+      body.replaceChildren(...[h("p", { class: "aud-count" }, `符合條件 ${num(R.length)} 筆，顯示前 ${num(Math.min(shown, R.length))} 筆。完整清單在 CSV。`),
         h("div", { class: "tbl-wrap" }, h("table", { class: "data aud-tbl" },
           h("thead", {}, h("tr", {}, ["結果", "機構／標的", "期間", "項目", "頁面上的值", "重算值", "說明與來源"].map((t) => h("th", {}, t)))),
           h("tbody", {}, R.slice(0, shown).map((r) => h("tr", { class: "aud-" + r.result },
             h("td", {}, RES[r.result] || r.result), h("td", {}, r.subject), h("td", {}, r.period || ""), h("td", {}, r.item),
             h("td", { class: "n" }, cell(r.page)), h("td", { class: "n" }, cell(r.calc)),
             h("td", { class: "aud-note" }, [r.note, r.source].filter(Boolean).join("｜"))))))),
-        R.length > shown ? h("button", { class: "tool", type: "button", onclick: () => { shown += 100; draw(); } }, `再顯示 100 筆（還有 ${num(R.length - shown)} 筆）`) : null);
+        R.length > shown ? h("button", { class: "tool", type: "button", onclick: () => { shown += 100; draw(); } }, `再顯示 100 筆（還有 ${num(R.length - shown)} 筆）`) : null].filter(Boolean));   // replaceChildren 不像 h() 會略過 null：沒有「再顯示」按鈕時會畫出字面上的 null
     };
     host.append(h("div", { class: "aud-filters" },
       sel("類別", [["", "全部"], ...cats.map((c) => [c, A.cat_zh[c] || c])], (v) => { cat = v; }),

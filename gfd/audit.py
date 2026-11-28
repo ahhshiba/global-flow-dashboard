@@ -293,7 +293,7 @@ def run_all(only=None, log=print, data=DATA, know=KNOW, out=OUT):
                 if sites["infertest"] is None:
                     bk.unverifiable("infertest", "推論檢定網站資料", None, "data/infer/tests.json 讀不到", tab="infer")
                 else:
-                    A.audit(bk, sites["infertest"], A.load_up(data), root=ROOT, log=lg)
+                    A.audit(bk, sites["infertest"], A.load_up(data), root=ROOT, log=lg, viz=(sites.get("infer") or {}).get("viz"))
             elif cat == "cite":
                 from . import audit_cite as A
                 A.audit(bk, know, log=lg)

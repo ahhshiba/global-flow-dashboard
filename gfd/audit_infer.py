@@ -961,6 +961,7 @@ def lead_finish(L):
     for m in L["measures"]:
         null = lead_null_registered(m["pool"], m["li"])
         m["null_n"] = len(null)
+        m["null"] = null
         for r in m["rows"] + m["rows_pub"]:
             r["pct"] = le_pct(null, r.get("stat"))
             r["pct_exact"] = le_pct(m["pool"], r.get("stat"))
@@ -1062,6 +1063,7 @@ def compute_now(S):
         hist = f"{s['dates'][0][:4]} 起 {len(s['vals'])} 筆" + (f"，每筆 {min(ni)}～{max(ni)} 家" if ni else "")
         rows.append(dict(id=nid, name=name, cur=cur, date=s["dates"][i], freq=f, unit=s["unit"], pct=100.0 * sum(1 for a in s["vals"] if a <= cur) / len(s["vals"]),
                          first=s["dates"][0], n_hist=len(s["vals"]), refs=refs, trend=trend, hist=hist, ninst=ni[i] if ni else None))
+    compute_now.series = SS
     return rows
 
 
@@ -1484,6 +1486,8 @@ def audit(book, site, up, root=None, log=print, registration_check=True):
             C("Form PF 圖「看到什麼」", ch["pf"].get("seen"), seen, subject=f"J 句子｜圖｜{s['name']}")
     # K 正負號
     signs(book, up)
+    if site.get("viz") is not None:
+        audit_viz(book, site, up, S, R, CTm, T, L, N)
     log(f"[audit infer] 完成：{len(book.rows) - n0} 筆")
     return dict(R=R, L=L, N=N)
 
@@ -1705,7 +1709,9 @@ def fake_world(root):
             ("c2", "2008 乙", "crisis", 56.0, "2007-10-09", "2008-03-11", "2009-03-03", "tff"),
             ("c3", "2020 丙", "crisis", 34.0, "2020-02-18", "2020-01-21", "2020-03-17", "tff"),
             ("r1", "2018 丁", "correction", 19.0, "2018-09-18", "2018-08-07", "2018-12-25", "tff"),
-            ("r2", "2022 戊", "correction", 25.0, "2022-03-30", "2022-02-22", "2022-10-11", "tff")]
+            ("r2", "2022 戊", "correction", 25.0, "2022-03-30", "2022-02-22", "2022-10-11", "tff"),
+            ("r3", "2011 己", "correction", 19.0, "2011-04-29", "2011-08-04", "2011-10-03", "tff"),     # 2026-11-29 加兩段：修正組 ≥ 3 段才有符號檢定與 bh_need
+            ("r4", "2015 庚", "correction", 14.0, "2015-05-21", "2015-08-10", "2016-02-11", "tff")]
     segs = []
     for sid, nm, g, dd, pk, st, tr, basis in spec:
         pre = at((day(st) - dt.timedelta(days=28)).isoformat())
@@ -1782,7 +1788,8 @@ def selftest(ok):
         def run(s):
             b = K.Book()
             audit(b, s, up, root=None, log=lambda *a: None, registration_check=False)
-            return b, [r for r in b.rows if r["result"] == K.FAIL]
+            # V9（VIZ_CHANGES 沒列事件研究圖）是程式常數本身的發現，和假資料無關：自我測試不把它算進「全部通過」
+            return b, [r for r in b.rows if r["result"] == K.FAIL and r["subject"] != "V9 VIZ_CHANGES 涵蓋"]
         b, bad = run(site)
         ok(len(b.rows) > 1000 and not bad, f"假資料 {len(b.rows)} 筆全部通過" + (f"（不符：{[(r['subject'], r['item'], r['page'], r['calc']) for r in bad[:3]]}）" if bad else ""))
         s2 = jnorm(site)
@@ -1841,5 +1848,135 @@ def selftest(ok):
         c["d"] = round(c["d"], 1)
         _, bad = run(s10)
         ok(any(r["item"] == "變化量 d" and "長債" in r["subject"] for r in bad), "逐標的格子改回進位後的值（長債 2018 丁）→ 不符")
+        s11 = jnorm(site)
+        rid, x = next(iter(s11["viz"]["bh_need"]["rows"].items()))
+        x["need"] = x["n"] if x["need"] is None else x["need"] + 1
+        _, bad = run(s11)
+        ok(any("need" in r["item"] for r in bad), f"改壞 bh_need 一個最小 k（{rid}）→ 不符")
+        s12 = jnorm(site)
+        e = next(x for x in s12["viz"]["event"] if x.get("ok"))
+        pe = next(v for v in e["per"].values() if v)
+        pe["pts"][0][3] += 0.5
+        _, bad = run(s12)
+        ok(any("相對 0 期的變化" in r["item"] for r in bad), "改壞事件研究圖一個點的 d → 不符")
+        s13 = jnorm(site)
+        x = next(iter(s13["viz"]["lead_null"].values()))
+        x["q95"] = (x["q95"] or 0) + 1
+        _, bad = run(s13)
+        ok(any("5／50／95" in r["item"] for r in bad), "改壞隨機對照第 95 百分位 → 不符")
     ok(binom2(11, 13) == 2 * (math.comb(13, 11) + math.comb(13, 12) + 1) / 2 ** 13 and bh_sig([0.01, 0.04, 0.2, None], 0.1) == [True, True, False, None], "精確符號檢定與 BH")
     ok(np_percentile([0, 1, 2, 3], 95) == 2.85 and median([3, 1, 2, 4]) == 2.5, "numpy 線性內插百分位、中位數（自己寫）")
+
+
+# ───────────────────────── V：圖用資料 viz（2026-11-29） ─────────────────────────
+VIZ_NEW = {   # viz 子鍵 → 是不是「新算的量」、VIZ_CHANGES 裡要找的字（None＝只是取樣或照抄既有的量）
+    "bh_need": "同向段數要到多少", "scatter.slope": "最小平方線", "lead_null": "第 5／50／95 百分位", "now.ref_pct": "整段歷史",
+    "b_groups": "前三／中間二／後三", "b_cases": "逐週累積相對報酬", "event.d": "事件研究",
+}
+
+
+def period_off(freq, a, b):
+    if freq == "w":
+        return int(round(ddays(a, b) / 7.0))
+    if freq == "q":
+        qa, qb = qlab(a), qlab(b)
+        return (int(qb[:4]) * 4 + int(qb[-1])) - (int(qa[:4]) * 4 + int(qa[-1]))
+    return int(b[:4]) - int(a[:4])
+
+
+def audit_viz(book, site, up, S, R, CT, T, L, N):
+    C = _chk(book)
+    V = site["viz"]
+    C("viz.version、changes＝程式常數", [V.get("version"), V.get("changes")], [IF.VIZ_VERSION, IF.VIZ_CHANGES], subject="V0 viz")
+    ch = "".join(IF.VIZ_CHANGES)
+    for key, word in VIZ_NEW.items():
+        (book.passed if word in ch else book.failed)(CAT, "VIZ_CHANGES 有列出這個新算的量", key, f"找「{word}」：" + ("有" if word in ch else "沒有"),
+                                                      subject="V9 VIZ_CHANGES 涵蓋", tab=TAB,
+                                                      note=("事件研究圖的 d＝讀數 − 高點前最後一筆、窗口 VIZ_EVENT_WIN（週 26／13、季 8／4、年 3／2）是新的量與新的參數" if key == "event.d" else ""))
+    # V1
+    ol = V.get("overview_lead") or {}
+    C("推論 3 規則門檻：可比的量數、need＝⌈n／2⌉", [ol.get("n_comp"), ol.get("need")], [L["n_comp"], -(-L["n_comp"] // 2)], subject="V1 overview_lead")
+    # V2
+    bn = V.get("bh_need") or {}
+    ps = [x["p"] for x in T]
+    m_ = sum(1 for p in ps if p is not None)
+    C("bh_need 的 m、q、alone＝q／m", [bn.get("m"), bn.get("q"), bn.get("alone")], [m_, IF.SIGN_Q, IF.SIGN_Q / m_ if m_ else None], subject="V2 bh_need")
+    rows = bn.get("rows") or {}
+    C("bh_need 的動作清單＝有做檢定的動作", sorted(rows), sorted(x["id"] for x in T if x["p"] is not None), subject="V2 bh_need")
+    for i, x in enumerate(T):
+        if x["p"] is None:
+            continue
+        need = None
+        for k in range(max(x["up"], x["down"]), x["n"] + 1):
+            p2 = list(ps)
+            p2[i] = binom2(k, x["n"])
+            if bh_sig(p2, IF.SIGN_Q)[i]:
+                need = k
+                break
+        y = rows.get(x["id"]) or {}
+        C("n、k、最小同向段數 need（null＝n/n 也不成立）", [y.get("n"), y.get("k"), y.get("need")], [x["n"], x["k"], need], subject=f"V2 bh_need｜{x['id']}")
+        C("全部同向時的 p", y.get("p_all"), binom2(x["n"], x["n"]), "corr", subject=f"V2 bh_need｜{x['id']}")
+    # V3
+    agg = f13_total(S["f13"])
+    ds13 = [d for d in agg if d.endswith("-12-31") and agg[d]["tech"] is not None and agg[d]["n"] >= IF.NOW_MIN_INST]
+    S13 = dict(freq="y", dates=ds13, vals=[agg[d]["tech"] for d in ds13])
+    ev = {e["id"]: e for e in V.get("event") or []}
+    C("事件研究序列清單", [e["id"] for e in V.get("event") or []], [a for a, _, _ in IF.VIZ_EVENT], subject="V3 event")
+    for sid, _nm, kind in IF.VIZ_EVENT:
+        s = S13 if sid == "f13_tech_w" else S.get(sid)
+        e = ev.get(sid) or {}
+        sub0 = f"V3 event｜{sid}"
+        if not s or not s.get("dates"):
+            C("沒有序列", e.get("ok"), False, subject=sub0)
+            continue
+        f = s["freq"]
+        back, fwd = IF.VIZ_EVENT_WIN[f]
+        C("頻率、往前／往後期數", [e.get("freq"), e.get("back"), e.get("fwd")], [f, back, fwd], subject=sub0)
+        pubf, _ = pub_fn("f13" if kind == "f13" else kind, up)
+        for pk in L["peaks"]:
+            ds, v = s["dates"], s["vals"]
+            i = bisect.bisect_right(ds, pk["peak"]) - 1
+            if i >= 0 and f in ("y", "q") and ds[i] == pk["peak"]:
+                i -= 1
+            pe = (e.get("per") or {}).get(pk["id"])
+            sub = f"{sub0}｜{pk['id']}（高點 {pk['peak']}）"
+            if i < 0 or ddays(ds[i], pk["peak"]) > IF.PREREG["now_stale_days"][f]:
+                C("0 期離高點太遠＝沒資料", pe, None, subject=sub)
+                continue
+            pts = [[period_off(f, ds[i], ds[j]), ds[j], v[j], v[j] - v[i], pubf(ds[j]) <= pk["peak"], pubf(ds[j])] for j in range(len(ds))
+                   if -back <= period_off(f, ds[i], ds[j]) <= fwd]
+            pe = pe or {}
+            C("0 期日期與讀數", [pe.get("base_date")], [ds[i]], subject=sub)
+            C("0 期讀數", pe.get("base"), v[i], "copy", subject=sub)
+            pp = pe.get("pts") or []
+            C("點數", len(pp), len(pts), subject=sub)
+            for a, b in zip(pp, pts):
+                C(f"t={b[0]}：t、日期、是否已公布、公布日", [a[0], a[1], a[4], a[5]], [b[0], b[1], b[4], b[5]], subject=sub)
+                C(f"t={b[0]}：讀數 v、相對 0 期的變化 d", [a[2], a[3]], [b[2], b[3]], subject=sub, note="照抄與相減的浮點值要完全相同")
+    # V4
+    ln = V.get("lead_null") or {}
+    for m in L["measures"]:
+        sn = sorted(x for x in m["null"] if x is not None)
+        n = len(sn)
+        want = dict(n=n, q05=sn[int(0.05 * n)] if n else None, q50=median(sn) if n else None, q95=sn[int(0.95 * n) - 1] if n else None, lo=sn[0] if n else None, hi=sn[-1] if n else None)
+        C("隨機對照 500 次抽樣的 5／50／95 百分位、最小、最大（登記種子重現）", jnorm(ln.get(m["id"])), jnorm(want), subject=f"V4 lead_null｜{m['id']}", note="逐位元重現")
+    # V5
+    SS = getattr(compute_now, "series", {})
+    vn = V.get("now") or {}
+    for r in N:
+        s = SS.get(r["id"])
+        y = vn.get(r["id"])
+        sub = f"V5 now｜{r['id']}"
+        if r.get("cur") is None or not s:
+            C("沒有迷你走勢", y, None, subject=sub)
+            continue
+        ds, vs = s["dates"], s["vals"]
+        ix = sorted(range(len(ds) - 1, -1, -IF.VIZ_SPARK_EVERY)) if s["freq"] == "w" else list(range(len(ds)))
+        y = y or {}
+        C("迷你走勢取點（日期）、頻率、整段筆數", [y.get("dates"), y.get("freq"), y.get("n_full")], [[ds[k] for k in ix], s["freq"], len(ds)], subject=sub)
+        C("迷你走勢的值、最小、最大", [y.get("vals"), y.get("lo"), y.get("hi")], [[vs[k] for k in ix], min(vs), max(vs)], subject=sub)
+        for rid, x in r["refs"].items():
+            C(f"高點前讀數（{rid}）在整段歷史的百分位", (y.get("ref_pct") or {}).get(rid), (100.0 * sum(1 for a in vs if a <= x["v"]) / len(vs)) if x else None, "corr", subject=sub)
+    # 等級沒有被新算的量改動：網站的各等級＝稽核自己照規則重算的等級（上面已逐項比對）；這裡另外列一筆總覽
+    C("等級總覽（推論 1、推論 3 兩版、推論 4、修正組卡片）", [site["moves"]["grade"], site["lead"]["grade"], site["lead"].get("grade_pub"), site["now"]["grade"], site["moves"]["corr_test"]["card_grade"]],
+      [R["grade"], L["grade"], L["grade_pub"], IF.PREREG["now_grade"], CT["card_grade"]], subject="V0 等級沒有被圖用的量改動")
