@@ -856,6 +856,13 @@ web/                版面、樣式、前端程式（純 SVG 圖表，無外部�
 - 輸入全在 `data/`（不連網）；輸出 `data/infer/tests.json`（build 放成延後載入鍵 `infer_tests`）。analyze 時輸入指紋沒變就沿用（< 1 秒），失敗只記 SOFT_FAILS。
 - 指令：`python3 -m gfd.infer_tests [--force]／--md／--selftest`；網頁測試 `python3 tests/test_infer_tests_sections.py`（找不到 `#tab-infer` 時在頁面上建臨時容器測）。
 
+## 推論分頁的圖（2026-11-28，規格 R，`web/js/28v-infer-viz.js`）
+
+每條推論一張「看一眼就懂結論」的圖（`figure.ivz[data-viz]`：0 總覽、1a 動作 × 事件熱圖、1b 跌 50% 啞鈴圖、1c 修正組發散長條、2a 追價散布圖、2b 16 組小圖陣列、2c 實際 vs 隨機、3a 高點前後事件研究、3b 隨機對照帶狀圖、4a 百分位量表＋迷你走勢、5a 歷年 IC＋平均 vs 隨機、5b 前三／中間／後三、5c 三個案例）。卡片順序：問題 → 圖（怎麼讀／看到什麼）→ 資料顯示 → 推論與等級 → 限制（常駐）→「看數字」（原本的表，點開）。**只畫既有結果，不改任何判準、等級、檢定。**
+- 圖要用的新數字只放在 `data/infer/site.json` 的新鍵 `viz`（`gfd/infer.py` 的 `build_viz`，每個子鍵附 prov），既有鍵的值不變；說明在 `VIZ_CHANGES`（頁面最上面常駐）。檢定 A／B 的圖用資料（`viz.tests`）直接呼叫 `gfd/infer_tests.py` 的函式重算，**不改 `infer_tests.py`**（改了它的原始碼會讓 tests.json 的輸入指紋變、整份重算）。
+- 顏色只用 app.css 既有變數：危機 2000／2008／2020＝`--s1`／`--s2`／`--s3`（2022＝`--s4`），上升／下降＝`--div-pos`／`--div-neg`、持平＝`--div-mid`、沒資料＝斜線底；跌 50% 啞鈴圖用空心／實心分兩段（夾在紅藍方向圖之間，不再用藍色）。
+- 網頁測試 `python3 tests/test_infer_viz.py`（13 張圖、標記數量、圖例、怎麼讀、表格替代、滑過數值、限制常駐，外加 viz 鍵和 tests.json 的對帳）。
+
 ## 分頁列「更多 ▾」（2026-11-28，`settings/nav.toml`、`gfd/build.py` 的 `nav_html()`、`web/js/90-boot.js`）
 
 最上面的分頁列只常駐 7 個（總覽、熱錢部位、機構檔案、推論、沙盤推演、時事、FAQ），其餘 8 個收進最右邊的「更多 ▾」（點開才顯示）：「各市場（重點已在總覽）」匯市、債市、股市、台股、商品、現金流、VIX；「新聞」鉅亨每日。**只是收起來，沒有刪**：每個分頁鈕的 `id`／`data-tab`／`role="tab"` 不變，`#fx` 之類的網址照樣直接打開，目前在「更多」裡的分頁會讓按鈕顯示成「更多：債市 ▾」、底線移到它下面；鉅亨每日的未讀小圓點會鏡射在「更多」上。

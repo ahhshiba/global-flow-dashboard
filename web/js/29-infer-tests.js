@@ -73,6 +73,10 @@ function itBars(host, bars, o = {}) {
     hit.addEventListener("pointerleave", hideTip);
     svg.append(hit);
   });
+  if (fin(o.mean)) {   // 2026-11-28 規格 R：平均線（只畫在圖上）
+    svg.append(sv("line", { x1: ml, x2: ml + pw, y1: Y(o.mean), y2: Y(o.mean), class: "ivz-meanline" }));
+    svg.append(sv("text", { x: ml + pw - 2, y: Y(o.mean) - 4, "text-anchor": "end", class: "lbl it-mean-lbl ivz-halo" }, `${o.meanName || "平均"} ${itS(o.mean, 3)}`));
+  }
   if (o.left) svg.append(sv("text", { x: ml, y: H - 4, class: "lbl", style: "font-size:11px" }, o.left));
   if (o.right) svg.append(sv("text", { x: ml + pw, y: H - 4, class: "lbl", "text-anchor": "end", style: "font-size:11px" }, o.right));
   host.replaceChildren(svg);
@@ -116,18 +120,16 @@ function itDrawA(host, S) {
       h("td", {}, IT_HYP[hk]), h("td", { class: "n" }, itS(Hh.r, 3)), h("td", { class: "n" }, itN(Hh.p, 3)),
       h("td", { class: "n" }, Hh.sig ? "是" : "否"), h("td", { class: "n" }, itN(Hh.pct, 0)), h("td", { class: "n" }, String(Hh.n)), h("td", {}, itGrade(Hh.grade))));
   }
+  const D = GFD.infer || null;
+  let figs = [];
+  try { figs = [ivzScatter(S, D), ivzLLGrid(S), ivzNullHist(S)]; } catch (err) { console.error(err); }
   host.replaceChildren(
     h("p", { class: "it-q" }, h("b", {}, "問題："), X.question),
     h("p", { class: "it-how" }, h("b", {}, "做法："), X.method),
     h("p", { class: "ces-warn it-count" }, `一共比了 ${SM.m_main + SM.m_avail} 個檢定：${X.n_groups} 組 × 追價、領先＝${SM.m_main} 個一起做多重比較校正（BH，q = 0.10），`
       + `另外「公布後才用」${SM.m_avail} 個自成一族校正。判準 ${S.registered} 先 commit 再跑（區塊長度、重排 ${S.prereg.A.perms} 次、種子 ${S.prereg.A.seed}、等級規則都事前寫死）。`),
-    h("div", { class: "it-sec" }, h("h4", {}, "領先落後圖"), h("label", { class: "it-pick" }, "組別 ", sel), plotHost, seen),
-    h("div", { class: "it-sec" }, h("h4", {}, "結果表"),
-      h("div", { class: "tbl-wrap" }, h("table", { class: "data it-tab it-tab-a" },
-        h("thead", {}, h("tr", {}, h("th", {}, "組別"), h("th", {}, "假說"), h("th", { class: "n" }, "相關"), h("th", { class: "n" }, "原始 p"),
-          h("th", { class: "n" }, "校正後成立"), h("th", { class: "n" }, "隨機對照百分位"), h("th", { class: "n" }, "樣本數（期）"), h("th", {}, "等級"))),
-        h("tbody", {}, rows))),
-      h("p", { class: "note" }, "相關＝部位變化 × 報酬（Pearson）。追價是單尾（> 0）、其他雙尾。隨機對照百分位＝實際值在 500 條同樣自相關（AR(1)）的隨機部位序列裡排第幾（追價比相關、其他比絕對值）。")),
+    ...figs.filter(Boolean),
+    h("div", { class: "it-sec" }, h("h4", {}, "放大看一組：領先落後圖"), h("label", { class: "it-pick" }, "組別 ", sel), plotHost, seen),
     h("div", { class: "it-sec" }, h("h4", {}, "資料顯示"), h("ul", { class: "it-list" }, X.seen.map((t) => h("li", {}, ...emNums(t))))),
     h("div", { class: "it-sec it-verdict" }, h("h4", {}, "推論與等級"),
       h("p", {}, "跟在價格後面（追價）：", itGrade(SM.grade_chase), "　走在價格前面（領先）：", itGrade(SM.grade_lead), "　公布後外人能用：", itGrade(SM.grade_avail)),
@@ -139,6 +141,12 @@ function itDrawA(host, S) {
       h("p", { class: "note" }, "等級規則（事前寫死）：BH 校正後成立而且勝過隨機對照第 95 百分位＝站得住；原始 p ≤ 0.10 但沒過校正＝有一點跡象；其他＝看不出來；配對少於 20 期＝資料不足。"
         + "卡片的總等級：任一組站得住＝站得住；「有一點跡象」要原始 p ≤ 0.10 的組數超過隨機對照的第 95 百分位（登記後的更動 1），否則看不出來。")),
     itLimits(X.limits, S.post_reg),
+    moreBox("看數字（結果表：16 組 × 3 個假說）", h("div", { class: "it-sec" }, h("h4", {}, "結果表"),
+      h("div", { class: "tbl-wrap" }, h("table", { class: "data it-tab it-tab-a" },
+        h("thead", {}, h("tr", {}, h("th", {}, "組別"), h("th", {}, "假說"), h("th", { class: "n" }, "相關"), h("th", { class: "n" }, "原始 p"),
+          h("th", { class: "n" }, "校正後成立"), h("th", { class: "n" }, "隨機對照百分位"), h("th", { class: "n" }, "樣本數（期）"), h("th", {}, "等級"))),
+        h("tbody", {}, rows))),
+      h("p", { class: "note" }, "相關＝部位變化 × 報酬（Pearson）。追價是單尾（> 0）、其他雙尾。隨機對照百分位＝實際值在 500 條同樣自相關（AR(1)）的隨機部位序列裡排第幾（追價比相關、其他比絕對值）。"))),
     moreBox("判準全文與對帳", h("ul", { class: "it-list" },
       Object.entries(S.prereg.A.hypotheses).map(([k, v]) => h("li", {}, `${k}：${v}`)),
       h("li", {}, `區塊長度：週 ${S.prereg.A.block.w}、季 ${S.prereg.A.block.q}、年 ${S.prereg.A.block.y} 期；重排 ${S.prereg.A.perms} 次；隨機對照 ${S.prereg.A.random_control.n} 條（種子 ${S.prereg.A.random_control.seed}）`),
@@ -156,37 +164,46 @@ function itDrawB(host, S) {
   const seen = `${M.n} 年裡 IC > 0 的有 ${pos} 年；平均 ${itS(M.mean, 3)}，隨機打亂的 90% 範圍 ${itS(M.null_lo, 3)}～${itS(M.null_hi, 3)}；`
     + `最高 ${itS(Math.max(...M.ic), 3)}（${M.years[M.ic.indexOf(Math.max(...M.ic))]} 年的 13F）、最低 ${itS(Math.min(...M.ic), 3)}（${M.years[M.ic.indexOf(Math.min(...M.ic))]}）。`;
   const all = X.tests.concat([X.reverse]);
+  const VT = ((GFD.infer || {}).viz || {}).tests || {};
+  const fig5a = ivzFig("5a", { title: "歷年 IC（主要檢定：等權、12 個月）",
+    how: `每根長條是一年：8 個產業「主動加碼排名」和「之後 12 個月相對 S&P 500 報酬排名」的等級相關（+1＝完全一致、−1＝完全相反）。黑色橫線是 ${M.n} 年的平均。`
+      + "下面那一條：灰色帶＝每年把產業標籤隨機打亂時「平均 IC」的第 5～95 百分位，黑點＝實際的平均 IC；黑點在灰帶裡＝和隨機分不開。灰帶是平均的範圍，不是單一年的範圍，不要拿單一年的長條和它比。",
+    body: h("div", {}, itPlot(M.years.map((y, i) => ({ x: y, v: M.ic[i], n: 8 })), { label: "主要檢定的歷年 rank IC（橫軸是 13F 的年份，縱軸是等級相關）", xName: "13F 年份", yName: "rank IC", min: 0.3, mean: M.mean, meanName: "平均" }),
+      h("p", { class: "ivz-sub" }, "平均 IC vs 隨機打亂（第 5～95 百分位）"), ivzMeanStrip(M, "主要檢定的平均 IC")),
+    after: h("p", { class: "it-seen" }, h("b", {}, "看到什麼："), ...emNums(seen), h("span", { class: "sub" }, "（橫軸是 13F 的年底，報酬是隔年 3 月起 12 個月）")),
+    table: ivzTable(["13F 年份", "rank IC"], M.years.map((y, i) => [String(y), itS(M.ic[i], 3)])) });
+  let fig5b = null, fig5c = null;
+  try { fig5b = ivzBGroups(VT.b_groups); fig5c = ivzCases(VT.b_cases); } catch (err) { console.error(err); }
   host.replaceChildren(
     h("p", { class: "it-q" }, h("b", {}, "問題："), X.question),
     h("p", { class: "it-how" }, h("b", {}, "做法："), X.method),
     h("p", { class: "ces-warn it-count" }, `一共 ${X.m} 個檢定一起做多重比較校正（BH，q = 0.10）：主要 1 個（等權、12 個月、全部機構）＋次要 ${X.m - 1} 個（3 個月、市值加權、11 家各自、focus 五家）；`
       + `反向檢查（追價）另算 1 個。${X.ext ? `另外並列「加進醫療、通訊、房地產」的版本（登記後的更動 2）再 ${X.ext.m} ＋ 1 個，檢定 B 一共 ${X.n_tests_all} 個。` : ""}只用 13F 公布後的報酬（隔年 3 月起）。判準 ${S.registered} 先 commit 再跑。`),
-    h("div", { class: "it-sec" }, h("h4", {}, "歷年 IC（主要檢定：等權、12 個月）"),
-      itPlot(M.years.map((y, i) => ({ x: y, v: M.ic[i], n: 8 })), { label: "主要檢定的歷年 rank IC（橫軸是 13F 的年份，縱軸是等級相關）", xName: "13F 年份", yName: "rank IC", min: 0.3 }),
-      h("p", { class: "it-seen" }, h("b", {}, "看到什麼："), ...emNums(seen), h("span", { class: "sub" }, "（橫軸是 13F 的年底，報酬是隔年 3 月起 12 個月）"))),
-    h("div", { class: "it-sec" }, h("h4", {}, "結果表"),
-      h("div", { class: "tbl-wrap" }, h("table", { class: "data it-tab it-tab-b" },
-        h("thead", {}, h("tr", {}, h("th", {}, "檢定"), h("th", { class: "n" }, "平均 IC"), h("th", { class: "n" }, "t 值"), h("th", { class: "n" }, "原始 p"),
-          h("th", { class: "n" }, "校正後成立"), h("th", { class: "n" }, "隨機對照百分位"), h("th", { class: "n" }, "樣本數（年）"), h("th", {}, "等級"))),
-        h("tbody", {}, all.map((x) => h("tr", { "data-t": x.id, class: x.primary ? "it-primary" : "" }, h("td", {}, x.label), h("td", { class: "n" }, itS(x.mean, 3)),
-          h("td", { class: "n" }, itN(x.t, 2)), h("td", { class: "n" }, itN(x.p, 3)), h("td", { class: "n" }, x.sig ? "是" : "否"), h("td", { class: "n" }, itN(x.pct, 0)),
-          h("td", { class: "n" }, String(x.n)), h("td", {}, itGrade(x.grade))))))),
-      h("p", { class: "note" }, "IC＝每年 8 個產業「主動加碼排名」和「之後相對 S&P 500 報酬排名」的等級相關，+1＝完全一致、−1＝完全相反。p 是單尾（IC > 0）；反向檢查是雙尾。隨機對照＝每年把產業標籤打亂 2000 次。")),
+    fig5a, fig5b, fig5c,
     h("div", { class: "it-sec" }, h("h4", {}, "資料顯示"), h("ul", { class: "it-list" }, X.seen.map((t) => h("li", {}, ...emNums(t))))),
     h("div", { class: "it-sec it-verdict" }, h("h4", {}, "推論與等級"), h("p", {}, "卡片等級：", itGrade(X.grade)), h("p", {}, ...emNums(X.answer)),
       h("p", { class: "it-v1" }, `原規則（登記時）的等級：${X.grade_v1}。登記後的更動 1：15 個檢定裡原始 p ≤ 0.10 的有 ${X.n_raw10} 個，隨機對照的第 95 百分位是 ${X.null_p95} 個。`)),
     X.ext ? itExt(X.ext) : null,
     h("div", { class: "it-sec" }, h("h4", {}, "會議提到的三個例子（只列事實，不是檢定）"),
       ...X.cases.map((cs) => h("div", { class: "it-case" }, h("p", { class: "it-case-h" }, h("b", {}, cs.title)), h("ul", { class: "it-list" }, cs.items.map((it) => h("li", {}, ...emNums(it.text))))))),
-    h("div", { class: "it-sec" }, h("h4", {}, "產業對應的價格序列"),
-      h("div", { class: "tbl-wrap" }, h("table", { class: "data it-tab it-tab-px" },
-        h("thead", {}, h("tr", {}, h("th", {}, "產業"), h("th", {}, "價格序列"), h("th", {}, "日線起始"))),
-        h("tbody", {}, Object.entries(X.sector_px).map(([s, v]) => h("tr", {}, h("td", {}, s), h("td", {}, v.px), h("td", {}, v.first || "—"))),
-          Object.keys(X.sector_unmatched_prereg || {}).map((s) => {
-            const v = X.ext && X.ext.sector_px[s];
-            return h("tr", { class: "it-unm" }, h("td", {}, s), h("td", {}, v ? `${v.px}（登記後補抓，只用在並列版與案例）` : "對不到"), h("td", {}, v ? v.first : (X.sector_unmatched[s] || "—")));
-          }))))),
     itLimits(X.limits, S.post_reg),
+    moreBox("看數字（結果表與產業對應的價格序列）",
+      h("div", { class: "it-sec" }, h("h4", {}, "結果表"),
+        h("div", { class: "tbl-wrap" }, h("table", { class: "data it-tab it-tab-b" },
+          h("thead", {}, h("tr", {}, h("th", {}, "檢定"), h("th", { class: "n" }, "平均 IC"), h("th", { class: "n" }, "t 值"), h("th", { class: "n" }, "原始 p"),
+            h("th", { class: "n" }, "校正後成立"), h("th", { class: "n" }, "隨機對照百分位"), h("th", { class: "n" }, "樣本數（年）"), h("th", {}, "等級"))),
+          h("tbody", {}, all.map((x) => h("tr", { "data-t": x.id, class: x.primary ? "it-primary" : "" }, h("td", {}, x.label), h("td", { class: "n" }, itS(x.mean, 3)),
+            h("td", { class: "n" }, itN(x.t, 2)), h("td", { class: "n" }, itN(x.p, 3)), h("td", { class: "n" }, x.sig ? "是" : "否"), h("td", { class: "n" }, itN(x.pct, 0)),
+            h("td", { class: "n" }, String(x.n)), h("td", {}, itGrade(x.grade))))))),
+        h("p", { class: "note" }, "IC＝每年 8 個產業「主動加碼排名」和「之後相對 S&P 500 報酬排名」的等級相關，+1＝完全一致、−1＝完全相反。p 是單尾（IC > 0）；反向檢查是雙尾。隨機對照＝每年把產業標籤打亂 2000 次。")),
+      h("div", { class: "it-sec" }, h("h4", {}, "產業對應的價格序列"),
+        h("div", { class: "tbl-wrap" }, h("table", { class: "data it-tab it-tab-px" },
+          h("thead", {}, h("tr", {}, h("th", {}, "產業"), h("th", {}, "價格序列"), h("th", {}, "日線起始"))),
+          h("tbody", {}, Object.entries(X.sector_px).map(([s, v]) => h("tr", {}, h("td", {}, s), h("td", {}, v.px), h("td", {}, v.first || "—"))),
+            Object.keys(X.sector_unmatched_prereg || {}).map((s) => {
+              const v = X.ext && X.ext.sector_px[s];
+              return h("tr", { class: "it-unm" }, h("td", {}, s), h("td", {}, v ? `${v.px}（登記後補抓，只用在並列版與案例）` : "對不到"), h("td", {}, v ? v.first : (X.sector_unmatched[s] || "—")));
+            })))))),
   );
 }
 
