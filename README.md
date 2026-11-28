@@ -876,3 +876,8 @@ web/                版面、樣式、前端程式（純 SVG 圖表，無外部�
 總覽（指數分區之後的報酬）、VIX（區間 × 之後的報酬）、債市（倒掛期間）、台股（描述性關係）、時事（先例點圖、三種看法的機率橫條、已結算成績）、事件研究（前 10 大危機段、事前訊號、事件中、事件後與外國持有美債、央行政策）的表格卡片，先給一張圖，原表退到圖下面的「看數字」（點開）；每張圖上有一句「怎麼讀」、下有一句規則產生的「看到什麼」。**只畫頁面已載入的數字，沒有新增任何統計量**，數字位數沿用各表原本的格式函式；原本常駐的限制（匯率警語、可信度、樣本內說明）位置與可見性不變。
 - 共用輔助：`vzRowsChart`（橫向列圖，長條／區間帶／圓點／堆疊段都是列裡的 items）、`vzFig`（外框：怎麼讀 → 圖例 → 圖 → 看到什麼 → 看數字）、`vzGrouped`、`vzBucketFig`。圖的 `data-viz` 屬性（例：`cs-pre`、`ne-judg`、`pfw-fed`）給測試定位；顏色一律用站上既有的 CSS 變數（序數色是強調色對底色混合）。
 - 順手修了 `web/js/71-casestudy.js`「錢往哪裡跑」把巢狀陣列丟給 `h()`、畫面出現 `[object HTMLSpanElement]` 的舊 bug。網頁測試：`python3 tests/test_viz_misc.py`（先 `python3 gfd.py build && python3 gfd.py build --public`；file／http × 390／1280 × 亮／暗）。
+## 沙盤推演圖表（2026-11-28，規格 S 的 S3 組；`web/js/49v-viz.js`、`tests/test_viz_scn.py`）
+
+只把頁面已經有的數字換一種畫法，不新增任何統計量、不改 `gfd/*.py` 與任何數字。每張圖的順序固定：怎麼讀 → 圖 → 圖例 → 看到什麼（由規則產生，只說圖上看得到的事）→ 看數字（點開，原本的表照舊放在這裡）；原本常駐的限制、可信度、分母說明不收進點開。`data-viz` 屬性定位：推演總結 `rg-range`（可能範圍）、`rl-score`／`rl-calib`（可信度計分板）、`mc-rpss`（方法成績）、`sc-wave`、`sc-cases`、`sc-wf`；預測帳本 `fc-cred`／`fc-live`／`fc-fill`／`fc-recent`；訊號劇本 `pb-fdr`。
+- 畫法：`49v-viz.js` 的 `vizRows`（一列一項的點＋範圍圖，純 SVG，窄螢幕改成標籤在上）、`vizFrame`（外框）、`vizLegend`、`vzTip`；顏色只用站上變數（主色 `--s1`、未接住 `--s2`、基準 `--ink`、灰帶是 `--ink-2` 混表面色），調色盤驗證結果見提交說明。檔名 `49v-` 排在 `50-chains.js` 之前（`gfd/build.py` 依檔名排序組 JS）。
+- 網頁測試：`python3 tests/test_viz_scn.py`（file／http × 390／1280 × 亮／暗 × 三個檢視；原表列數用 JSON 逐一核對；要先 `python3 gfd.py build && python3 gfd.py build --public`）。

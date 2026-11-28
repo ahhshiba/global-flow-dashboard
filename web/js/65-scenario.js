@@ -186,13 +186,13 @@ const SCENARIO_SUMMARY = lazyTab("scenario", (root) => {
   const cW = card({ title: "下一波可能亮起的訊號（跨鏈）", span: 12,
     sub: `不限同一條鏈：歷史上和現在狀態相似的月份（亮著的訊號重疊 ≥ ${fmtNum((CS.threshold || 0.25) * 100, 0)}%），之後 ${S.within} 個月哪些「現在沒亮」的訊號比平常更常亮起。` });
   if (!S.wave || !S.wave.length) cW.body.append(h("p", { class: "empty" }, "沒有比平常明顯更常亮起的訊號"));
-  else cW.body.append(h("div", { class: "tbl-wrap" }, h("table", { class: "data" },
+  else cW.body.append(scWaveViz(S, CS, h("div", { class: "tbl-wrap" }, h("table", { class: "data" },
     h("thead", {}, h("tr", {}, ["訊號", `${S.within} 個月內亮起`, "平常", "相似月份（段）", "如果亮起：訊號劇本通過檢驗的組合"].map((t, i) => h("th", { class: i && i < 4 ? "n" : null }, t)))),
     h("tbody", {}, S.wave.map((w) => h("tr", {},
       h("td", {}, w.label, h("span", { class: "sub" }, `${w.source}：${w.why}`)),
       h("td", { class: "n" }, `${fmtNum(w.prob, 0)}%`), h("td", { class: "n" }, `${fmtNum(w.base, 0)}%`),
       h("td", { class: "n" }, `${w.n_months}（${w.n_episodes}）`),
-      h("td", {}, w.if_then && w.if_then.length ? w.if_then.map((r, k) => h("span", {}, k ? "、" : "", `${r.name} ${r.horizon} 個月 `, chg(r.lift, 1, "%"))) : h("span", { class: "muted" }, "—"))))))));
+      h("td", {}, w.if_then && w.if_then.length ? w.if_then.map((r, k) => h("span", {}, k ? "、" : "", `${r.name} ${r.horizon} 個月 `, chg(r.lift, 1, "%"))) : h("span", { class: "muted" }, "—")))))))));
   if (CS.wave && CS.wave.n) {
     cW.body.append(h("p", { class: "note" }, `對答案：在過去 ${CS.n} 個類似時點用同樣方法（只用當時的資料）挑出的「下一波」訊號，${CS.wave.n} 個裡實際亮起 ${CS.wave.hits} 個`
       + `（${fmtNum(100 * CS.wave.hits / CS.wave.n, 0)}%），平常比例約 ${fmtNum(CS.wave.base, 0)}%：${scWaveWord(CS.wave)}（${scP(CS.wave.p)}）。`));
@@ -285,7 +285,7 @@ const SCENARIO_SUMMARY = lazyTab("scenario", (root) => {
     const ok = (v) => (v ? h("span", { class: "sc-ok" }, "✓") : h("span", { class: "sc-ng" }, "✗"));
     const modelCell = (m) => (!m || !m.ok ? h("td", { class: "n muted" }, m && m.reason ? "資料不足" : "—")
       : h("td", { class: "n" }, chg(m.spread, 1, ""), " ", ok(m.hit), h("span", { class: "sub" }, m.top.slice(0, 3).map((x) => x.name).join("、"))));
-    cA.body.append(h("div", { class: "tbl-wrap" }, h("table", { class: "data" },
+    cA.body.append(scCasesViz(S, CS, h("div", { class: "tbl-wrap" }, h("table", { class: "data" },
       h("thead", {}, h("tr", {}, ["時點", "相似度", "當時模型 3 個月：前 5 名比全體", "6 個月", "今天的前 5 名放在當時（樣本內，3 個月）", "鏈的下一層猜對", "下一波亮起"]
         .map((t, i) => h("th", { class: i ? "n" : null }, t)))),
       h("tbody", {}, S.cases.map((c) => {
@@ -299,7 +299,7 @@ const SCENARIO_SUMMARY = lazyTab("scenario", (root) => {
           h("td", { class: "n" }, c.today["3"] ? chg(c.today["3"].top, 1, "") : "—"),
           h("td", { class: "n" }, lr.length ? `${right}/${lr.length}` : "—"),
           h("td", { class: "n" }, wvc.length ? `${wvc.filter((w) => w.actual).length}/${wvc.length}` : "—"));
-      })))));
+      }))))));
     cA.body.append(h("p", { class: "note" }, "數字是之後 h 個月的報酬比當時全體標的平均多幾個百分點（對數報酬；月均價標的從下個月起算）。"
       + "「鏈的下一層猜對」＝預測機率 ≥ 50% 而且真的發生、或 < 50% 而且沒發生。點下面各時點看細節。"));
     for (const c of S.cases) {
@@ -353,7 +353,7 @@ const SCENARIO_SUMMARY = lazyTab("scenario", (root) => {
       + "世界銀行商品價格與央行匯率是月均價，月底時已經包含過去半個月，所以這些標的的報酬一律從下個月的均價算起，估計時也多退一個月（不這樣做回測會偷看未來，3 個月的差距會被灌大好幾倍）。"
       + "期間互相重疊不能當獨立樣本，所以每隔 h 個月取一期、每個起點各算一次，列出範圍。")));
   const methods = [["ensemble", "集成：模型＋相似時點（排行採用）"], ["ridge", "模型（收縮迴歸）"], ["knn", "相似時點"], ["avg", "對照：單一訊號平均"], ["momentum", "對照：過去 6 個月漲最多"]];
-  c6.body.append(h("div", { class: "tbl-wrap" }, h("table", { class: "data" },
+  c6.body.append(scWfViz(S, methods, h("div", { class: "tbl-wrap" }, h("table", { class: "data" },
     h("thead", {}, h("tr", {}, ["方法", "期間", "前 5 名平均每期多", "各起點範圍", "各起點勝率", "置換檢定 p", "判定"].map((t, i) => h("th", { class: i > 1 ? "n" : null }, t)))),
     h("tbody", {}, methods.flatMap(([k, name]) => S.horizons.map((x) => {
       const b = S.backtest[String(x)][k];
@@ -366,7 +366,7 @@ const SCENARIO_SUMMARY = lazyTab("scenario", (root) => {
         h("td", { class: "n" }, scRange(b.offsets, "hit")),
         h("td", { class: "n" }, ps.length ? `${Math.min(...ps).toFixed(3)}～${Math.max(...ps).toFixed(3)}` : "—"),
         h("td", { class: "n" }, h("span", { class: `pill pill-${SC_VERDICT_TONE[b.verdict] || "neutral"}` }, b.verdict)));
-    }))))));
+    })))))));
   const cal = S.horizons.map((x) => `${x} 個月 ${fmtNum(S.backtest[String(x)].calibration.slope, 2)}`).join("、");
   c6.body.append(h("p", { class: "note" }, `校準斜率（樣本外實際超額 ÷ 模型值）：${cal}。模型值通常高估好幾倍，所以排行榜上的「校準後」才是比較實際的數字；`
     + "斜率不是正的或回測判定無效的期間，不給校準後數字。"));
@@ -539,5 +539,92 @@ const SCENARIO_SUMMARY = lazyTab("scenario", (root) => {
   mount(chartHost, drawChart);
   draw();
 });
+
+/* ───────── 圖（2026-11-28，S3）：只畫頁面已有的數字，原本的表一律收進圖下面的「看數字」 ───────── */
+
+// 下一波可能亮起的訊號：圓點＝相似月份之後亮起的比例，直線＝平常的比例（同一把 0～100% 的尺）
+function scWaveViz(S, CS, tbl) {
+  const main = "var(--s1)", inkc = "var(--ink)";
+  const pc = (v) => `${fmtNum(v, 0)}%`;
+  const rows = S.wave.map((w) => ({
+    label: w.label, val: `${pc(w.prob)} 對 ${pc(w.base)}`, stem: true,
+    dots: [{ v: w.base, shape: "tick", color: inkc, z: 1 }, { v: w.prob, shape: "dot", color: main, r: 6, z: 2 }],
+    aria: `${w.label}：${S.within} 個月內亮起 ${pc(w.prob)}，平常 ${pc(w.base)}`,
+    tip: () => scvTip(w.label, [[main, `${S.within} 個月內亮起`, `<b>${esc(pc(w.prob))}</b>`], [inkc, "平常", esc(pc(w.base))]], `${w.source}；相似月份 ${w.n_months} 個（${w.n_episodes} 段）`),
+  }));
+  const above = S.wave.filter((w) => w.prob > w.base);
+  const diffs = S.wave.map((w) => w.prob - w.base);
+  const w2 = CS && CS.wave && CS.wave.n ? CS.wave : null;
+  const see = `${S.wave.length} 個訊號裡，圓點在平常右邊（比平常更常亮起）的有 ${above.length} 個，高出 ${fmtSigned(Math.min(...diffs), 0)}～${fmtSigned(Math.max(...diffs), 0)} 個百分點。`
+    + (w2 ? `但回頭對答案：同樣方法在過去類似時點挑出的 ${w2.n} 個「下一波」訊號，實際亮起 ${w2.hits} 個（${fmtNum(100 * w2.hits / w2.n, 0)}%），平常約 ${fmtNum(w2.base, 0)}%，${scWaveWord(w2)}（${scP(w2.p)}）。` : "");
+  return scvFrame({ id: "sc-wave",
+    read: `每一列是一個「現在沒亮」的訊號。圓點＝歷史上和現在狀態相似的月份之後 ${S.within} 個月內它亮起的比例；直線＝平常（不看任何訊號、隨便挑一個月）的比例。圓點在直線右邊，就是比平常更常亮起。`,
+    charts: [scvChart({ rows, domain: [0, 100], exact: true, ticks: [0, 20, 40, 60, 80, 100], fmt: (v) => `${v}%`, labelW: 270, rightW: 92, rowH: 30, stackBelow: 760, axisTitle: `${S.within} 個月內亮起的比例（%）`, aria: `${S.wave.length} 個訊號的亮起比例與平常的比例` })],
+    legend: [{ name: `相似月份之後 ${S.within} 個月內亮起的比例`, color: main, shape: "dot" }, { name: "平常（隨便挑一個月）", color: inkc, shape: "tick" }],
+    see, num: [tbl] });
+}
+
+// 對答案：每個過去類似時點，「當時的模型」前 5 名比全體平均多幾個百分點（公平的考試，只用當時的資料）；今天的前 5 名放回去那一欄是樣本內，不畫
+function scCasesViz(S, CS, tbl) {
+  const main = "var(--s1)", inkc = "var(--ink)";
+  const mm = (CS && CS.model) || {};
+  const sg = (v) => fmtSigned(v, 1);
+  const rows = S.cases.map((c) => {
+    const a = c.model["3"], b = c.model["6"];
+    const ok3 = a && a.ok && fin(a.spread), ok6 = b && b.ok && fin(b.spread);
+    const row = { label: `${c.m}（相似 ${fmtNum(c.jaccard, 2)}）`, val: ok3 || ok6 ? [ok3 ? sg(a.spread) : "—", ok6 ? sg(b.spread) : "—"].join("／") : "",
+      aria: `${c.m}：當時模型 3 個月前 5 名比全體 ${ok3 ? sg(a.spread) : "資料不足"}、6 個月 ${ok6 ? sg(b.spread) : "資料不足"}`,
+      tip: () => scvTip(`${c.m}　相似度 ${fmtNum(c.jaccard, 2)}`, [[main, "3 個月", ok3 ? `<b>${esc(sg(a.spread))}</b> ${a.hit ? "✓" : "✗"}` : "資料不足"], [inkc, "6 個月", ok6 ? `<b>${esc(sg(b.spread))}</b> ${b.hit ? "✓" : "✗"}` : "資料不足"]],
+        "前 5 名比當時全體平均多幾個百分點；✓＝前 5 名跑贏全體") };
+    if (!ok3 && !ok6) row.nodata = "當時的資料不夠估模型";
+    else row.dots = [ok6 ? { v: b.spread, shape: "diamond", color: inkc, r: 5, z: 1 } : null, ok3 ? { v: a.spread, shape: "dot", color: main, r: 5.5, z: 2 } : null].filter(Boolean);
+    return row;
+  });
+  const vals = S.cases.flatMap((c) => [c.model["3"], c.model["6"]]).filter((m) => m && m.ok && fin(m.spread)).map((m) => m.spread);
+  const fair = (x) => (mm[x] && mm[x].n ? `${x} 個月 ${mm[x].hit}/${mm[x].n} 次前 5 名跑贏全體（${scP(mm[x].p)}，${scPWord(mm[x].p)}）` : null);
+  const nMiss = S.cases.filter((c) => !(c.model["3"] && c.model["3"].ok && c.model["6"] && c.model["6"].ok)).length;
+  const see = vals.length
+    ? `有算出來的 ${vals.length} 個點落在 ${fmtSigned(Math.min(...vals), 1)}～${fmtSigned(Math.max(...vals), 1)}（${vals.some((v) => v < 0) && vals.some((v) => v > 0) ? "散在 0 的兩側" : "都在 0 的同一側"}）：${[fair("3"), fair("6")].filter(Boolean).join("；")}。`
+      + (nMiss ? `${nMiss} 個時點至少有一個期間因為當時的資料不夠估模型，沒有點。` : "")
+    : "所有時點當時的資料都不夠估模型，沒有點可畫。";
+  return scvFrame({ id: "sc-cases",
+    read: "每一列是一個過去和現在最像的時點。圓點＝當時只用當時已知的資料做模型，買它排名前 5 的標的，之後 3 個月（圓）或 6 個月（菱形）比全體平均多（右）或少（左）幾個百分點；豎線 0＝和全體平均一樣。沒有點＝當時資料不夠。",
+    charts: [scvChart({ rows, domain: [Math.min(...vals, 0), Math.max(...vals, 0)], fmt: (v) => (v === 0 ? "0" : fmtSigned(v, 0)), labelW: 190, rightW: 104, stackBelow: 600,
+      refs: [{ x: 0, label: "0＝和全體平均一樣" }], axisTitle: "前 5 名比全體平均多幾個百分點（公平的考試，不含今天的模型）", aria: `${S.cases.length} 個過去類似時點，當時模型前 5 名的表現` })],
+    legend: [{ name: "之後 3 個月", color: main, shape: "dot" }, { name: "之後 6 個月", color: inkc, shape: "diamond" }],
+    see, num: [tbl] });
+}
+
+// 走步樣本外回測：每種方法 × 每個期間，圓點＝前 5 名平均每期多多少、灰條＝各起點範圍（表上「各起點範圍」同一批數字）
+function scWfViz(S, methods, tbl) {
+  const main = "var(--s1)", inkc = "var(--ink)", gray = "color-mix(in srgb, var(--ink-2) 45%, transparent)";
+  const rows = [], used = [];
+  for (const [k, name] of methods) {
+    const sub = [];
+    for (const x of S.horizons) {
+      const b = S.backtest[String(x)][k];
+      if (!b) continue;
+      const ms = b.offsets.map((o) => o.mean).filter(fin);
+      if (!ms.length) continue;
+      const bad = b.verdict === "樣本外無效";
+      used.push({ name, x, b, lo: Math.min(...ms), hi: Math.max(...ms), bad });
+      sub.push({ label: `${x} 個月`, val: b.verdict, bands: [{ lo: Math.min(...ms), hi: Math.max(...ms), color: gray, h: 10 }],
+        dots: [{ v: b.mean, shape: bad ? "ring" : "dot", color: bad ? inkc : main, r: 5.5 }],
+        aria: `${name}・${x} 個月：平均每期多 ${fmtSigned(b.mean, 2)}，各起點範圍 ${scRange(b.offsets)}，${b.verdict}`,
+        tip: () => scvTip(`${name}・${x} 個月`, [[bad ? inkc : main, "前 5 名平均每期多", `<b>${esc(fmtSigned(b.mean, 2))}</b>`], [gray, "各起點範圍", esc(scRange(b.offsets))], [null, "判定", esc(b.verdict)]], "個百分點（對數報酬），和全體平均比") });
+    }
+    if (sub.length) rows.push({ head: name }, ...sub);
+  }
+  if (!used.length) return tbl;
+  const all = used.flatMap((u) => [u.lo, u.hi, u.b.mean]);
+  const cross = used.filter((u) => u.lo <= 0 && u.hi >= 0).length, nbad = used.filter((u) => u.bad).length;
+  const see = `${used.length} 組（方法×期間）裡，各起點範圍碰到或跨過 0 的有 ${cross} 組；判定為「樣本外無效」的有 ${nbad} 組，其餘是「時好時壞」或有效。灰條很寬代表換一個起始月，結果可以差很多。`;
+  return scvFrame({ id: "sc-wf",
+    read: "每一小列是一種方法在一個期間的樣本外成績：圓點＝前 5 名平均每期比全體平均多幾個百分點，灰條＝換不同起始月之後的範圍（最低到最高）；豎線 0＝和全體平均一樣。圓點與灰條都要在 0 右邊才算穩；空心圈＝判定為樣本外無效。",
+    charts: [scvChart({ rows, domain: [Math.min(...all, 0), Math.max(...all, 0)], fmt: (v) => (v === 0 ? "0" : fmtSigned(v, 0)), labelW: 80, rightW: 100, rowH: 24,
+      refs: [{ x: 0, label: "0＝和全體平均一樣" }], axisTitle: "前 5 名平均每期比全體平均多幾個百分點", aria: "走步樣本外回測：各方法各期間的平均與各起點範圍" })],
+    legend: [{ name: "平均（時好時壞或有效）", color: main, shape: "dot" }, { name: "平均（樣本外無效）", color: inkc, shape: "ring" }, { name: "各起點範圍", color: gray, shape: "bar" }],
+    see, num: [tbl] });
+}
 
 function h_empty(text) { return h("p", { class: "empty" }, text); }
