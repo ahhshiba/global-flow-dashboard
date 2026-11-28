@@ -1841,3 +1841,34 @@ table.data.inf-now td .inf-trend { min-width: 12em; }
   .tabs-panel { left: 0; right: 0; width: auto; min-width: 0; max-width: none; }
   .tabs .tabs-panel button { min-height: 40px; }
 }
+
+/* S4 總覽與其他分頁圖表 */
+.vz-fig { margin: 2px 0 14px; }
+.vz-read { margin: 0 0 8px; font-size: 13px; line-height: 1.65; color: var(--ink-2); max-width: 60em; }
+.vz-seen { margin: 8px 0 0; font-size: 13.5px; line-height: 1.65; color: var(--ink); max-width: 60em; }
+.vz-read b, .vz-seen b { color: var(--ink); font-weight: 600; }
+.vz-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 6px; font-size: 12.5px; line-height: 1.5; color: var(--ink-2); }
+.vz-lg { display: inline-flex; align-items: center; gap: 6px; }
+.vz-sw { display: inline-block; flex: none; width: 12px; height: 12px; border-radius: 2px; background: var(--c, var(--accent)); }
+.vz-sw-dot { border-radius: 50%; }
+.vz-sw-ring { border-radius: 50%; background: var(--surface); box-shadow: inset 0 0 0 2px var(--c, var(--accent)); }
+.vz-sw-band { height: 8px; background: color-mix(in srgb, var(--c, var(--ink-2)) 24%, transparent); }
+.vz-fig { --vz-on-up: #fff; --vz-on-down: #fff; --vz-on-flat: var(--ink); --vz-flat: color-mix(in srgb, var(--ink-2) 45%, var(--surface)); }
+/* 深色：紅／綠底改用深色字（淺色模式用白字） */
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .vz-fig { --vz-on-up: #0d0f16; --vz-on-down: #0d0f16; } }
+:root[data-theme="dark"] .vz-fig { --vz-on-up: #0d0f16; --vz-on-down: #0d0f16; }
+.vz-chart svg line.vz-grid { stroke: var(--grid); stroke-width: 1; }
+.vz-chart svg line.vz-zero { stroke: var(--line-strong); stroke-width: 1; }
+.vz-chart svg line.vz-axis { stroke: var(--line-strong); stroke-width: 1; }
+.vz-chart svg line.vz-ref { stroke: var(--ink-2); stroke-width: 1.5; }
+.vz-chart svg text { fill: var(--muted); font: 11px var(--f-mono); }
+.vz-chart svg text.vz-lab { fill: var(--ink); font: 500 12.5px var(--f-body); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }
+.vz-chart svg text.vz-sublab { fill: var(--muted); font: 11px var(--f-body); }
+.vz-chart svg text.vz-val { fill: var(--ink); font: 500 11.5px var(--f-mono); }
+.vz-chart svg tspan.vz-valsub { fill: var(--muted); font: 11px var(--f-mono); }
+.vz-chart svg text.vz-reflab { fill: var(--ink-2); font: 500 11px var(--f-body); }
+.vz-chart svg text.vz-note { fill: var(--ink-2); font: 11px var(--f-body); }
+.vz-chart svg text.vz-seg { font: 600 11px var(--f-mono); }
+.vz-chart svg rect.vz-cur { fill: var(--accent-soft); opacity: 0.6; }
+.vz-chart svg rect.vz-sel { fill: var(--accent-soft); }
+.vz-chart svg .vz-dim path, .vz-chart svg .vz-dim rect, .vz-chart svg .vz-dim circle, .vz-chart svg .vz-dim line { opacity: 0.45; }

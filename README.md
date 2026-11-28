@@ -863,3 +863,9 @@ web/                版面、樣式、前端程式（純 SVG 圖表，無外部�
 - 保底（只印一行 `[build] 警告`、不中斷）：檔案不存在／TOML 格式錯／`primary` 是空的 → 全部常駐（等於改版前）；沒列到的分頁自動歸進「更多」最後一組；不認得或重複的 id 丟掉。
 - 版面：常駐鈕在 `.tabs-row`（手機上可橫捲）、「更多」鈕固定在它右邊；面板在 ≤720px 用整寬。左右鍵只在常駐鈕之間走，「更多」按 ↓ 進面板（面板裡方向鍵只移動焦點），Esc／點外面／焦點走出去會收起。
 - 網頁測試：`python3 tests/test_nav_more.py`（要先 `python3 gfd.py build && python3 gfd.py build --public`；期望的排法寫在檔內，和 `settings/nav.toml` 不一致會直接失敗）。
+
+## 其餘分頁加圖表（2026-11-28，S4 組；`web/js/19v-viz.js`、`tests/test_viz_misc.py`）
+
+總覽（指數分區之後的報酬）、VIX（區間 × 之後的報酬）、債市（倒掛期間）、台股（描述性關係）、時事（先例點圖、三種看法的機率橫條、已結算成績）、事件研究（前 10 大危機段、事前訊號、事件中、事件後與外國持有美債、央行政策）的表格卡片，先給一張圖，原表退到圖下面的「看數字」（點開）；每張圖上有一句「怎麼讀」、下有一句規則產生的「看到什麼」。**只畫頁面已載入的數字，沒有新增任何統計量**，數字位數沿用各表原本的格式函式；原本常駐的限制（匯率警語、可信度、樣本內說明）位置與可見性不變。
+- 共用輔助：`vzRowsChart`（橫向列圖，長條／區間帶／圓點／堆疊段都是列裡的 items）、`vzFig`（外框：怎麼讀 → 圖例 → 圖 → 看到什麼 → 看數字）、`vzGrouped`、`vzBucketFig`。圖的 `data-viz` 屬性（例：`cs-pre`、`ne-judg`、`pfw-fed`）給測試定位；顏色一律用站上既有的 CSS 變數（序數色是強調色對底色混合）。
+- 順手修了 `web/js/71-casestudy.js`「錢往哪裡跑」把巢狀陣列丟給 `h()`、畫面出現 `[object HTMLSpanElement]` 的舊 bug。網頁測試：`python3 tests/test_viz_misc.py`（先 `python3 gfd.py build && python3 gfd.py build --public`；file／http × 390／1280 × 亮／暗）。
