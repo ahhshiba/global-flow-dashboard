@@ -15,6 +15,7 @@ function cesU(v, unit, d) {
   return fmtSigned(v, d ?? (unit === "bp" ? 0 : 1), unit === "%" ? "%" : unit === "bp" ? "bp" : " 點");
 }
 const cesPct = (v) => (fin(v) ? `${fmtNum(v, 0)}%` : "—");
+const cesPct1 = (v) => (fin(v) ? `${fmtNum(v, 1)}%` : "—");   // 「平常任一個月」的基準比例一律寫到一位小數（22.4%、20.5%），線上的標籤、提示框、怎麼讀、表格才不會各寫各的
 const cesBn = (v) => {   // 十億美元 → 約 N 兆／億／萬美元（避免 0.02 十億顯示成 0.0）
   if (!fin(v)) return "—";
   const x = v * 1e9;
@@ -71,30 +72,28 @@ function cesTopFig(T, sel, onPick, nums) {
   return fig;
 }
 
-/* 事前訊號：亮後 12 個月大跌的比例（橫條）對這個訊號自己平常任一個月的比例（每列的小刻度 s.base.drop_all）；全體的平常比例留成淡色虛線當參考 */
+/* 事前訊號：亮後 12 個月大跌的比例（橫條）對平常任一個月的比例（垂直線） */
 function cesPreFig(P, S, lit, nums) {
   const base = P.any_month.drop_all;
   const fig = vzFig("cs-pre", { nums, numsLabel: "看數字（含沒出事的次數）",
-    read: `每一條是事件前一個月亮著的一個訊號：長度＝這個訊號以前亮著的月份、之後 12 個月內 S&P 500 跌 ≥ ${S.drop_thr}% 的比例；每一列上的小刻度＝這個訊號平常的比例（不看訊號、任一個月），條超過刻度才是比平常高；淡色虛線＝全體任一個月的平常比例（${cesPct(base)}）。`
-      + "沒超過刻度＝這個訊號亮了也沒比平常更容易出事；淺色條＝樣本少。右邊小字＝以次計（出事次數／亮過幾次），「沒出事」＝亮起後 12 個月內既沒大跌、也沒有同類事件的次數。",
-    legend: vzLegend([{ name: "亮後 12 個月大跌的比例（淺色＝樣本少）", color: "var(--accent)", kind: "bar" }, { name: "這個訊號平常的比例（刻度）", kind: "tick" }, { name: "全體任一個月的平常比例（淡色虛線）", kind: "line" }]) });
+    read: `每一條是事件前一個月亮著的一個訊號：長度＝這個訊號以前亮著的月份、之後 12 個月內 S&P 500 跌 ≥ ${S.drop_thr}% 的比例；垂直線＝不看訊號、任一個月的平常比例（${cesPct1(base)}，這個事件自己的）。`
+      + "沒超過垂直線＝這個訊號亮了也沒比平常更容易出事；淺色條＝樣本少。右邊小字＝以次計（出事次數／亮過幾次），「沒出事」＝亮起後 12 個月內既沒大跌、也沒有同類事件的次數。" });
   const list = lit.slice().sort((a, b) => (fin(b.base.drop_m) ? b.base.drop_m : -1) - (fin(a.base.drop_m) ? a.base.drop_m : -1));
   const rows = list.map((s) => ({
     label: s.plain, sub: s.label + (s.small ? "｜樣本少" : ""),
     vals: [{ text: cesPct(s.base.drop_m), sub: `${s.base.drop_e_k}/${s.base.episodes} 次・沒出事 ${s.base.quiet} 次` }],
-    items: [...(fin(s.base.drop_m) ? [{ t: "bar", from: 0, to: s.base.drop_m, fill: "var(--accent)", op: s.small ? 0.35 : 0.9, stroke: s.small ? "var(--accent)" : null }] : []),
-      ...(fin(s.base.drop_all) ? [{ t: "tick", x: s.base.drop_all }] : [])],   // 這個訊號自己的平常比例（JSON：signals[].base.drop_all）
+    items: fin(s.base.drop_m) ? [{ t: "bar", from: 0, to: s.base.drop_m, fill: "var(--accent)", op: s.small ? 0.35 : 0.9, stroke: s.small ? "var(--accent)" : null }] : [],
     tip: () => cesTip(s.plain, esc(s.label) + (s.small ? "（樣本少）" : ""),
       `亮後 12 個月大跌 <b class="mono">${cesPct(s.base.drop_m)}</b>（亮著的 ${s.base.months_on} 個月）`,
-      `以次計 <b class="mono">${s.base.drop_e_k}/${s.base.episodes}</b> 次；平常任一個月 ${cesPct(s.base.drop_all)}；沒出事 ${s.base.quiet} 次`),
+      `以次計 <b class="mono">${s.base.drop_e_k}/${s.base.episodes}</b> 次；平常任一個月 ${cesPct1(s.base.drop_all)}；沒出事 ${s.base.quiet} 次`),
   }));
-  mount(fig.host, () => vzRowsChart(fig.host, { rows, domain: [0, 100], ticks: [0, 25, 50, 75, 100], tickFmt: (v) => `${v}%`, refs: [{ x: base, label: `全體平常 ${cesPct(base)}`, faint: true }],
-    label: "事件前一個月亮著的訊號：亮後 12 個月大跌的比例（每列小刻度＝這個訊號平常的比例）" }));
+  mount(fig.host, () => vzRowsChart(fig.host, { rows, domain: [0, 100], ticks: [0, 25, 50, 75, 100], tickFmt: (v) => `${v}%`, refs: [{ x: base, label: `平常 ${cesPct1(base)}` }],
+    label: "事件前一個月亮著的訊號：亮後 12 個月大跌的比例" }));
   const ok = list.filter((s) => fin(s.base.drop_m));
   const above = ok.filter((s) => s.base.drop_m > base), eps = list.map((s) => s.base.episodes);
   if (ok.length) {
     const top = ok[0], low = ok[ok.length - 1];
-    fig.setSeen(`${list.length} 個訊號裡，亮後大跌比例高於平常（${cesPct(base)}）的有 ${above.length} 個（其中標「樣本少」的 ${above.filter((s) => s.small).length} 個）；最高是 ${top.plain}（${cesPct(top.base.drop_m)}、以次計 ${top.base.drop_e_k}/${top.base.episodes}），`
+    fig.setSeen(`${list.length} 個訊號裡，亮後大跌比例高於平常（${cesPct1(base)}）的有 ${above.length} 個（其中標「樣本少」的 ${above.filter((s) => s.small).length} 個）；最高是 ${top.plain}（${cesPct(top.base.drop_m)}、以次計 ${top.base.drop_e_k}/${top.base.episodes}），`
       + `最低是 ${low.plain}（${cesPct(low.base.drop_m)}）。每個訊號以前只亮過 ${Math.min(...eps)}～${Math.max(...eps)} 次，高於平常不等於有預測力。`);
   }
   return fig;
@@ -303,13 +302,13 @@ function cesPre(T, S) {
     h("td", { class: "n" }, s.last ? h("span", { class: "pill pill-warn" }, "亮") : h("span", { class: "muted" }, `${s.n_pre} 個月`)),
     h("td", { class: "n" }, `${s.base.episodes} 次`, h("span", { class: "sub" }, `${s.base.months_on} 個月`)),
     h("td", { class: "n" }, h("b", {}, cesPct(s.base.drop_m)), h("span", { class: "sub" }, `以次計 ${s.base.drop_e_k}/${s.base.episodes}`)),
-    h("td", { class: "n" }, cesPct(s.base.drop_all)),
+    h("td", { class: "n" }, cesPct1(s.base.drop_all)),
     h("td", { class: "n" }, `${s.base.quiet} 次`));
   const head = h("thead", {}, h("tr", {}, h("th", {}, "訊號"), h("th", { class: "n" }, "事件前一個月"), h("th", { class: "n" }, "以前亮過"),
     h("th", { class: "n" }, "亮後 12 個月大跌"), h("th", { class: "n" }, "平常任一個月"), h("th", { class: "n" }, "沒出事")));
   const lit = P.signals.filter((s) => s.last), rest = P.signals.filter((s) => !s.last);
   c.body.append(h("h4", { class: "ces-h" }, `事件前一個月亮著的訊號（${lit.length} 個）＋它們以前亮過幾次、之後有沒有出事`),
-    h("p", { class: "ces-base" }, `平常任一個月起算，12 個月內 S&P 500 跌 ≥ ${S.drop_thr}% 的比例是 `, h("b", {}, cesPct(A0.drop_all)),
+    h("p", { class: "ces-base" }, `平常任一個月起算，12 個月內 S&P 500 跌 ≥ ${S.drop_thr}% 的比例是 `, h("b", {}, cesPct1(A0.drop_all)),
       `（${A0.first}～${A0.last}，${A0.months_all} 個月）。訊號亮後的比例要明顯高於這個才有參考價值；「沒出事」＝亮起後 12 個月內既沒大跌、也沒有同類事件的次數。`),
     lit.length ? cesPreFig(P, S, lit, h("div", { class: "tbl-wrap" }, h("table", { class: "data ces-tbl" }, head, h("tbody", {}, lit.map(row))))).el
       : h("p", { class: "empty" }, "事件前一個月沒有訊號亮著。"),

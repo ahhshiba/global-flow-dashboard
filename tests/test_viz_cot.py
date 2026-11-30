@@ -278,7 +278,7 @@ def judge(res, E):
                 f.append(f"{id_}：圖上的數值標籤沒有 {w!r}（現有 {r['vals'][:6]}…）")
         if id_ == "hf-overview" and e.get("other") and ("其他（含商品）" not in r["labs"] or "其他" in r["labs"]):
             f.append(f"{id_}：「其他」那一列的標籤要寫成「其他（含商品）」，不能縮成「其他」（現有 {r['labs']}）")
-        if id_ == "cot-env":
+        if id_ in ("cot-env", "cot-crisis"):
             bad_ax = [t for t in r["axis"] if re.match(r"^-\d", t)]
             if bad_ax or not any(t.startswith("−") for t in r["axis"]):
                 f.append(f"{id_}：軸刻度負號要和數值標籤一樣用「−」，不能是 ASCII「-」（現有 {r['axis']}）")

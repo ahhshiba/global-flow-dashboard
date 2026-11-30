@@ -55,8 +55,7 @@ PAGES = {
     ], persist=[[".ne-notes", "先看這裡"]]),
     "casestudy": dict(hash="casestudy", ready='[data-viz="cs-post"]', tab="tab-scenario", extra_ready='[data-viz^="pfw-"]', figs=[
         dict(id="cs-top10", marks=10, legend=False, rows="GFD.casestudy.top10.segments.length", click=True),
-        dict(id="cs-pre", marks=10, legend=False, rows="GFD.casestudy.tables[GFD.casestudy.default].pre.signals.filter(s => s.last).length",
-             ticks="GFD.casestudy.tables[GFD.casestudy.default].pre.signals.filter(s => s.last).map(s => s.base.drop_all)"),
+        dict(id="cs-pre", marks=10, legend=False, rows="GFD.casestudy.tables[GFD.casestudy.default].pre.signals.filter(s => s.last).length", baseline=True),
         dict(id="cs-during", marks=15, legend=True, rows="GFD.casestudy.tables[GFD.casestudy.default].during.assets.length"),
         dict(id="cs-post", marks=10, legend=True, rows="GFD.casestudy.tables[GFD.casestudy.default].post.assets.length"),
         dict(id="cs-tic", marks=6, legend=True, rows="(GFD.casestudy.tables[GFD.casestudy.default].post.tic.holders.length + 1)"),
@@ -93,6 +92,34 @@ PROBE = r"""<script>
   }
   function marksOf(fig) {
     return fig.querySelectorAll("svg path, svg circle, svg rect:not(.vz-hit):not(.vz-cur):not(.vz-sel)").length;
+  }
+  function baseInfo() {   // 事件研究「事前訊號」圖：目前這個事件的基準線（位置、標籤）、提示框、怎麼讀、表上方那句，和 JSON 的 any_month.drop_all 對照用
+    var id = window.cesSel || GFD.casestudy.default, fig = document.querySelector('[data-viz="cs-pre"]'), r = { id: id, has: !!fig };
+    var T = GFD.casestudy.tables[id]; r.want = T && T.pre ? T.pre.any_month.drop_all : null;
+    if (!fig) return r;
+    var rl = fig.querySelector("text.vz-reflab"); r.label = rl ? rl.textContent : null;
+    var ln = fig.querySelector("svg line.vz-ref"), gl = Array.prototype.map.call(fig.querySelectorAll("svg line.vz-grid"), function (l) { return Number(l.getAttribute("x1")); });
+    if (ln && gl.length) { var x0 = Math.min.apply(null, gl), x1 = Math.max.apply(null, gl); r.x = (Number(ln.getAttribute("x1")) - x0) / (x1 - x0) * 100; }
+    var hit = fig.querySelector(".vz-hit"), tip = document.getElementById("tip");
+    if (hit && tip) { var b = hit.getBoundingClientRect(); hit.dispatchEvent(new PointerEvent("pointermove", { clientX: b.left + b.width * 0.3, clientY: b.top + 10, bubbles: true })); r.tip = tip.hidden ? null : tip.textContent; hit.dispatchEvent(new PointerEvent("pointerleave", { bubbles: true })); }
+    var bb = document.querySelector("#tab-scenario .ces-base b"); r.baseB = bb ? bb.textContent : null;
+    var rd = fig.querySelector(".vz-read"); r.read = rd ? rd.textContent : null;
+    return r;
+  }
+  function sweep(cb) {   // 逐一點事件清單裡前幾個不同的事件，每個都量一次
+    var btns = Array.prototype.slice.call(document.querySelectorAll("#tab-scenario .ces-pick")), seen = {}, out = [], i = 0;
+    (function next() {
+      if (i >= btns.length || out.length >= 6) return cb(out);
+      var b = btns[i++]; b.click(); var id = window.cesSel;
+      if (seen[id]) return next();
+      seen[id] = 1;
+      var t1 = Date.now();   // 公開版其他事件的研究表是點到才下載、圖在下一個畫面才畫：等圖畫好（或確定這個事件沒有這張圖）再量
+      (function wait() {
+        var T = GFD.casestudy.tables[id], fig = document.querySelector('[data-viz="cs-pre"]');
+        var ready = T && ((fig && fig.querySelector("svg line.vz-ref")) || (!fig && !document.querySelector("#tab-scenario .loading")));
+        if (ready || Date.now() - t1 > 6000) setTimeout(function () { out.push(baseInfo()); next(); }, 150); else setTimeout(wait, 100);
+      })();
+    })();
   }
   function measure() {
     var tab = document.getElementById(CFG.tab);
@@ -138,20 +165,9 @@ PROBE = r"""<script>
           hit.dispatchEvent(new PointerEvent("pointerleave", { bubbles: true }));
         });
         if (spec.hits && fig.querySelectorAll(".vz-hit").length !== spec.hits) rec.probs.push("覆蓋層 " + fig.querySelectorAll(".vz-hit").length + " ≠ " + spec.hits);
-        if (spec.ticks) {   // 2026-11-30：每一列一個小刻度＝這個訊號自己的平常比例（JSON base.drop_all）；全體那條線留成淡色虛線；原本常駐的那一句不能動
-          var tk = Array.prototype.slice.call(fig.querySelectorAll("svg line.vz-tick")), gl = Array.prototype.map.call(fig.querySelectorAll("svg line.vz-grid"), function (l) { return Number(l.getAttribute("x1")); });
-          var gx0 = Math.min.apply(null, gl), gx1 = Math.max.apply(null, gl);
-          var gotV = tk.map(function (l) { return (Number(l.getAttribute("x1")) - gx0) / (gx1 - gx0) * 100; }).sort(function (a, b) { return a - b; });
-          var wantV = ev(spec.ticks);
-          if (!Array.isArray(wantV)) rec.probs.push("預期刻度算不出來：" + wantV);
-          else {
-            wantV = wantV.slice().sort(function (a, b) { return a - b; });
-            if (gotV.length !== wantV.length || gotV.some(function (v, i) { return Math.abs(v - wantV[i]) > 0.3; })) rec.probs.push("每列小刻度的位置和 JSON 的 base.drop_all 不同：圖上 " + gotV.map(function (v) { return v.toFixed(1); }) + "／JSON " + wantV);
-          }
-          if (fig.querySelectorAll("svg line.vz-ref.vz-ref-faint").length !== 1) rec.probs.push("全體平常比例的淡色參考線不是 1 條");
-          var rdT = (fig.querySelector(".vz-read") || {}).textContent || "", lgT = (fig.querySelector(".vz-legend") || {}).textContent || "", snT = (fig.querySelector(".vz-seen") || {}).textContent || "";
-          if (rdT.indexOf("刻度＝這個訊號平常的比例") < 0 || rdT.indexOf("條超過刻度才是比平常高") < 0) rec.probs.push("「怎麼讀」沒有說明刻度");
-          if (lgT.indexOf("刻度") < 0 || fig.querySelectorAll(".vz-legend .vz-lg").length < 2) rec.probs.push("圖例沒有刻度這一項");
+        if (spec.baseline) {   // 2026-11-30：基準線只有一條實線（取「目前這個事件」的 any_month.drop_all），沒有每列刻度或淡色虛線；原本常駐的那一句不能動
+          if (fig.querySelectorAll("svg line.vz-ref").length !== 1 || fig.querySelector("svg line.vz-tick, svg line.vz-tick-halo, svg line.vz-ref-faint")) rec.probs.push("基準線應該只有一條實線（不可有每列小刻度或淡色虛線）");
+          var snT = (fig.querySelector(".vz-seen") || {}).textContent || "";
           if (snT.indexOf("高於平常不等於有預測力") < 0 || !/只亮過 \d+～\d+ 次/.test(snT)) rec.probs.push("原本常駐的「只亮過 N～M 次，高於平常不等於有預測力」被動到了");
         }
         // 對比：圖上的文字（SVG）與說明文字
@@ -191,6 +207,7 @@ PROBE = r"""<script>
     out.w = window.innerWidth; out.sw = Math.max(document.documentElement.scrollWidth, document.body.scrollWidth); out.cw = document.documentElement.clientWidth;
     out.bodyL = lum(getComputedStyle(document.body).backgroundColor).L;
     out.tabHidden = tab ? tab.hidden : null;
+    if (CFG.figs.some(function (f) { return f.baseline; })) out.base0 = baseInfo();
     return out;
   }
   function finish(extra) {
@@ -211,7 +228,7 @@ PROBE = r"""<script>
       var now = first();
       if ((now && now !== before) || Date.now() - t1 > 10000) {
         var ok = now && now !== before;
-        setTimeout(function () { finish({ before: before, after: now, ok: !!ok, figsAfter: document.querySelectorAll("#tab-scenario [data-viz]").length }); }, 500);
+        setTimeout(function () { var fa = document.querySelectorAll("#tab-scenario [data-viz]").length; sweep(function (sw) { finish({ before: before, after: now, ok: !!ok, figsAfter: fa, sweep: sw }); }); }, 500);
       } else setTimeout(wait, 100);
     })();
   }
@@ -269,6 +286,25 @@ def judge(spec, res, width):
         fails.append(f"對比不足（< {MIN_TEXT}）：{res['low']}")
     if res.get("click") is not None and not res["click"].get("ok"):
         fails.append(f"點前 10 大的橫條沒有換事件：{res['click']}")
+    if any(f.get("baseline") for f in spec["figs"]):
+        # 事前訊號圖的基準線：線的位置、線上的標籤、提示框、「怎麼讀」、表上方那句都等於「目前這個事件」JSON 的 any_month.drop_all（一位小數）；至少測兩個事件
+        infos = [res.get("base0") or {}] + list((res.get("click") or {}).get("sweep") or [])
+        withchart = [i for i in infos if i.get("has") and i.get("want") is not None]
+        if len({i["id"] for i in withchart}) < 2:
+            fails.append(f"基準線只測到 {len({i['id'] for i in withchart})} 個有圖的事件（至少 2 個）：{[i.get('id') for i in infos]}")
+        for i in withchart:
+            v = f"{i['want']:.1f}"
+            tag = f"事件 {i['id']}（JSON any_month.drop_all＝{i['want']}）"
+            if i.get("label") != f"平常 {v}%":
+                fails.append(f"{tag}：基準線上的標籤是 {i.get('label')!r}，應為「平常 {v}%」")
+            if i.get("x") is None or abs(i["x"] - i["want"]) > 0.3:
+                fails.append(f"{tag}：基準線的位置在 {i.get('x')}（應為 {i['want']}）")
+            if f"平常任一個月 {v}%" not in (i.get("tip") or ""):
+                fails.append(f"{tag}：提示框裡的平常比例不是 {v}%：{(i.get('tip') or '')[-60:]!r}")
+            if i.get("baseB") != f"{v}%":
+                fails.append(f"{tag}：圖上方「平常任一個月起算…的比例是」那句寫 {i.get('baseB')!r}，應為 {v}%")
+            if f"{v}%" not in (i.get("read") or ""):
+                fails.append(f"{tag}：「怎麼讀」裡的平常比例不是 {v}%")
     return fails
 
 

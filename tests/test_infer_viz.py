@@ -142,10 +142,12 @@ def judge(res):
         f.append(f"檢定 B「反方向不檢定」後面的常駐說明有 {len(got)} 個（tests.json 裡有 {len(REV_WANT)} 句）")
     for txt, (_, n) in zip(got, REV_WANT):
         tag = "反方向不檢定，只是描述。"
-        note = f"反方向沒有事前登記檢定，而且一次看了 {n} 家，其中一家看起來顯著在運氣範圍內；不能當成「跟它反著做」的依據。"
+        note = f"反方向沒有事前登記檢定；這是看到結果之後，才從 {n} 家裡挑出最極端的一家。事後才看到的方向不能當成「跟它反著做」的依據，要另外登記、用之後的新資料才能檢驗。"
         i = txt.find(tag)
         if i < 0 or txt[i + len(tag):].strip() != note:
             f.append(f"常駐說明沒有緊接在「{tag}」後面或文字不對：{txt[-80:]!r}")
+        if i >= 0 and "運氣範圍內" in txt[i + len(tag):]:
+            f.append("這句常駐說明不可以出現「運氣範圍內」（資料不支持這個說法）")
     return f
 
 

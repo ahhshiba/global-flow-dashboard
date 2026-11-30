@@ -6,6 +6,8 @@
    本檔在 23-cot.js 之後、27-hfagg.js 之前載入；所有函式都在畫面渲染時才被呼叫，所以不受載入順序影響。
    命名一律 vz 開頭（所有 JS 檔合成同一個 script，不能撞名）。 */
 
+/* 淨部位占未平倉比（%）的軸刻度：和圖上數值標籤同一個格式化函式（fmtSigned，負號是「−」不是 ASCII「-」），零刻度寫「0%」 */
+const cvzPctTick = (v) => (v === 0 ? "0%" : fmtSigned(v, Number.isInteger(v) ? 0 : 1, "%"));
 const CVZ_HOT = "var(--div-pos)", CVZ_COLD = "var(--div-neg)", CVZ_MID = "var(--muted)";   // 中間的點畫成空心灰圈（不和藍點搶色）；紅／藍只給兩端
 
 /* ── 組裝：標題 → 怎麼讀 → 圖 → 圖例 → 常駐說明 → 看到什麼 → 看數字 ── */
@@ -195,7 +197,7 @@ function cvzCrisisBlock(S, R, tables) {
   const t = linTicks(lo, hi, 5);
   const spec = {
     id: "cot-crisis", aria: `16 段危機與修正：四大市場淨部位占未平倉比，段前 4 週到段內低點`, rows, lo: t.min, hi: t.max, ticks: t.ticks, zero: true, padL: 6, padR: 6, labelW: 208, rowH: 21, rowHn: 19, minPanel: 150,
-    tickFmt: (v) => fmtAxis(v) + "%",
+    tickFmt: cvzPctTick,
     panels: S.markets.map((m) => ({ id: m.id, name: m.name, color: COT_COLOR[m.id] })),
     draw(g, row, c) {
       const v = row.c.markets[c.panel.id];
@@ -332,7 +334,7 @@ function cvzEnvBlock(S, NT, ulNode, tableNode) {
   const t = linTicks(lo, hi, 4);
   const spec = {
     id: "cot-env", aria: "6 種環境下四大市場淨部位占未平倉比的中位數（只用平時的週）", rows, lo: t.min, hi: t.max, ticks: t.ticks, zero: true, padL: 34, padR: 34, labelW: 214, rowH: 38, rowHn: 34, minPanel: 150,
-    tickFmt: (v) => (v === 0 ? "0%" : fmtSigned(v, Number.isInteger(v) ? 0 : 1, "%")),   // 和棒子旁的數值標籤同一個格式化函式（負號用「−」，不是 ASCII 的「-」）
+    tickFmt: cvzPctTick,
     panels: S.markets.map((m) => ({ id: m.id, name: m.name, color: COT_COLOR[m.id] })),
     draw(g, row, c) {
       const v = row.g.markets[c.panel.id].median;

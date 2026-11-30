@@ -57,8 +57,7 @@ function vzOrd(i, n) {
    items（x 是資料值；lane 是這一列內的第幾條，預設 0）：
      { t: "bar", from, to, fill, op, lane }   { t: "band", lo, hi, fill, op, lane }   { t: "dot", x, fill, hollow, r, lane, stroke }
      { t: "seg", from, to, fill, text, textFill, lane }（堆疊段，有空間才寫字）   { t: "line", x1, x2, lane, stroke }   { t: "text", x, text, anchor, lane }
-     { t: "tick", x, lane, h }（這一列自己的小刻度：一條比長條略高的短豎線，外圈有底色細框，壓在長條上也看得到）
-   o.domain＝[lo,hi]（沒給就由資料決定並含 0）；o.refs＝[{x, label, faint}] 垂直參考線（faint＝淡色虛線）；o.tickFmt；o.lanes；o.laneH；o.onRow(i)＝點列（長條可點選）。 */
+   o.domain＝[lo,hi]（沒給就由資料決定並含 0）；o.refs＝[{x, label}] 垂直參考線；o.tickFmt；o.lanes；o.laneH；o.onRow(i)＝點列（長條可點選）。 */
 function vzRowsChart(host, o) {
   const rows = o.rows || [];
   if (!rows.length) { host.replaceChildren(h("p", { class: "empty" }, o.empty || "沒有資料")); return; }
@@ -105,7 +104,7 @@ function vzRowsChart(host, o) {
   if (d0 < 0 && d1 > 0 && !ticks.some((t) => Math.abs(t) < 1e-9)) svg.append(sv("line", { x1: X(0), x2: X(0), y1: mt, y2: H - axisH, class: "vz-zero" }));
   for (const f of o.refs || []) {
     const x = X(f.x);
-    svg.append(sv("line", { x1: x, x2: x, y1: mt - 4, y2: H - axisH, class: f.faint ? "vz-ref vz-ref-faint" : "vz-ref" }));
+    svg.append(sv("line", { x1: x, x2: x, y1: mt - 4, y2: H - axisH, class: "vz-ref" }));
     if (f.label) svg.append(sv("text", { x, y: mt - 8, "text-anchor": "middle", class: "vz-reflab" }, f.label));
   }
   rows.forEach((r, k) => {
@@ -143,9 +142,6 @@ function vzRowsChart(host, o) {
         const rr = it.r || 5;
         g.append(sv("circle", { cx: X(it.x), cy: mid, r: rr, style: it.hollow
           ? `fill:var(--surface);stroke:${it.fill};stroke-width:2` : `fill:${it.fill};stroke:var(--surface);stroke-width:2` }));
-      } else if (it.t === "tick") {
-        const tx = X(it.x), th = it.h || 18;
-        g.append(sv("line", { x1: tx, x2: tx, y1: mid - th / 2, y2: mid + th / 2, class: "vz-tick-halo" }), sv("line", { x1: tx, x2: tx, y1: mid - th / 2, y2: mid + th / 2, class: "vz-tick" }));
       } else if (it.t === "text") {
         g.append(sv("text", { x: X(it.x), y: mid + 4, "text-anchor": it.anchor || "start", class: "vz-note" }, it.text));
       }

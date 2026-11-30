@@ -92,7 +92,7 @@ function itPlot(bars, o) {
 const itNInst = (tests) => (tests || []).filter((x) => String(x.id).startsWith("inst_")).length;
 function itSeenLi(t, nInst) {
   const li = h("li", {}, ...emNums(t));
-  if (String(t).includes("反方向不檢定")) li.append(" ", h("span", { class: "it-revnote" }, `反方向沒有事前登記檢定，而且一次看了 ${nInst || "多"} 家，其中一家看起來顯著在運氣範圍內；不能當成「跟它反著做」的依據。`));
+  if (String(t).includes("反方向不檢定")) li.append(" ", h("span", { class: "it-revnote" }, `反方向沒有事前登記檢定；這是看到結果之後，才從 ${nInst || "多"} 家裡挑出最極端的一家。事後才看到的方向不能當成「跟它反著做」的依據，要另外登記、用之後的新資料才能檢驗。`));
   return li;
 }
 const itLimits = (lims, post) => h("div", { class: "it-lim" }, h("b", {}, "限制（會改變結論的，常駐）"),
