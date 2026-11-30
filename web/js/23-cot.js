@@ -309,7 +309,7 @@ function cotNormal(S) {
     h("h4", { class: "cot-h4" }, "依環境分組（只用平時的週）"),
     h("p", { class: "ces-warn cot-warn" }, NT.basis_trade),
     // 2026-11-28（規格 S）：圖在前；每組一句的文字（含「樣本少」）仍常駐，原表收進「看數字」（23v-viz.js）
-    vzEnvBlock(S, NT, h("ul", { class: "cot-sum-text" }, NT.groups.map((g) => h("li", {}, ...emNums(g.text)))),
+    cvzEnvBlock(S, NT, h("ul", { class: "cot-sum-text" }, NT.groups.map((g) => h("li", {}, ...emNums(g.text)))),
       h("div", { class: "tbl-wrap" }, h("table", { class: "data cot-groups" },
         h("thead", {}, h("tr", {}, h("th", {}, "環境"), h("th", { class: "n" }, "週數"), ...S.markets.map((m) => h("th", { class: "n" }, m.name, h("span", { class: "sub" }, "中位數"))))),
         h("tbody", {}, grows)))),
@@ -613,7 +613,7 @@ TABS.cot = lazyTab("cot", (root) => {
   const c2 = card({ title: "標的熱度：現在熱錢在哪裡", span: 12,
     sub: "淨部位＝多單 − 空單（不含價差部位）；3 年百分位 ≥ 90 加實線框（擁擠做多）、≤ 10 加虛線框（擁擠做空）。資產管理（Asset Manager）只有金融期貨有。" });
   c2.body.append(h("p", { class: "ces-warn cot-warn" }, ...emNums(T.n_sig === 0
-    ? "擁擠不代表接下來會反轉或延續，歷史上看不出來（見下方檢定）。" : T.verdict)), vzHeatBlock(S),   // 圖＋看到什麼＋「看數字」（原表 cotHeat，點開）：23v-viz.js
+    ? "擁擠不代表接下來會反轉或延續，歷史上看不出來（見下方檢定）。" : T.verdict)), cvzHeatBlock(S),   // 圖＋看到什麼＋「看數字」（原表 cotHeat，點開）：23v-viz.js
   h("p", { class: "note" }, "會議看法對照（只引用檢定，不是建議）：", ...emNums(S.meeting)));
   g.append(c2.el);
   if (typeof hfaggCard === "function") g.append(hfaggCard());   // 對沖基金業整體：Form PF 合計（27-hfagg.js，錨點 #hfagg）
@@ -636,7 +636,7 @@ TABS.cot = lazyTab("cot", (root) => {
     c3.body.append(...[h("p", { class: "ces-warn cot-warn" }, h("b", {}, R.table_note)),
       h("ul", { class: "tw-notes cot-rules" }, [R.basis, R.labels, R.pre_why].map((t) => h("li", {}, t))),
       (S.missed || []).length ? h("p", { class: "note" }, "事件庫沒收、所以不在段裡的 ≥ 10% 下跌：" + S.missed.map((x) => `${x.peak}→${x.trough}（−${x.dd}%）`).join("、")) : null,
-      vzCrisisBlock(S, R, tabs), cotCompare(S), cotCrSummary(S),
+      cvzCrisisBlock(S, R, tabs), cotCompare(S), cotCrSummary(S),
       moreBox("各標的明細（淨部位占未平倉比的變化，個百分點，原始方向）", cotCrisisDetail(S)),
       h("p", { class: "sub" }, R.cuts + " " + R.names), cotCrSegs(S)].filter(Boolean));
   } else {
@@ -653,7 +653,7 @@ TABS.cot = lazyTab("cot", (root) => {
     note: `一共比了 ${T.m} 組（${T.n_inst} 個有價格的標的 × 高／低檔 × 4／13 週＋4 個合併格），用 Benjamini–Hochberg（q = 0.10）校正；`
       + `未校正 p ≤ 0.05 的 ${T.n_raw05} 組，純運氣預期約 ${T.expect05} 組。每格只有 ${nRange} 次，樣本少。沒有價格的標的（瑞郎、加幣、墨西哥披索、2 年美債、羅素 2000）沒有檢定。` });
   c4.body.append(...[h("p", { class: "ces-warn cot-warn" }, ...emNums(T.verdict)),
-    T.post_reg ? h("p", { class: "note" }, "登記後的改動：" + T.post_reg) : null, vzTestBlock(S),   // 圖＋看到什麼＋「看數字」（原表 cotTest，點開）：23v-viz.js
+    T.post_reg ? h("p", { class: "note" }, "登記後的改動：" + T.post_reg) : null, cvzTestBlock(S),   // 圖＋看到什麼＋「看數字」（原表 cotTest，點開）：23v-viz.js
     moreBox("判準全文", h("ul", { class: "tw-notes" }, ["signal", "entry_rule", "entry", "exit", "ret", "signed", "stats", "null", "p", "pooled", "multiple", "verdict", "exclude"]
       .map((k) => h("li", {}, T.prereg[k]))))].filter(Boolean));
   g.append(c4.el);

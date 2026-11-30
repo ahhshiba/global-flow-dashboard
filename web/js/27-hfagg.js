@@ -194,7 +194,7 @@ function hfFed(S) {
       h("tr", { class: "hf-tot" }, h("td", {}, "合計（Total assets）"), h("td", { class: "n" }, hfN(L.total_bn, 1)), h("td", { class: "n" }, "100%")),
       h("tr", {}, h("td", {}, "衍生品（多方價值）", h("span", { class: "sub" }, "不在總資產裡，另列（聯準會：memo item）")), h("td", { class: "n" }, hfN(L.deriv_bn, 1)), h("td", { class: "n" }, hfP(L.deriv_pct))),
       h("tr", {}, h("td", {}, "淨資產（Total net assets）"), h("td", { class: "n" }, hfN(L.net_bn, 1)), h("td", { class: "n" }, hfP(L.net_pct))))));
-  box.append(vzFedBlock(S, F, fedTable),
+  box.append(cvzFedBlock(S, F, fedTable),
   moreBox("欄位原文定義與出處", h("ul", { class: "hf-defs" }, F.groups.map((g) => h("li", {}, h("b", {}, g.name), "＝", g.cols.join(" ＋ "),
     h("span", { class: "sub" }, g.cols.map((c) => `${c}：${g.defs[c] || "（字典裡沒有）"}`).join(" ")))),
     h("li", {}, h("b", {}, "衍生品"), h("span", { class: "sub" }, F.deriv.defn || "")),
@@ -213,7 +213,7 @@ function hfStrats(S) {
     h("tbody", {}, S.strategies.map((x) => h("tr", { "data-s": x.id }, h("td", {}, x.name, h("span", { class: "sub" }, x.en)),
       h("td", { class: "n" }, hfN(x.latest.count, 0)), h("td", { class: "n" }, hfB(x.latest.nav)), h("td", { class: "n" }, hfP(x.latest.nav_share)),
       h("td", { class: "n" }, hfN(x.latest.lev_gav, 2)), h("td", { class: "n" }, hfN(x.latest.lev_nav, 2)), h("td", { class: "n" }, hfP(x.latest.cash_gav)))))));
-  box.append(vzStratBlock(S, stratTable));
+  box.append(cvzStratBlock(S, stratTable));
   box.append(hfPlot(S.dates, S.strategies.map((x, i) => ({ name: x.name.split("（")[0], values: x.nav_share, color: HF_STRAT_COL[i] })), { label: "各策略占全體淨資產" }),
     moreBox("各策略逐年的「看到什麼」（占淨資產、槓桿、現金比）", h("ul", { class: "hf-list" }, S.strategies.map((x) => h("li", {}, ...emNums(`${x.seen_share} ${x.seen} ${x.seen_cash}`))))));
   return box;
@@ -229,7 +229,7 @@ function hfSizes(S) {
       h("th", { class: "n" }, "平均債權人數"), h("th", { class: "n" }, "前 3 大債權人占借款"))),
     h("tbody", {}, S.sizes.map((z) => h("tr", {}, h("td", {}, z.name), h("td", { class: "n" }, hfN(g(z, "lev"), 2)), h("td", { class: "n" }, hfP(g(z, "cash"))),
       h("td", { class: "n" }, hfN(g(z, "creditors"), 0)), h("td", { class: "n" }, hfP(g(z, "top3"))))))));
-  box.append(vzSizeBlock(S, sizeTable, [h("p", { class: "note" }, `前 10 大（依總資產）占全體總資產 ${hfP(g(S.sizes[0], "gav_share"))}、占全體總名目曝險 ${hfP(S.n10_gne_pct[i])}；第 11～50 大、51 名以後的占比 OFR 沒有提供。債權人數只算占淨資產 5% 以上的債權人（原文），會低估。`)]),
+  box.append(cvzSizeBlock(S, sizeTable, [h("p", { class: "note" }, `前 10 大（依總資產）占全體總資產 ${hfP(g(S.sizes[0], "gav_share"))}、占全體總名目曝險 ${hfP(S.n10_gne_pct[i])}；第 11～50 大、51 名以後的占比 OFR 沒有提供。債權人數只算占淨資產 5% 以上的債權人（原文），會低估。`)]),
   hfPlot(S.dates, S.sizes.map((z, j) => ({ name: z.name, values: z.lev, color: HF_STRAT_COL[j] })), { label: "依規模分群的槓桿", unit: " 倍", nd: 2 }),
   h("p", { class: "hf-seen" }, h("b", {}, "看到什麼："), ...emNums(S.sizes.map((z) => z.seen).join(" "))),
   moreBox("現金比的「看到什麼」", h("ul", { class: "hf-list" }, S.sizes.map((z) => h("li", {}, ...emNums(z.seen_cash))))),
@@ -253,7 +253,7 @@ function hfDraw(body, S) {
   const kids = [hfLimits(S),
     h("p", { class: "hf-lead" }, ...emNums(`${S.latest_q} 全體合格對沖基金 ${hfN(S.count[i], 0)} 檔、淨資產 ${hfT(S.nav_usd[i])}、總名目曝險 ${hfT(S.gne_usd[i])}（淨資產的 ${hfP(S.gne_pct[i], 0)}）。`
       + `下面每一列的分母都是淨資產合計；多＝漲了會賺的曝險、空＝跌了會賺的曝險（OFR 原文 long／short notional exposure）。`)),
-    vzHfOverview(S),   // 2026-11-28（規格 S）：五大市場多空一覽（23v-viz.js）
+    cvzHfOverview(S),   // 2026-11-28（規格 S）：五大市場多空一覽（23v-viz.js）
     h("div", { class: "hf-rows" }, S.markets.map((m) => hfRow(S, m))),
     h("p", { class: "note" }, `附買回（基金借入現金、送出證券；OFR 記為空方）占淨資產 ${hfP(S.repo.repo[i])}、附賣回（借出現金）${hfP(S.repo.reverse[i])}，不在上面任何一列。`),
     hfFed(S), hfStrats(S), hfSizes(S), hfCohort(S),

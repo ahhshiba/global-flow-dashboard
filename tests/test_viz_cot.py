@@ -51,28 +51,28 @@ STAGE = r"""
     IDS.forEach(function (id) {
       var el = tab.querySelector('[data-viz="' + id + '"]'), r = V.ids[id] = { exists: !!el };
       if (!el) return;
-      var svg = el.querySelector("svg.viz-svg");
+      var svg = el.querySelector("svg.cvz-svg");
       r.visible = vis(el); r.svg = !!svg;
-      r.how = vis(el.querySelector(".viz-how")) ? el.querySelector(".viz-how").textContent.length : 0;
-      r.seen = vis(el.querySelector(".viz-seen")) ? el.querySelector(".viz-seen").textContent.length : 0;
-      r.legend = el.querySelectorAll(".viz-legend > span").length;
-      r.dots = el.querySelectorAll("circle.viz-dot").length; r.bars = el.querySelectorAll("path.viz-bar").length; r.marks = el.querySelectorAll(".viz-mark").length;
-      r.vals = Array.prototype.map.call(el.querySelectorAll("text.viz-val"), function (t) { return t.textContent; });
-      r.smalls = el.querySelectorAll("text.viz-small").length;
+      r.how = vis(el.querySelector(".cvz-how")) ? el.querySelector(".cvz-how").textContent.length : 0;
+      r.seen = vis(el.querySelector(".cvz-seen")) ? el.querySelector(".cvz-seen").textContent.length : 0;
+      r.legend = el.querySelectorAll(".cvz-legend > span").length;
+      r.dots = el.querySelectorAll("circle.cvz-dot").length; r.bars = el.querySelectorAll("path.cvz-bar").length; r.marks = el.querySelectorAll(".cvz-mark").length;
+      r.vals = Array.prototype.map.call(el.querySelectorAll("text.cvz-val"), function (t) { return t.textContent; });
+      r.smalls = el.querySelectorAll("text.cvz-small").length;
       r.sw0 = document.documentElement.scrollWidth;
       var det = el.querySelector("details[data-viz-table]");
       r.det = !!det; r.detClosed = !!det && !det.open; r.chartInDet = !!(svg && svg.closest("details"));
       r.tips = [];
       if (svg) {
-        var hit = el.querySelector(".viz-hit"), rows = el.querySelectorAll(".viz-hitrow");
+        var hit = el.querySelector(".cvz-hit"), rows = el.querySelectorAll(".cvz-hitrow");
         PICK[id].forEach(function (k) {
           var tg, c;
-          if (hit) { var d = el.querySelectorAll("circle.viz-dot")[k]; tg = hit; c = center(d); }
+          if (hit) { var d = el.querySelectorAll("circle.cvz-dot")[k]; tg = hit; c = center(d); }
           else { tg = rows[k]; c = tg ? center(tg) : [0, 0]; }
           r.tips.push(tg ? tipOf(tg, c, hit || svg) : "");
         });
         // 方向鍵：聚焦感應層、按下（或右）鍵，要出現提示框
-        var g = el.querySelector(".viz-hitg") || hit;
+        var g = el.querySelector(".cvz-hitg") || hit;
         if (g) { g.focus(); g.dispatchEvent(new KeyboardEvent("keydown", { key: hit ? "ArrowRight" : "ArrowDown", bubbles: true })); r.kbd = tipEl && !tipEl.hidden ? tipEl.textContent.length : 0; g.blur(); }
         // SVG 文字對比（含亮暗）
         var minC = 99, low = [];
@@ -94,12 +94,12 @@ STAGE = r"""
     L.basisTrade = any(".cot-warn", "基差交易");
     L.cmpOnly = any(".cot-cr-sum li", "只能逐段看");
     L.cmpSmall = any(".cot-cr-sum li", "只有 3 段");
-    L.crisisNote = any("[data-viz=cot-crisis] .viz-note", "不是同一群人");
+    L.crisisNote = any("[data-viz=cot-crisis] .cvz-note", "不是同一群人");
     L.hfLimits = any(".hf-limits", "合計不是任何一家");
     L.fedStop = any(".hf-sec .hf-warn", "已停止更新");
     L.sizeNote = any("[data-viz=hf-size] .note", "會低估");
     L.stratNote = any(".hf-sec .note", "OFR 原文");
-    L.ovNote = any("[data-viz=hf-overview] .viz-note", "不在這張圖裡");
+    L.ovNote = any("[data-viz=hf-overview] .cvz-note", "不在這張圖裡");
     L.envSeen = any("[data-viz=cot-env] li", "樣本少");
     // 以前 c3.body.append(null) 會在危機卡裡寫出一行文字「null」：卡片裡任何元素自己的文字節點只有「null」都算失敗
     // （分頁最上面稽核橫條的明細裡也有一個「null」，是 76-audit.js 的，不在這一組範圍，所以只掃 .card）
