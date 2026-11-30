@@ -166,8 +166,9 @@ function rangeChips(onChange) {
   return wrap;
 }
 
-/* ── 尺寸變化重繪 ── */
-const mounted = new Set();
+/* ── 尺寸變化重繪 ──
+   不另外留一份「畫過的外框」清單：以前有一個只增不減的 Set（原本要給 redrawVisible 用，但沒有任何地方呼叫它），
+   換掉的圖表外框永遠留在記憶體裡，連續切換幾百次之後頁面會卡死。ResizeObserver 對觀察目標只留弱參考，外框離開頁面後瀏覽器會自己回收。 */
 const ro = new ResizeObserver((entries) => {
   for (const e of entries) {
     const host = e.target;
@@ -177,15 +178,8 @@ const ro = new ResizeObserver((entries) => {
 });
 function mount(host, render) {
   host._render = render;
-  mounted.add(host);
   ro.observe(host);
   if (host.clientWidth) { host._w = host.clientWidth; render(); } else requestAnimationFrame(() => { host._w = host.clientWidth; render(); });
-}
-function redrawVisible() {
-  for (const host of mounted) {
-    if (!host.isConnected) { mounted.delete(host); ro.unobserve(host); continue; }
-    if (host.offsetParent !== null && host._render) host._render();
-  }
 }
 
 /* ── 提示框 ── */
