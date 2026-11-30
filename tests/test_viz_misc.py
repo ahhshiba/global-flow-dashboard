@@ -96,6 +96,10 @@ PROBE = r"""<script>
   function baseInfo() {   // 事件研究「事前訊號」圖：目前這個事件的基準線（位置、標籤）、提示框、怎麼讀、表上方那句，和 JSON 的 any_month.drop_all 對照用
     var id = window.cesSel || GFD.casestudy.default, fig = document.querySelector('[data-viz="cs-pre"]'), r = { id: id, has: !!fig };
     var T = GFD.casestudy.tables[id]; r.want = T && T.pre ? T.pre.any_month.drop_all : null;
+    var tt = document.querySelector("#tab-scenario .ces-body > .card h3");   // 量不對時要知道畫面當下是什麼狀態（除錯用，不參與判斷）
+    r.titleOk = !!(tt && T && tt.textContent === "背景：" + T.name);   // 畫面上的事件標題要屬於這個事件（公開版快速連點時，晚到的下載不能把別的事件蓋上去）
+    r.dbg = { title: tt ? tt.textContent : null, figs: document.querySelectorAll('[data-viz="cs-pre"]').length, svg: !!(fig && fig.querySelector("svg")), loading: !!document.querySelector("#tab-scenario .loading"), tbl: !!T };
+    var hostEl = fig && fig.querySelector(".vz-chart"); if (hostEl) r.dbg.host = { conn: hostEl.isConnected, w: hostEl.clientWidth, _w: hostEl._w == null ? null : hostEl._w, hasRender: typeof hostEl._render === "function", vis: document.visibilityState };
     if (!fig) return r;
     var rl = fig.querySelector("text.vz-reflab"); r.label = rl ? rl.textContent : null;
     var ln = fig.querySelector("svg line.vz-ref"), gl = Array.prototype.map.call(fig.querySelectorAll("svg line.vz-grid"), function (l) { return Number(l.getAttribute("x1")); });
@@ -106,20 +110,44 @@ PROBE = r"""<script>
     var rd = fig.querySelector(".vz-read"); r.read = rd ? rd.textContent : null;
     return r;
   }
-  function sweep(cb) {   // 逐一點事件清單裡前幾個不同的事件，每個都量一次
+  function csReady(id) {   // 畫面屬於 id：研究表已載入、標題是這個事件、圖畫好了（沒有亮燈訊號的事件就沒有圖）
+    var T = GFD.casestudy.tables[id]; if (!T) return false;
+    var tt = document.querySelector("#tab-scenario .ces-body > .card h3");
+    if (!tt || tt.textContent !== "背景：" + T.name) return false;
+    var lit = T.pre && T.pre.signals ? T.pre.signals.filter(function (s) { return s.last; }).length : 0, fig = document.querySelector('[data-viz="cs-pre"]');
+    return lit ? !!(fig && fig.querySelector("svg line.vz-ref")) : !fig;
+  }
+  /* 等到畫面屬於 id。圖是在 requestAnimationFrame 才畫（10-core.js mount）；無頭 Chromium 的虛擬時間下，rAF 偶爾整段不觸發（實測：host._w 還是空的、等了 6 秒圖都沒畫，約千分之一），
+     所以停滯超過 1.2 秒就直接呼叫這個圖自己的 _render()（rAF 回呼本來要做的同一件事）。標題對不上、資料沒到才是真的失敗（逾時 8 秒、記 timedOut）。 */
+  function csWait(id, cb) {
+    var t1 = Date.now(), nudged = false;
+    (function w() {
+      var el = Date.now() - t1;
+      if (csReady(id)) return setTimeout(function () { cb({ waitMs: el, nudged: nudged, timedOut: false }); }, 50);
+      if (el > 8000) return cb({ waitMs: el, nudged: nudged, timedOut: true });
+      var fig = document.querySelector('[data-viz="cs-pre"]'), host = fig && fig.querySelector(".vz-chart");
+      if (el > 1200 && host && !host.querySelector("svg") && typeof host._render === "function") { host._render(); nudged = true; }
+      setTimeout(w, 100);
+    })();
+  }
+  function infoAfter(id, w) { var bi = baseInfo(); bi.dbg.waitMs = w.waitMs; bi.dbg.timedOut = w.timedOut; bi.dbg.nudged = w.nudged; return bi; }
+  function sweep(cb) {   // 逐一點事件清單裡前幾個不同的事件（公開版其他事件的研究表是點到才下載），等畫面屬於它之後各量一次
     var btns = Array.prototype.slice.call(document.querySelectorAll("#tab-scenario .ces-pick")), seen = {}, out = [], i = 0;
     (function next() {
       if (i >= btns.length || out.length >= 6) return cb(out);
       var b = btns[i++]; b.click(); var id = window.cesSel;
       if (seen[id]) return next();
       seen[id] = 1;
-      var t1 = Date.now();   // 公開版其他事件的研究表是點到才下載、圖在下一個畫面才畫：等圖畫好（或確定這個事件沒有這張圖）再量
-      (function wait() {
-        var T = GFD.casestudy.tables[id], fig = document.querySelector('[data-viz="cs-pre"]');
-        var ready = T && ((fig && fig.querySelector("svg line.vz-ref")) || (!fig && !document.querySelector("#tab-scenario .loading")));
-        if (ready || Date.now() - t1 > 6000) setTimeout(function () { out.push(baseInfo()); next(); }, 150); else setTimeout(wait, 100);
-      })();
+      csWait(id, function (w) { out.push(infoAfter(id, w)); next(); });
     })();
+  }
+  function burst(cb) {   // 快切：不等畫面，連續點清單最後面 4 個不同的事件（多半還沒下載過）；等穩定後，畫面要屬於最後點的那個
+    var btns = Array.prototype.slice.call(document.querySelectorAll("#tab-scenario .ces-list .ces-pick")).reverse(), seen = {}, ids = [];
+    for (var k = 0; k < btns.length && ids.length < 4; k++) {
+      var t = btns[k].textContent; if (seen[t]) continue; seen[t] = 1; btns[k].click(); ids.push(window.cesSel);
+    }
+    var last = window.cesSel;
+    csWait(last, function (w) { var bi = infoAfter(last, w); bi.burst = ids; cb(bi); });
   }
   function measure() {
     var tab = document.getElementById(CFG.tab);
@@ -228,7 +256,7 @@ PROBE = r"""<script>
       var now = first();
       if ((now && now !== before) || Date.now() - t1 > 10000) {
         var ok = now && now !== before;
-        setTimeout(function () { var fa = document.querySelectorAll("#tab-scenario [data-viz]").length; sweep(function (sw) { finish({ before: before, after: now, ok: !!ok, figsAfter: fa, sweep: sw }); }); }, 500);
+        setTimeout(function () { var fa = document.querySelectorAll("#tab-scenario [data-viz]").length; sweep(function (sw) { burst(function (bu) { finish({ before: before, after: now, ok: !!ok, figsAfter: fa, sweep: sw, burst: bu }); }); }); }, 500);
       } else setTimeout(wait, 100);
     })();
   }
@@ -288,7 +316,16 @@ def judge(spec, res, width):
         fails.append(f"點前 10 大的橫條沒有換事件：{res['click']}")
     if any(f.get("baseline") for f in spec["figs"]):
         # 事前訊號圖的基準線：線的位置、線上的標籤、提示框、「怎麼讀」、表上方那句都等於「目前這個事件」JSON 的 any_month.drop_all（一位小數）；至少測兩個事件
-        infos = [res.get("base0") or {}] + list((res.get("click") or {}).get("sweep") or [])
+        ck = res.get("click") or {}
+        infos = [res.get("base0") or {}] + list(ck.get("sweep") or []) + ([ck["burst"]] if ck.get("burst") else [])
+        if not ck.get("burst") or len(set(ck["burst"].get("burst") or [])) < 3:
+            fails.append(f"快切測試沒有跑（至少連點 3 個不同事件）：{(ck.get('burst') or {}).get('burst')}")
+        for i in infos:
+            d = i.get("dbg") or {}
+            if d.get("timedOut"):
+                fails.append(f"事件 {i.get('id')}：等了 {d.get('waitMs')}ms，畫面還不屬於這個事件或圖沒畫好（畫面現況 {d}）")
+            elif i and i.get("titleOk") is False:
+                fails.append(f"事件 {i.get('id')}：畫面上的事件標題是 {d.get('title')!r}，不屬於這個事件")
         withchart = [i for i in infos if i.get("has") and i.get("want") is not None]
         if len({i["id"] for i in withchart}) < 2:
             fails.append(f"基準線只測到 {len({i['id'] for i in withchart})} 個有圖的事件（至少 2 個）：{[i.get('id') for i in infos]}")
