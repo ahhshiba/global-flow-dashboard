@@ -611,7 +611,7 @@ TABS.cot = lazyTab("cot", (root) => {
 
   // (b) 標的熱度表
   const c2 = card({ title: "標的熱度：現在熱錢在哪裡", span: 12,
-    sub: "淨部位＝多單 − 空單（不含價差部位）；3 年百分位 ≥ 90 加實線框（擁擠做多）、≤ 10 加虛線框（擁擠做空）。資產管理（Asset Manager）只有金融期貨有。" });
+    sub: "淨部位＝多單 − 空單（不含價差部位）；3 年百分位 ≥ 90＝擁擠做多（圖上紅點；「看數字」的表裡加實線框）、≤ 10＝擁擠做空（藍點；表裡加虛線框）。資產管理（Asset Manager）只有金融期貨有。" });
   c2.body.append(h("p", { class: "ces-warn cot-warn" }, ...emNums(T.n_sig === 0
     ? "擁擠不代表接下來會反轉或延續，歷史上看不出來（見下方檢定）。" : T.verdict)), cvzHeatBlock(S),   // 圖＋看到什麼＋「看數字」（原表 cotHeat，點開）：23v-viz.js
   h("p", { class: "note" }, "會議看法對照（只引用檢定，不是建議）：", ...emNums(S.meeting)));
