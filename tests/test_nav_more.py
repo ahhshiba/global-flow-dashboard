@@ -312,6 +312,7 @@ def check_layout(root):
         ("primary 全是不認得的 id", 'primary = ["nope"]\n', ids, False, True),
         ("漏列／未知／重複", 'primary = ["overview", "overview", "ghost"]\n[[more]]\nlabel = "甲"\ntabs = ["fx", "overview", "fx"]\n', ["overview"], True, True),
         ("primary 已含全部", "primary = [" + ",".join(f'"{i}"' for i in ids) + "]\n", ids, False, False),
+        ("只有重複的 id（其他都對）", "primary = [" + ",".join(f'"{i}"' for i in ids) + ',"fx","fx"]\n', ids, False, True),
     ):
         html, logs = page(text)
         got = row_ids(html)
@@ -324,6 +325,10 @@ def check_layout(root):
         if len(re.findall(r'<button role="tab" id="t-', html)) != 15:
             bad.append(f"{name}：分頁鈕不是 15 顆")
         warns.append(logs)
+        if name in ("漏列／未知／重複", "只有重複的 id（其他都對）") and (not logs or "重複" not in logs[0]):
+            bad.append(f"{name}：重複的 id 要在警告裡提到（{logs}）")
+        if name == "只有重複的 id（其他都對）" and logs and ("不認得" in logs[0] or "漏列" in logs[0] or "'fx'" not in logs[0]):
+            bad.append(f"{name}：警告應只提到重複的 'fx'（{logs}）")
         if name == "漏列／未知／重複":
             panel = html.split('id="tabs-panel"', 1)[1]
             if panel.count('<div class="tabs-group">') != 1 or "ghost" not in logs[0] or "漏列" not in logs[0]:

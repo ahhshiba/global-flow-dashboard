@@ -2138,3 +2138,16 @@ button.linkish.viz-nm { color: var(--accent); }
 .viz-sel .viz-nm { font-weight: 600; }
 .viz-row.viz-sel:not(.viz-head):hover { background: var(--accent-soft); }
 .viz-sel .viz-sub, .viz-sel .viz-rk, .viz-sel .viz-na { color: var(--ink-2); }
+
+/* 11-30 小修 */
+/* 熱錢部位「事前登記的檢定」圖：窄螢幕每個點留 9px，容器放不下就在圖自己的框裡橫向捲動（整頁不捲） */
+.cvz-plot.cvz-scrollx { overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; contain: inline-size; }
+.cvz-swipe { margin: 4px 0 0; font-weight: 600; color: var(--ink); }
+/* 事件研究「事前訊號」：每一列自己的小刻度＋全體平常比例的淡色虛線＋圖例的兩個小方塊 */
+.vz-chart svg line.vz-tick-halo { stroke: var(--surface); stroke-width: 5px; stroke-linecap: round; }
+.vz-chart svg line.vz-tick { stroke: var(--ink); stroke-width: 2.5px; stroke-linecap: round; }
+.vz-chart svg line.vz-ref.vz-ref-faint { stroke: var(--line-strong); stroke-width: 1px; stroke-dasharray: 4 3; }
+.vz-sw.vz-sw-tick { width: 3px; height: 14px; margin: 0 4px; border-radius: 1px; background: var(--ink); }
+.vz-sw.vz-sw-line { width: 16px; height: 0; border-radius: 0; border-top: 1.5px dashed var(--line-strong); background: none; }
+/* 推論檢定 B：「反方向不檢定」那一句後面緊接的常駐說明 */
+.it-revnote { font-weight: 600; color: var(--ink); }

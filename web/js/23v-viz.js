@@ -228,16 +228,20 @@ function cvzTestChart(host, S, st) {
   const T = S.test, inst = Object.fromEntries(S.insts.map((x) => [x.id, x]));
   const cells = [...T.cells, ...T.pooled].filter((c) => c.p != null).sort((a, b) => a.p - b.p);
   const m = cells.length, M = T.m || m, q = st.q;
-  const W = Math.max(280, host.clientWidth || 640), narrow = W < 560;
-  const mt = 20, PH = narrow ? 210 : 270, mb = 36, ml = 40, mr = 14, pw = W - ml - mr, H = mt + PH + mb;
+  const Wh = Math.max(280, host.clientWidth || 640), mt = 20, mb = 36, ml = 40, mr = 14;
+  /* 窄螢幕：每個點至少留 9px 的間距（91 個點擠在 390px 會疊成一團）；容器放不下就把圖撐寬，在圖自己的容器裡橫向捲動（整頁不捲），並顯示「左右滑動看全部」 */
+  const need = ml + mr + (m + 1) * 9, scroll = Wh < need, W = scroll ? need : Wh;
+  const PH = 270, pw = W - ml - mr, H = mt + PH + mb;
+  host.classList.toggle("cvz-scrollx", scroll);
+  if (st.hint) st.hint.hidden = !scroll;
   const X = (r) => ml + (r / (m + 1)) * pw, Y = (p) => mt + (1 - p) * PH;
-  const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", class: "cvz-svg", "data-viz-svg": "cot-test",
+  const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", class: "cvz-svg", "data-viz-svg": "cot-test", ...(scroll ? { width: W, style: `width:${W}px;max-width:none` } : {}),
     "aria-label": `${m} 組檢定的 p 值由小到大排開，與 Benjamini–Hochberg 門檻線（q = ${st.qs}）` });
   for (const v of [0, 0.25, 0.5, 0.75, 1]) {
     svg.append(sv("line", { x1: ml, x2: ml + pw, y1: Y(v), y2: Y(v), class: v === 0 ? "cvz-zero" : "cvz-grid" }));
     svg.append(sv("text", { x: ml - 6, y: Y(v) + 4, "text-anchor": "end", class: "cvz-ax" }, fmtAxis(v)));
   }
-  const xt = narrow ? [1, 45, m] : [1, 20, 40, 60, 80, m];
+  const xt = [1, 20, 40, 60, 80, m];
   for (const r of xt) svg.append(sv("text", { x: X(r), y: mt + PH + 15, "text-anchor": "middle", class: "cvz-ax" }, String(r)));
   svg.append(sv("text", { x: ml + pw / 2, y: H - 5, "text-anchor": "middle", class: "cvz-axt" }, `排名（p 由小到大，共 ${m} 組）`));
   svg.append(sv("text", { x: ml - 6, y: 9, "text-anchor": "end", class: "cvz-axt" }, "p 值"));
@@ -251,13 +255,13 @@ function cvzTestChart(host, S, st) {
   }
   const lab = (txt, x, y, anc) => svg.append(sv("text", { x, y, "text-anchor": anc, class: "cvz-reflab" }, txt));
   const bhx = X(M) - 4;
-  if (q != null) lab(narrow ? "BH 門檻" : `BH 門檻（q = ${st.qs}）：要在這條線以下才成立`, Math.min(ml + pw, bhx), Y(q) - 9, "end");
-  lab("未校正 p = 0.05", X(narrow ? 22 : 13), Y(0.05) - 5, "start");
+  if (q != null) lab(`BH 門檻（q = ${st.qs}）：要在這條線以下才成立`, Math.min(ml + pw, bhx), Y(q) - 9, "end");
+  lab("未校正 p = 0.05", X(13), Y(0.05) - 5, "start");
   const dots = cells.map((c, k) => {
     const x = X(k + 1), y = Y(c.p);
     const pooled = c.inst === "_pool", sig = !!c.sig;
-    const el = pooled ? sv("circle", { cx: x, cy: y, r: narrow ? 4 : 5, class: "cvz-mark cvz-dot cvz-pool", style: "fill:var(--surface);stroke:var(--ink);stroke-width:2" })
-      : sv("circle", { cx: x, cy: y, r: narrow ? 3 : 4, class: `cvz-mark cvz-dot${sig ? " cvz-sig" : ""}`, style: `fill:${sig ? "var(--ink)" : "var(--s1)"};stroke:var(--surface);stroke-width:1.2` });
+    const el = pooled ? sv("circle", { cx: x, cy: y, r: 5, class: "cvz-mark cvz-dot cvz-pool", style: "fill:var(--surface);stroke:var(--ink);stroke-width:2" })
+      : sv("circle", { cx: x, cy: y, r: 4, class: `cvz-mark cvz-dot${sig ? " cvz-sig" : ""}`, style: `fill:${sig ? "var(--ink)" : "var(--s1)"};stroke:var(--surface);stroke-width:1.2` });
     svg.append(el);
     return { c, x, y, el, rank: k + 1 };
   });
@@ -303,15 +307,18 @@ function cvzTestChart(host, S, st) {
 function cvzTestBlock(S) {
   const T = S.test, mq = /q\s*=\s*([0-9.]+)/.exec((T.prereg && T.prereg.multiple) || ""), st = { q: mq ? Number(mq[1]) : null, qs: mq ? mq[1] : "—" };
   const plot = h("div", { class: "chart cvz-plot" });
+  st.hint = h("p", { class: "cvz-note cvz-swipe" }, "左右滑動看全部（只有這張圖會橫向捲動，整頁不會動）。");
+  st.hint.hidden = true;
   mount(plot, () => cvzTestChart(plot, S, st));
+  const box = h("div", { class: "cvz-testbox" }, plot, st.hint);
   const inst = Object.fromEntries(S.insts.map((x) => [x.id, x]));
   const cells = [...T.cells, ...T.pooled].filter((c) => c.p != null).sort((a, b) => a.p - b.p), c0 = cells[0];
   const side = { hi: "高檔 ≥ 90", lo: "低檔 ≤ 10" };
   const seen = c0 ? `p 最小的一格是 ${c0.inst === "_pool" ? "全部標的合併" : inst[c0.inst].name}・${side[c0.side]}・之後 ${c0.h} 週（${c0.n} 次）：p ${fmtNum(c0.p, 2)}，校正後 q ${fmtNum(c0.q, 2)}`
     + `${st.q != null ? (c0.q > st.q ? `，仍在成立門檻 ${st.qs} 之上` : `，在成立門檻 ${st.qs} 以下`) : ""}；未校正 p ≤ 0.05 的有 ${T.n_raw05} 組，純運氣預期約 ${T.expect05} 組；校正後成立 ${T.n_sig} 組。` : "沒有可檢定的格子。";
-  return cvzBlock({ id: "cot-test", plot,
+  return cvzBlock({ id: "cot-test", plot: box,
     how: `每個圓點是一格比較（${T.n_inst} 個標的 × 高／低檔 × 4／13 週，加合併格，共 ${T.m} 組），由 p 最小排到最大。斜線是 Benjamini–Hochberg 門檻：第 k 小的 p 要落在這條線以下才算成立；細橫線＝未校正的 p = 0.05。如果全是運氣，p 值排開後會大致沿著對角線；真有訊號的格子會掉到最左下角、貼近或低於斜線。`,
-    legend: cvzLegend([["dot", "var(--s1)", "單一標的的一格"], ["ring", "var(--ink)", "全部標的合併格"], ["line", "var(--ink)", `BH 門檻（q = ${st.qs}）`], ["line", "var(--muted)", "p = 0.05（未校正）"],
+    legend: cvzLegend([["dot", "var(--s1)", "單一標的的一格"], ["ring", "var(--ink)", "全部標的合併格"], ...(st.q != null ? [["line", "var(--ink)", `BH 門檻（q = ${st.qs}）`]] : []), ["line", "var(--muted)", "p = 0.05（未校正）"],
       ...(cells.some((c) => c.sig) ? [["dot", "var(--ink)", "校正後成立的格子"]] : [])]),
     notes: [h("p", { class: "cvz-note" }, `另有 ${T.n_small} 格事件數 < 5，沒有檢定，不在圖上。`)],
     seen, table: cotTest(S), tableLabel: "看數字：每一格的延續方向平均、隨機範圍、p" });
@@ -325,7 +332,7 @@ function cvzEnvBlock(S, NT, ulNode, tableNode) {
   const t = linTicks(lo, hi, 4);
   const spec = {
     id: "cot-env", aria: "6 種環境下四大市場淨部位占未平倉比的中位數（只用平時的週）", rows, lo: t.min, hi: t.max, ticks: t.ticks, zero: true, padL: 34, padR: 34, labelW: 214, rowH: 38, rowHn: 34, minPanel: 150,
-    tickFmt: (v) => fmtAxis(v) + "%",
+    tickFmt: (v) => (v === 0 ? "0%" : fmtSigned(v, Number.isInteger(v) ? 0 : 1, "%")),   // 和棒子旁的數值標籤同一個格式化函式（負號用「−」，不是 ASCII 的「-」）
     panels: S.markets.map((m) => ({ id: m.id, name: m.name, color: COT_COLOR[m.id] })),
     draw(g, row, c) {
       const v = row.g.markets[c.panel.id].median;
@@ -419,13 +426,15 @@ function cvzSizeBlock(S, tableNode, noteNodes) {
 }
 
 /* ═══ 8. 對沖基金業整體：多、空各占淨資產多少（有多空兩邊的市場）═══ */
+/* 「其他」那一列的完整名稱是「其他（含商品，拆不開）」；列標籤不能只剩「其他」（會被當成商品），所以改成「其他（含商品）」 */
+const cvzHfName = (m) => (m.id === "other" ? "其他（含商品）" : m.name.split("（")[0]);
 function cvzHfOverview(S) {
   const ms = S.markets.filter((m) => m.latest && m.short && m.net && m.id !== "ird" && m.id !== "cash");
   if (!ms.length) return null;
-  const rows = ms.map((m) => { const parts = m.name.split("（"); return { label: parts[0], sub: `淨 ${hfP(m.latest.net)}`, m }; });
+  const rows = ms.map((m) => ({ label: cvzHfName(m), sub: `淨 ${hfP(m.latest.net)}`, m }));
   const mx = Math.max(...ms.map((m) => Math.max(m.latest.long, m.latest.short))), t = linTicks(0, mx, 4);
   const spec = {
-    id: "hf-overview", aria: `${S.latest_q} 對沖基金業整體：${ms.map((m) => m.name.split("（")[0]).join("、")}的多方、空方占淨資產`, rows, panels: [{ id: "all" }], lo: 0, hi: t.max, ticks: t.ticks, labelW: 118, padL: 4, padR: 84, rowH: 44,
+    id: "hf-overview", aria: `${S.latest_q} 對沖基金業整體：${ms.map(cvzHfName).join("、")}的多方、空方占淨資產`, rows, panels: [{ id: "all" }], lo: 0, hi: t.max, ticks: t.ticks, labelW: 118, padL: 4, padR: 84, rowH: 44,
     tickFmt: (v) => `${fmtAxis(v)}%`,
     draw(g, row, c) {
       const x = row.m.latest;
@@ -439,7 +448,7 @@ function cvzHfOverview(S) {
   const plot = h("div", { class: "chart cvz-plot" });
   mount(plot, () => cvzPanels(plot, spec));
   const byL = ms.slice().sort((a, b) => b.latest.long - a.latest.long), byS = ms.slice().sort((a, b) => b.latest.short - a.latest.short);
-  const nm = (m) => m.name.split("（")[0];
+  const nm = cvzHfName;
   const seen = `${S.latest_q} 多方占淨資產最多的是 ${byL.slice(0, 2).map((m) => `${nm(m)} ${hfP(m.latest.long)}`).join("、")}；空方最多的是 ${byS.slice(0, 2).map((m) => `${nm(m)} ${hfP(m.latest.short)}`).join("、")}。`;
   const skip = S.markets.filter((m) => !ms.includes(m)).map((m) => m.id);
   const why = [skip.includes("ird") ? "利率衍生品（用 10 年期約當名目計，金額極大，另列一行）" : null, skip.includes("cash") ? "現金（只有持有、沒有空方）" : null,
@@ -450,6 +459,7 @@ function cvzHfOverview(S) {
   return cvzBlock({ id: "hf-overview", plot, title: "一張圖看五大市場：多方、空方各放了淨資產的多少",
     how: "每一列是一個市場，兩條長條＝全體合格對沖基金的多方曝險、空方曝險，各自除以淨資產合計。多和空加起來可以遠超過 100%：這是名目曝險不是風險，多空也常是同一筆交易的兩腳（見上面「先看限制」）。",
     legend: cvzLegend([["line", HF_COL.long, "多方（漲了會賺的曝險）"], ["line", HF_COL.short, "空方（跌了會賺的曝險）"]]),
-    notes: why.length ? [h("p", { class: "cvz-note" }, `不在這張圖裡：${why.join("、")}；見下面各列。「其他」是 OFR 拆不開的一整類，不是商品。`)] : [],
+    notes: why.length || ms.some((m) => m.id === "other") ? [h("p", { class: "cvz-note" }, (why.length ? `不在這張圖裡：${why.join("、")}；見下面各列。` : "")
+      + (ms.some((m) => m.id === "other") ? "「其他」裡含商品，但官方統計拆不開，所以不能當成商品曝險來看。" : ""))] : [],
     seen, table: tbl, tableLabel: "看數字：各市場的多方、空方、淨" });
 }

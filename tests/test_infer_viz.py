@@ -67,6 +67,8 @@ STAGE = r"""
     X.limits.itA = lims.length > 0 && vis(lims[0]);
     X.limits.itB = lims.length > 1 && vis(lims[1]);
     X.vizreg = vis(tab.querySelector(".inf-vizreg"));
+    // 2026-11-30：檢定 B「反方向不檢定，只是描述。」後面緊接的常駐說明（每個含這句話的 li 各一個）
+    X.rev = Array.prototype.filter.call(tab.querySelectorAll(".it-revnote"), vis).map(function (e) { return e.parentNode.textContent; });
     Array.prototype.forEach.call(tab.querySelectorAll("details"), function (d) { d.open = true; });
     setTimeout(function () {
       FIGS.forEach(function (id) {
@@ -90,6 +92,7 @@ def make_probe():
 
 
 PROBE = make_probe()
+REV_WANT = []      # data_checks 從 tests.json 填：[(含「反方向不檢定」的描述, 各家自己的檢定數)]，judge 用來比對頁面上的常駐說明
 
 
 def judge(res):
@@ -134,6 +137,15 @@ def judge(res):
             f.append(f"限制沒有常駐：{k}")
     if not X.get("vizreg"):
         f.append("圖用資料（只為呈現）的說明沒有常駐在分頁最上面")
+    got = X.get("rev") or []
+    if not REV_WANT or len(got) != len(REV_WANT):
+        f.append(f"檢定 B「反方向不檢定」後面的常駐說明有 {len(got)} 個（tests.json 裡有 {len(REV_WANT)} 句）")
+    for txt, (_, n) in zip(got, REV_WANT):
+        tag = "反方向不檢定，只是描述。"
+        note = f"反方向沒有事前登記檢定，而且一次看了 {n} 家，其中一家看起來顯著在運氣範圍內；不能當成「跟它反著做」的依據。"
+        i = txt.find(tag)
+        if i < 0 or txt[i + len(tag):].strip() != note:
+            f.append(f"常駐說明沒有緊接在「{tag}」後面或文字不對：{txt[-80:]!r}")
     return f
 
 
@@ -144,6 +156,8 @@ def data_checks(root):
     TT = json.loads((root / "docs" / "data" / "infer_tests.json").read_text(encoding="utf-8"))
     V = S.get("viz") or {}
     VT = V.get("tests") or {}
+    REV_WANT[:] = [(t, sum(1 for x in tests if str(x["id"]).startswith("inst_"))) for blk in (TT["B"], TT["B"].get("ext") or {}) for tests in [blk.get("tests") or []]
+                   for t in blk.get("seen", []) if "反方向不檢定" in t]
     if not VT:
         return [f"viz.tests 是空的：{V.get('tests_why')}"]
     sc = VT["scatter"]

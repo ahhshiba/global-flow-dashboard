@@ -852,8 +852,8 @@ web/                版面、樣式、前端程式（純 SVG 圖表，無外部�
 
 「推論」分頁的兩段（`window.INFER_SECTIONS`：id `leadlag` order 20、id `rotation` order 50；分頁骨架在 `web/js/28-infer.js`）。判準（假說、組別、窗口、區塊長度、重排次數、種子、等級規則、可得性延遲）寫在模組最前面，**先 commit 再跑**；跑過之後的更動記在 `POST_REG_CHANGES`、頁面常駐揭露。
 - 檢定 A：熱錢部位變化 vs 前一期（追價）／下一期（領先）／公布後第一期（外人能用）的報酬相關。16 組：Form PF 合計 5 組（季）、CFTC 對沖基金口徑 5 組與大型投機客口徑 5 組（週，兩個口徑不接）、13F 11 家淨買進 1 組（年）。區塊重排 2000 次、AR(1) 隨機對照 500 條、BH（q = 0.10）。
-- 檢定 B：13F 各產業主動變化（`inst13f_profiles.decompose`）的排名 vs 13F 公布後（隔年 3 月起）12 個月「產業 ETF − S&P 500」報酬排名的 rank IC；8 個產業對得到既有日線（醫療、通訊、房地產沒有序列，沒納入）；每年打亂產業標籤 2000 次；主要 1 ＋次要 14 個一起 BH。
-- 輸入全在 `data/`（不連網）；輸出 `data/infer/tests.json`（build 放成延後載入鍵 `infer_tests`）。analyze 時輸入指紋沒變就沿用（< 1 秒），失敗只記 SOFT_FAILS。
+- 檢定 B：13F 各產業主動變化（`inst13f_profiles.decompose`）的排名 vs 13F 公布後（隔年 3 月起）12 個月「產業 ETF − S&P 500」報酬排名的 rank IC；主要結果只用 8 個產業（登記時對得到既有日線的那 8 個）；醫療 XLV、通訊與網路媒體 XLC、房地產 XLRE 是登記後才補抓的日線（登記後的更動 2），另外並列「11 個產業版」（同樣 15 個檢定＋反向檢查，自成一族做 BH；XLC 2018-06、XLRE 2015-10 上市以前的窗口那個產業照實缺），不取代主要結果；每年打亂產業標籤 2000 次；主要 1 ＋次要 14 個一起 BH。
+- 輸入幾乎全在 `data/`；**唯一會連網的是 XLV／XLC／XLRE 三檔日線**（`refresh_sectors`，Yahoo，另存 `data/raw/infer_sectors.json`）：`analyze` 時快取上次成功超過 7 天（而且上次嘗試超過 20 小時）才重抓，`GFD_INFER_OFFLINE=1` 一律不連網，失敗只記 SOFT_FAILS 並保留舊資料。所以 `analyze` 對 `data/raw/` 不是純唯讀。（`gfd/infer_tests.py` 的 `INFER_SECTORS_CACHE` 旁註解寫「analyze 只讀，超過 7 天且不是 GFD_INFER_OFFLINE=1 才更新」，前半句容易讀成純唯讀；那個檔改一個字就會讓 tests.json 的輸入指紋變、整份重算，所以註解不動，以這一段為準。）輸出 `data/infer/tests.json`（build 放成延後載入鍵 `infer_tests`）。analyze 時輸入指紋沒變就沿用（< 1 秒），失敗只記 SOFT_FAILS。
 - 指令：`python3 -m gfd.infer_tests [--force]／--md／--selftest`；網頁測試 `python3 tests/test_infer_tests_sections.py`（找不到 `#tab-infer` 時在頁面上建臨時容器測）。
 
 ## 推論分頁的圖（2026-11-28，規格 R，`web/js/28v-infer-viz.js`）

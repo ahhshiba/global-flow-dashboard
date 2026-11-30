@@ -58,6 +58,15 @@ STAGE = r"""
       r.legend = el.querySelectorAll(".cvz-legend > span").length;
       r.dots = el.querySelectorAll("circle.cvz-dot").length; r.bars = el.querySelectorAll("path.cvz-bar").length; r.marks = el.querySelectorAll(".cvz-mark").length;
       r.vals = Array.prototype.map.call(el.querySelectorAll("text.cvz-val"), function (t) { return t.textContent; });
+      // 2026-11-30 小修：列標籤、軸刻度文字、檢定圖的點距／捲動／圖例
+      r.labs = Array.prototype.map.call(el.querySelectorAll("text.cvz-lab"), function (t) { return t.textContent; });
+      r.axis = Array.prototype.map.call(el.querySelectorAll("text.cvz-ax"), function (t) { return t.textContent; });
+      var xs = Array.prototype.map.call(el.querySelectorAll("circle.cvz-dot"), function (c) { return Number(c.getAttribute("cx")); }).sort(function (a, b) { return a - b; });
+      r.dotGap = xs.length > 1 ? Math.min.apply(null, xs.slice(1).map(function (x, i) { return x - xs[i]; })) : null;
+      var scx = el.querySelector(".cvz-plot.cvz-scrollx"), swp = el.querySelector(".cvz-swipe");
+      r.scrollx = !!scx; r.scrollOverflow = !!scx && scx.scrollWidth > scx.clientWidth + 1; r.swipeShown = !!swp && !swp.hidden && swp.getClientRects().length > 0;
+      r.bhLine = !!el.querySelector("line.cvz-bh");
+      r.legendTxt = Array.prototype.map.call(el.querySelectorAll(".cvz-legend > span"), function (s) { return s.textContent; });
       r.smalls = el.querySelectorAll("text.cvz-small").length;
       r.sw0 = document.documentElement.scrollWidth;
       var det = el.querySelector("details[data-viz-table]");
@@ -100,6 +109,7 @@ STAGE = r"""
     L.sizeNote = any("[data-viz=hf-size] .note", "會低估");
     L.stratNote = any(".hf-sec .note", "OFR 原文");
     L.ovNote = any("[data-viz=hf-overview] .cvz-note", "不在這張圖裡");
+    L.ovOther = any("[data-viz=hf-overview] .cvz-note", "「其他」裡含商品，但官方統計拆不開，所以不能當成商品曝險來看");
     L.envSeen = any("[data-viz=cot-env] li", "樣本少");
     // 以前 c3.body.append(null) 會在危機卡裡寫出一行文字「null」：卡片裡任何元素自己的文字節點只有「null」都算失敗
     // （分頁最上面稽核橫條的明細裡也有一個「null」，是 76-audit.js 的，不在這一組範圍，所以只掃 .card）
@@ -194,7 +204,8 @@ def expect(root):
     def tt(c):
         u = " bp" if c["unit"] == "bp" else "σ" if c["unit"] == "σ" else "%"
         return [("全部標的合併" if c["inst"] == "_pool" else inst[c["inst"]]["name"]), fsigned(c["mean"], 2, u), fnum(c["hit"], 0) + "%", f"{fsigned(c['null_lo'], 2)}～{fsigned(c['null_hi'], 2)}", fnum(c["p"], 2), fnum(c["q"], 2)]
-    E["cot-test"] = dict(dots=len(cells), legend=4, tbl=("test", [2 * len(ids)]), tips=[tt(cells[k]) + [f"{k + 1}／{len(cells)}"] for k in PICK["cot-test"]])
+    mq = re.search(r"q\s*=\s*([0-9.]+)", (S["test"].get("prereg") or {}).get("multiple") or "")
+    E["cot-test"] = dict(q=bool(mq), dots=len(cells), legend=4, tbl=("test", [2 * len(ids)]), tips=[tt(cells[k]) + [f"{k + 1}／{len(cells)}"] for k in PICK["cot-test"]])
     # 4. 平時走向環境
     g = S["normal"]["groups"]
     E["cot-env"] = dict(bars=len(g) * 4, legend=4, tbl=("env", [len(g)]), smalls=sum(1 for x in g if x.get("small")),
@@ -202,7 +213,7 @@ def expect(root):
                         vals=[fsigned(x["markets"][m["id"]]["median"], 1, "%") for x in g for m in S["markets"]])
     # 5. 五大市場多空
     ms = [m for m in H["markets"] if m.get("latest") and m.get("short") and m.get("net") and m["id"] not in ("ird", "cash")]
-    E["hf-overview"] = dict(bars=len(ms) * 2, legend=2, tbl=("ov", [len(ms)]),
+    E["hf-overview"] = dict(other=any(m["id"] == "other" for m in ms), bars=len(ms) * 2, legend=2, tbl=("ov", [len(ms)]),
                             tips=[[ms[k]["name"], hp(ms[k]["latest"]["long"]), hp(ms[k]["latest"]["short"]), hp(ms[k]["latest"]["net"])] for k in PICK["hf-overview"]],
                             vals=[f"多 {hp(m['latest']['long'])}" for m in ms] + [f"空 {hp(m['latest']['short'])}" for m in ms])
     # 6. 聯準會
@@ -265,6 +276,24 @@ def judge(res, E):
         for w in e.get("vals", []):
             if w not in r["vals"]:
                 f.append(f"{id_}：圖上的數值標籤沒有 {w!r}（現有 {r['vals'][:6]}…）")
+        if id_ == "hf-overview" and e.get("other") and ("其他（含商品）" not in r["labs"] or "其他" in r["labs"]):
+            f.append(f"{id_}：「其他」那一列的標籤要寫成「其他（含商品）」，不能縮成「其他」（現有 {r['labs']}）")
+        if id_ == "cot-env":
+            bad_ax = [t for t in r["axis"] if re.match(r"^-\d", t)]
+            if bad_ax or not any(t.startswith("−") for t in r["axis"]):
+                f.append(f"{id_}：軸刻度負號要和數值標籤一樣用「−」，不能是 ASCII「-」（現有 {r['axis']}）")
+        if id_ == "cot-test":
+            narrow = res["cw"] <= 720
+            if r["dotGap"] is None or r["dotGap"] < 8:
+                f.append(f"{id_}：相鄰兩點的水平間距 {r['dotGap']}px（要 ≥ 8px，每個點都要分得開）")
+            if narrow and not (r["scrollx"] and r["scrollOverflow"] and r["swipeShown"]):
+                f.append(f"{id_}：窄螢幕要在圖自己的框裡橫向捲動並顯示「左右滑動看全部」（scrollx {r['scrollx']}、可捲 {r['scrollOverflow']}、提示 {r['swipeShown']}）")
+            if not narrow and (r["scrollx"] or r["swipeShown"]):
+                f.append(f"{id_}：寬螢幕不該出現捲動框或「左右滑動」提示")
+            if not r["bhLine"] and e["q"]:
+                f.append(f"{id_}：門檻線（BH）沒畫出來")
+            if any("BH 門檻" in t for t in r["legendTxt"]) != bool(e["q"]):
+                f.append(f"{id_}：q 解析得到（{e['q']}）時圖例才要有「BH 門檻」一項（現有 {r['legendTxt']}）")
         if r.get("kbd", 0) < 5:
             f.append(f"{id_}：方向鍵沒有叫出提示框")
         if r.get("low"):
@@ -286,7 +315,7 @@ def judge(res, E):
     L = V.get("limits") or {}
     names = {"cotLimits": "先看限制＋檢定結論", "postReg": "登記後的改動（POST_REG_CHANGES）", "verdictWarn": "檢定卡的結論警語", "tableNote": "危機表「不是價格漲跌」", "basisTrade": "平時走向的基差交易提醒",
              "cmpOnly": "危機三段並排「只能逐段看」", "cmpSmall": "危機組「只有 3 段」", "crisisNote": "危機圖的口徑提醒", "hfLimits": "對沖基金業整體的先看限制", "fedStop": "聯準會「已停止更新」",
-             "sizeNote": "規模分群「債權人數會低估」", "stratNote": "策略分群 OFR 原文說明", "ovNote": "五大市場圖「不在這張圖裡」", "envSeen": "環境分組「樣本少」", "noNullText": "頁面上沒有多餘的「null」文字"}
+             "sizeNote": "規模分群「債權人數會低估」", "stratNote": "策略分群 OFR 原文說明", "ovNote": "五大市場圖「不在這張圖裡」", "ovOther": "五大市場圖「其他」裡含商品、不能當成商品曝險", "envSeen": "環境分組「樣本少」", "noNullText": "頁面上沒有多餘的「null」文字"}
     for k, n in names.items():
         if not L.get(k):
             f.append(f"常駐限制被收進點開或看不到：{n}")

@@ -113,6 +113,11 @@ PROBE = r"""<script>
         marks: $$(".viz-bar, .viz-dbar, .viz-post", root).length, how: !!prevSel(root, ".viz-how"), legend: lg ? lg.querySelectorAll(".viz-lg-i").length : 0,
         details: !!det, tables: det ? det.querySelectorAll("table").length : 0, trs: tb ? tb.querySelectorAll("tbody tr").length : 0,
         hover: rows.length ? hover(rows[0]) : null, contrast: lowText(root), visible: root.getClientRects().length > 0, rove: id === "top20" ? rove(root) : null };
+      // 2026-11-30：空心長條是哪幾列（規模排名與跨機構「管理資產規模」要同一個規則）、「怎麼讀」文字
+      o.hollowRows = rows.filter(function (r) { return r.querySelector(".viz-bar.hollow"); }).map(function (r) { return r.querySelector(".viz-nm").textContent; });
+      o.solidRows = rows.filter(function (r) { return r.querySelector(".viz-bar:not(.hollow)"); }).map(function (r) { return r.querySelector(".viz-nm").textContent; });
+      var hw = prevSel(root, ".viz-how"); o.howTxt = hw ? hw.textContent : "";
+      var lgn = lg ? lg.textContent : ""; o.legTxt = lgn;
       out.charts.push(o);
     });
     return out;
@@ -194,6 +199,13 @@ def expected(root):
     """從 JSON 算每家應該有哪些圖、列數多少（獨立於網頁程式）。"""
     P = json.loads((root / "data" / "inst13f" / "profiles.json").read_text(encoding="utf-8"))
     out = {"crash": [len(C["rows"]) for C in P["crash"]], "n_inst": len(P["institutions"]), "inst": {}}
+    # 規模排名（knowledge.json scale.ranking）與跨機構「管理資產規模」（profiles.json alloc_site.table）的空心判斷要一致：口徑不是「基金淨資產／客戶資產」就空心
+    SC = json.loads((root / "data" / "casestudy" / "knowledge.json").read_text(encoding="utf-8"))["scale"]
+    out["scale_hollow"] = sorted(r["label"] for r in SC["ranking"] if r.get("rank") and r["basis"] != "net")
+    out["scale_solid"] = sorted(r["label"] for r in SC["ranking"] if r.get("rank") and r["basis"] == "net")
+    aum = [r for r in P["alloc_site"]["table"] if r.get("aum") and isinstance(r["aum"].get("usd"), (int, float)) and r["aum"].get("label") == "管理資產規模"]
+    out["cross_hollow"] = sorted(r["label"] for r in aum if r["aum"]["basis"] != "基金淨資產／客戶資產")
+    out["cross_solid"] = sorted(r["label"] for r in aum if r["aum"]["basis"] == "基金淨資產／客戶資產")
     np_site = root / "data" / "nport" / "site.json"
     npd = json.loads(np_site.read_text(encoding="utf-8")) if np_site.exists() else {"institutions": []}
     np_ok = {i["key"] for i in npd.get("institutions", []) if any(not q.get("error") for f in i.get("funds", []) for q in f.get("quarters", []))}
@@ -225,6 +237,11 @@ def judge(res, exp, width):
     for cid, n in PAGE_LEVEL.items():
         if ids.count(cid) != n:
             f.append(f"頁面級的圖 {cid} 有 {ids.count(cid)} 張（應有 {n}）")
+    if exp["scale_hollow"] != exp["cross_hollow"] or exp["scale_solid"] != exp["cross_solid"]:
+        f.append(f"JSON 層：規模排名與跨機構規模的實心／空心分法不同（排名 {exp['scale_hollow']}／{exp['scale_solid']}；跨機構 {exp['cross_hollow']}／{exp['cross_solid']}）")
+    ca = [c for c in pg["charts"] if c["id"] == "cross-aum"]
+    if ca and (sorted(ca[0]["hollowRows"]) != exp["cross_hollow"] or sorted(ca[0]["solidRows"]) != exp["cross_solid"]):
+        f.append(f"cross-aum 的空心列 {ca[0]['hollowRows']}／實心列 {ca[0]['solidRows']} 和 JSON 不同（空心應 {exp['cross_hollow']}）")
     crash = [c for c in pg["charts"] if c["id"] == "crash"]
     for c, want in zip(crash, exp["crash"]):
         if c["rows"] != want:
@@ -294,6 +311,10 @@ def judge(res, exp, width):
         c = one("scale-rank")
         if c and c["rows"] != exp["n_inst"]:
             f.append(f"{v['lab']}／scale-rank：{c['rows']} 列（應有 {exp['n_inst']} 家）")
+        if c and (sorted(c["hollowRows"]) != exp["scale_hollow"] or sorted(c["solidRows"]) != exp["scale_solid"]):
+            f.append(f"{v['lab']}／scale-rank：空心列 {c['hollowRows']}／實心列 {c['solidRows']}（應和跨機構規模圖同一個規則：空心＝{exp['scale_hollow']}）")
+        if c and (c["legend"] != 2 or "空心" not in c["howTxt"] or "實心" not in c["howTxt"] or "基金淨資產／客戶資產" not in c["legTxt"] or "其他口徑" not in c["legTxt"]):
+            f.append(f"{v['lab']}／scale-rank：圖例或「怎麼讀」沒寫明實心／空心（圖例 {c['legend']} 項：{c['legTxt'][:40]}）")
     k = res.get("click") or {}
     if not k.get("ok") or not k.get("pressedRow") or not k.get("chip", "").startswith(k.get("name", "\0")) or not (0 < k.get("filtered", 0) < k.get("total", 0)) or k.get("after") != "全部":
         f.append(f"點產業長條沒有篩持股明細／再點沒有取消：{k}")

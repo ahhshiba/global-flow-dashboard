@@ -55,7 +55,8 @@ PAGES = {
     ], persist=[[".ne-notes", "先看這裡"]]),
     "casestudy": dict(hash="casestudy", ready='[data-viz="cs-post"]', tab="tab-scenario", extra_ready='[data-viz^="pfw-"]', figs=[
         dict(id="cs-top10", marks=10, legend=False, rows="GFD.casestudy.top10.segments.length", click=True),
-        dict(id="cs-pre", marks=10, legend=False, rows="GFD.casestudy.tables[GFD.casestudy.default].pre.signals.filter(s => s.last).length"),
+        dict(id="cs-pre", marks=10, legend=False, rows="GFD.casestudy.tables[GFD.casestudy.default].pre.signals.filter(s => s.last).length",
+             ticks="GFD.casestudy.tables[GFD.casestudy.default].pre.signals.filter(s => s.last).map(s => s.base.drop_all)"),
         dict(id="cs-during", marks=15, legend=True, rows="GFD.casestudy.tables[GFD.casestudy.default].during.assets.length"),
         dict(id="cs-post", marks=10, legend=True, rows="GFD.casestudy.tables[GFD.casestudy.default].post.assets.length"),
         dict(id="cs-tic", marks=6, legend=True, rows="(GFD.casestudy.tables[GFD.casestudy.default].post.tic.holders.length + 1)"),
@@ -137,6 +138,22 @@ PROBE = r"""<script>
           hit.dispatchEvent(new PointerEvent("pointerleave", { bubbles: true }));
         });
         if (spec.hits && fig.querySelectorAll(".vz-hit").length !== spec.hits) rec.probs.push("覆蓋層 " + fig.querySelectorAll(".vz-hit").length + " ≠ " + spec.hits);
+        if (spec.ticks) {   // 2026-11-30：每一列一個小刻度＝這個訊號自己的平常比例（JSON base.drop_all）；全體那條線留成淡色虛線；原本常駐的那一句不能動
+          var tk = Array.prototype.slice.call(fig.querySelectorAll("svg line.vz-tick")), gl = Array.prototype.map.call(fig.querySelectorAll("svg line.vz-grid"), function (l) { return Number(l.getAttribute("x1")); });
+          var gx0 = Math.min.apply(null, gl), gx1 = Math.max.apply(null, gl);
+          var gotV = tk.map(function (l) { return (Number(l.getAttribute("x1")) - gx0) / (gx1 - gx0) * 100; }).sort(function (a, b) { return a - b; });
+          var wantV = ev(spec.ticks);
+          if (!Array.isArray(wantV)) rec.probs.push("預期刻度算不出來：" + wantV);
+          else {
+            wantV = wantV.slice().sort(function (a, b) { return a - b; });
+            if (gotV.length !== wantV.length || gotV.some(function (v, i) { return Math.abs(v - wantV[i]) > 0.3; })) rec.probs.push("每列小刻度的位置和 JSON 的 base.drop_all 不同：圖上 " + gotV.map(function (v) { return v.toFixed(1); }) + "／JSON " + wantV);
+          }
+          if (fig.querySelectorAll("svg line.vz-ref.vz-ref-faint").length !== 1) rec.probs.push("全體平常比例的淡色參考線不是 1 條");
+          var rdT = (fig.querySelector(".vz-read") || {}).textContent || "", lgT = (fig.querySelector(".vz-legend") || {}).textContent || "", snT = (fig.querySelector(".vz-seen") || {}).textContent || "";
+          if (rdT.indexOf("刻度＝這個訊號平常的比例") < 0 || rdT.indexOf("條超過刻度才是比平常高") < 0) rec.probs.push("「怎麼讀」沒有說明刻度");
+          if (lgT.indexOf("刻度") < 0 || fig.querySelectorAll(".vz-legend .vz-lg").length < 2) rec.probs.push("圖例沒有刻度這一項");
+          if (snT.indexOf("高於平常不等於有預測力") < 0 || !/只亮過 \d+～\d+ 次/.test(snT)) rec.probs.push("原本常駐的「只亮過 N～M 次，高於平常不等於有預測力」被動到了");
+        }
         // 對比：圖上的文字（SVG）與說明文字
         Array.prototype.forEach.call(fig.querySelectorAll("svg text, .vz-read, .vz-seen, .vz-legend, .vz-read b, .vz-seen b"), function (el) {
           if (!el.getClientRects().length) return;

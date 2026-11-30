@@ -104,7 +104,7 @@ def _json(obj):
 # 分頁列的排法（2026-11-28）：settings/nav.toml 決定哪些分頁常駐、哪些收進「更多 ▾」。
 # web/template.html 的 <!--__NAV_TABS__-->…<!--__NAV_TABS_END__--> 之間是「全部常駐」的 15 顆按鈕（分頁的 id 與名稱以它為準），
 # build 時依設定重排；設定檔不存在、格式錯、primary 是空的 → 回到全部常駐；漏列的分頁歸進「更多」最後一組；不認得的 id 丟掉。
-# 只印一行警告、不中斷 build。按鈕的 id／data-tab／role／aria-controls 一律原樣（許多測試與程式靠它們切分頁）。
+# 只印一行警告、不中斷 build（不認得的 id、重複列的 id、漏列的分頁都會進這一行）。按鈕的 id／data-tab／role／aria-controls 一律原樣（許多測試與程式靠它們切分頁）。
 NAV_TOML = ROOT / "settings" / "nav.toml"
 NAV_MORE_LABEL = "更多"
 _NAV_BLOCK_RE = re.compile(r"<!--__NAV_TABS__-->\n(.*?)<!--__NAV_TABS_END__-->\n", re.S)
@@ -133,7 +133,7 @@ def nav_layout(cfg, all_ids):
         return list(all_ids), [], warns
     if not isinstance(cfg, dict):
         return list(all_ids), [], ["設定不是表格，分頁全部常駐"]
-    seen, dropped = set(), []
+    seen, dropped, dups = set(), [], []
 
     def take(raw, where):
         out = []
@@ -146,6 +146,8 @@ def nav_layout(cfg, all_ids):
             elif t not in seen:
                 seen.add(t)
                 out.append(t)
+            else:
+                dups.append(f"{t!r}")
         return out
 
     primary = take(cfg.get("primary"), "primary")
@@ -169,6 +171,8 @@ def nav_layout(cfg, all_ids):
             groups.append((label.strip(), tabs))
     if dropped:
         warns.append("不認得的分頁 id 已丟掉：" + "、".join(dropped))
+    if dups:
+        warns.append("重複列的分頁 id 已丟掉（以先出現的為準，同時在 primary 與 [[more]] 以 primary 為準）：" + "、".join(dict.fromkeys(dups)))
     missing = [t for t in all_ids if t not in seen]
     if missing:
         warns.append("漏列的分頁歸進「更多」最後一組：" + "、".join(missing))

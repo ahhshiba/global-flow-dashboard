@@ -87,6 +87,14 @@ function itPlot(bars, o) {
   queueMicrotask(() => mount(box, () => itBars(box, bars, o)));
   return box;
 }
+/* 「…最低的是 Bridgewater 12 個月（−0.321…）；登記的是單尾（IC > 0），反方向不檢定，只是描述。」是 gfd/infer_tests.py 產生、存在 tests.json 的字串（不改資料）；
+   顯示時在這一句後面緊接一句常駐說明，免得被聽成「有反向訊號」。家數從 tests 裡「各家自己」的檢定（id 以 inst_ 開頭）數出來，不寫死 */
+const itNInst = (tests) => (tests || []).filter((x) => String(x.id).startsWith("inst_")).length;
+function itSeenLi(t, nInst) {
+  const li = h("li", {}, ...emNums(t));
+  if (String(t).includes("反方向不檢定")) li.append(" ", h("span", { class: "it-revnote" }, `反方向沒有事前登記檢定，而且一次看了 ${nInst || "多"} 家，其中一家看起來顯著在運氣範圍內；不能當成「跟它反著做」的依據。`));
+  return li;
+}
 const itLimits = (lims, post) => h("div", { class: "it-lim" }, h("b", {}, "限制（會改變結論的，常駐）"),
   h("ul", {}, lims.map((t) => h("li", {}, t))),
   h("p", { class: "it-post" }, h("b", {}, "登記後的更動："), post && post.length ? post.join("；") : "無（判準在跑真資料之前先 commit，之後沒有改過）"));
@@ -180,7 +188,7 @@ function itDrawB(host, S) {
     h("p", { class: "ces-warn it-count" }, `一共 ${X.m} 個檢定一起做多重比較校正（BH，q = 0.10）：主要 1 個（等權、12 個月、全部機構）＋次要 ${X.m - 1} 個（3 個月、市值加權、11 家各自、focus 五家）；`
       + `反向檢查（追價）另算 1 個。${X.ext ? `另外並列「加進醫療、通訊、房地產」的版本（登記後的更動 2）再 ${X.ext.m} ＋ 1 個，檢定 B 一共 ${X.n_tests_all} 個。` : ""}只用 13F 公布後的報酬（隔年 3 月起）。判準 ${S.registered} 先 commit 再跑。`),
     fig5a, fig5b, fig5c,
-    h("div", { class: "it-sec" }, h("h4", {}, "資料顯示"), h("ul", { class: "it-list" }, X.seen.map((t) => h("li", {}, ...emNums(t))))),
+    h("div", { class: "it-sec" }, h("h4", {}, "資料顯示"), h("ul", { class: "it-list" }, X.seen.map((t) => itSeenLi(t, itNInst(X.tests))))),
     h("div", { class: "it-sec it-verdict" }, h("h4", {}, "推論與等級"), h("p", {}, "卡片等級：", itGrade(X.grade)), h("p", {}, ...emNums(X.answer)),
       h("p", { class: "it-v1" }, `原規則（登記時）的等級：${X.grade_v1}。登記後的更動 1：15 個檢定裡原始 p ≤ 0.10 的有 ${X.n_raw10} 個，隨機對照的第 95 百分位是 ${X.null_p95} 個。`)),
     X.ext ? itExt(X.ext) : null,
@@ -217,7 +225,7 @@ function itExt(E) {
       h("tbody", {}, E.tests.concat([E.reverse]).map((x) => h("tr", { "data-t": x.id }, h("td", {}, x.label), h("td", { class: "n" }, itS(x.mean, 3)),
         h("td", { class: "n" }, itN(x.t, 2)), h("td", { class: "n" }, itN(x.p, 3)), h("td", { class: "n" }, x.sig ? "是" : "否"), h("td", { class: "n" }, itN(x.pct, 0)),
         h("td", { class: "n" }, String(x.n)), h("td", {}, itGrade(x.grade))))))),
-    h("ul", { class: "it-list" }, E.seen.map((t) => h("li", {}, ...emNums(t)))),
+    h("ul", { class: "it-list" }, E.seen.map((t) => itSeenLi(t, itNInst(E.tests)))),
     h("p", {}, "這一版的卡片等級：", itGrade(E.grade), `（原規則 ${E.grade_v1}）`));
 }
 

@@ -37,17 +37,18 @@ function isRankSentence(S, x) {
 }
 
 /* 圖（S2 組）：11 家規模排名——排名的每家一條橫條（長度＝最新規模，從 0 起，單一色），這家的那一列加底色與「這家」標籤（不用灰色對比：藍與灰在亮色下的色差不夠）；
+   實心＝口徑是基金淨資產／客戶資產、空心＝其他口徑（集團總額、出處沒講口徑；和跨機構總表的「管理資產規模」圖同一個規則）；
    口徑與時點寫在名稱下面（各家不同，只能當量級參考），舊數字標「（舊）」；不排名的（波克夏：公司股東權益，不是管理資產）不畫長條。 */
 function isRankViz(S, x) {
   const R = S.ranking, mx = Math.max(1, ...R.filter((r) => r.rank).map((r) => r.usd_bn));
   const rows = R.slice().sort((a, b) => (a.rank || 99) - (b.rank || 99)).map((r) => {
     const sub = `${S.basis[r.basis] || "—"}・${r.as_of || "—"}${r.stale ? "（舊）" : ""}`, me = r.key === x.key;
     if (!r.rank) return { label: r.label, tag: me ? "這家" : null, sel: me, sub, na: `不排名（${IS_BN(r.usd_bn)}，和基金規模不是同一種東西）`, dim: true };
-    return { rank: r.rank, label: r.label, tag: me ? "這家" : null, sel: me, sub, v: r.usd_bn, text: IS_BN(r.usd_bn),
+    return { rank: r.rank, label: r.label, tag: me ? "這家" : null, sel: me, sub, v: r.usd_bn, text: IS_BN(r.usd_bn), hollow: r.basis !== "net",   // 和跨機構總表的「管理資產規模」圖同一個判斷（25-alloc.js profCrossViz：口徑不是基金淨資產／客戶資產就空心）
       tip: () => vizTipHtml(r.label, [{ c: VIZ.one, n: "最新規模", v: IS_BN(r.usd_bn) }, { c: VIZ.one, n: "口徑", v: S.basis[r.basis] || "—" }, { c: VIZ.one, n: "時點", v: `${r.as_of || "—"}${r.stale ? "（舊）" : ""}` }],
         "口徑與時點各家不同，口徑不同時名次可能對調") };
   });
-  return vizBars(rows, { id: "scale-rank", max: mx, vw: 112, label: `${S.ranking.filter((r) => r.rank).length} 家對沖基金的最新規模排名` });
+  return vizBars(rows, { id: "scale-rank", max: mx, vw: 112, series: 2, label: `${S.ranking.filter((r) => r.rank).length} 家對沖基金的最新規模排名` });
 }
 
 function isRanking(S, x) {
@@ -73,7 +74,8 @@ function isMain(host, S, x) {
     isTable(["管道", "程度", "說明", "出處"], Object.keys(S.channels).map((ch) => { const v = x.visibility[ch];
       return isRow([S.channels[ch], S.vis_levels[v.level], v.text, h("td", {}, ...(v.url ? ckSrc(v, "出處") : [ckQ("unverified"), " 推論"]))]); })),
     h("h4", { class: "sub-h" }, `11 家規模排名（查證日 ${S.checked}）`),
-    vizHow("每條長條從 0 起，長度＝那家的最新規模；有底色和「這家」標籤的那一列是這家。各家規模的口徑與時點不同（名稱下面小字有寫），口徑不同時名次可能對調，只能當量級參考。滑過看口徑與時點。"),
+    vizHow("每條長條從 0 起，長度＝那家的最新規模；有底色和「這家」標籤的那一列是這家。實心條＝規模口徑是基金淨資產／客戶資產，空心條＝其他口徑（集團總額含承諾資本、出處沒講口徑），和「跨機構總表」的管理資產規模圖是同一個規則；太舊的數字（兩年以上）只在名稱下面標「（舊）」，不改實心或空心。各家規模的口徑與時點不同（名稱下面小字有寫），口徑不同時名次可能對調，只能當量級參考。滑過看口徑與時點。"),
+    vizLegend([{ label: "基金淨資產／客戶資產", color: VIZ.one }, { label: "其他口徑（集團總額、出處沒講口徑）", kind: "ring", color: VIZ.one }]),
     isRankViz(S, x),
     h("p", { class: "is-see" }, h("b", {}, "看到什麼："), isRankSentence(S, x)),
     vizNumbers(isRanking(S, x)),
