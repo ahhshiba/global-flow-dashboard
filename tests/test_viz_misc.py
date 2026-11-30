@@ -117,7 +117,7 @@ PROBE = r"""<script>
     var lit = T.pre && T.pre.signals ? T.pre.signals.filter(function (s) { return s.last; }).length : 0, fig = document.querySelector('[data-viz="cs-pre"]');
     return lit ? !!(fig && fig.querySelector("svg line.vz-ref")) : !fig;
   }
-  /* 等到畫面屬於 id。圖是在 requestAnimationFrame 才畫（10-core.js mount）；無頭 Chromium 的虛擬時間下，rAF 偶爾整段不觸發（實測：host._w 還是空的、等了 6 秒圖都沒畫，約千分之一），
+  /* 等到畫面屬於 id。圖是在 requestAnimationFrame 才畫（10-core.js mount）；無頭 Chromium 的虛擬時間下，rAF 偶爾整段不觸發（實測：host._w 還是空的、等了 6 秒圖都沒畫；機器忙的時候一次跑 48 格會遇到 0～4 次，有沒有 10-core 的修正都一樣；同樣的切換在真實時間下亮暗兩色共 2400 次都沒有發生），
      所以停滯超過 1.2 秒就直接呼叫這個圖自己的 _render()（rAF 回呼本來要做的同一件事）。標題對不上、資料沒到才是真的失敗（逾時 8 秒、記 timedOut）。 */
   function csWait(id, cb) {
     var t1 = Date.now(), nudged = false;
@@ -367,7 +367,7 @@ def main():
     only = [x for x in a.only.split(",") if x] or list(PAGES)
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="gfd_viz_"))
     srv = None
-    results = []
+    results, nudges = [], []
     try:
         site = tmp / "site"
         shutil.copytree(root / "docs", site)
@@ -407,14 +407,20 @@ def main():
                 if theme == "light" and res["bodyL"] < 0.5:
                     f.append("亮色主題沒有生效")
                 results.append((name, f))
+                ck = res.get("click") or {}   # 補畫（csWait 停滯後直接呼叫圖的 _render）不算失敗，但要看得到次數：次數變多代表頁面的 rAF 真的出問題
+                nd = sum(1 for i in list(ck.get("sweep") or []) + ([ck["burst"]] if ck.get("burst") else []) if (i.get("dbg") or {}).get("nudged"))
+                if nd:
+                    nudges.append((name, nd))
                 figs = "、".join(f"{x['id']}×{x['n']}" for x in res["figs"])
                 minc = min([x.get("minC", 99) for x in res["figs"]] or [99])
                 print(("  PASS " if not f else "  FAIL ") + f"{name}：{figs}｜最低對比 {minc:.2f}｜頁寬 {res['sw']}／{res['cw']}｜提示框 {sum(1 for _, ok in res['hover'] if ok)}／{len(res['hover'])}"
-                      + ("" if not f else "  ← " + "；".join(f)))
+                      + (f"｜補畫 {nd} 次" if nd else "") + ("" if not f else "  ← " + "；".join(f)))
     finally:
         if srv:
             srv.shutdown()
         shutil.rmtree(tmp, ignore_errors=True)
+    if nudges:
+        print(f"注意：{len(nudges)} 格、共 {sum(n for _, n in nudges)} 次是等不到 requestAnimationFrame、由測試直接呼叫 _render() 補畫的（無頭虛擬時間偶發；常常出現就要查頁面）：{sorted(nudges)}")
     bad = [n for n, f in results if f]
     if bad:
         print(f"VIZ MISC WEB TEST FAILED（{len(bad)}／{len(results)}）：{sorted(bad)}")
