@@ -252,6 +252,42 @@ function twRelTable(S) {
   return [rel, bk];
 }
 
+/* S4（2026-11-28）：描述性關係的森林圖。每一列＝一組關係，灰帶＝隨機月份的 90% 範圍，圓點＝實際的數字；實心＝超出隨機範圍、空心＝在範圍內。
+   數字與判讀都是 S.relations／S.buckets 現成的欄位，格式同 twRelTable（相關係數 fmtSigned 2 位）。用到新台幣的列另外標＊，指向下面常駐的匯率警語。 */
+function twForestFig(S, nums) {
+  const rel = S.relations || [], bk = S.buckets || [];
+  if (!rel.length && !bk.length) return null;
+  const fxBad = ((S.quality || {}).fx_dev || []).length;
+  const verdict = (x) => (x.outside == null ? "樣本不夠" : x.outside ? "超出隨機範圍" : "在隨機範圍內");
+  const fig = vzFig("tw-rel", { nums, numsLabel: "看數字（兩張表）",
+    read: "每一列是一組關係：灰帶＝把其中一條整段平移 12 個月以上（每一種平移都算）後，這個數字平常會落在的 90% 範圍；圓點＝實際的數字。"
+      + "空心＝落在灰帶裡，看不出和隨機的差別；實心＝跑到灰帶外。相關不等於因果，外資買超和新台幣升值常是同一件事的兩面。",
+    legend: vzLegend([{ name: "超出隨機範圍", color: "var(--accent)", kind: "dot" }, { name: "在隨機範圍內", color: "var(--accent)", kind: "ring" },
+      { name: "隨機月份 90% 範圍", color: "var(--ink-2)", kind: "band" }]) });
+  const mk = (list, val, fmtV) => list.map((x) => ({
+    label: x.name, sub: fxBad && /新台幣/.test(x.name) ? "＊用到匯率，見下方「匯率資料注意」" : null,
+    vals: [{ text: fin(val(x)) ? fmtV(val(x)) : "—", sub: verdict(x) }],
+    items: fin(x.lo) ? [{ t: "band", lo: x.lo, hi: x.hi, h: 12 }, ...(fin(val(x)) ? [{ t: "dot", x: val(x), fill: "var(--accent)", hollow: !x.outside, r: 5 }] : [])] : [],
+    tip: () => `<div class="tip-h">${esc(x.name)}</div><div>${fmtV(val(x))}　<span class="muted">${verdict(x)}</span></div>`
+      + (fin(x.lo) ? `<div class="tip-note">隨機月份 90% 範圍 ${fmtSigned(x.lo, 2)}～${fmtSigned(x.hi, 2)}；樣本 ${x.n ?? ""}${x.n_eff != null && x.n_eff !== x.n ? `（有效約 ${x.n_eff}）` : ""}</div>` : ""),
+  }));
+  const h1 = h("h4", { class: "sub-h" }, "月資料的相關係數（−1 到 +1）");
+  const host2 = h("div", { class: "chart vz-chart" });
+  fig.host.before(h1);
+  if (bk.length) fig.host.after(h("h4", { class: "sub-h" }, "融資增幅大的月份 vs 其他月份：之後平均報酬的差（個百分點）"), host2);
+  mount(fig.host, () => vzRowsChart(fig.host, { rows: mk(rel, (x) => x.r, (v) => fmtSigned(v, 2)), domain: [-1, 1], ticks: [-1, -0.5, 0, 0.5, 1], tickFmt: (v) => fmtSigned(v, 1).replace("±", ""),
+    topLabels: true, laneH: 18, label: "外資與融資的相關係數，對照隨機月份的範圍" }));
+  if (bk.length) {
+    const m = Math.max(...bk.flatMap((x) => [Math.abs(x.diff || 0), Math.abs(x.lo || 0), Math.abs(x.hi || 0)]));
+    mount(host2, () => vzRowsChart(host2, { rows: mk(bk, (x) => x.diff, (v) => fmtSigned(v, 2)), domain: [-m * 1.1, m * 1.1], tickFmt: (v) => fmtAxis(v),
+      topLabels: true, laneH: 18, label: "融資增幅大的月份之後的報酬差，對照隨機月份的範圍" }));
+  }
+  const outs = [...rel, ...bk].filter((x) => x.outside);
+  fig.setSeen(`${rel.length + bk.length} 組裡超出隨機範圍的有 ${outs.length} 組` + (outs.length ? `：${outs.map((x) => `${x.name}（${fmtSigned(x.r ?? x.diff, 2)}）`).join("、")}` : "") + "；其餘都在隨機範圍內。"
+    + (fxBad ? "用到新台幣的那一列，匯率資料在部分月份和央行月均差超過 1%，見下方警語。" : ""));
+  return fig;
+}
+
 TABS.twmarket = lazyTab("twmarket", (root) => {
   const S = GFD.twmarket;
   if (!S || !S.daily || !S.daily.dates || !S.daily.dates.length) {
@@ -307,7 +343,9 @@ TABS.twmarket = lazyTab("twmarket", (root) => {
   // 3. 描述性關係
   const c3 = card({ title: "描述性關係（月資料）", span: 12,
     sub: "隨機月份＝把其中一條整段平移 12 個月以上（每一種平移都算），看相關係數平常落在哪裡。" });
-  c3.body.append(h("p", { class: "ces-warn tw-warn" }, "相關不等於因果。", S.disclaimer.replace(/^這些都是/, "這些是")), ...twRelTable(S));
+  const relTables = twRelTable(S);
+  const rfig = twForestFig(S, relTables);   // S4：先給森林圖（相關係數與融資分組差對隨機範圍），兩張原表在「看數字」；下面的匯率警語位置不變、常駐
+  c3.body.append(h("p", { class: "ces-warn tw-warn" }, "相關不等於因果。", S.disclaimer.replace(/^這些都是/, "這些是")), ...(rfig ? [rfig.el] : relTables));
   const qq = S.quality || {};
   if ((qq.fx_dev || []).length) c3.body.append(h("p", { class: "ces-warn tw-warn" },
     "匯率資料注意：新台幣用 Yahoo 美元兌新台幣（取最近 5 個報價日的中位數，只用當天以前的資料）；和台灣央行月均差超過 1% 的月份："

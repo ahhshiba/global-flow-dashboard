@@ -875,7 +875,7 @@ REG_MAP_T = {
 }
 
 
-def audit(book, site, up, root=None, independent=True, registration_check=True, log=print):
+def audit(book, site, up, root=None, independent=True, registration_check=True, log=print, viz=None):
     n0 = len(book.rows)
     C = _C(book)
     pr = site.get("prereg") or {}
@@ -908,6 +908,8 @@ def audit(book, site, up, root=None, independent=True, registration_check=True, 
     nall = MB["m"] + 1 + ((MX["m"] + 1) if MX else 0)
     C("檢定 B 一共幾個檢定（兩版各 15＋反向 1）", site["B"].get("n_tests_all"), nall, subject="A3 多重比較的分母")
     audit_cases(book, site["B"].get("cases") or [], up, MB)
+    if viz is not None:
+        audit_viz_tests(book, viz.get("tests"), up, dict(MB, A_cells=site["A"]["cells"]))
     # 句子
     TA, ans, eff, gs, secn, _ = texts_A(MA["summary"], MA["cells"], site["A"])
     for i, (a, b) in enumerate(zip(site["A"]["seen"], TA)):
@@ -1055,6 +1057,176 @@ def selftest(ok):
     b4["grade"] = "有一點跡象" if b4["grade"] != "有一點跡象" else "看不出來"
     _, bad = runB(b4)
     ok(any("rank IC" in r["item"] for r in bad) and any(r["item"].startswith("卡片等級") for r in bad), "改壞檢定 B 一年的 IC（0.05）與卡片等級 → 都抓到")
+    # V6～V8：用稽核自己重建的量組一份 viz.tests（r、n 另對 gfd/infer_tests.py 產生的檢定 A 頁面），全部通過；再各改壞一處
+    MBs = audit_B(K.Book(), Bp, up, IT.SECTOR_PX, None, None, independent=False, log=lambda *x: None)
+    MBs["A_cells"] = Ap["cells"]
+    Vt = AI.jnorm(audit_viz_tests(K.Book(), {"scatter": {"group": "leg_es"}}, up, MBs))
+
+    def runV(v):
+        b = K.Book()
+        audit_viz_tests(b, v, up, MBs)
+        return b, [r for r in b.rows if r["result"] == K.FAIL]
+    b5, bad = runV(Vt)
+    ok(len(b5.rows) > 200 and not bad and Vt["b_cases"]["cases"], f"viz.tests 合成資料 {len(b5.rows)} 筆全部通過（含 r、n 和檢定 A 頁面相同）"
+       + (f"（不符：{[(r['subject'], r['item']) for r in bad[:3]]}）" if bad else ""))
+    for what, f, item in (("散布圖 k＝−1 的 r", lambda v: v["scatter"]["k_m1"].__setitem__("r", v["scatter"]["k_m1"]["r"] + 0.01), "r"),
+                          ("b_groups 一年的前三平均", lambda v: v["b_groups"]["years"][2].__setitem__("top_rel", v["b_groups"]["years"][2]["top_rel"] + 0.5), "前三／中二／後三的平均相對報酬"),
+                          ("b_cases 一條線的終點", lambda v: v["b_cases"]["cases"][0]["lines"][0]["pts"][-1].__setitem__(1, v["b_cases"]["cases"][0]["lines"][0]["pts"][-1][1] + 1.0), "窗口終點的值＝案例 rel"),
+                          ("b_groups 一年的窗口提前一年", lambda v: v["b_groups"]["years"][1].__setitem__("win", [f"{int(x[:4]) - 1}{x[4:]}" for x in v["b_groups"]["years"][1]["win"]]),
+                           "年、窗口、前三、後三、同值")):
+        v = AI.jnorm(Vt)
+        f(v)
+        _, bad = runV(v)
+        ok(any(r["item"] == item for r in bad), f"改壞 {what} → 不符")
     syn_r = [math.sin(0.7 * t) for t in range(50)]
     syn = dict(dates=[str(t) for t in range(50)], x=[None] + syn_r[:-1], r=syn_r)
     ok(abs(pearson([syn["x"][t] for t in pairs(syn, -1)], [syn["r"][t - 1] for t in pairs(syn, -1)]) - 1) < 1e-12, "k＝−1＝部位跟在上一期報酬後面（追價）")
+
+
+# ───────────────────────── V6～V8：推論分頁圖用資料 viz.tests（2026-11-29） ─────────────────────────
+def my_groups(rows, det):
+    out = []
+    for (t, a_, rel), d in zip(rows, det):
+        order = sorted(range(len(a_)), key=lambda i: (-a_[i], i))
+        n = len(order)
+        top, bot, mid = order[:3], order[n - 3:], order[3:n - 3]
+        mean = lambda ix: sum(rel[i] for i in ix) / len(ix) if ix else None   # noqa: E731
+        out.append(dict(year=t, win=d["win"], top=[d["sectors"][i] for i in top], bot=[d["sectors"][i] for i in bot],
+                        top_rel=mean(top), mid_rel=mean(mid), bot_rel=mean(bot), ties=len(set(a_)) < len(a_)))
+    return out
+
+
+def audit_viz_tests(book, Vt, up, MB):
+    C = _C(book)
+    src = "data/infer/site.json viz.tests"
+    if not Vt:
+        book.failed(CAT, "viz.tests 存在", None, "應該要有", subject="V6 scatter", tab=TAB, source=src)
+        return
+    # V6 散布圖
+    from . import infer as IF                  # 只用常數 VIZ_SCATTER_GROUP
+    sc = Vt.get("scatter") or {}
+    C("散布圖用的組＝規格指定的 leg_es（程式常數）", [sc.get("group"), IF.VIZ_SCATTER_GROUP], ["leg_es", "leg_es"], subject="V6 scatter", source=src)
+    C("leg_es 在登記的檢定 A 組別清單裡", any(g["id"] == "leg_es" for g in IT.A_GROUPS), True, subject="V6 scatter")
+    g = next(x for x in IT.A_GROUPS if x["id"] == sc.get("group", "leg_es"))
+    obs = obs_of(up, g)
+    D = gdata(g, obs, up["px"].get(g["px"]))
+    MY = dict(scatter=dict(group=g["id"], dates=D["dates"], dpos=D["x"], ret=D["r"]), b_cases=dict(cases=[]))
+    C("期數與日期（自己從 CFTC 原始 zip 重建）", [len(sc.get("dates") or []), (sc.get("dates") or [None])[0], (sc.get("dates") or [None])[-1]],
+      [len(D["dates"]), D["dates"][0], D["dates"][-1]], subject="V6 scatter", source=src)
+    C("每期日期逐筆", sc.get("dates"), D["dates"], subject="V6 scatter", source=src)
+    C("每期 Δpos 逐筆（浮點值完全相同）", json.dumps(sc.get("dpos")), json.dumps(D["x"]), subject="V6 scatter", source=src)
+    C("每期報酬逐筆（浮點值完全相同）", json.dumps(sc.get("ret")), json.dumps(D["r"]), subject="V6 scatter", source=src)
+    for k, key in ((-1, "k_m1"), (1, "k_p1")):
+        ts = pairs(D, k)
+        xs, ys = ([D["r"][t - 1] for t in ts], [D["x"][t] for t in ts]) if k == -1 else ([D["x"][t] for t in ts], [D["r"][t + 1] for t in ts])
+        n = len(xs)
+        mx, my = sum(xs) / n, sum(ys) / n
+        sxx = sum((a - mx) ** 2 for a in xs)
+        sl = sum((a - mx) * (b - my) for a, b in zip(xs, ys)) / sxx
+        r = pearson(xs, ys)
+        y = sc.get(key) or {}
+        MY["scatter"][key] = dict(n=n, r=r, r2=r * r, slope=sl, intercept=my - sl * mx, first=D["dates"][ts[0]], last=D["dates"][ts[-1]])
+        sub = f"V6 scatter｜k＝{k:+d}"
+        C("n、起訖日", [y.get("n"), y.get("first"), y.get("last")], [n, D["dates"][ts[0]], D["dates"][ts[-1]]], subject=sub, source=src)
+        C("r", y.get("r"), r, "corr", subject=sub, source=src)
+        C("r²", y.get("r2"), r * r, "corr", subject=sub, source=src)
+        C("最小平方斜率", y.get("slope"), sl, "corr", subject=sub, source=src)
+        C("最小平方截距", y.get("intercept"), my - sl * mx, "corr", subject=sub, source=src)
+        H = next(c for c in MB["A_cells"] if c["id"] == g["id"])["hyp"]["H1" if k == -1 else "H2"]
+        C("r、n 和 tests.json 的檢定 A 同一格相同" + ("（H1）" if k == -1 else "（H2）"), [y.get("n")], [H["n"]], subject=sub, source=src)
+        C("r 和 tests.json 相同", y.get("r"), H["r"], "corr", subject=sub, source=src)
+    best = max((c for c in MB["A_cells"]), key=lambda c: abs(c["hyp"]["H1"]["r"] or 0))
+    book.passed(CAT, "散布圖不是挑相關最大的組（只列出）", f"畫的是 {sc.get('group')}", f"H1 |r| 最大的是 {best['id']}（{best['hyp']['H1']['r']:.3f}）", subject="V6 scatter", tab=TAB, tol="只列出")
+    # V7 分組
+    bg = Vt.get("b_groups") or {}
+    rows, det = rows_b(MB["fy"], sorted(MB["fy"]), MB["px"], "ew", "m12", IT.SECTOR_PX, None)
+    mine = my_groups(rows, det)
+    C("年數", [bg.get("n"), len(bg.get("years") or [])], [len(mine), len(mine)], subject="V7 b_groups", source=src)
+    for y, w in zip(bg.get("years") or [], mine):
+        sub = f"V7 b_groups｜{w['year']}"
+        C("年、窗口、前三、後三、同值", [y.get("year"), y.get("win"), y.get("top"), y.get("bot"), y.get("ties")], [w["year"], w["win"], w["top"], w["bot"], w["ties"]], subject=sub, source=src)
+        C("前三／中二／後三的平均相對報酬", [y.get("top_rel"), y.get("mid_rel"), y.get("bot_rel")], [w["top_rel"], w["mid_rel"], w["bot_rel"]], subject=sub, source=src,
+          note="浮點值完全相同")
+        C("可得性：窗口起點＝隔年 3 月第一個交易日、晚於年底＋45 天", w["win"][0] >= f"{w['year'] + 1}-03-01" and w["win"][0] <= f"{w['year'] + 1}-03-08"
+          and w["win"][0] > (dt.date(w["year"], 12, 31) + dt.timedelta(days=45)).isoformat(), True, subject=sub, period=w["win"][0])
+    avg = lambda k: sum(w[k] for w in mine) / len(mine) if mine else None   # noqa: E731
+    MY["b_groups"] = dict(years=mine, n=len(mine), top=avg("top_rel"), mid=avg("mid_rel"), bot=avg("bot_rel"),
+                          top_gt_bot=sum(1 for w in mine if w["top_rel"] > w["bot_rel"]))
+    C("整體平均（前三、中二、後三）", [bg.get("top"), bg.get("mid"), bg.get("bot")], [avg("top_rel"), avg("mid_rel"), avg("bot_rel")], subject="V7 b_groups", source=src)
+    C("前三 > 後三的年數", bg.get("top_gt_bot"), sum(1 for w in mine if w["top_rel"] > w["bot_rel"]), subject="V7 b_groups", source=src)
+    rs, ds_ = rows_b(MB["fy"], sorted(MB["fy"]), MB["px"], "ew", "m12", IT.SECTOR_PX, None, shift=1)
+    ms = my_groups(rs, ds_)
+    sh = sum(w["top_rel"] for w in ms) / len(ms) if ms else None
+    differ = sh is None or bg.get("top") is None or abs(sh - bg["top"]) > 1e-6
+    (book.passed if differ else book.failed)(CAT, "「提前一年」重算（窗口從 t 年 3 月起）前三平均和頁面不同＝窗口位置真的被用到", AI.fm(bg.get("top"), 4), AI.fm(sh, 4),
+                                              subject="V7 b_groups", tab=TAB, tol="要不同")
+    # V8 案例
+    xpx = dict(MB["px"], **{v: up["px"][v] for v in IT.SECTOR_PX_EXTRA.values() if v in up["px"]})
+    smap = dict(IT.SECTOR_PX, **{k: v for k, v in IT.SECTOR_PX_EXTRA.items() if v in xpx})
+    req = set(IT.SECTOR_PX.values()) | {"^GSPC"}
+    fy, prof = MB["fy"], up["prof"] or {}
+    want = {}
+    for cid, t, secs in (("c2020", 2020, ["非必需消費", "必需消費", "醫療"]), ("c2023", 2023, ["科技"])):
+        for s in secs:
+            best_ = None
+            for k in sorted(fy):
+                a = ((fy[k].get(t) or {}).get("sectors", {}).get(s) or {}).get("active") if fy[k].get(t) else None
+                if a is not None and (best_ is None or a > best_[1]):
+                    best_ = (k, a)
+            if best_:
+                want.setdefault(cid, []).append(dict(sector=s, inst=best_[0], y0=t - 1, y1=t))
+    for a_pct, b_pct in ((23, 7), (27, 7), (17, 35)):
+        hits = []
+        for ins in prof.get("institutions", []):
+            q4 = {y["year"]: y for y in ins.get("years", []) if not y.get("not_q4")}
+            for s in sorted({s for y in q4.values() for s in (y.get("sectors") or {}) if s != "未分類"}):
+                for ya in sorted(q4):
+                    wa = (q4[ya].get("sectors") or {}).get(s)
+                    if wa is None or r_(100 * wa, 0) != str(a_pct):
+                        continue
+                    for yb in sorted(q4):
+                        wb = (q4[yb].get("sectors") or {}).get(s)
+                        if yb > ya and wb is not None and r_(100 * wb, 0) == str(b_pct):
+                            hits.append((yb - ya, -abs(wb - wa), ya, ins["key"], s, yb))
+        if hits:
+            hits.sort(key=lambda h: (h[0], h[1], h[2], h[3], h[4]))
+            _, _, ya, k, s, yb = hits[0]
+            want.setdefault("c_weight", []).append(dict(sector=s, inst=k, y0=ya, y1=yb))
+    spx = xpx["^GSPC"]
+    six = {d: k for k, d in enumerate(spx.dates)}
+    pc = {c["id"]: c for c in (Vt.get("b_cases") or {}).get("cases") or []}
+    for cid, items in want.items():
+        lines_mine = []
+        for it in items:
+            sym = smap.get(it["sector"])
+            W = windows(xpx, it["y1"], req).get("m12")
+            if not sym or not W or sym not in W[2]:
+                continue
+            w0, w1 = W[0], W[1]
+            rel = W[2][sym] - W[2]["^GSPC"]
+            P = xpx[sym]
+            pix = {d: k for k, d in enumerate(P.dates)}
+            a0 = f"{it['y0']}-12-31"
+            dates = [d for d in P.dates if a0 <= d <= w1 and d in six]
+            keep = set(dates[::5]) | {w0, w1, dates[0] if dates else w0}
+            i0, j0 = pix[w0], six[w0]
+            pts = [[d, 100.0 * (P.c[pix[d]] / P.c[i0] - 1) - 100.0 * (spx.c[six[d]] / spx.c[j0] - 1)] for d in dates
+                   if d in keep and P.ok(pix[d]) and spx.ok(six[d])]
+            lines_mine.append(dict(it, px=sym, win=[w0, w1], rel=rel, pts=pts, add=[a0, f"{it['y1']}-12-31"]))
+        MY["b_cases"]["cases"].append(dict(id=cid, lines=[dict(sector=b["sector"], px=b["px"], inst=b["inst"], add=b["add"], win=b["win"], rel=b["rel"], pts=b["pts"])
+                                                          for b in lines_mine]))
+        lp = (pc.get(cid) or {}).get("lines") or []
+        C("條數", len(lp), len(lines_mine), subject=f"V8 b_cases｜{cid}", source=src)
+        for a, b in zip(lp, lines_mine):
+            sub = f"V8 b_cases｜{cid}｜{b['sector']}"
+            C("產業、代碼、機構、加碼年、窗口", [a.get("sector"), a.get("px"), a.get("inst"), a.get("add"), a.get("win")], [b["sector"], b["px"], b["inst"], b["add"], b["win"]],
+              subject=sub, source=src)
+            C("可得性：窗口起點＝加碼那年隔年 3 月第一個交易日", b["win"][0] >= f"{b['y1'] + 1}-03-01" and b["win"][0] <= f"{b['y1'] + 1}-03-08", True, subject=sub, period=b["win"][0])
+            C("點數與日期", [len(a.get("pts") or []), [p[0] for p in a.get("pts") or []]], [len(b["pts"]), [p[0] for p in b["pts"]]], subject=sub, source=src)
+            for p, q in zip(a.get("pts") or [], b["pts"]):
+                C(f"{q[0]} 累積相對報酬", p[1], q[1], "corr", subject=sub, source=src)
+            st = next((q[1] for q in b["pts"] if q[0] == b["win"][0]), None)
+            C("窗口起點的值＝0", st, 0.0, "corr", subject=sub)
+            C("窗口終點的值＝案例 rel", (a.get("pts") or [[None, None]])[-1][1], b["rel"], "corr", subject=sub, source=src)
+            C("rel 欄＝自己算的相對報酬", a.get("rel"), b["rel"], "corr", subject=sub, source=src)
+    return MY

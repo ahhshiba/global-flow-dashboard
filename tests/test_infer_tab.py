@@ -52,7 +52,7 @@ STAGE = r"""
           limits: vis(lim) ? lim.querySelectorAll("li").length : 0,
           svg: c.querySelectorAll("svg.inf-chart path.inf-line").length, seen: vis(c.querySelector(".inf-seen")),
           rows: c.querySelectorAll("table.data tbody tr").length,
-          dd50: vis(c.querySelector("table.inf-dd50-t")) ? c.querySelectorAll("table.inf-dd50-t tbody tr").length : 0,
+          dd50: vis(c.querySelector('figure[data-viz="1b"] svg')) ? c.querySelectorAll("table.inf-dd50-t tbody tr").length : 0,   // 2026-11-28 規格 R：原表收進「看數字」，常駐的是 1b 啞鈴圖
           dd50Same: !!c.querySelector("table.inf-dd50-t") && Array.prototype.some.call(c.querySelectorAll("table.inf-dd50-t thead th"), function (e) { return e.textContent.indexOf("兩段方向是否相同") >= 0; }),
           dd50Bg: c.querySelectorAll("table.inf-dd50-t tbody tr[data-dd50^=\"px_\"]").length,
           dd70: vis(c.querySelector(".inf-dd70")) ? c.querySelector(".inf-dd70").textContent : "",
@@ -72,12 +72,12 @@ STAGE = r"""
       var ctm = tab.querySelector("#inf-moves .inf-ct-m");
       X.ctText = vis(ctm) ? ctm.textContent : "";
       X.ctRows = tab.querySelectorAll("#inf-moves table.inf-corr tbody tr").length;
-      X.ctVis = vis(tab.querySelector("#inf-moves table.inf-corr"));
+      X.ctVis = !!tab.querySelector("#inf-moves table.inf-corr") && vis(tab.querySelector('#inf-moves figure[data-viz="1c"] svg'));   // 規格 R：表收進「看數字」，常駐的是 1c 圖
       var cc = tab.querySelector("#inf-moves .inf-ct-card");
       X.ctCard = vis(cc) ? cc.textContent : "";
       var sc = tab.querySelector("#inf-lead .inf-scope");
       X.scope = vis(sc) ? sc.textContent : "";
-      X.pubMarks = Array.prototype.filter.call(tab.querySelectorAll("#inf-lead .inf-pubmark"), vis).length;
+      X.pubMarks = vis(tab.querySelector('#inf-lead figure[data-viz="3a"] circle.ivz-hollow')) ? tab.querySelectorAll("#inf-lead .inf-pubmark").length : 0;   // 規格 R：表收進「看數字」，常駐的是 3a 的空心點
       X.notPub = tab.querySelectorAll("#inf-lead .inf-pubmark.inf-notpub").length;
       X.twoVer = !!tab.querySelector("#inf-lead table.inf-lead-orig") && !!tab.querySelector("#inf-lead table.inf-lead-pub");
       var pc = tab.querySelector("#inf-lead .inf-pubcount");

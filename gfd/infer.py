@@ -991,7 +991,8 @@ def _card(ms, key=None):
     return len(comp), len(good), ("資料不足" if len(comp) < 2 else ("有一點跡象" if len(good) * 2 >= len(comp) else "看不出來"))
 
 
-def infer_lead(src, cot, trade_days=None, brk_filed=None):
+def infer_lead(src, cot, trade_days=None, brk_filed=None, keep=None):
+    """keep＝dict 時把每個量的隨機對照抽樣存進 keep[量 id]（只給圖用，2026-11-28 新增；不影響回傳值）。"""
     segs = sorted([s for s in (cot or {}).get("crisis") or [] if s.get("peak_date")], key=lambda s: s["peak_date"])
     peaks = [dict(id=s["id"], name=s["name"], group=s["group"], peak=s["peak_date"], dd=s["dd"]) for s in segs]
     pdays = [p["peak"] for p in peaks]
@@ -1061,6 +1062,8 @@ def infer_lead(src, cot, trade_days=None, brk_filed=None):
                     if d is not None:
                         pool.append(d)
         null = draw_null(pool, li)
+        if keep is not None:
+            keep[lid] = null
         for r in rows + rows_pub:
             r["pct"] = pct_rank(null, r.get("stat"))
         G = _lead_grade(rows, want)
@@ -1124,7 +1127,8 @@ def _hist_pct(vals, x):
     return 100.0 * sum(1 for a in v if a <= x) / len(v) if v and x is not None else None
 
 
-def infer_now(src):
+def infer_now(src, keep=None):
+    """keep＝dict 時把每個指標用到的整段序列存進 keep[指標 id]（只給圖用，2026-11-28 新增；不影響回傳值）。"""
     freq_of = {}
     S = {}
     for nid, _ in NOW:
@@ -1144,6 +1148,8 @@ def infer_now(src):
                                     how="有資料各家的分子相加 ÷ 分母相加（每年有資料的家數不同；最新一季＝2026-09-30）"))
         else:
             S[nid] = src.get(key)
+    if keep is not None:
+        keep.update(S)
     rows = []
     for nid, name in NOW:
         s = S.get(nid)
@@ -1368,6 +1374,226 @@ def seg_charts(src, R, cot):
     return out
 
 
+# ───────────────────────── 圖用的資料（2026-11-28 規格 R：只為呈現，不改任何判準、等級、檢定） ─────────────────────────
+# 全部放在 site.json 的新鍵 viz（既有鍵一個值都不動）。這裡算的新統計量只畫在圖上、不進任何等級規則，見 VIZ_CHANGES（頁面常駐）。
+VIZ_VERSION = "infer-viz-1"
+VIZ_CHANGES = [
+    "2026-11-28（規格 R，看過結果之後，只為呈現、不改任何判準、等級與檢定）推論分頁加圖：新增 site.json 的 viz 鍵。為了畫圖新算的量只有這幾個，都不進等級規則："
+    "(1) 修正組逐動作「其他動作不變時，這個動作的同向段數要到多少，BH 才會判它成立」；(2) 熱錢追價散布圖（CFTC 大型投機客 S&P 500）的最小平方線；"
+    "(3) 推論 3 每個量隨機對照 500 次抽樣的第 5／50／95 百分位；(4) 推論 4 各高點前讀數在「到今天為止的整段歷史」裡的百分位；"
+    "(5) 檢定 B 每年依主動加碼把 8 個產業分成前三／中間二／後三，各組之後 12 個月相對 S&P 500 的平均；(6) 三個會議案例的逐週累積相對報酬（每 5 個交易日取一點）；"
+    "(7) 推論 3 事件研究圖：每個讀數相對「高點前最後一筆」的變化，窗口是高點往前／往後 26／13 週、8／4 季、3／2 年；"
+    "(8) 散布圖上寫的 r²（相關係數的平方，「只解釋約幾 %」那個數）；(9) 推論 4 每個指標整段歷史的最低與最高（提示框用）。",
+]
+VIZ_EVENT_WIN = dict(w=(26, 13), q=(8, 4), y=(3, 2))        # 事件研究圖：往前／往後幾期（週、季、年）
+VIZ_EVENT = [("pf_eq_net", "Form PF 股市淨部位占淨資產", "pf"), ("pf_cash", "Form PF 未設質現金占淨資產", "pf"),
+             ("cot_equity", "投機客股票期貨淨部位（市場合成，舊口徑）", "cot"), ("f13_tech_w", "11 家 13F 合計：科技＋通訊比重", "f13"),
+             ("brk_cash", "波克夏現金＋國庫券占總資產", "brk")]
+VIZ_SCATTER_GROUP = "leg_es"     # 規格 R 指定的組（CFTC 大型投機客 S&P 500）；不是挑相關最大的那組（最大的是 leg_dxy）
+VIZ_SPARK_EVERY = 4              # 週資料的迷你走勢每 4 週取一筆（最新一筆一定保留）；百分位仍用整段每週資料
+
+
+def _period_off(freq, a, b):
+    """b 相對 a 差幾期（週＝天數 ÷ 7 四捨五入、季＝季序差、年＝年差）。"""
+    if freq == "w":
+        return int(round(_ddays(a, b) / 7.0))
+    if freq == "q":
+        qa, qb = _qlab(a), _qlab(b)
+        return (int(qb[:4]) * 4 + int(qb[-1])) - (int(qa[:4]) * 4 + int(qa[-1]))
+    return int(b[:4]) - int(a[:4])
+
+
+def viz_event(src, peaks, brk_filed=None):
+    """推論 3 事件研究圖：每個序列、每個高點，高點（含）以前最後一筆＝0 期，往前／往後 VIZ_EVENT_WIN 期的讀數與「相對 0 期的變化」。
+    0 期的取法同 lead_series_reading（季／年資料剛好落在高點當天時退一筆）；0 期離高點超過 PREREG.now_stale_days 就算沒資料。"""
+    agg = f13_agg(src.get("f13") or {})
+    ds13 = [d for d in agg if d.endswith("-12-31") and agg[d]["tech"] is not None and agg[d]["n"] >= NOW_MIN_INST]
+    S13 = dict(freq="y", dates=ds13, vals=[agg[d]["tech"] for d in ds13], ninst=[agg[d]["n"] for d in ds13],
+               prov=dict(src=f"{SRC['prof']}", field="institutions[].years[].sectors（科技＋通訊與網路媒體）× equity，只取年底、家數 ≥ 5",
+                         unit="%", how="有資料各家的分子相加 ÷ 分母相加（同推論 4 的 11 家 13F 合計；注意推論 3 的檢定用的是每家主動變化的中位數，不是這個水準）"))
+    out = []
+    for sid, name, kind in VIZ_EVENT:
+        S = S13 if sid == "f13_tech_w" else src.get(sid)
+        if not S or not S.get("dates"):
+            out.append(dict(id=sid, name=name, ok=False))
+            continue
+        f = S["freq"]
+        pub = make_pub(kind, brk_filed=brk_filed)
+        back, fwd = VIZ_EVENT_WIN[f]
+        per = {}
+        for p in peaks:
+            ds, v = S["dates"], S["vals"]
+            i = _idx_le(ds, p["peak"])
+            if i is not None and f in ("y", "q") and ds[i] == p["peak"]:
+                i -= 1
+            if i is None or i < 0 or _ddays(ds[i], p["peak"]) > PREREG["now_stale_days"][f]:
+                per[p["id"]] = None
+                continue
+            pts = []
+            for j in range(len(ds)):
+                t = _period_off(f, ds[i], ds[j])
+                if -back <= t <= fwd:
+                    pts.append([t, ds[j], v[j], v[j] - v[i], pub(ds[j]) <= p["peak"], pub(ds[j])])
+            per[p["id"]] = dict(base_date=ds[i], base=v[i], pts=pts)
+        out.append(dict(id=sid, name=name, ok=True, freq=f, unit=(S.get("prov") or {}).get("unit"), back=back, fwd=fwd, per=per,
+                        prov=dict(S.get("prov") or {}, pub_rule=PUB_RULES[kind],
+                                  viz="pts 每筆＝[t 期, 日期, 讀數 v, d＝v − 0 期讀數（原始值相減）, public＝公布日 ≤ 高點, 公布日]；"
+                                      "0 期＝高點（含）以前最後一筆（季／年資料剛好在高點當天退一筆），離高點超過 now_stale_days 就是 null")))
+    return out
+
+
+def viz_null_q(nulls):
+    """推論 3 每個量的隨機對照（draw_null 的 500 次抽樣，和 pct 用的是同一組）：第 5／50／95 百分位（排序後取 int(0.05n)、中位數、int(0.95n) − 1）。"""
+    out = {}
+    for lid, null in nulls.items():
+        sn = sorted(x for x in null if x is not None)
+        n = len(sn)
+        out[lid] = dict(n=n, q05=sn[int(0.05 * n)] if n else None, q50=_median(sn) if n else None, q95=sn[int(0.95 * n) - 1] if n else None,
+                        lo=sn[0] if n else None, hi=sn[-1] if n else None)
+    return out
+
+
+def viz_now(N, series):
+    """推論 4：每列的迷你走勢（週資料每 VIZ_SPARK_EVERY 週一筆）與各高點前讀數在整段歷史裡的百分位（_hist_pct，同現值的算法）。"""
+    out = {}
+    for r in N["rows"]:
+        s = series.get(r["id"])
+        if r.get("cur") is None or not s or not s.get("dates"):
+            continue
+        ds, vs = s["dates"], s["vals"]
+        ix = list(range(len(ds) - 1, -1, -VIZ_SPARK_EVERY))[::-1] if s["freq"] == "w" else list(range(len(ds)))
+        out[r["id"]] = dict(freq=s["freq"], dates=[ds[k] for k in ix], vals=[vs[k] for k in ix], n_full=len(ds),
+                            lo=min(vs), hi=max(vs),
+                            ref_pct={rid: (_hist_pct(vs, x["v"]) if x else None) for rid, x in r["refs"].items()})
+    return out
+
+
+def viz_bh_need(CT):
+    """修正組逐動作：其他動作的 p 不變，這個動作在多數方向的段數 k 要到多少，BH（q＝SIGN_Q）才判它成立（n/n 也不夠＝None）。"""
+    ps = [x["p"] for x in CT["rows"]]
+    out = {}
+    for i, x in enumerate(CT["rows"]):
+        if x["p"] is None:
+            continue
+        need = None
+        for k in range(max(x["up"], x["down"]), x["n"] + 1):
+            ps2 = list(ps)
+            ps2[i] = binom_two_sided(k, x["n"])
+            if bh_flags(ps2, SIGN_Q)[i]:
+                need = k
+                break
+        out[x["id"]] = dict(n=x["n"], k=x["k"], need=need, p_all=binom_two_sided(x["n"], x["n"]))
+    m = CT["m"]
+    return dict(rows=out, m=m, q=SIGN_Q, alone=SIGN_Q / m if m else None,
+                how="把這個動作的 p 換成 binom_two_sided(k, n)、其他動作的 p 不動，重跑同一個 BH（bh_flags），找最小的 k；n/n 也不成立＝null")
+
+
+def viz_tests(root):
+    """檢定 A／B 的圖用資料：直接用 gfd/infer_tests.py 的函式與同一份輸入（不讀 tests.json，不重排、不重算任何 p）。"""
+    from . import infer_tests as IT, cot as C, cot_long as CL
+    root = pathlib.Path(root)
+    raw = root / "data" / "raw"
+    out = {}
+    # (2a) 散布圖：VIZ_SCATTER_GROUP 的 Δpos 與報酬（和檢定 A 同一個 group_data／pairs）
+    g = next(x for x in IT.A_GROUPS if x["id"] == VIZ_SCATTER_GROUP)
+    px, _ = IT.load_px(raw, [g["px"]])
+    rows_l, _ = CL.extract_legacy(cache=raw / "cot")
+    obs = IT.cot_series(g["src"], g["pos"], rows_l)
+    D = IT.group_data(g, obs, px.get(g["px"]), shutdown=C.in_shutdown)
+    sc = dict(group=g["id"], name=g["name"], freq=g["freq"], dates=D["dates"], dpos=D["x"], ret=D["r"])
+    for k, key in ((-1, "k_m1"), (1, "k_p1")):
+        ts = IT.pairs(D, k)
+        if k == -1:      # x＝上一期報酬、y＝這一期部位變化
+            xs, ys = [D["r"][t - 1] for t in ts], [D["x"][t] for t in ts]
+        else:            # x＝這一期部位變化、y＝下一期報酬
+            xs, ys = [D["x"][t] for t in ts], [D["r"][t + 1] for t in ts]
+        n = len(xs)
+        mx, my = sum(xs) / n, sum(ys) / n
+        sxx = sum((a - mx) ** 2 for a in xs)
+        slope = sum((a - mx) * (b - my) for a, b in zip(xs, ys)) / sxx if sxx else None
+        r = IT.corr(xs, ys)
+        sc[key] = dict(n=n, r=r, r2=r * r if r is not None else None, slope=slope, intercept=(my - slope * mx) if slope is not None else None,
+                       first=D["dates"][ts[0]] if ts else None, last=D["dates"][ts[-1]] if ts else None)
+    sc["prov"] = dict(src="data/raw/cot（CFTC 舊口徑原始快取）＋data/raw/daily_cascade.json（^GSPC）", field="gfd.infer_tests.group_data(leg_es)：x＝Δpos、r＝報酬",
+                      how="k_m1：x＝r_{t−1}（上一週 S&P 500 報酬 %）、y＝Δpos_t（這一週淨部位占未平倉比變化，個百分點）；k_p1：x＝Δpos_t、y＝r_{t+1}；"
+                          "r＝Pearson（母體標準差，同 infer_tests.corr）；slope／intercept＝y 對 x 的最小平方線（只為畫圖）")
+    out["scatter"] = sc
+    # (5b) 檢定 B 分組：主要檢定（等權、12 個月、全部機構）的每年明細，同 run_b 的 b_rows
+    prof = json.loads((root / SRC["prof"]).read_text(encoding="utf-8"))
+    fy = IT.f13_years(prof)
+    syms = sorted(set(IT.SECTOR_PX.values()) | set(IT.SECTOR_PX_EXTRA.values()) | {"^GSPC"})
+    pxb, _ = IT.load_px(raw, syms)
+    bpx = {s: pxb[s] for s in list(IT.SECTOR_PX.values()) + ["^GSPC"] if s in pxb}
+    _rows, detail = IT.b_rows(fy, sorted(fy), bpx, "ew", "m12")
+    yrs = []
+    for d in detail:
+        order = sorted(range(len(d["sectors"])), key=lambda i: (-d["active"][i], i))     # 主動加碼由大到小；同值依產業原本順序
+        n = len(order)
+        top, bot = order[:3], order[n - 3:]
+        mid = order[3:n - 3]
+        mean = lambda ix: sum(d["rel"][i] for i in ix) / len(ix) if ix else None
+        yrs.append(dict(year=d["year"], win=d["win"], top=[d["sectors"][i] for i in top], bot=[d["sectors"][i] for i in bot],
+                        top_rel=mean(top), mid_rel=mean(mid), bot_rel=mean(bot),
+                        ties=len(set(d["active"])) < len(d["active"])))
+    avg = lambda key: sum(y[key] for y in yrs) / len(yrs) if yrs else None
+    out["b_groups"] = dict(years=yrs, n=len(yrs), top=avg("top_rel"), mid=avg("mid_rel"), bot=avg("bot_rel"),
+                           top_gt_bot=sum(1 for y in yrs if y["top_rel"] > y["bot_rel"]),
+                           prov=dict(src=f"{SRC['prof']}＋data/raw/daily_cascade.json", field="gfd.infer_tests.b_rows(fy, 全部機構, 8 個產業, ew, m12) 的 detail（和 tests.json B.tests[main].detail 同一份）",
+                                     how="每年依 active（等權合計的主動變化）由大到小排 8 個產業：前 3＝前三、後 3＝後三、其他＝中間；各組 rel（產業 − S&P 500，個百分點）簡單平均；"
+                                         "整體＝各年的組平均再簡單平均；只為畫圖，檢定仍是 rank IC"))
+    # (5c) 三個會議案例：累積相對報酬（以窗口起點為 0）
+    xmap = dict(IT.SECTOR_PX, **{k: v for k, v in IT.SECTOR_PX_EXTRA.items() if v in pxb})
+    xpx = dict(bpx, **{v: pxb[v] for v in IT.SECTOR_PX_EXTRA.values() if v in pxb})
+    labels = {ins["key"]: ins.get("label", ins["key"]) for ins in prof.get("institutions", [])}
+    CS = IT.cases(prof, fy, xpx, labels)
+    spx = xpx["^GSPC"]
+    cs_out = []
+    for cs in CS:
+        lines = []
+        for it in cs["items"]:
+            if it.get("rel") is None or not it.get("win") or it.get("px") not in xpx:
+                continue
+            P = xpx[it["px"]]
+            y0, y1 = (it["year"] - 1, it["year"]) if "year" in it else (it["y0"], it["y1"])
+            a0, w0, w1 = f"{y0}-12-31", it["win"][0], it["win"][1]
+            pix, six = {d: k for k, d in enumerate(P.dates)}, {d: k for k, d in enumerate(spx.dates)}
+            i0, j0 = pix[w0], six[w0]
+            pts = []
+            dates = [d for d in P.dates if a0 <= d <= w1 and d in six]
+            keep = set(dates[::5]) | {w0, w1, dates[0] if dates else w0}
+            for d in dates:
+                if d not in keep:
+                    continue
+                pi, si = pix[d], six[d]
+                if not (P.ok(pi) and spx.ok(si)):
+                    continue
+                pts.append([d, 100.0 * (P.c[pi] / P.c[i0] - 1) - 100.0 * (spx.c[si] / spx.c[j0] - 1)])
+            lines.append(dict(sector=it["sector"], px=it["px"], inst=it.get("inst"), add=[a0, f"{y1}-12-31"], win=[w0, w1], rel=it["rel"],
+                              post_reg=it.get("post_reg"), pts=pts))
+        cs_out.append(dict(id=cs["id"], title=cs["title"], lines=lines))
+    out["b_cases"] = dict(cases=cs_out, prov=dict(src="data/raw/daily_cascade.json＋data/raw/infer_sectors.json（XLV／XLC／XLRE）", field="gfd.infer_tests.cases 的 win／px／year（或 y0、y1）",
+                                                   how="值＝(產業收盤 ÷ 窗口起點收盤 − 1) × 100 − (S&P 500 收盤 ÷ 窗口起點收盤 − 1) × 100（個百分點）；"
+                                                       "從加碼那一年的前一個年底畫到窗口終點，每 5 個交易日一筆＋窗口起訖；窗口終點的值＝tests.json 案例的 rel"))
+    return out
+
+
+def build_viz(src, R, L, N, nulls, now_series, peaks, brk_filed, root=None):
+    V = dict(version=VIZ_VERSION, changes=VIZ_CHANGES,
+             overview_lead=dict(n_comp=L["n_comp"], need=(L["n_comp"] + 1) // 2, rule=PREREG["lead_card"]),
+             bh_need=viz_bh_need(R["corr_test"]),
+             event=viz_event(src, peaks, brk_filed),
+             lead_null=viz_null_q(nulls),
+             now=viz_now(N, now_series))
+    V["tests"] = None
+    V["tests_why"] = None
+    if root is not None:
+        try:
+            V["tests"] = viz_tests(root)
+        except Exception as e:  # noqa: BLE001  圖用資料失敗不影響推論本身
+            V["tests_why"] = repr(e)
+    return V
+
+
 # ───────────────────────── 組成 site.json ─────────────────────────
 
 def _strip(o):
@@ -1454,6 +1680,7 @@ def _txt_now(N):
 
 
 def build_site(root=ROOT, src=None, prices=None, meta=None):
+    real = src is None           # 只有讀真資料時才算檢定 A／B 的圖用資料（selftest 的假資料不讀 data/raw）
     if src is None:
         src, meta = load_sources(root)
         meta["brk_filed"] = load_brk_filed()
@@ -1472,8 +1699,9 @@ def build_site(root=ROOT, src=None, prices=None, meta=None):
         elif r["kind"] == "cftc" and any(c and c.get("raw") is False for c in r["cells"].values()):
             r["note"] = "這一列有格子沒有原始值，是從 data/cot/site.json 已進位到一位的值判方向。"
     _txt_rows(R)
-    L = infer_lead(src, cot, trade_days=list((prices.get("spx") or [[]])[0] or []), brk_filed=meta.get("brk_filed") or {})
-    N = infer_now(src)
+    nulls, now_series = {}, {}
+    L = infer_lead(src, cot, trade_days=list((prices.get("spx") or [[]])[0] or []), brk_filed=meta.get("brk_filed") or {}, keep=nulls)
+    N = infer_now(src, keep=now_series)
     _txt_lead(L)
     _txt_now(N)
     F1, I1 = moves_text(R)
@@ -1481,6 +1709,7 @@ def build_site(root=ROOT, src=None, prices=None, meta=None):
     F4 = now_text(N)
     s1, s3, s4 = summaries(R, L, N)
     test = (cot.get("test") or {})
+    viz = build_viz(src, R, L, N, nulls, now_series, L["peaks"], meta.get("brk_filed") or {}, root=root if real else None)
     site = dict(
         version="infer-1", built=dt.datetime.now(TPE).date().isoformat(), registered=REGISTERED, prereg=PREREG, post_reg=POST_REG_CHANGES,
         grade_rules=[dict(grade=g, rule=t) for g, t in GRADE_RULES], limits=LIMITS, traps=TRAPS, round_note=ROUND_NOTE,
@@ -1490,6 +1719,7 @@ def build_site(root=ROOT, src=None, prices=None, meta=None):
         lead=dict(L, facts=F3, infer=I3, summary=s3),
         now=dict(N, facts=F4, summary=s4, cot_verdict=test.get("verdict"),
                  warn="百分位高不代表接下來會跌：站上先前的檢定顯示擁擠度沒有預測力（見「熱錢部位」分頁的事前登記檢定卡）。"),
+        viz=viz,
     )
     return _strip(site)
 
@@ -1717,6 +1947,23 @@ def selftest():
     ok(rr["first"] == "2019-12-31" and rr["n_hist"] == 3 and "5～5 家" in rr["hist"], f"13F 合計：只有 1 家的 2018 不進歷史（{rr.get('hist')}）")
     ok(all("以來這個指標" in r["trend"] for r in site["now"]["rows"] if r.get("cur") is not None), "推論 4 每列常駐走向（年底對年底上升幾年）")
     ok(len(POST_REG_CHANGES) >= 5 and all("2026-11-2" in x for x in POST_REG_CHANGES), "登記後的改動寫進 POST_REG_CHANGES")
+    # 2026-11-28 規格 R：圖用資料（viz）只加鍵、不改既有結果
+    V = site["viz"]
+    ok(V["tests"] is None and V["changes"] == VIZ_CHANGES and "只為呈現" in VIZ_CHANGES[0], "viz：假資料不讀 data/raw（檢定 A／B 的圖用資料是 null）、只為呈現的說明常駐")
+    nulls2, ser2 = {}, {}
+    L2 = infer_lead(src, meta["cot"], keep=nulls2)
+    N2 = infer_now(src, keep=ser2)
+    ok(json.dumps(_strip(L2["measures"]), sort_keys=True) == json.dumps(_strip(infer_lead(src, meta["cot"])["measures"]), sort_keys=True)
+       and json.dumps(_strip(N2), sort_keys=True) == json.dumps(_strip(infer_now(src)), sort_keys=True), "viz：keep 參數不改推論 3／4 的回傳值")
+    ok(all(V["lead_null"][k]["q05"] <= V["lead_null"][k]["q50"] <= V["lead_null"][k]["q95"] for k in V["lead_null"] if V["lead_null"][k]["n"]), "viz：隨機對照第 5 ≤ 50 ≤ 95 百分位")
+    ev = {e["id"]: e for e in V["event"]}
+    z = [pt for e in V["event"] if e["ok"] for v in e["per"].values() if v for pt in v["pts"] if pt[0] == 0]
+    ok(z and all(pt[3] == 0 for pt in z) and ev["cot_equity"]["ok"], "viz：事件研究圖 0 期的變化一律是 0")
+    ctx = dict(rows=[dict(id="a", n=13, up=11, down=2, k=11, p=binom_two_sided(11, 13)), dict(id="b", n=5, up=5, down=0, k=5, p=binom_two_sided(5, 5)),
+                     dict(id="c", n=10, up=5, down=5, k=5, p=1.0), dict(id="d", n=10, up=5, down=5, k=5, p=1.0)], m=4)
+    bn = viz_bh_need(ctx)["rows"]
+    ok(bn["a"]["need"] == 11 and bn["b"]["need"] is None and bn["c"]["need"] == 9,
+       f"viz：BH 要多一致（m＝4：11/13 的 p＝0.022 ≤ 0.1 × 1 ÷ 4 已成立；5/5 的 p＝0.0625 > 0.1 × 2 ÷ 4，全部同向也不成立；5/10 要到 9/10：p＝0.021，和 11/13 一起排前兩名、≤ 0.1 × 2 ÷ 4）（{bn}）")
     # 2026-11-28 稽核後：方向用原始值、公布日規則、只用已公布讀數的版本
     segx = dict(pre_rep="1998-08-25", trough_rep="1998-10-06", insts=dict(tbond=dict(a=8.6, b=9.6, d=1.0)),
                 raw_insts=dict(tbond=dict(a=8.604572806531467, b=9.604319676661515)))

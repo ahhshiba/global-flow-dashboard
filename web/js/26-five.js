@@ -131,14 +131,14 @@ function five13Detail(P, x, mk, F, host) {
     const head = mk === "equity"
       ? `${Pd.label}：股市共 ${fmtNum(C.n, 0)} 檔、${profUsd(C.value)}（占 13F ${fivePct(C.w)}）；其中個股 ${fmtNum(C.n_stock, 0)} 檔 ${profUsd(C.stock_value)}、股票型 ETF ${fmtNum(C.n_listed, 0)} 檔。下面只列股票型 ETF 前 ${C.rows.length}。`
       : `${Pd.label}：${CLASS_ZH5[mk]}共 ${fmtNum(C.n, 0)} 檔、${profUsd(C.value)}（占 13F ${fivePct(C.w)}）；列前 ${C.rows.length}。`;
-    box.replaceChildren(h("div", { class: "mix-ctl" }, sel),
+    box.replaceChildren(...vizKids(h("div", { class: "mix-ctl" }, sel),
       h("p", { class: "note prof-tight" }, ...emNums(head), " 來源：", provSpan(Pd.prov.acc || "13F", Pd.prov)),
       h("p", { class: "note prof-tight five-recon" }, "對帳：", `六類加總 ${fivePct(Pd.recon.w_sum)}；分母 ${profUsd(eq)}`,
         Pd.recon.equity_ok ? "＝持股明細的 13F 股票部位" : h("b", { class: "down" }, "和持股明細的 13F 股票部位不符"), Pd.trimmed ? "；這一期檔案太大，只列前 10。" : ""),
       fiveRows(C.rows, eq),
       mk === "equity" ? h("p", { class: "note prof-tight" }, "個股見下面的「13F 持股明細」卡。",
         h("button", { class: "linkish", type: "button", onclick: () => { const el = document.querySelector("#tab-profiles .mix-hold"); if (el) jumpTo(el); } }, "跳過去")) : null,
-      mk === "cash" ? h("p", { class: "note prof-tight" }, "13F 看不到真正的現金；這裡只是持有的國庫券／貨幣市場型 ETF。") : null);
+      mk === "cash" ? h("p", { class: "note prof-tight" }, "13F 看不到真正的現金；這裡只是持有的國庫券／貨幣市場型 ETF。") : null));
   };
   draw();
   host.append(h("h5", {}, "13F（看穿 ETF）"), box);

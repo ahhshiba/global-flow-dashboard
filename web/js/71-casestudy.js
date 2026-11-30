@@ -45,6 +45,133 @@ function cesExtras(scope, ctx) {
   return out;
 }
 
+/* ── S4（2026-11-28）：事件研究各段的圖。只畫研究表裡已有的數字，格式用本檔原本的 cesU／cesPct／fmtNum；原表退到圖下面的「看數字」 ── */
+const cesTip = (title, ...rows) => `<div class="tip-h">${esc(title)}</div>` + rows.map((r) => `<div>${r}</div>`).join("");
+
+/* 前 10 大危機段：S&P 500 最大跌幅排序橫條，點一條打開那一段的研究表 */
+function cesTopFig(T, sel, onPick, nums) {
+  const segs = T.segments;
+  const fig = vzFig("cs-top10", { nums, numsLabel: "看數字（表格裡也可以點）",
+    read: "每一條是一段危機（同一場行情裡的事件併成一段），長度＝S&P 500 從段前高點到段內最低點的最大跌幅，由深到淺排；點一條（或用上下鍵選到後按 Enter）打開那一段主要事件的研究表，被選到的那一條底色較深。" });
+  const isSel = (x) => x.events.some((e) => e.id === sel);
+  const rows = segs.map((x) => ({
+    label: x.name, sub: `${x.peak_date} → ${x.trough_date}`, sel: isSel(x),
+    vals: [{ text: `−${fmtNum(x.dd, 1)}%`, sub: `跌 ${x.fall_days} 日` }],
+    items: [{ t: "bar", from: 0, to: x.dd, fill: "var(--accent)", op: isSel(x) ? 1 : 0.78 }],
+    tip: () => cesTip(`${x.rank}. ${x.name}`, `S&P 500 最大跌幅 <b class="mono">−${fmtNum(x.dd, 1)}%</b>（跌 ${x.fall_days} 個交易日）`,
+      `恢復到前高 <b class="mono">${fin(x.recovery_days) ? `${x.recovery_days} 個交易日` : "尚未恢復"}</b>${x.recovered ? `（${esc(x.recovered)}）` : ""}`,
+      `VIX 高點 <b class="mono">${fin(x.vix_max) ? fmtNum(x.vix_max, 1) : "—"}</b>`),
+  }));
+  mount(fig.host, () => vzRowsChart(fig.host, { rows, tickFmt: (v) => `${v}%`, label: "前幾大危機段的 S&P 500 最大跌幅", onRow: (i) => onPick(segs[i].main) }));
+  const deep = segs.reduce((p, q) => (q.dd > p.dd ? q : p)), shallow = segs.reduce((p, q) => (q.dd < p.dd ? q : p));
+  const slow = segs.filter((x) => fin(x.recovery_days)).reduce((p, q) => (q.recovery_days > p.recovery_days ? q : p), { recovery_days: -1 });
+  const open = segs.filter((x) => !fin(x.recovery_days)).length;
+  fig.setSeen(`${segs.length} 段裡最深的是 ${deep.name}（−${fmtNum(deep.dd, 1)}%、跌 ${deep.fall_days} 個交易日），最淺的是 ${shallow.name}（−${fmtNum(shallow.dd, 1)}%）`
+    + (slow.recovery_days > 0 ? `；恢復到前高最久的是 ${slow.name}（${slow.recovery_days} 個交易日）` : "") + (open ? `；還沒恢復到前高的有 ${open} 段。` : "。"));
+  return fig;
+}
+
+/* 事前訊號：亮後 12 個月大跌的比例（橫條）對平常任一個月的比例（垂直線） */
+function cesPreFig(P, S, lit, nums) {
+  const base = P.any_month.drop_all;
+  const fig = vzFig("cs-pre", { nums, numsLabel: "看數字（含沒出事的次數）",
+    read: `每一條是事件前一個月亮著的一個訊號：長度＝這個訊號以前亮著的月份、之後 12 個月內 S&P 500 跌 ≥ ${S.drop_thr}% 的比例；垂直線＝不看訊號、任一個月的平常比例（${cesPct(base)}）。`
+      + "沒超過垂直線＝這個訊號亮了也沒比平常更容易出事；淺色條＝樣本少。右邊小字＝以次計（出事次數／亮過幾次），「沒出事」＝亮起後 12 個月內既沒大跌、也沒有同類事件的次數。" });
+  const list = lit.slice().sort((a, b) => (fin(b.base.drop_m) ? b.base.drop_m : -1) - (fin(a.base.drop_m) ? a.base.drop_m : -1));
+  const rows = list.map((s) => ({
+    label: s.plain, sub: s.label + (s.small ? "｜樣本少" : ""),
+    vals: [{ text: cesPct(s.base.drop_m), sub: `${s.base.drop_e_k}/${s.base.episodes} 次・沒出事 ${s.base.quiet} 次` }],
+    items: fin(s.base.drop_m) ? [{ t: "bar", from: 0, to: s.base.drop_m, fill: "var(--accent)", op: s.small ? 0.35 : 0.9, stroke: s.small ? "var(--accent)" : null }] : [],
+    tip: () => cesTip(s.plain, esc(s.label) + (s.small ? "（樣本少）" : ""),
+      `亮後 12 個月大跌 <b class="mono">${cesPct(s.base.drop_m)}</b>（亮著的 ${s.base.months_on} 個月）`,
+      `以次計 <b class="mono">${s.base.drop_e_k}/${s.base.episodes}</b> 次；平常任一個月 ${cesPct(s.base.drop_all)}；沒出事 ${s.base.quiet} 次`),
+  }));
+  mount(fig.host, () => vzRowsChart(fig.host, { rows, domain: [0, 100], ticks: [0, 25, 50, 75, 100], tickFmt: (v) => `${v}%`, refs: [{ x: base, label: `平常 ${cesPct(base)}` }],
+    label: "事件前一個月亮著的訊號：亮後 12 個月大跌的比例" }));
+  const ok = list.filter((s) => fin(s.base.drop_m));
+  const above = ok.filter((s) => s.base.drop_m > base), eps = list.map((s) => s.base.episodes);
+  if (ok.length) {
+    const top = ok[0], low = ok[ok.length - 1];
+    fig.setSeen(`${list.length} 個訊號裡，亮後大跌比例高於平常（${cesPct(base)}）的有 ${above.length} 個（其中標「樣本少」的 ${above.filter((s) => s.small).length} 個）；最高是 ${top.plain}（${cesPct(top.base.drop_m)}、以次計 ${top.base.drop_e_k}/${top.base.episodes}），`
+      + `最低是 ${low.plain}（${cesPct(low.base.drop_m)}）。每個訊號以前只亮過 ${Math.min(...eps)}～${Math.max(...eps)} 次，高於平常不等於有預測力。`);
+  }
+  return fig;
+}
+
+/* 事件中：事件前 10 天 → 事件後 10 天（價格類資產；殖利率 bp 與 VIX 點的單位不同，只在表裡） */
+function cesDuringFig(D, nums) {
+  const list = D.assets.filter((a) => a.unit === "%" && fin(a.pre10) && fin(a.post10));
+  if (!list.length) return null;
+  const skip = D.assets.length - list.length;
+  const fig = vzFig("cs-during", { nums, numsLabel: "看數字",
+    read: "每一列是一項資產：空心圈＝事件前 10 天的漲跌、實心圈＝事件後 10 天的漲跌，連線越長＝前後差越大；垂直線是 0%。"
+      + (skip ? `殖利率（bp）與 VIX（點）單位不同，沒有畫在這張圖，數字在下面的表。` : ""),
+    legend: vzLegend([{ name: "事件前 10 天", color: "var(--accent)", kind: "ring" }, { name: "事件後 10 天", color: "var(--accent)", kind: "dot" }]) });
+  const rows = list.map((a) => ({
+    label: a.name, sub: a.proxy ? `代理：${a.proxy}` : null,
+    vals: [{ text: `${cesU(a.pre10, a.unit)} → ${cesU(a.post10, a.unit)}` }],
+    items: [{ t: "line", x1: a.pre10, x2: a.post10, stroke: "var(--line-strong)", w: 3 }, { t: "dot", x: a.pre10, fill: "var(--accent)", hollow: true }, { t: "dot", x: a.post10, fill: "var(--accent)" }],
+    tip: () => cesTip(a.name, `事件前 10 天 <b class="mono">${cesU(a.pre10, a.unit)}</b>`, `事件後 10 天 <b class="mono">${cesU(a.post10, a.unit)}</b>`,
+      `和平常的差 <b class="mono">${cesU(a.excess10, a.unit)}</b>（平常 ${cesU(a.base10, a.unit)}）`),
+  }));
+  mount(fig.host, () => vzRowsChart(fig.host, { rows, tickFmt: (v) => `${v}%`, label: "事件前後各 10 天的漲跌", laneH: 16 }));
+  const worse = list.filter((a) => a.post10 < a.pre10).length;
+  const lo = list.reduce((p, q) => (q.post10 < p.post10 ? q : p)), hi = list.reduce((p, q) => (q.post10 > p.post10 ? q : p));
+  fig.setSeen(`${list.length} 項裡事件後 10 天比事件前 10 天更差的有 ${worse} 項；事件後 10 天跌最多的是 ${lo.name}（${cesU(lo.post10, "%")}），漲最多的是 ${hi.name}（${cesU(hi.post10, "%")}）。`);
+  return fig;
+}
+
+/* 事件後：選一段時間，各資產的漲跌（橫條，由漲到跌排）與減掉平常後的超額（圓圈） */
+function cesPostFig(P, nums) {
+  const list = P.assets.filter((a) => a.unit === "%");
+  const skip = P.assets.length - list.length;
+  let w = window.cesPostW && P.windows.includes(window.cesPostW) ? window.cesPostW : (P.windows.includes(63) ? 63 : P.windows[0]);
+  const chips = h("div", { class: "chips", role: "group", "aria-label": "看哪一段時間" });
+  const fig = vzFig("cs-post", { nums, numsLabel: "看數字（每格附超額）", top: chips,
+    read: "選一段時間：每一條是一項資產從事件日前最後一個收盤起算的漲跌（紅＝漲、綠＝跌，台灣慣例），由漲最多排到跌最多；圓圈＝減掉這個資產平常同樣長度的中位數後的超額。"
+      + (skip ? "殖利率（bp）與 VIX（點）單位不同，沒有畫在這張圖，數字在下面的表。" : ""),
+    legend: vzLegend([{ name: "漲", color: "var(--up)", kind: "bar" }, { name: "跌", color: "var(--down)", kind: "bar" }, { name: "超額（減平常）", color: "var(--ink)", kind: "ring" }]) });
+  const draw = () => {
+    chips.replaceChildren(h("span", { class: "lab" }, "看哪一段"), ...P.windows.map((k) => h("button", { class: "chip", type: "button", "aria-pressed": String(k === w),
+      onclick: () => { w = window.cesPostW = k; draw(); } }, CES_W[k] || `${k} 天`)));
+    const cur = list.filter((a) => fin(a[`w${w}`])).sort((a, b) => b[`w${w}`] - a[`w${w}`]);
+    const rows = cur.map((a) => ({
+      label: a.name, sub: a.proxy ? `代理：${a.proxy}` : null,
+      vals: [{ text: cesU(a[`w${w}`], a.unit), sub: fin(a[`x${w}`]) ? `超額 ${cesU(a[`x${w}`], a.unit)}` : "" }],
+      items: [{ t: "bar", from: 0, to: a[`w${w}`], fill: a[`w${w}`] >= 0 ? "var(--up)" : "var(--down)" }].concat(fin(a[`x${w}`]) ? [{ t: "dot", x: a[`x${w}`], fill: "var(--ink)", hollow: true, r: 4 }] : []),
+      tip: () => cesTip(`${a.name}　${CES_W[w] || w + " 天"}`, `漲跌 <b class="mono">${cesU(a[`w${w}`], a.unit)}</b>`, fin(a[`x${w}`]) ? `超額（減平常） <b class="mono">${cesU(a[`x${w}`], a.unit)}</b>` : "沒有超額"),
+    }));
+    mount(fig.host, () => vzRowsChart(fig.host, { rows, tickFmt: (v) => `${v}%`, label: `事件後 ${CES_W[w] || w + " 天"} 各資產的漲跌`, empty: "這一段時間沒有資料" }));
+    if (cur.length) {
+      const up = cur[0], dn = cur[cur.length - 1];
+      fig.setSeen(`${CES_W[w] || w + " 天"}：${cur.length} 項裡漲的有 ${cur.filter((a) => a[`w${w}`] > 0).length} 項；漲最多的是 ${up.name}（${cesU(up[`w${w}`], "%")}），跌最多的是 ${dn.name}（${cesU(dn[`w${w}`], "%")}）。`);
+    } else fig.setSeen("");
+  };
+  draw();
+  return fig;
+}
+
+/* 事件後：外國持有美債 3／6／12 個月後的變化（各持有者；外國合計比單一持有者大一個數量級，只在表裡） */
+function cesTicFig(X, nums) {
+  const hs = (X.holders || []).filter((x) => [3, 6, 12].some((k) => fin(x[`c${k}`])));
+  if (!hs.length) return null;
+  const series = [3, 6, 12].map((k, j) => ({ name: `${k} 個月後`, color: vzOrd(j, 3) }));
+  const fig = vzFig("cs-tic", { nums, numsLabel: "看數字（含外國合計）",
+    read: `每一列是一個持有者，三條分別是從 ${X.base_month} 起算 3、6、12 個月後持有量的變化（十億美元，往右＝增加、往左＝減少）；顏色越濃＝越久之後。外國合計比單一持有者大很多，只放在下面的表。`,
+    legend: vzLegend(series.map((s) => ({ name: s.name, color: s.color, kind: "bar" }))) });
+  const f = (v) => (fin(v) ? fmtSigned(v, 1) : "—");
+  const rows = hs.map((x) => ({
+    label: x.name, sub: `${X.base_month} 持有 ${fmtNum(x.base, 1)}`,
+    cells: [3, 6, 12].map((k) => (fin(x[`c${k}`]) ? { v: x[`c${k}`], text: f(x[`c${k}`]) } : null)),
+    tip: () => cesTip(x.name, `${X.base_month} 持有 <b class="mono">${fmtNum(x.base, 1)}</b>`, ...[3, 6, 12].map((k) => `${k} 個月後 <b class="mono">${f(x[`c${k}`])}</b>`)),
+  }));
+  mount(fig.host, () => vzGrouped(fig.host, { series, rows, fmt: f, label: "外國持有美國公債：事件後各持有者的變化" }));
+  const all = hs.flatMap((x) => [3, 6, 12].filter((k) => fin(x[`c${k}`])).map((k) => ({ n: x.name, k, v: x[`c${k}`] })));
+  const mx = all.reduce((p, q) => (q.v > p.v ? q : p)), mn = all.reduce((p, q) => (q.v < p.v ? q : p));
+  fig.setSeen(`${hs.length} 個持有者裡，增加最多的是 ${mx.n}（${mx.k} 個月後 ${f(mx.v)}），減少最多的是 ${mn.n}（${mn.k} 個月後 ${f(mn.v)}）。持有量變化含價格變動，不等於淨買賣。`);
+  return fig;
+}
+
 /* 前 10 大危機段（2026-11-17，gfd/casestudy.py crisis_segments）：跌幅窗重疊的事件合併成一段、依 S&P 500 最大跌幅排；點一列打開段內主要事件的研究表 */
 function cesTop10(S, sel, onPick) {
   const T = S.top10;
@@ -55,8 +182,7 @@ function cesTop10(S, sel, onPick) {
   const ext = (x) => (x.ext || []).length
     ? x.ext.map((e) => h("span", { class: "ces-tx" }, cesBn(e.usd_bn), h("span", { class: "sub" }, cesKind(S, e.kind) + (e.source_quality === "secondary" ? "・二手" : ""))))
     : h("span", { class: "muted" }, "—");
-  c.body.append(h("p", { class: "ces-extnote ces-top-note", role: "note" }, T.note),
-    h("div", { class: "tbl-wrap" }, h("table", { class: "data ces-tbl ces-top" },
+  const topTbl = h("div", { class: "tbl-wrap" }, h("table", { class: "data ces-tbl ces-top" },
       h("thead", {}, h("tr", {}, h("th", { class: "n" }, "名次"), h("th", {}, "危機段"), h("th", { class: "n" }, "S&P 500 最大跌幅"),
         h("th", { class: "n" }, "恢復到前高"), h("th", { class: "n" }, "VIX 高點"), h("th", {}, "外部數字（種類）"))),
       h("tbody", {}, T.segments.map((x) => h("tr", { class: x.events.some((e) => e.id === sel) ? "sel" : null },
@@ -68,7 +194,10 @@ function cesTop10(S, sel, onPick) {
         h("td", { class: "n" }, h("span", { class: "down" }, `−${fmtNum(x.dd, 1)}%`), h("span", { class: "sub" }, `跌 ${x.fall_days} 個交易日`)),
         h("td", { class: "n" }, fin(x.recovery_days) ? `${x.recovery_days} 個交易日` : "尚未恢復", x.recovered ? h("span", { class: "sub" }, x.recovered) : null),
         h("td", { class: "n" }, fin(x.vix_max) ? fmtNum(x.vix_max, 1) : "—"),
-        h("td", {}, ext(x))))))),
+        h("td", {}, ext(x)))))));
+  // S4：先給排序橫條（可點選），原表在「看數字」；怎麼合併的說明與備註照舊
+  c.body.append(h("p", { class: "ces-extnote ces-top-note", role: "note" }, T.note),
+    cesTopFig(T, sel, onPick, topTbl).el,
     h("details", { class: "hg-why" }, h("summary", {}, "怎麼合併、怎麼算"), h("ul", { class: "hg-list" }, (T.rules || []).map((t) => h("li", {}, t)))));
   return c.el;
 }
@@ -180,7 +309,7 @@ function cesPre(T, S) {
   c.body.append(h("h4", { class: "ces-h" }, `事件前一個月亮著的訊號（${lit.length} 個）＋它們以前亮過幾次、之後有沒有出事`),
     h("p", { class: "ces-base" }, `平常任一個月起算，12 個月內 S&P 500 跌 ≥ ${S.drop_thr}% 的比例是 `, h("b", {}, cesPct(A0.drop_all)),
       `（${A0.first}～${A0.last}，${A0.months_all} 個月）。訊號亮後的比例要明顯高於這個才有參考價值；「沒出事」＝亮起後 12 個月內既沒大跌、也沒有同類事件的次數。`),
-    lit.length ? h("div", { class: "tbl-wrap" }, h("table", { class: "data ces-tbl" }, head, h("tbody", {}, lit.map(row))))
+    lit.length ? cesPreFig(P, S, lit, h("div", { class: "tbl-wrap" }, h("table", { class: "data ces-tbl" }, head, h("tbody", {}, lit.map(row))))).el
       : h("p", { class: "empty" }, "事件前一個月沒有訊號亮著。"),
     rest.length ? h("details", { class: "hg-why" }, h("summary", {}, `事件前 12 個月亮過、但事件前一個月沒亮的 ${rest.length} 個`),
       h("div", { class: "tbl-wrap" }, h("table", { class: "data ces-tbl" }, head.cloneNode(true), h("tbody", {}, rest.map(row))))) : null);
@@ -211,7 +340,7 @@ function cesDuring(T) {
       start: 0, height: 220, refs: [{ y: 0 }], label: "相對基準日的漲跌（%）", direct: true,
     }));
   }
-  c.body.append(h("div", { class: "tbl-wrap" }, h("table", { class: "data ces-tbl" },
+  const duringTbl = h("div", { class: "tbl-wrap" }, h("table", { class: "data ces-tbl" },
     h("thead", {}, h("tr", {}, h("th", {}, "資產"), h("th", { class: "n" }, "事件前 10 天"), h("th", { class: "n" }, "事件後 10 天"),
       h("th", { class: "n" }, "和平常的差"), h("th", { class: "n" }, "幾倍平常波動"), h("th", { class: "n" }, "前後 21 天最大跌幅"))),
     h("tbody", {}, D.assets.map((a) => h("tr", {},
@@ -221,7 +350,10 @@ function cesDuring(T) {
       h("td", { class: "n" }, cesU(a.excess10, a.unit), h("span", { class: "sub" }, `平常 ${cesU(a.base10, a.unit)}`)),
       h("td", { class: "n" }, fin(a.z10) ? fmtSigned(a.z10, 1) : "—"),
       h("td", { class: "n" }, a.unit === "%" ? (fin(a.dd) ? `${fmtNum(a.dd, 1)}%` : "—")
-        : h("span", {}, fin(a.range) ? `${fmtNum(a.range, a.unit === "bp" ? 0 : 1)}${a.unit === "bp" ? "bp" : " 點"}` : "—", h("span", { class: "sub" }, "最高 − 最低")))))))),
+        : h("span", {}, fin(a.range) ? `${fmtNum(a.range, a.unit === "bp" ? 0 : 1)}${a.unit === "bp" ? "bp" : " 點"}` : "—", h("span", { class: "sub" }, "最高 − 最低"))))))));
+  // S4：折線圖下面加「事件前 → 事件後 10 天」的啞鈴圖，原表在「看數字」
+  const dfig = cesDuringFig(D, duringTbl);
+  c.body.append(dfig ? dfig.el : duringTbl,
     h("p", { class: "note" }, "價格是簡單報酬 %（「事件衝擊」用對數報酬，大跌時那邊的數字比這裡大）；殖利率 bp、VIX 點。"));
   return c.el;
 }
@@ -229,13 +361,15 @@ function cesDuring(T) {
 function cesPost(T) {
   const P = T.post;
   const c = card({ title: "事件後：之後幾個月", sub: "每格上面是漲跌，下面是減掉這個資產平常同樣長度的中位數（超額）。從事件日前最後一個收盤起算。" });
-  c.body.append(h("div", { class: "tbl-wrap" }, h("table", { class: "data ces-tbl" },
+  const postTbl = h("div", { class: "tbl-wrap" }, h("table", { class: "data ces-tbl" },
     h("thead", {}, h("tr", {}, h("th", {}, "資產"), ...P.windows.map((w) => h("th", { class: "n" }, CES_W[w] || `${w} 天`)))),
     h("tbody", {}, P.assets.map((a) => h("tr", {}, h("td", {}, a.name, a.proxy ? h("span", { class: "sub" }, `代理：${a.proxy}`) : null),
       ...P.windows.map((w) => h("td", { class: "n" }, h("span", { class: dirClass(a[`w${w}`]) }, cesU(a[`w${w}`], a.unit)),
-        fin(a[`x${w}`]) ? h("span", { class: "sub" }, `超額 ${cesU(a[`x${w}`], a.unit)}`) : null))))))));
+        fin(a[`x${w}`]) ? h("span", { class: "sub" }, `超額 ${cesU(a[`x${w}`], a.unit)}`) : null)))))));
+  // S4：先給「選一段時間、各資產漲跌」的橫條，原表（每格附超額）在「看數字」
+  c.body.append(cesPostFig(P, postTbl).el);
   if (P.flow && P.flow.length) {
-    const items = (xs) => xs.map((x, i) => [i ? "、" : "", ...cesFname(x), ` ${cesU(x.v, "%")}`]);
+    const items = (xs) => xs.flatMap((x, i) => [i ? "、" : "", ...cesFname(x), ` ${cesU(x.v, "%")}`]);   // 2026-11-28：原本 map 出巢狀陣列，h() 只攤平一層，畫面上出現「[object HTMLSpanElement]」
     c.body.append(h("h4", { class: "ces-h" }, "錢往哪裡跑：漲最多與跌最多（依漲跌排名，不是資金流向）"),
       h("div", { class: "ces-flow" }, P.flow.map((f) => h("div", { class: "ces-fbox" }, h("div", { class: "ces-k" }, `${f.label}（${f.n} 個價格類標的）`),
         h("div", {}, h("span", { class: "muted" }, "漲最多 "), items(f.up)),
@@ -247,11 +381,13 @@ function cesPost(T) {
   const X = P.tic;
   if (X) {
     const rows = (X.total ? [X.total] : []).concat(X.holders || []);
+    const ticTbl = h("div", { class: "tbl-wrap" }, h("table", { class: "data ces-tbl" },
+      h("thead", {}, h("tr", {}, h("th", {}, "持有者"), h("th", { class: "n" }, `${X.base_month} 持有`), ...[3, 6, 12].map((k) => h("th", { class: "n" }, `${k} 個月後變化`)))),
+      h("tbody", {}, rows.map((x) => h("tr", {}, h("td", {}, x.name), h("td", { class: "n" }, fmtNum(x.base, 1)),
+        ...[3, 6, 12].map((k) => h("td", { class: "n" }, h("span", { class: dirClass(x[`c${k}`]) }, fin(x[`c${k}`]) ? fmtSigned(x[`c${k}`], 1) : "—"))))))));
+    const tfig = cesTicFig(X, ticTbl);   // S4：各持有者 3／6／12 個月後變化的分組橫條，原表（含外國合計）在「看數字」
     c.body.append(h("h4", { class: "ces-h" }, `跨境資金：外國持有美國公債（十億美元，從 ${X.base_month} 起算）`),
-      h("div", { class: "tbl-wrap" }, h("table", { class: "data ces-tbl" },
-        h("thead", {}, h("tr", {}, h("th", {}, "持有者"), h("th", { class: "n" }, `${X.base_month} 持有`), ...[3, 6, 12].map((k) => h("th", { class: "n" }, `${k} 個月後變化`)))),
-        h("tbody", {}, rows.map((x) => h("tr", {}, h("td", {}, x.name), h("td", { class: "n" }, fmtNum(x.base, 1)),
-          ...[3, 6, 12].map((k) => h("td", { class: "n" }, h("span", { class: dirClass(x[`c${k}`]) }, fin(x[`c${k}`]) ? fmtSigned(x[`c${k}`], 1) : "—")))))))),
+      tfig ? tfig.el : ticTbl,
       h("p", { class: "note" }, X.note));
   }
   return c.el;

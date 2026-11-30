@@ -112,12 +112,13 @@ function infPlot(series, marks, o) {
   return h("div", { class: "inf-plotwrap" }, lg, box);
 }
 
-/* 每條推論共用的骨架：問題 → 資料顯示（事實）→ 推論與等級 → 反例與限制 */
-function infBlocks(host, { question, facts, infer, grade, n, limits }) {
-  host.append(h("p", { class: "inf-q" }, h("b", {}, "問題："), question),
+/* 每條推論共用的骨架（2026-11-28 規格 R 改順序）：問題 → 圖（各自的「怎麼讀」與「看到什麼」）→ 資料顯示（事實）→ 推論與等級 → 反例與限制（常駐）→ 看數字（點開） */
+function infBlocks(host, { question, facts, infer, grade, n, limits, figs, numbers }) {
+  host.append(h("p", { class: "inf-q" }, h("b", {}, "問題："), question), ...(figs || []).filter(Boolean),
     h("div", { class: "inf-facts" }, h("h4", {}, "資料顯示（只有事實）"), infList(facts)),
     h("div", { class: "inf-infer" }, h("h4", {}, "推論與等級 ", infGrade(grade), h("span", { class: "inf-n" }, `樣本：${n}`)), infList(infer)),
-    h("div", { class: "inf-limits ces-warn" }, h("h4", {}, "反例與限制（常駐）"), infList(limits)));
+    h("div", { class: "inf-limits ces-warn" }, h("h4", {}, "反例與限制（常駐）"), infList(limits)),
+    ...(numbers && numbers.length ? [moreBox("看數字（原本的表格與折線）", ...numbers.filter(Boolean))] : []));
 }
 const infSegName = (s) => `${s.name}（−${infRound(s.dd, 1)}%）`;
 
@@ -172,18 +173,35 @@ window.INFER_SECTIONS.push({
   render(host, ctx) {
     const D = ctx.data, M = D && D.moves;
     if (!M) { host.append(h("p", { class: "empty" }, "推論分頁還沒有資料（先執行 python3 gfd.py analyze）。")); return; }
+    const HT = ivzHeat(M);
+    const fig1a = ivzFig("1a", { title: `動作 × 事件：${M.rows.length} 個資金動作 × ${M.segs.length} 段（左邊粗框是 3 段危機）`,
+      how: "每一列是一個資金動作（最上面的價格是背景，不評等），每一欄是一段下跌；格子顏色＝那一段從段前到低點附近，這個動作往上（紅）、往下（藍）、持平（灰）。"
+        + "「錢有固定去處」的話，同一列在左邊 3 段危機應該是同一個顏色。右邊小橫條＝最多的那個方向占幾段（上＝危機組、下＝修正組）。滑過格子看數值與日期。",
+      legend: HT.legend, body: HT.box,
+      seen: `危機組可比的 ${M.n_comp} 個資金動作裡，有資料的危機段全部同向的 ${M.n_cons} 個；每段方向擲銅板的純運氣預期約 ${infRound(M.expect, 1)} 個。價格列是背景，不算進去。`,
+      table: h("div", {}, h("p", { class: "note" }, "危機組（格子＝段前 → 低點附近，下面小字是段前 → 段後）"), infMatrix(M, M.groups.crisis, true),
+        h("p", { class: "note" }, `修正組 ${M.groups.correction.length} 段逐段（跌 10～30%）`), infMatrix(M, M.groups.correction, false)),
+      tableLabel: "看數字（動作 × 事件的原表）" });
+    const DB = ivzDumbbell(M);
+    const fig1b = DB ? ivzFig("1b", { title: "直接回答會議的問題：跌 50% 時，錢去哪裡？",
+      how: `每一列一個動作，兩個點是兩段跌幅 ≥ ${infRound(M.dd50.thr, 0)}% 的下跌各自的變化，畫在同一條軸上；中線是 0。兩個點在 0 的同一邊（深色連線、右邊寫「同向」）＝兩段方向一樣。單位不同的分成不同小圖，不共用軸。`,
+      legend: DB.legend, body: DB.wrap,
+      seen: (() => { const R = M.dd50.rows.filter((r) => r.kind !== "price" && r.kind !== "13f"); const same = R.filter((r) => r.same);
+        return `${R.length} 個期貨部位動作裡，兩段方向相同的 ${same.length} 個（${same.map((r) => ivzShort(r.name)).join("、") || "沒有"}）；只有 ${M.dd50.segs.length} 段可看，不是統計。`; })(),
+      after: h("div", {}, h("p", { class: "inf-warn ces-warn" }, `只有跌幅 ≥ ${infRound(M.dd50.thr, 0)}% 的段才列：${M.dd50.segs.map(infSegName).join("、")}。這是那 ${M.dd50.segs.length} 段實際發生的變化，不是預測。逐標的的期貨列，2006 年以前的段是舊口徑（大型投機客）、之後的段是對沖基金口徑，所以「兩段方向是否相同」比的不是同一群人；市場合成列兩段都是舊口徑。`),
+        h("p", { class: "inf-warn ces-warn inf-dd70" }, h("b", {}, "跌 70% 時："), M.dd70.text)),
+      table: infDd50(M), tableLabel: "看數字（跌 50% 對照表）" }) : null;
+    const CB = M.corr_test ? ivzCorrBars(M, D.viz) : null;
+    const fig1c = CB ? ivzFig("1c", { title: "修正組逐動作：雙尾符號檢定＋BH 校正（登記後新增）",
+      how: "每一列是一個有做檢定的動作（13 段修正裡有 3 段以上非持平），中線往左＝往下的段數、往右＝往上的段數，依一致的比例排序。黑色刻度＝其他動作不變時，這個動作要有幾段同向，BH 校正後才會成立；長條碰不到刻度＝還不夠一致。",
+      legend: CB.legend, body: CB.box,
+      seen: `${M.corr_test.m} 個動作裡原始 p ≤ 0.10 的 ${CB.top.length} 個（★）：${CB.fx.join("、")}；BH 校正後成立 ${M.corr_test.n_sig} 個。`,
+      after: infCorrNotes(M), table: infCorrTable(M), tableLabel: "看數字（逐動作的檢定表）" }) : null;
     infBlocks(host, { question: M.summary.question, facts: M.facts, infer: M.infer, grade: M.grade, n: M.summary.n,
-      limits: [...D.traps, `一共比了 ${M.n_comp} 個（危機組有 2 段以上可比的）資金動作；價格只是背景、不算進去。持平門檻：期貨淨部位 ±1 個百分點、比例 ±1 個百分點、13F 總值與淨買賣 ±5%、PUT 占比 ±5 個百分點。`] });
-    host.append(h("h4", { class: "inf-h4" }, "直接回答會議的問題：跌 50% 時，錢去哪裡？"),
-      infDd50(M),
-      h("p", { class: "inf-warn ces-warn" }, `只有跌幅 ≥ ${infRound(M.dd50.thr, 0)}% 的段才列：${M.dd50.segs.map(infSegName).join("、")}。這是那 ${M.dd50.segs.length} 段實際發生的變化，不是預測。逐標的的期貨列，2006 年以前的段是舊口徑（大型投機客）、之後的段是對沖基金口徑，所以「兩段方向是否相同」比的不是同一群人；市場合成列兩段都是舊口徑。`),
-      h("p", { class: "inf-warn ces-warn inf-dd70" }, h("b", {}, "跌 70% 時："), M.dd70.text),
-      h("h4", { class: "inf-h4" }, "動作 × 事件（危機組；格子＝段前 → 低點附近，下面小字是段前 → 段後）"),
-      infMatrix(M, M.groups.crisis, true),
-      infCorrTest(M),
-      moreBox(`修正組 ${M.groups.correction.length} 段逐段（跌 10～30%）`, infMatrix(M, M.groups.correction, false)),
-      h("h4", { class: "inf-h4" }, "每段的折線（橫軸時間、縱軸淨部位占比）"), infSegCharts(M),
-      h("p", { class: "note" }, D.round_note));
+      limits: [...D.traps, `一共比了 ${M.n_comp} 個（危機組有 2 段以上可比的）資金動作；價格只是背景、不算進去。持平門檻：期貨淨部位 ±1 個百分點、比例 ±1 個百分點、13F 總值與淨買賣 ±5%、PUT 占比 ±5 個百分點。`],
+      figs: [fig1a, fig1b, fig1c],
+      numbers: [h("h4", { class: "inf-h4" }, "每段的折線（橫軸時間、縱軸淨部位占比）"), infSegCharts(M)] });
+    host.append(h("p", { class: "note" }, D.round_note));
   },
 });
 
@@ -221,20 +239,22 @@ function infDd50(M) {
     h("tbody", {}, rows)));
 }
 
-/* 修正組逐動作的符號檢定（登記後新增，見 POST_REG_CHANGES） */
-function infCorrTest(M) {
+/* 修正組逐動作的符號檢定（登記後新增，見 POST_REG_CHANGES）。2026-11-28 規格 R：常駐的說明與卡片層級（infCorrNotes）放在圖下面，逐列的表（infCorrTable）收進「看數字」 */
+function infCorrTable(M) {
   const CT = M.corr_test;
-  if (!CT) return null;
   const rows = CT.rows.map((x) => h("tr", { "data-ct": x.id }, h("td", {}, x.name), h("td", { class: "n" }, x.kn), h("td", { class: "n" }, x.p_txt),
     h("td", {}, x.bh === true ? "成立" : x.bh === false ? "不成立" : "未檢定（n < 3）"), h("td", {}, infGrade(x.grade))));
-  return h("div", { class: "inf-ct" }, h("h4", { class: "inf-h4" }, "修正組逐動作：雙尾符號檢定＋BH 校正（登記後新增）"),
+  return h("div", { class: "tbl-wrap" }, h("table", { class: "data inf-corr" },
+    h("thead", {}, h("tr", {}, h("th", {}, "動作"), h("th", {}, "k/n（多數方向）"), h("th", {}, "原始 p"), h("th", {}, `BH（q＝${CT.q}）`), h("th", {}, "等級"))),
+    h("tbody", {}, rows)));
+}
+function infCorrNotes(M) {
+  const CT = M.corr_test;
+  return h("div", { class: "inf-ct" },
     h("p", { class: "inf-warn ces-warn inf-ct-m" }, ...emNums(CT.text)),
-    h("div", { class: "tbl-wrap" }, h("table", { class: "data inf-corr" },
-      h("thead", {}, h("tr", {}, h("th", {}, "動作"), h("th", {}, "k/n（多數方向）"), h("th", {}, "原始 p"), h("th", {}, `BH（q＝${CT.q}）`), h("th", {}, "等級"))),
-      h("tbody", {}, rows))),
     h("p", { class: "inf-warn ces-warn inf-ct-card" }, h("b", {}, "修正組整體 "), infGrade(CT.card_grade), " ", ...emNums(CT.card_text)),
     h("p", { class: "inf-ct-rules" }, h("b", {}, "等級規則表（登記後更動）："), CT.grade_table.map((g) => `${g.rule}＝${g.grade}`).join("；") + "。"),
-    h("p", { class: "note" }, "n 只算 ↑ 與 ↓（持平、不一致、沒資料、和前一段共用同一筆讀數的都不算）。"));
+    h("p", { class: "note" }, `n 只算 ↑ 與 ↓（持平、不一致、沒資料、和前一段共用同一筆讀數的都不算）；n < 3 沒做檢定的 ${CT.rows.filter((x) => x.p == null).length} 個動作不在圖上，在「看數字」的表裡。`));
 }
 
 /* 推論 3：大跌之前，機構有沒有先動（order 30） */
@@ -244,11 +264,6 @@ window.INFER_SECTIONS.push({
   render(host, ctx) {
     const D = ctx.data, L = D && D.lead;
     if (!L) { host.append(h("p", { class: "empty" }, "推論分頁還沒有資料。")); return; }
-    infBlocks(host, { question: "高點之前的 4 季／1 年內，資金有沒有「先」離開（先知），還是高點之後才動（跟隨）？", facts: L.facts, infer: L.infer, grade: L.grade, n: L.summary.n,
-      limits: [D.prereg.lead_cap, D.prereg.lead_text, D.prereg.null_text + D.prereg.lead_null_stat,
-        `比了 ${L.measures.length} 個量；年資料的隨機對照可抽的年份很少（13F 只有 ${(L.measures[0] || {}).n_pool ?? "—"} 個），百分位很粗。`,
-        "13F 是年底對年底：高點前一年的「主動減」包含高點前幾個月以外的買賣；季中的進出看不到。"] });
-    if (L.scope) host.append(h("p", { class: "inf-warn ces-warn inf-scope" }, h("b", {}, "這一節問什麼："), L.scope));
     const cr = L.peaks.filter((p) => p.group === "crisis");
     const table = (key, G, cls) => {
       const head = h("tr", {}, h("th", {}, "量（「先離開」的方向）"), ...cr.map((p) => h("th", {}, `${p.peak.slice(0, 4)} 高點`, h("span", { class: "sub" }, p.peak))),
@@ -260,15 +275,23 @@ window.INFER_SECTIONS.push({
         h("td", { class: "n" }, g.mean_pct_txt || "—"), h("td", {}, infGrade(g.grade)), h("td", { class: "n" }, `${g.corr.leave}/${g.corr.n}`)); });
       return h("div", { class: "tbl-wrap" }, h("table", { class: `data inf-lead ${cls}` }, h("thead", {}, head), h("tbody", {}, rows)));
     };
-    host.append(h("div", { class: "inf-twover" },
-      h("h4", { class: "inf-h4" }, "版本一：機構自己有沒有先動（部位日期早於高點）", " ", infGrade(L.grade)),
-      table("rows", (m) => m, "inf-lead-orig"),
+    const scope = L.scope ? h("p", { class: "inf-warn ces-warn inf-scope" }, h("b", {}, "這一節問什麼："), L.scope) : null;
+    const pubBox = h("div", { class: "inf-pubwrap" },
       h("p", { class: "inf-pubcount" }, h("b", {}, L.pub_count_txt || `${L.n_read} 筆高點前讀數裡，高點前外人看得到（已公布）的有 ${L.n_public} 筆。`)),
       h("ul", { class: "tw-notes inf-pubrules" }, Object.values(L.pub_rules || {}).map((x) => h("li", {}, x))),
-      h("h4", { class: "inf-h4" }, "版本二：只用高點前已公布的讀數（登記後新增）", " ", infGrade(L.grade_pub)),
-      table("rows_pub", (m) => m.pub, "inf-lead-pub"),
-      h("p", { class: "note" }, "版本二：高點前還沒公布的讀數換成當時已公布的最近一筆（13F 用再前一期）；隨機對照用同一組抽樣，等級照同一套規則。")),
-      h("p", { class: "note" }, "百分位＝同樣的量在隨機挑的非高點日期上算 500 次，高點的讀數排第幾（0＝比全部隨機日期都低、100＝都高）。「先離開」的方向：科技比重↓、防禦類↑、PUT 占比↑、現金↑、股票淨部位↓。"));
+      h("p", { class: "inf-twograde" }, "版本一（機構自己有沒有先動）：", infGrade(L.grade), "　版本二（只用高點前已公布的讀數，登記後新增）：", infGrade(L.grade_pub)));
+    infBlocks(host, { question: "高點之前的 4 季／1 年內，資金有沒有「先」離開（先知），還是高點之後才動（跟隨）？", facts: L.facts, infer: L.infer, grade: L.grade, n: L.summary.n,
+      limits: [D.prereg.lead_cap, D.prereg.lead_text, D.prereg.null_text + D.prereg.lead_null_stat,
+        `比了 ${L.measures.length} 個量；年資料的隨機對照可抽的年份很少（13F 只有 ${(L.measures[0] || {}).n_pool ?? "—"} 個），百分位很粗。`,
+        "13F 是年底對年底：高點前一年的「主動減」包含高點前幾個月以外的買賣；季中的進出看不到。"],
+      figs: [scope, ivzEvent(D), ivzLeadStrip(D), pubBox],
+      numbers: [h("div", { class: "inf-twover" },
+        h("h4", { class: "inf-h4" }, "版本一：機構自己有沒有先動（部位日期早於高點）", " ", infGrade(L.grade)),
+        table("rows", (m) => m, "inf-lead-orig"),
+        h("h4", { class: "inf-h4" }, "版本二：只用高點前已公布的讀數（登記後新增）", " ", infGrade(L.grade_pub)),
+        table("rows_pub", (m) => m.pub, "inf-lead-pub"),
+        h("p", { class: "note" }, "版本二：高點前還沒公布的讀數換成當時已公布的最近一筆（13F 用再前一期）；隨機對照用同一組抽樣，等級照同一套規則。")),
+        h("p", { class: "note" }, "百分位＝同樣的量在隨機挑的非高點日期上算 500 次，高點的讀數排第幾（0＝比全部隨機日期都低、100＝都高）。「先離開」的方向：科技比重↓、防禦類↑、PUT 占比↑、現金↑、股票淨部位↓。")] });
   },
 });
 
@@ -279,10 +302,6 @@ window.INFER_SECTIONS.push({
   render(host, ctx) {
     const D = ctx.data, N = D && D.now;
     if (!N) { host.append(h("p", { class: "empty" }, "推論分頁還沒有資料。")); return; }
-    infBlocks(host, { question: "把每個指標最新一筆放在自己的歷史裡，現在比歷次高點前高還是低？", facts: N.facts,
-      infer: ["這一節只做描述：等級固定寫「描述，不是預測」。"], grade: N.grade, n: N.summary.n,
-      limits: [N.warn, "資料日期各不相同：Form PF 落後約兩季、13F 季末後 45 天才公布、波克夏是年底、聯準會已停更（到 2025Q4）、CFTC 每週二。每個讀數旁邊都有日期。",
-        "13F 合計每年有資料的家數不同（1999 年只有 2 家），和早年比要看家數；PUT ÷ CALL 是名目，不是權利金，也不一定是看空。"] });
     const warn = h("p", { class: "inf-warn ces-warn" }, h("b", {}, N.warn), " ", h("a", { href: "#cot" }, "看熱錢部位分頁的事前登記檢定卡"),
       N.cot_verdict ? h("span", { class: "sub" }, ...emNums(N.cot_verdict)) : null);
     const head = h("tr", {}, h("th", {}, "指標"), h("th", {}, "現在（日期）"), h("th", {}, "自己歷史的百分位"), ...N.refs.map((x) => h("th", {}, x.name, h("span", { class: "sub" }, x.date))));
@@ -291,7 +310,12 @@ window.INFER_SECTIONS.push({
         : [h("td", {}, r.cur_txt, h("span", { class: "sub" }, r.date)),
           h("td", {}, h("b", {}, r.pct_txt), h("span", { class: "sub" }, r.hist), h("span", { class: "inf-trend" }, r.trend)),
           ...N.refs.map((x) => { const v = r.refs[x.id]; return h("td", {}, v ? v.txt : h("span", { class: "muted" }, "沒資料")); })]));
-    host.append(warn, h("div", { class: "tbl-wrap" }, h("table", { class: "data inf-now" }, h("thead", {}, head), h("tbody", {}, rows))));
+    infBlocks(host, { question: "把每個指標最新一筆放在自己的歷史裡，現在比歷次高點前高還是低？", facts: N.facts,
+      infer: ["這一節只做描述：等級固定寫「描述，不是預測」。"], grade: N.grade, n: N.summary.n,
+      limits: [N.warn, "資料日期各不相同：Form PF 落後約兩季、13F 季末後 45 天才公布、波克夏是年底、聯準會已停更（到 2025Q4）、CFTC 每週二。每個讀數旁邊都有日期。",
+        "13F 合計每年有資料的家數不同（1999 年只有 2 家），和早年比要看家數；PUT ÷ CALL 是名目，不是權利金，也不一定是看空。"],
+      figs: [warn, ivzNowMeters(D)],
+      numbers: [h("div", { class: "tbl-wrap" }, h("table", { class: "data inf-now" }, h("thead", {}, head), h("tbody", {}, rows)))] });
   },
 });
 
@@ -307,7 +331,9 @@ function infDraw(root) {
   if (D) {
     g.append(h("div", { class: "span-12 inf-top ces-warn" }, h("b", {}, "先看限制（常駐）："), infList(D.limits),
       h("p", {}, h("b", {}, "等級規則："), D.grade_rules.map((x) => `「${x.grade}」＝${x.rule}`).join(" ")),
-      infPostReg(D)));
+      infPostReg(D),
+      D.viz && D.viz.changes ? h("div", { class: "inf-postreg inf-vizreg" }, h("p", {}, h("b", {}, "圖用的資料（只為呈現，不改任何判準、等級、檢定）：")),
+        h("ul", { class: "tw-notes" }, D.viz.changes.map((x) => h("li", {}, x)))) : null));
   } else {
     g.append(h("p", { class: "empty span-12" }, "推論分頁還沒有資料（先執行 python3 gfd.py analyze）。"));
   }
@@ -318,6 +344,14 @@ function infDraw(root) {
     try { S = s.summary ? s.summary(ctx) : null; } catch (err) { console.error(err); }
     if (S) sumRows.push(h("tr", { "data-sec": s.id }, h("td", {}, h("a", { href: `#inf-${s.id}`, onclick: (e) => { e.preventDefault(); const t = document.getElementById(`inf-${s.id}`); if (t) jumpTo(t); } }, S.question)),
       h("td", {}, ...emNums(S.answer)), h("td", {}, infGrade(S.grade)), h("td", {}, S.n)));
+  }
+  let ov = null;
+  try { ov = D ? ivzOverview(D, GFD.infer_tests) : null; } catch (err) { console.error(err); }
+  if (ov) {
+    const co = card({ title: "總覽：每個問題，實際有訊號的個數 vs 純運氣", span: 12, sub: "一眼看結論：藍條沒超過黑色刻度＝和運氣分不開。數字與等級都是下面各卡既有的結果，這張只是把它們畫在一起。" });
+    co.el.id = "inf-overview";
+    co.body.append(ov);
+    g.append(co.el);
   }
   const cs = card({ title: "總表：每條推論一句話", span: 12, sub: "點問題跳到那一張卡。" });
   cs.el.id = "inf-summary";

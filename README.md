@@ -856,6 +856,13 @@ web/                版面、樣式、前端程式（純 SVG 圖表，無外部�
 - 輸入全在 `data/`（不連網）；輸出 `data/infer/tests.json`（build 放成延後載入鍵 `infer_tests`）。analyze 時輸入指紋沒變就沿用（< 1 秒），失敗只記 SOFT_FAILS。
 - 指令：`python3 -m gfd.infer_tests [--force]／--md／--selftest`；網頁測試 `python3 tests/test_infer_tests_sections.py`（找不到 `#tab-infer` 時在頁面上建臨時容器測）。
 
+## 推論分頁的圖（2026-11-28，規格 R，`web/js/28v-infer-viz.js`）
+
+每條推論一張「看一眼就懂結論」的圖（`figure.ivz[data-viz]`：0 總覽、1a 動作 × 事件熱圖、1b 跌 50% 啞鈴圖、1c 修正組發散長條、2a 追價散布圖、2b 16 組小圖陣列、2c 實際 vs 隨機、3a 高點前後事件研究、3b 隨機對照帶狀圖、4a 百分位量表＋迷你走勢、5a 歷年 IC＋平均 vs 隨機、5b 前三／中間／後三、5c 三個案例）。卡片順序：問題 → 圖（怎麼讀／看到什麼）→ 資料顯示 → 推論與等級 → 限制（常駐）→「看數字」（原本的表，點開）。**只畫既有結果，不改任何判準、等級、檢定。**
+- 圖要用的新數字只放在 `data/infer/site.json` 的新鍵 `viz`（`gfd/infer.py` 的 `build_viz`，每個子鍵附 prov），既有鍵的值不變；說明在 `VIZ_CHANGES`（頁面最上面常駐）。檢定 A／B 的圖用資料（`viz.tests`）直接呼叫 `gfd/infer_tests.py` 的函式重算，**不改 `infer_tests.py`**（改了它的原始碼會讓 tests.json 的輸入指紋變、整份重算）。
+- 顏色只用 app.css 既有變數：危機 2000／2008／2020＝`--s1`／`--s2`／`--s3`（2022＝`--s4`），上升／下降＝`--div-pos`／`--div-neg`、持平＝`--div-mid`、沒資料＝斜線底；跌 50% 啞鈴圖用空心／實心分兩段（夾在紅藍方向圖之間，不再用藍色）。
+- 網頁測試 `python3 tests/test_infer_viz.py`（13 張圖、標記數量、圖例、怎麼讀、表格替代、滑過數值、限制常駐，外加 viz 鍵和 tests.json 的對帳）。
+
 ## 分頁列「更多 ▾」（2026-11-28，`settings/nav.toml`、`gfd/build.py` 的 `nav_html()`、`web/js/90-boot.js`）
 
 最上面的分頁列只常駐 7 個（總覽、熱錢部位、機構檔案、推論、沙盤推演、時事、FAQ），其餘 8 個收進最右邊的「更多 ▾」（點開才顯示）：「各市場（重點已在總覽）」匯市、債市、股市、台股、商品、現金流、VIX；「新聞」鉅亨每日。**只是收起來，沒有刪**：每個分頁鈕的 `id`／`data-tab`／`role="tab"` 不變，`#fx` 之類的網址照樣直接打開，目前在「更多」裡的分頁會讓按鈕顯示成「更多：債市 ▾」、底線移到它下面；鉅亨每日的未讀小圓點會鏡射在「更多」上。
@@ -869,3 +876,17 @@ web/                版面、樣式、前端程式（純 SVG 圖表，無外部�
 「熱錢部位」分頁（含對沖基金業整體那張卡）有八張圖，每張的順序是 標題 → 常駐警語 → 「怎麼讀這張圖」→ 圖 → 圖例 → 「看到什麼」→「看數字」（原表，點開）：標的熱度（`cot-heat`）、危機與修正 16 段起點 → 終點（`cot-crisis`）、91 組檢定的 p 值＋BH 門檻線（`cot-test`）、平時走向的 6 環境 × 4 市場（`cot-env`）、對沖基金業整體五大市場多空（`hf-overview`）、聯準會資產負債表最新一季（`hf-fed`）、九種策略（`hf-strat`）、規模分群（`hf-size`）。只畫 `GFD.cot`／`GFD.hfagg` 裡既有的數字（排序、把比例畫成長度、既有的值畫成點），不新增統計量；圖和提示框的位數沿用原表的格式化函式。圖用 `data-viz` 屬性定位，SVG 的 class 是 `viz-svg`（不是 `cot-chart`／`hf-chart`，舊測試依賴那兩個 class 的數量）。
 - 商品的市場色由 `--s4`（琥珀）改成 `--s7`（紫）：琥珀和股票的橘在亮色模式 ΔE 13.7（門檻 15）不及格（dataviz 調色盤驗證）；`COT_COLOR` 一個常數，這一頁的折線、圖例、新圖共用。
 - 網頁測試：`python3 tests/test_viz_cot.py [-v]`（先 `build` 與 `build --public`；`-v` 印出每張圖抽 3 點的「JSON 值 → 提示框」對照）。
+## 其餘分頁加圖表（2026-11-28，S4 組；`web/js/19v-viz.js`、`tests/test_viz_misc.py`）
+
+總覽（指數分區之後的報酬）、VIX（區間 × 之後的報酬）、債市（倒掛期間）、台股（描述性關係）、時事（先例點圖、三種看法的機率橫條、已結算成績）、事件研究（前 10 大危機段、事前訊號、事件中、事件後與外國持有美債、央行政策）的表格卡片，先給一張圖，原表退到圖下面的「看數字」（點開）；每張圖上有一句「怎麼讀」、下有一句規則產生的「看到什麼」。**只畫頁面已載入的數字，沒有新增任何統計量**，數字位數沿用各表原本的格式函式；原本常駐的限制（匯率警語、可信度、樣本內說明）位置與可見性不變。
+- 共用輔助：`vzRowsChart`（橫向列圖，長條／區間帶／圓點／堆疊段都是列裡的 items）、`vzFig`（外框：怎麼讀 → 圖例 → 圖 → 看到什麼 → 看數字）、`vzGrouped`、`vzBucketFig`。圖的 `data-viz` 屬性（例：`cs-pre`、`ne-judg`、`pfw-fed`）給測試定位；顏色一律用站上既有的 CSS 變數（序數色是強調色對底色混合）。
+- 順手修了 `web/js/71-casestudy.js`「錢往哪裡跑」把巢狀陣列丟給 `h()`、畫面出現 `[object HTMLSpanElement]` 的舊 bug。網頁測試：`python3 tests/test_viz_misc.py`（先 `python3 gfd.py build && python3 gfd.py build --public`；file／http × 390／1280 × 亮／暗）。
+## 沙盤推演圖表（2026-11-28，規格 S 的 S3 組；`web/js/49v-viz.js`、`tests/test_viz_scn.py`）
+
+只把頁面已經有的數字換一種畫法，不新增任何統計量、不改 `gfd/*.py` 與任何數字。每張圖的順序固定：怎麼讀 → 圖 → 圖例 → 看到什麼（由規則產生，只說圖上看得到的事）→ 看數字（點開，原本的表照舊放在這裡）；原本常駐的限制、可信度、分母說明不收進點開。`data-viz` 屬性定位：推演總結 `rg-range`（可能範圍）、`rl-score`／`rl-calib`（可信度計分板）、`mc-rpss`（方法成績）、`sc-wave`、`sc-cases`、`sc-wf`；預測帳本 `fc-cred`／`fc-live`／`fc-fill`／`fc-recent`；訊號劇本 `pb-fdr`。
+- 畫法：`49v-viz.js` 的 `vizRows`（一列一項的點＋範圍圖，純 SVG，窄螢幕改成標籤在上）、`vizFrame`（外框）、`vizLegend`、`vzTip`；顏色只用站上變數（主色 `--s1`、未接住 `--s2`、基準 `--ink`、灰帶是 `--ink-2` 混表面色），調色盤驗證結果見提交說明。檔名 `49v-` 排在 `50-chains.js` 之前（`gfd/build.py` 依檔名排序組 JS）。
+- 網頁測試：`python3 tests/test_viz_scn.py`（file／http × 390／1280 × 亮／暗 × 三個檢視；原表列數用 JSON 逐一核對；要先 `python3 gfd.py build && python3 gfd.py build --public`）。
+## 機構檔案分頁加圖表（2026-11-28，S2 組；`web/js/24v-viz.js` 與機構檔案各卡片，`tests/test_viz_prof.py`）
+
+只把頁面已載入的數字換一種呈現（排序、數字畫成長度、前→後畫成兩點一線），沒有新增任何統計量、`gfd/*.py` 與資料一個字沒改。純 HTML／SVG，顏色只用站上既有的 CSS 變數；每張圖標 `data-viz="<id>"`：`crash`（科技股大跌：啞鈴＋主動／漲跌雙向橫條，兩段）、`cross-13f`／`cross-aum`／`cross-ratio`（跨機構總表三張排序橫條，口徑不同的分開畫、標明）、`mix-see`／`mix-class`（總資產配置）、`hold-sector`（13F 持股明細的產業長條，點一條＝篩那個產業）、`top20`、`chg`（加碼／減碼／新進／出清共用刻度）、`decomp`、`reg-n`／`reg-years`、`np-mk`（N-PORT 各市場多空）、`scale-rank`（規模排名）。每張圖上面有「怎麼讀」、下面原本的表退到「看數字」（點開）；原本常駐的限制、分母說明不動。
+- 順手修掉 `replaceChildren(null)` 會在頁面印出「null」、傳陣列印出「[object ...]」的舊問題（持股明細、N-PORT、五大市場看標的、空單，改用 `vizKids` 濾掉空值）。網頁測試 `python3 tests/test_viz_prof.py`（file／http × 390／1280 × 亮／暗，11 家機構逐一切換，列數對 JSON）。

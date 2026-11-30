@@ -1887,3 +1887,254 @@ ul.viz-note { padding-left: 1.2em; }
 @media (forced-colors: active) { .viz-sw { forced-color-adjust: none; } }
 /* 「清單的理由、接點與資料來源」點開後，來源網址很長，390px 會把整頁撐寬（main 上就有，點開全部細節才看得到） */
 #tab-cot .tw-notes li { overflow-wrap: anywhere; }
+/* 推論分頁的圖（2026-11-28，規格 R；web/js/28v-infer-viz.js）。顏色全用上面既有的變數；文字用文字色，標記才用系列色。
+   格線與軸是實線細線；超出寬度的圖（熱圖、小圖陣列）在自己的容器裡橫捲，整頁不橫捲。 */
+figure.ivz { margin: 14px 0 18px; padding: 12px 0 0; border-top: 1px solid var(--line); min-width: 0; }
+.ivz-title { margin-top: 0; }
+.ivz-how { margin: 0 0 6px; font-size: 13px; line-height: 1.65; color: var(--ink-2); max-width: 62em; }
+.ivz-how b { color: var(--ink); }
+.ivz-seen { margin: 8px 0 2px; }
+.ivz-sub { margin: 8px 0 2px; font-size: 12.5px; font-weight: 600; color: var(--ink); }
+.ivz-axis-y { margin: 0; font-size: 11.5px; color: var(--ink-2); }
+.ivz-box { min-width: 0; }
+.ivz-box.ivz-scroll { overflow-x: auto; }
+.ivz-box.ivz-scroll svg { width: auto; max-width: none; }
+.ivz-scroll-y { min-width: 0; }
+.chart svg.ivz-svg text { fill: var(--ink-2); font: 11px var(--f-body); }
+.chart svg.ivz-svg text.lbl { fill: var(--ink-2); font: 500 11px var(--f-body); }
+.chart svg.ivz-svg text.ivz-strong { fill: var(--ink); font-weight: 600; }
+.chart svg.ivz-svg text.ivz-val { fill: var(--ink); font: 600 11.5px var(--f-mono); }
+.chart svg.ivz-svg text.ivz-num { font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+.ivz-grid { stroke: var(--grid); stroke-width: 1; }
+.ivz-grid-strong { stroke: var(--line-strong); stroke-width: 1; }
+.ivz-zero { stroke: var(--line-strong); stroke-width: 1; }
+.ivz-track { fill: var(--surface-2); }
+.ivz-tick-in { stroke: var(--surface); stroke-width: 1; }
+.ivz-ov-bar { fill: var(--s1); }
+.ivz-thr { stroke: var(--ink); stroke-width: 2; }
+.ivz-hit { fill: transparent; cursor: crosshair; }
+.ivz-hit:focus { outline: none; }
+.ivz-hit:focus-visible { stroke: var(--accent); stroke-width: 1; }
+.ivz-on { filter: brightness(1.12); }
+.ivz-dot { stroke: var(--surface); stroke-width: 2; }
+.ivz-pt { fill: var(--c); stroke: var(--surface); stroke-width: 1.5; }
+.ivz-pt.ivz-hollow { fill: var(--surface); stroke: var(--c); stroke-width: 1.8; }
+.ivz-now { fill: var(--ink); stroke: var(--surface); stroke-width: 2; }
+.ivz-band { fill: var(--line-strong); fill-opacity: 0.6; }
+.ivz-med { stroke: var(--muted); stroke-width: 1.5; }
+.ivz-corrdot { fill: var(--muted); fill-opacity: 0.55; }
+.ivz-yrdot { fill-opacity: 0.6; }
+.ivz-meanline { stroke: var(--ink); stroke-width: 2; }
+.it-chart text.it-mean-lbl { fill: var(--ink); font-weight: 600; }
+.ivz-ols { stroke: var(--ink); stroke-width: 2; }
+.ivz-dens { fill: var(--s1); }
+.ivz-nullbar { fill: var(--line-strong); }
+.ivz-actual { stroke: var(--ink); stroke-width: 2.5; }
+.ivz-peak { stroke: var(--ink-2); stroke-width: 1; }
+.ivz-bgline { fill: none; stroke: var(--line-strong); stroke-width: 1; }
+.ivz-fgline { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.ivz-sparkline { fill: none; stroke: var(--muted); stroke-width: 1.4; stroke-linejoin: round; }
+.ivz-reftick { stroke-width: 2.5; }
+.ivz-db-same { stroke: var(--ink-2); stroke-width: 2; }
+.ivz-db-diff { stroke: var(--line-strong); stroke-width: 1.5; }
+.ivz-crisis-frame { fill: none; stroke: var(--ink); stroke-width: 1.5; }
+.ivz-hatch-bg { fill: var(--surface); }
+.ivz-hatch-ln { stroke: var(--line-strong); stroke-width: 1.6; }
+.ivz-na { stroke: var(--line-strong); stroke-width: 1; }
+.ivz-shared { fill: var(--surface); stroke: var(--ink); stroke-width: 1; }
+.ivz-addband { fill: var(--accent-soft); }
+.ivz-winband { fill: var(--surface-2); }
+/* 圖例：鍵的形狀跟著標記（長條＝方塊、線＝短線、點＝圓） */
+.ivz-legend { margin: 4px 0 6px; gap: 4px 14px; font-size: 12.5px; color: var(--ink-2); }
+.ivz-lg { display: inline-flex; align-items: center; gap: 6px; }
+.ivz-key { display: inline-block; flex: none; width: 12px; height: 12px; border-radius: 2px; background: var(--c, var(--line-strong)); }
+.ivz-key-line { height: 0; width: 18px; border-radius: 0; background: none; border-top: 2px solid var(--c, var(--line-strong)); }
+.ivz-key-dot { width: 10px; height: 10px; border-radius: 50%; }
+.ivz-key-hollow { width: 10px; height: 10px; border-radius: 50%; background: var(--surface); border: 2px solid var(--c, var(--ink-2)); }
+.ivz-key-tick { width: 3px; height: 14px; border-radius: 0; background: var(--c, var(--ink)); }
+.ivz-key-hatch { background: repeating-linear-gradient(45deg, var(--surface) 0 2px, var(--line-strong) 2px 3.5px); border: 1px solid var(--line-strong); }
+.ivz-key-split { background: linear-gradient(135deg, var(--div-pos) 0 50%, var(--div-neg) 50% 100%); }
+.ivz-key-band { width: 18px; background: var(--line-strong); opacity: 0.6; }
+.ivz-key-frame { background: none; border: 2px solid var(--ink); }
+.ivz-key-none { display: none; }
+/* 總覽 */
+.ivz-ov { display: grid; gap: 6px; }
+.ivz-ov-row { display: grid; grid-template-columns: minmax(0, 15em) minmax(0, 1fr) auto; gap: 4px 14px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.ivz-ov-q b { display: block; font-size: 13.5px; color: var(--ink); }
+.ivz-ov-q .sub { display: block; font-size: 12px; color: var(--ink-2); line-height: 1.5; }
+.ivz-ov-none { font-size: 12.5px; color: var(--ink-2); }
+.ivz-ov-g { justify-self: end; }
+/* 小圖陣列、成對的圖 */
+.ivz-sm { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px 14px; }
+.ivz-sm-ev { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.ivz-sm-cases { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.ivz-sm-cell { min-width: 0; padding: 6px 8px 4px; border: 1px solid var(--line); border-radius: 8px; }
+.ivz-sm-cell.ivz-pass { border: 2px solid var(--ink); }
+.ivz-sm-h { margin: 0 0 2px; font-size: 12.5px; font-weight: 600; color: var(--ink); line-height: 1.45; }
+.ivz-sm-h .sub { display: block; font-weight: 400; font-size: 11.5px; color: var(--ink-2); }
+.ivz-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px 18px; }
+.ivz-pair.ivz-tri { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.ivz-strips { display: grid; gap: 4px; }
+.ivz-strip { padding: 4px 0; border-bottom: 1px solid var(--line); min-width: 0; }
+.ivz-meters { display: grid; gap: 2px; }
+.ivz-meter { padding: 6px 0; border-bottom: 1px solid var(--line); min-width: 0; }
+.ivz-meter-h b { font-size: 13px; color: var(--ink); margin-right: 8px; }
+.ivz-meter-h .sub { font-size: 12px; color: var(--ink-2); }
+.ivz-meter-b { display: grid; grid-template-columns: minmax(0, 1fr) 130px; gap: 12px; align-items: center; }
+.ivz-f13 { font-size: 12.5px; }
+.inf-twograde { margin: 6px 0; }
+.inf-vizreg { margin-top: 6px; }
+@media (max-width: 720px) {
+  .ivz-ov-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .ivz-ov-row > .ivz-box, .ivz-ov-row > .ivz-ov-none { grid-column: 1 / -1; grid-row: 2; }
+  .ivz-meter-b { grid-template-columns: minmax(0, 1fr) 92px; gap: 8px; }
+  .ivz-sm, .ivz-sm-ev, .ivz-sm-cases { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+  .ivz-sm-ev, .ivz-sm-cases { grid-template-columns: minmax(0, 1fr); }
+}
+@media (forced-colors: active) { .ivz-key { forced-color-adjust: none; } }
+.ivz-db-a { fill: var(--surface); stroke: var(--ink-2); stroke-width: 2; }
+.ivz-db-b { fill: var(--ink); stroke: var(--surface); stroke-width: 1.5; }
+.chart svg text.ivz-halo, .it-chart text.ivz-halo { paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }
+.ivz-scrollhint { display: none; margin: 2px 0; font-size: 12px; color: var(--ink-2); }
+@media (max-width: 720px) { .ivz-scrollhint { display: block; } }
+/* S4 總覽與其他分頁圖表 */
+.vz-fig { margin: 2px 0 14px; }
+.vz-read { margin: 0 0 8px; font-size: 13px; line-height: 1.65; color: var(--ink-2); max-width: 60em; }
+.vz-seen { margin: 8px 0 0; font-size: 13.5px; line-height: 1.65; color: var(--ink); max-width: 60em; }
+.vz-read b, .vz-seen b { color: var(--ink); font-weight: 600; }
+.vz-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 6px; font-size: 12.5px; line-height: 1.5; color: var(--ink-2); }
+.vz-lg { display: inline-flex; align-items: center; gap: 6px; }
+.vz-sw { display: inline-block; flex: none; width: 12px; height: 12px; border-radius: 2px; background: var(--c, var(--accent)); }
+.vz-sw-dot { border-radius: 50%; }
+.vz-sw-ring { border-radius: 50%; background: var(--surface); box-shadow: inset 0 0 0 2px var(--c, var(--accent)); }
+.vz-sw-band { height: 8px; background: color-mix(in srgb, var(--c, var(--ink-2)) 24%, transparent); }
+.vz-fig { --vz-on-up: #fff; --vz-on-down: #fff; --vz-on-flat: var(--ink); --vz-flat: color-mix(in srgb, var(--ink-2) 45%, var(--surface)); }
+/* 深色：紅／綠底改用深色字（淺色模式用白字） */
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .vz-fig { --vz-on-up: #0d0f16; --vz-on-down: #0d0f16; } }
+:root[data-theme="dark"] .vz-fig { --vz-on-up: #0d0f16; --vz-on-down: #0d0f16; }
+.vz-chart svg line.vz-grid { stroke: var(--grid); stroke-width: 1; }
+.vz-chart svg line.vz-zero { stroke: var(--line-strong); stroke-width: 1; }
+.vz-chart svg line.vz-axis { stroke: var(--line-strong); stroke-width: 1; }
+.vz-chart svg line.vz-ref { stroke: var(--ink-2); stroke-width: 1.5; }
+.vz-chart svg text { fill: var(--muted); font: 11px var(--f-mono); }
+.vz-chart svg text.vz-lab { fill: var(--ink); font: 500 12.5px var(--f-body); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }
+.vz-chart svg text.vz-sublab { fill: var(--muted); font: 11px var(--f-body); }
+.vz-chart svg text.vz-val { fill: var(--ink); font: 500 11.5px var(--f-mono); }
+.vz-chart svg tspan.vz-valsub { fill: var(--muted); font: 11px var(--f-mono); }
+.vz-chart svg text.vz-reflab { fill: var(--ink-2); font: 500 11px var(--f-body); }
+.vz-chart svg text.vz-note { fill: var(--ink-2); font: 11px var(--f-body); }
+.vz-chart svg text.vz-seg { font: 600 11px var(--f-mono); }
+.vz-chart svg rect.vz-cur { fill: var(--accent-soft); opacity: 0.6; }
+.vz-chart svg rect.vz-sel { fill: var(--accent-soft); }
+.vz-chart svg .vz-dim path, .vz-chart svg .vz-dim rect, .vz-chart svg .vz-dim circle, .vz-chart svg .vz-dim line { opacity: 0.45; }
+/* S3 沙盤推演圖表 */
+/* 2026-11-28，輔助函式在 web/js/49v-viz.js：怎麼讀 → 圖 → 圖例 → 看到什麼 → 看數字（點開）。顏色全用站上既有變數，圖與表同一批數字。 */
+.scv { margin: 14px 0 0; padding: 0; min-width: 0; }
+.scv + .scv { margin-top: 24px; }
+.scv-sub { margin: 0 0 6px; }
+.card p.scv-read { margin: 0 0 8px; color: var(--ink-2); font-size: 13px; line-height: 1.65; max-width: 64em; }
+.card p.scv-see { margin: 10px 0 0; padding: 7px 12px; color: var(--ink); font-size: 13.5px; line-height: 1.7; max-width: 64em; background: var(--surface-2); border-left: 3px solid var(--accent); border-radius: 0 6px 6px 0; }
+.scv-read b, .scv-see b { color: var(--ink); font-weight: 600; margin-right: 4px; }
+.scv-chart { margin-top: 4px; }
+.scv-chart svg text.lbl { paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }   /* 標籤與參考線／格線重疊時，字底下墊一圈表面色 */
+.scv-chart svg text.scv-xt { fill: var(--muted); font: 11px var(--f-mono); }
+.scv-chart svg text.scv-axt { fill: var(--muted); font: 11.5px var(--f-body); }
+.scv-chart svg text.scv-ref { fill: var(--ink-2); font: 600 11.5px var(--f-body); }
+.scv-chart svg text.scv-head { fill: var(--ink); font: 600 12px var(--f-body); }
+.scv-chart svg text.scv-val { fill: var(--ink); font: 600 11.5px var(--f-mono); }
+.scv-chart svg text.scv-nodata { fill: var(--muted); font: 11.5px var(--f-body); }
+.scv-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 6px 0 0; font-size: 12.5px; color: var(--ink-2); }
+.scv-lg { display: inline-flex; align-items: center; gap: 6px; }
+.scv-sw { display: inline-block; width: 12px; height: 12px; flex: none; }
+.scv-dot { border-radius: 50%; background: var(--c); }
+.scv-ring { border-radius: 50%; box-shadow: inset 0 0 0 2px var(--c); }
+.scv-diamond { background: var(--c); transform: rotate(45deg) scale(0.78); }
+.scv-tick { width: 3px; height: 14px; margin: 0 4.5px; border-radius: 1px; background: var(--c); }
+.scv-bar { width: 18px; height: 10px; border-radius: 3px; background: var(--c); }
+.scv-line { width: 18px; height: 2px; background: var(--c); }
+.scv-barline { width: 18px; height: 10px; border-radius: 3px; box-shadow: inset 0 0 0 2px var(--c); }
+@media (forced-colors: active) { .scv-sw { forced-color-adjust: none; } }
+/* S2 機構檔案圖表 */
+/* 2026-11-28，web/js/24v-viz.js 與機構檔案各卡片：顏色全用站上既有變數，亮暗由變數自己切換 */
+.viz { margin: 8px 0 6px; min-width: 0; }
+.viz-how { margin: 8px 0 4px; font-size: 12.5px; line-height: 1.6; color: var(--ink-2); max-width: 64em; }
+.viz-how b { color: var(--ink); font-weight: 600; }
+.viz-lg { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 4px 0 6px; font-size: 12.5px; color: var(--ink-2); }
+.viz-lg-i { display: inline-flex; align-items: center; gap: 6px; }
+.viz-sw { --c: var(--s1); display: inline-block; flex: none; }
+.viz-sw-box { width: 12px; height: 8px; border-radius: 2px; background: var(--c); }
+.viz-sw-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
+.viz-sw-ring { width: 10px; height: 10px; border-radius: 50%; background: var(--surface); box-shadow: inset 0 0 0 2px var(--c); }
+.viz-sw-tick { width: 3px; height: 12px; background: var(--c); }
+.viz-chart { display: grid; }
+.viz-row { display: grid; grid-template-columns: minmax(8.5em, 26%) minmax(0, 1fr); gap: 2px 14px; align-items: center; padding: 5px 6px; border-bottom: 1px solid var(--grid); border-radius: 4px; }
+.viz-row:last-child { border-bottom: 0; }
+.viz-row:not(.viz-head):hover { background: color-mix(in srgb, var(--accent-soft) 55%, transparent); }
+.viz-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.viz-act { cursor: pointer; }
+.viz-act[aria-pressed="true"] { background: var(--accent-soft); }
+.viz-dim .viz-nm { color: var(--ink-2); }
+.viz-lab { min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; font-size: 13px; line-height: 1.4; }
+.viz-nm { color: var(--ink); overflow-wrap: anywhere; text-align: left; }
+button.linkish.viz-nm { color: var(--accent); }
+.viz-rk { flex: none; min-width: 1.5em; color: var(--muted); font: 11.5px var(--f-mono); }
+.viz-sub { flex: 1 1 100%; color: var(--muted); font-size: 11.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.viz-na { color: var(--muted); font-size: 12px; font-style: italic; }
+.viz-plot { min-width: 0; }
+.viz-track { --viz-vw: var(--viz-w, 72px); position: relative; display: flex; align-items: center; gap: 6px; min-height: 18px; border-left: 1px solid var(--line-strong); }
+.viz-bar { flex: none; height: 12px; min-width: 2px; width: calc((100% - var(--viz-vw)) * var(--f, 0)); border-radius: 0 4px 4px 0; background: var(--c, var(--s1)); }
+.viz-bar.hollow { background: var(--surface); box-shadow: inset 0 0 0 2px var(--c, var(--s1)); }
+.viz-val { flex: none; font: 12.5px var(--f-mono); color: var(--ink); white-space: nowrap; }
+.viz-ref { position: absolute; top: -2px; bottom: -2px; left: calc((100% - var(--viz-vw)) * var(--f, 0)); border-left: 1.5px solid var(--ink-2); }
+.viz-cell { min-width: 0; }
+.viz-cap, .viz-capm { display: block; color: var(--muted); font-size: 11.5px; line-height: 1.4; }
+.viz-capm { display: none; margin-bottom: 2px; }
+.viz-head { border-bottom: 1px solid var(--line-strong); padding-top: 0; padding-bottom: 2px; align-items: end; }
+.viz-cap2 { margin-top: 2px; }
+/* 雙向橫條：中線＝0，右＝正、左＝負；數字標在長條尾端 */
+.viz-dp { --viz-vw: var(--viz-w, 58px); position: relative; display: grid; gap: 3px; padding: 2px 0; min-width: 0; }
+.viz-dp::before { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--line-strong); }
+.viz-dl { position: relative; height: 10px; }
+.viz-dbar { position: absolute; top: 0; height: 10px; min-width: 2px; width: calc((50% - var(--viz-vw)) * var(--f, 0)); background: var(--c, var(--s1)); }
+.viz-dbar.pos { left: 50%; border-radius: 0 4px 4px 0; }
+.viz-dbar.neg { right: 50%; border-radius: 4px 0 0 4px; }
+.viz-dv { position: absolute; top: -3px; font: 11.5px/16px var(--f-mono); color: var(--ink); white-space: nowrap; }
+.viz-dv.pos { left: calc(50% + (50% - var(--viz-vw)) * var(--f, 0) + 4px); }
+.viz-dv.neg { right: calc(50% + (50% - var(--viz-vw)) * var(--f, 0) + 4px); }
+.viz-dna { position: absolute; left: 4px; top: -3px; }
+.viz-dl.thin, .viz-dl.thin .viz-dbar { height: 6px; }
+/* 啞鈴：百分比座標的 SVG，右邊留一欄放「前 → 後」文字 */
+.viz-dbw { display: flex; align-items: center; gap: 6px; }
+.viz-db { flex: 1 1 auto; min-width: 0; display: block; overflow: visible; }
+.viz-dbv { flex: none; width: 7.4em; text-align: right; font: 12.5px var(--f-mono); color: var(--ink); white-space: nowrap; }
+.viz-gl { stroke: var(--grid); stroke-width: 1; }
+.viz-conn { stroke: var(--line-strong); stroke-width: 3; stroke-linecap: round; }
+.viz-pre { fill: var(--surface); stroke: var(--s1); stroke-width: 2; }
+.viz-post { fill: var(--s1); stroke: var(--surface); stroke-width: 2; }
+.viz-axis text { fill: var(--muted); font: 10.5px var(--f-mono); }
+.viz-crash .viz-row { grid-template-columns: minmax(9.5em, 21%) minmax(0, 1fr) minmax(0, 1fr); }
+/* 名稱在長條上面（窄欄用，例：四張並排的清單） */
+.viz-stack .viz-row { grid-template-columns: minmax(0, 1fr); gap: 1px; padding: 4px 4px 5px; }
+.viz-two { align-items: start; }
+@media (max-width: 760px) {
+  .viz-crash .viz-row, .viz-row { grid-template-columns: minmax(0, 1fr); }
+  .viz-head { display: block; padding-bottom: 0; }          /* 窄螢幕只留啞鈴的座標軸（和每列的啞鈴同寬同對齊） */
+  .viz-head > :first-child, .viz-head > :last-child { display: none; }
+  .viz-head .viz-cap { display: none; }
+  .viz-capm { display: block; }
+}
+.viz-dec .viz-row { grid-template-columns: minmax(8.5em, 22%) minmax(0, 1fr) 5.2em; }
+.viz-tot { text-align: right; }
+.viz-tot b { display: block; font: 13px var(--f-mono); color: var(--ink); }
+.viz-tot .viz-sub { display: block; }
+.viz-four { align-items: start; }
+@media (max-width: 760px) { .viz-dec .viz-row { grid-template-columns: minmax(0, 1fr); } .viz-tot { text-align: left; } .viz-tot b { display: inline; } .viz-tot .viz-sub { display: inline; margin-left: 4px; } }
+.viz-trio { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); gap: 12px 30px; align-items: start; }
+.viz-panel { min-width: 0; }
+.viz-ph { margin: 8px 0 2px; font-size: 13px; font-weight: 600; color: var(--ink); line-height: 1.45; }
+.viz-panel .viz-how { margin: 2px 0 4px; }
+.viz-panel .viz { margin-top: 2px; }
+.viz-sel { background: var(--accent-soft); }
+.viz-sel .viz-nm { font-weight: 600; }
+.viz-row.viz-sel:not(.viz-head):hover { background: var(--accent-soft); }
+.viz-sel .viz-sub, .viz-sel .viz-rk, .viz-sel .viz-na { color: var(--ink-2); }

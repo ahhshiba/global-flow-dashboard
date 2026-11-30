@@ -36,6 +36,20 @@ function isRankSentence(S, x) {
     + (r.stale ? `；這個數字是 ${r.as_of} 的，已經很舊` : "") + "。";
 }
 
+/* 圖（S2 組）：11 家規模排名——排名的每家一條橫條（長度＝最新規模，從 0 起，單一色），這家的那一列加底色與「這家」標籤（不用灰色對比：藍與灰在亮色下的色差不夠）；
+   口徑與時點寫在名稱下面（各家不同，只能當量級參考），舊數字標「（舊）」；不排名的（波克夏：公司股東權益，不是管理資產）不畫長條。 */
+function isRankViz(S, x) {
+  const R = S.ranking, mx = Math.max(1, ...R.filter((r) => r.rank).map((r) => r.usd_bn));
+  const rows = R.slice().sort((a, b) => (a.rank || 99) - (b.rank || 99)).map((r) => {
+    const sub = `${S.basis[r.basis] || "—"}・${r.as_of || "—"}${r.stale ? "（舊）" : ""}`, me = r.key === x.key;
+    if (!r.rank) return { label: r.label, tag: me ? "這家" : null, sel: me, sub, na: `不排名（${IS_BN(r.usd_bn)}，和基金規模不是同一種東西）`, dim: true };
+    return { rank: r.rank, label: r.label, tag: me ? "這家" : null, sel: me, sub, v: r.usd_bn, text: IS_BN(r.usd_bn),
+      tip: () => vizTipHtml(r.label, [{ c: VIZ.one, n: "最新規模", v: IS_BN(r.usd_bn) }, { c: VIZ.one, n: "口徑", v: S.basis[r.basis] || "—" }, { c: VIZ.one, n: "時點", v: `${r.as_of || "—"}${r.stale ? "（舊）" : ""}` }],
+        "口徑與時點各家不同，口徑不同時名次可能對調") };
+  });
+  return vizBars(rows, { id: "scale-rank", max: mx, vw: 112, label: `${S.ranking.filter((r) => r.rank).length} 家對沖基金的最新規模排名` });
+}
+
 function isRanking(S, x) {
   return isTable(["名次", "機構", "最新規模", "口徑", "時點", "等級", "監理口徑（參考）"], S.ranking.map((r) => isRow([
     h("td", { class: "rank" }, r.rank ? String(r.rank) : "—"), r.label, h("td", { class: "n" }, IS_BN(r.usd_bn)),
@@ -59,8 +73,10 @@ function isMain(host, S, x) {
     isTable(["管道", "程度", "說明", "出處"], Object.keys(S.channels).map((ch) => { const v = x.visibility[ch];
       return isRow([S.channels[ch], S.vis_levels[v.level], v.text, h("td", {}, ...(v.url ? ckSrc(v, "出處") : [ckQ("unverified"), " 推論"]))]); })),
     h("h4", { class: "sub-h" }, `11 家規模排名（查證日 ${S.checked}）`),
+    vizHow("每條長條從 0 起，長度＝那家的最新規模；有底色和「這家」標籤的那一列是這家。各家規模的口徑與時點不同（名稱下面小字有寫），口徑不同時名次可能對調，只能當量級參考。滑過看口徑與時點。"),
+    isRankViz(S, x),
     h("p", { class: "is-see" }, h("b", {}, "看到什麼："), isRankSentence(S, x)),
-    isRanking(S, x),
+    vizNumbers(isRanking(S, x)),
     h("p", { class: "note" }, "排名用每家最新一筆「不是監理口徑」的數字；監理口徑（Form ADV，含槓桿）是第三方轉錄、出處等級低，只當參考。"),
   ];
   if (x.key === "bridgewater") kids.push(...isBridgewater(S.bridgewater));
