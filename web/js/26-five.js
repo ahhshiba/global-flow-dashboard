@@ -43,8 +43,8 @@ function fiveChart(series, opts = {}) {
     // 刻度標籤的小數位數依刻度間距決定，保證相鄰標籤不重複（範圍很小時例如 0～0.05%）
     const stp = t.ticks.length > 1 ? Math.abs(t.ticks[1] - t.ticks[0]) : 1;
     let dg = Math.max(0, Math.ceil(-Math.log10(100 * stp) - 1e-9));
-    const lab = (v) => `${(100 * v).toFixed(dg).replace(/^-/, "−")}%`;
-    while (dg < 6 && new Set(t.ticks.map(lab)).size < t.ticks.length) dg++;
+    const lab = opts.yfmt || ((v) => `${(100 * v).toFixed(dg).replace(/^-/, "−")}%`);       // yfmt：縱軸不是比例時（例：選擇權名目金額）
+    while (!opts.yfmt && dg < 6 && new Set(t.ticks.map(lab)).size < t.ticks.length) dg++;
     for (const v of t.ticks) svg.append(sv("line", { x1: ml, x2: ml + pw, y1: Y(v), y2: Y(v), class: v === 0 ? "five-zero" : "five-grid" }),
       sv("text", { x: ml - 4, y: Y(v) + 3.5, "text-anchor": "end", class: "five-yt" }, lab(v)));
     const span = Math.max(1, x1 - x0), step = Math.max(1, Math.ceil(span / Math.max(2, Math.floor(pw / 46))));
@@ -61,53 +61,17 @@ function fiveChart(series, opts = {}) {
       svg.append(sv("path", { d, class: "five-line", style: `stroke:${s.color}${s.dash ? ";stroke-dasharray:" + s.dash : ""}` }));
       for (const p of s.pts) if (fin(p.v)) {
         const c = sv("circle", { cx: X(p.x), cy: Y(p.v), r: 2.3, style: `fill:${s.color}` });
-        c.append(sv("title", {}, `${p.lab || p.x}：${s.label} ${fivePct(p.v)}`));
+        c.append(sv("title", {}, `${p.lab || p.x}：${s.label} ${(opts.vfmt || fivePct)(p.v)}`));
         svg.append(c);
       }
     }
     plot.replaceChildren(svg);
   };
-  const legend = series.length > 1 ? h("div", { class: "five-lg" }, series.map((s) => h("span", {}, h("i", { style: `background:${s.color}` }), s.label))) : null;
+  const legend = series.length > 1 ? h("div", { class: "five-lg" }, series.map((s) => h("span", {},
+    h("i", { class: s.dash ? (s.dash === "2 2" ? "pf5-dash pf5-dot" : "pf5-dash") : null, style: s.dash ? `border-top-color:${s.color}` : `background:${s.color}` }), s.label))) : null;
   draw();
   mount(plot, draw);
   return h("div", { class: "five-chw" }, legend, plot);
-}
-
-const FIVE_COL = { f13: "var(--s1)", long: "var(--s10)", short: "var(--s8)", net: "var(--s4)", a: "var(--s7)", b: "var(--s2)" };
-
-/* 一個來源一格：名稱、最新值（點開看來源）、分母（常駐）、補充、小折線、看到什麼 */
-function fiveSrc(V, mk, s) {
-  if (s.none) return h("div", { class: "five-src five-none" }, h("h5", {}, s.label), h("p", { class: "five-nodata" }, s.none));
-  let val, chart;
-  if (s.flat0) {                 // 整條序列都是 0：不畫圖，只留數值、分母與那一句
-    val = s.kind === "nport" ? h("span", {}, "多 ", provSpan(fivePct(s.long), s.prov), "／空 ", fivePct(s.short), "／淨 ", h("b", {}, fivePct(s.net))) : provSpan(fivePct(s.value), s.prov);
-    chart = null;
-  } else if (s.kind === "13f") {
-    val = provSpan(fivePct(s.value), s.prov);
-    const ser = V.f13.series;
-    chart = fiveChart([{ key: "f13", label: "13F（看穿 ETF）", color: FIVE_COL.f13,
-      pts: ser.map((p, i) => ({ x: p.x, v: p.w[mk], lab: p.label, cut: i > 0 && p.not_q4 })) }], { label: `13F ${mk}` });
-  } else if (s.kind === "nport") {
-    val = h("span", {}, "多 ", provSpan(fivePct(s.long), s.prov), "／空 ", fivePct(s.short), "／淨 ", h("b", {}, fivePct(s.net)));
-    const ser = V.nport.series;
-    chart = fiveChart([["long", "多方", 0, null], ["short", "空方", 1, "5 3"], ["net", "淨（多−空）", 2, "2 2"]].map(([k, lab, i, dash]) =>
-      ({ key: k, label: lab, color: FIVE_COL[k], dash, pts: ser.map((q) => ({ x: q.x, v: q.m[mk][i], lab: q.q })) })), { label: `N-PORT ${mk}`, gap: 0.26 });
-  } else {
-    val = provSpan(fivePct(s.value), s.prov);
-    const ser = V.bs.series;
-    const keys = { equity: [["equity", "上市股票"], ["eqm", "權益法投資"]], bond: [["fixed", "固定到期證券"]], cash: [["cash", "現金及約當現金"], ["tbills", "國庫券"]] }[mk] || [];
-    const lines = keys.length > 1 ? [{ key: "tot", label: "合計", color: FIVE_COL.f13, pts: ser.map((b) => ({ x: b.x, v: keys.reduce((a, [k]) => a + b.pct[k], 0), lab: String(b.year) })) }] : [];
-    keys.forEach(([k, lab], i) => lines.push({ key: k, label: lab, color: i ? FIVE_COL.b : FIVE_COL.a, dash: keys.length > 1 ? "4 3" : null, pts: ser.map((b) => ({ x: b.x, v: b.pct[k], lab: String(b.year) })) }));
-    chart = fiveChart(lines, { label: `資產負債表 ${mk}` });
-  }
-  return h("div", { class: "five-src", "data-kind": s.kind, "data-flat0": s.flat0 ? "1" : null },
-    h("h5", {}, s.label),
-    h("p", { class: "five-val" }, val, h("span", { class: "five-date" }, `（${s.date}）`)),
-    h("p", { class: "five-den" }, h("b", {}, "分母："), s.denom),
-    s.parts ? h("p", { class: "five-sub" }, s.parts.map((p) => `${p[0]} ${fivePct(p[1])}（${profUsd(p[2])}）`).join("；")) : null,
-    s.sub ? h("p", { class: "five-sub" }, s.sub) : null,
-    chart,
-    h("p", { class: "prof-see-line five-see" }, h("b", {}, "看到什麼："), ...emNums(s.see || "")));
 }
 
 /* 標的明細（點「看標的」才載入） */
@@ -136,8 +100,8 @@ function five13Detail(P, x, mk, F, host) {
       h("p", { class: "note prof-tight five-recon" }, "對帳：", `六類加總 ${fivePct(Pd.recon.w_sum)}；分母 ${profUsd(eq)}`,
         Pd.recon.equity_ok ? "＝持股明細的 13F 股票部位" : h("b", { class: "down" }, "和持股明細的 13F 股票部位不符"), Pd.trimmed ? "；這一期檔案太大，只列前 10。" : ""),
       fiveRows(C.rows, eq),
-      mk === "equity" ? h("p", { class: "note prof-tight" }, "個股見下面的「13F 持股明細」卡。",
-        h("button", { class: "linkish", type: "button", onclick: () => { const el = document.querySelector("#tab-profiles .mix-hold"); if (el) jumpTo(el); } }, "跳過去")) : null,
+      mk === "equity" ? h("p", { class: "note prof-tight" }, "個股見下面「更多資料」裡的「13F 持股明細」卡。",
+        h("button", { class: "linkish", type: "button", onclick: () => profFoldGo(".mix-hold") }, "跳過去")) : null,
       mk === "cash" ? h("p", { class: "note prof-tight" }, "13F 看不到真正的現金；這裡只是持有的國庫券／貨幣市場型 ETF。") : null));
   };
   draw();
@@ -180,7 +144,7 @@ function fiveBsDetail(mk, F, host) {
       h("td", { class: "n" }, profUsd(b.assets)),
       ...cols.map(([k]) => h("td", { class: "n" }, fivePct(b[k] / b.assets), h("span", { class: "sub" }, profUsd(b[k])))),
       cols.length > 1 ? h("td", { class: "n" }, fivePct(cols.reduce((a, [k]) => a + b[k], 0) / b.assets)) : null))))),
-  mk === "equity" ? h("p", { class: "note prof-tight" }, "上市股票的逐檔明細見下面的「13F 持股明細」卡（13F 只涵蓋美國上市的部分）。") : null,
+  mk === "equity" ? h("p", { class: "note prof-tight" }, "上市股票的逐檔明細見下面「更多資料」裡的「13F 持股明細」卡（13F 只涵蓋美國上市的部分）。") : null,
   mk === "bond" ? fiveBondNotes(F.bs.bond_notes) : null,
   mk === "cash" ? h("p", { class: "note prof-tight" }, "2015 年度以前國庫券沒有單獨一列（含在現金及約當現金裡），2016 年度起才分開列。") : null);
 }
@@ -215,8 +179,130 @@ function fiveBondNotes(BN) {
 
 const CLASS_ZH5 = { equity: "股市", bond: "債市", fx: "匯市", commodity: "商品", cash: "現金", other: "其他" };
 
-function fiveMarket(P, x, m) {
-  const V = x.five;
+/* ── 2026-12-03 規格 T：主卡「〈機構〉：看得到的資產類別」 ──
+   擁有者：「我只要每家機構看的到的資產類別都顯示出來，數據及圖表整理」。只換排法，數字全部是 five 既有欄位，格式沿用 fivePct／profUsd。
+   判斷規則（寫死）：某來源的某類別「看得到」＝該來源這一類的序列裡至少有一期的原始值不是 0；否則那一格不畫，列進「看不到」那一行。
+   一個類別在所有來源都看不到才算「這家看不到」。類別顏色在總覽與各段折線之間一致（站上既有的 --s 系列色）。 */
+const FIVE_CAT = [
+  { id: "equity", label: "股市", color: "var(--s1)" }, { id: "bond", label: "債市", color: "var(--s3)" },
+  { id: "fx", label: "匯市", color: "var(--s2)" }, { id: "commodity", label: "商品", color: "var(--s7)" },
+  { id: "cash", label: "現金", color: "var(--s4)" }, { id: "other", label: "其他", color: "var(--s5)" }];
+const FIVE_BSK = { equity: ["equity", "eqm"], bond: ["fixed"], cash: ["cash", "tbills"], other: ["rest"] };
+const FIVE_OPT = { PUT: "var(--s8)", CALL: "var(--s7)" };
+const fiveNz = (v) => fin(v) && v !== 0;
+
+/* 「其他」的來源：13F 的其他（加密、波動率、多資產、基金未細分）＋資產負債表的其餘；分母、來源沿用同一來源股市那一格 */
+function fiveOtherSrcs(V) {
+  const eq = ((V.markets || []).find((m) => m.id === "equity") || { sources: [] }).sources;
+  const base = (k) => eq.find((s) => s.kind === k) || {};
+  const out = [];
+  const pz = { "crypto-trust": "加密資產信託", "crypto-fund": "加密資產基金", vix: "波動率", "multi-asset": "多資產", unresolved: "基金未細分" };
+  if (V.f13 && V.other13) {
+    const o = V.other13, b = base("13f");
+    out.push({ kind: "13f", label: b.label || "13F（看穿 ETF）", value: o.value, usd: o.usd, date: o.date, denom: b.denom, prov: b.prov, see: o.see,
+      sub: "其中 " + Object.entries(o.parts).map(([k, v]) => `${pz[k] || k} ${fivePct(v)}`).join("、") + "（基金未細分＝判斷不出是哪一類的基金）" });
+  }
+  if (V.bs && V.rest) {
+    const r = V.rest, b = base("bs");
+    out.push({ kind: "bs", label: b.label || "資產負債表", value: r.value, usd: r.usd, date: r.date, denom: b.denom, prov: b.prov, see: r.see, sub: r.label });
+  }
+  return out;
+}
+
+/* 一個來源在一個類別的逐期序列：vals＝[值]（N-PORT 是 [多, 空, 淨]） */
+function fivePts(V, id, kind) {
+  if (kind === "13f") return V.f13.series.map((p, i) => ({ x: p.x, lab: p.label, cut: i > 0 && p.not_q4, vals: [p.w[id]] }));
+  if (kind === "nport") return V.nport.series.map((q) => ({ x: q.x, lab: q.q, vals: q.m[id] || [] }));
+  const ks = FIVE_BSK[id] || [];
+  return V.bs.series.map((b) => ({ x: b.x, lab: String(b.year), vals: [ks.reduce((a, k) => a + b.pct[k], 0)] }));
+}
+
+/* 每個類別：看得到的來源格 cells、看不到的來源 miss（一句話事實） */
+function fiveCells(V) {
+  const mk = Object.fromEntries((V.markets || []).map((m) => [m.id, m]));
+  return FIVE_CAT.map((c) => {
+    const m = mk[c.id], cells = [], miss = [];
+    for (const s of (c.id === "other" ? fiveOtherSrcs(V) : (m ? m.sources : []))) {
+      if (s.none) { miss.push(`${s.label}：${s.none}`); continue; }
+      const pts = fivePts(V, c.id, s.kind);
+      if (pts.some((p) => p.vals.some(fiveNz))) cells.push({ s, pts });
+      else miss.push(s.kind === "13f" ? "13F：每一期都是 0" : s.kind === "nport" ? "N-PORT：每一季多空都是 0" : `${s.label}：每一年都是 0`);
+    }
+    return Object.assign({}, c, { gap: m ? m.gap : null, cells, miss });
+  });
+}
+
+const fiveSw = (color) => h("i", { class: "pf5-sw", style: `background:${color}`, "aria-hidden": "true" });
+
+/* 總覽：加總 100% 的來源（13F、資產負債表）＝一條分段橫條＋小表 */
+function fiveShareBlock(title, rows, date) {
+  const tip = (r) => () => vizTipHtml(r.c.label, [{ c: r.c.color, n: "占比", v: fivePct(r.s.value) }, { c: r.c.color, n: "金額", v: profUsd(r.s.usd) }], date);
+  const bar = h("div", { class: "pf5-bar", role: "img", "aria-label": `${title}：` + rows.map((r) => `${r.c.label} ${fivePct(r.s.value)}`).join("、") },
+    rows.filter((r) => fin(r.s.value) && r.s.value > 0).map((r) => {
+      const seg = h("span", { class: "pf5-seg", style: `width:${(100 * r.s.value).toFixed(3)}%;background:${r.c.color}` });
+      vizBind(seg, tip(r));
+      return seg;
+    }));
+  return h("div", { class: "pf5-ov", "data-ov": title.split("：")[0] },
+    h("h5", {}, title), bar,
+    vizLegend(rows.map((r) => ({ label: r.c.label, color: r.c.color }))),
+    h("div", { class: "tbl-wrap" }, h("table", { class: "data pf5-tbl" },
+      h("thead", {}, h("tr", {}, h("th", {}, "類別"), h("th", { class: "n" }, "最新比例"), h("th", { class: "n" }, "金額"))),
+      h("tbody", {}, rows.map((r) => h("tr", { "data-mk": r.c.id }, h("td", {}, fiveSw(r.c.color), r.c.label),
+        h("td", { class: "n pf5-v" }, fivePct(r.s.value)), h("td", { class: "n" }, profUsd(r.s.usd))))))));
+}
+
+/* 總覽：N-PORT（多／空／淨，不加總）＝每類一列左右橫條（空在左、多在右）＋淨值 */
+function fiveNpBlock(title, rows) {
+  const mx = Math.max(0.01, ...rows.flatMap((r) => [r.s.long, r.s.short]).filter(fin));
+  return h("div", { class: "pf5-ov", "data-ov": "N-PORT" }, h("h5", {}, title),
+    vizHow("每一類一列：中線＝0，往右＝多方名目、往左＝空方名目（占這幾檔基金淨資產；可以超過 100%），最右邊是淨（多−空）。顏色＝類別。"),
+    vizRove(h("div", { class: "viz viz-chart pf5-np", role: "group", "aria-label": title }, rows.map((r) => vizRow({ label: r.c.label,
+      aria: `${r.c.label}：多 ${fivePct(r.s.long)}、空 ${fivePct(r.s.short)}、淨 ${fivePct(r.s.net)}`,
+      cells: [vizDivCell([[{ v: -(r.s.short || 0), text: `空 ${fivePct(r.s.short)}`, color: r.c.color, side: "neg" }, { v: r.s.long || 0, text: `多 ${fivePct(r.s.long)}`, color: r.c.color }]], mx, { vw: 70 }),
+        h("div", { class: "viz-tot" }, h("b", { class: "pf5-v" }, fivePct(r.s.net)), h("span", { class: "viz-sub" }, "淨"))],
+      tip: () => vizTipHtml(r.c.label, [{ c: r.c.color, n: "多（名目）", v: fivePct(r.s.long) }, { c: r.c.color, n: "空（名目）", v: fivePct(r.s.short) }, { c: r.c.color, n: "淨（多−空）", v: fivePct(r.s.net) }], r.s.denom) })))));
+}
+
+function fiveOverview(V, cats) {
+  const pick = (kind) => cats.map((c) => { const e = c.cells.find((q) => q.s.kind === kind); return e ? { c, s: e.s } : null; }).filter(Boolean);
+  const out = [];
+  const r13 = pick("13f");
+  if (r13.length) out.push(fiveShareBlock(`13F（看穿 ETF）：占 13F 股票部位市值（${r13[0].s.date}）`, r13, r13[0].s.date));
+  const rbs = pick("bs");
+  if (rbs.length) out.push(fiveShareBlock(`資產負債表：占總資產（${rbs[0].s.date} 年底）`, rbs, rbs[0].s.date));
+  const rnp = pick("nport");
+  if (rnp.length) out.push(fiveNpBlock(`${rnp[0].s.label}：多／空名目占淨資產（${rnp[0].s.date}）`, rnp));
+  return h("div", { class: "pf5-ovs" }, out);
+}
+
+/* 一個看得到的來源一格：最新值＋日期、分母、補充、折線、看到什麼 */
+function fiveCell(c, e) {
+  const s = e.s;
+  let val, chart;
+  if (s.kind === "nport") {
+    val = h("span", {}, "多 ", provSpan(fivePct(s.long), s.prov), "／空 ", fivePct(s.short), "／淨 ", h("b", {}, fivePct(s.net)));
+    chart = fiveChart([["多方", 0, null], ["空方", 1, "5 3"], ["淨（多−空）", 2, "2 2"]].map(([lab, i, dash]) =>
+      ({ key: String(i), label: lab, color: c.color, dash, pts: e.pts.map((p) => ({ x: p.x, v: p.vals[i], lab: p.lab })) })), { label: `${s.label} ${c.label}`, gap: 0.26 });
+  } else {
+    val = provSpan(fivePct(s.value), s.prov);
+    chart = fiveChart([{ key: s.kind, label: s.label, color: c.color, pts: e.pts.map((p) => ({ x: p.x, v: p.vals[0], lab: p.lab, cut: p.cut })) }], { label: `${s.label} ${c.label}` });
+  }
+  return h("div", { class: "five-src", "data-kind": s.kind },
+    h("h5", {}, s.label),
+    h("p", { class: "five-val" }, val, h("span", { class: "five-date" }, `（${s.date}）`)),
+    s.denom ? h("p", { class: "five-den" }, h("b", {}, "分母："), s.denom) : null,
+    s.parts ? h("p", { class: "five-sub" }, s.parts.map((p) => `${p[0]} ${fivePct(p[1])}（${profUsd(p[2])}）`).join("；")) : null,
+    s.sub ? h("p", { class: "five-sub" }, s.sub) : null,
+    chart,
+    // 「13F 的其他」的 see 只講「基金未細分」：它每一期都是 0 而其他子類不是 0 時（例：Man 的多資產），那句會誤導，不放
+    s.see && !/每一期都是 0%/.test(s.see) ? h("p", { class: "prof-see-line five-see" }, h("b", {}, "看到什麼："), ...emNums(s.see)) : null);
+}
+
+/* 一個看得到的類別一段：類別名＋「看標的」→ 各來源一格（只有一格時佔滿整個寬度）→ 明細 */
+function fiveSection(P, x, V, c) {
+  const kinds = c.cells.map((e) => e.s.kind);
+  const hasDet = kinds.includes("13f") || (kinds.includes("nport") && c.id !== "other") || (kinds.includes("bs") && c.id !== "other");
   const det = h("div", { class: "five-det", hidden: true });
   let loaded = false;
   const btn = h("button", { class: "tool five-btn", type: "button", "aria-expanded": "false" }, "看標的");
@@ -229,39 +315,69 @@ function fiveMarket(P, x, m) {
     det.replaceChildren(loadingNote("載入標的明細中…"));
     fiveDetail(P, x.key).then((F) => {
       det.replaceChildren();
-      if (V.f13) five13Detail(P, x, m.id, F, det);
-      if (V.nport) fiveNpDetail(P, x, m.id, det);
-      if (V.bs) fiveBsDetail(m.id, F, det);
+      if (kinds.includes("13f")) five13Detail(P, x, c.id, F, det);
+      if (kinds.includes("nport") && c.id !== "other") fiveNpDetail(P, x, c.id, det);
+      if (kinds.includes("bs")) fiveBsDetail(c.id, F, det);
     }, (err) => { loaded = false; det.replaceChildren(loadFailed(err, () => { btn.click(); btn.click(); })); });
   };
-  return h("section", { class: "five-row", "data-mk": m.id },
-    h("div", { class: "five-rh" }, h("h4", { class: "sub-h" }, m.label), m.sources.length ? btn : null),
-    m.gap ? h("p", { class: "cs-warn prof-persist five-gap" }, h("b", {}, "看不到："), m.gap) : null,
-    m.sources.length ? h("div", { class: "five-srcs" }, m.sources.map((s) => fiveSrc(V, m.id, s))) : null,
+  return h("section", { class: "five-row pf5-row", "data-mk": c.id },
+    h("div", { class: "five-rh" }, h("h4", { class: "sub-h" }, fiveSw(c.color), c.label), hasDet ? btn : null),
+    h("div", { class: `five-srcs pf5-cells pf5-n${Math.min(2, c.cells.length)}` }, c.cells.map((e) => fiveCell(c, e))),
     det);
+}
+
+/* 選擇權（13F 的 PUT／CALL 名目）：用持股明細檔（25-alloc.js 的 holdings_<機構>.json）逐期的 opts；這家每一期都是 0 就整段不畫 */
+function fiveOptSection(P, x) {
+  const host = h("section", { class: "five-row pf5-row pf5-opt", "data-opt": "", hidden: true });
+  if (!(P.holdings_src || {})[x.key]) return host;
+  profHold(P, x.key).then((F) => {
+    const ys = (F.years || []).filter((y) => y.opts && y.opts.PUT && y.opts.CALL);
+    if (!ys.some((y) => fiveNz(y.opts.PUT.value) || fiveNz(y.opts.CALL.value))) { host.remove(); return; }
+    const L = ys[ys.length - 1];
+    const ser = ["PUT", "CALL"].map((k) => ({ key: k, label: k, color: FIVE_OPT[k], dash: k === "CALL" ? "5 3" : null,
+      pts: ys.map((y, i) => ({ x: y.year, v: y.opts[k].value, lab: y.report, cut: i > 0 && y.not_q4 })) }));
+    host.replaceChildren(h("div", { class: "five-rh" }, h("h4", { class: "sub-h" }, "選擇權（13F，名目）")),
+      h("div", { class: "five-srcs pf5-cells pf5-n1" }, h("div", { class: "five-src", "data-kind": "opt" },
+        h("h5", {}, "13F 申報的 PUT／CALL"),
+        h("p", { class: "five-val" }, "PUT ", provSpan(profUsd(L.opts.PUT.value), L.prov), "／CALL ", profUsd(L.opts.CALL.value), h("span", { class: "five-date" }, `（${L.report}）`)),
+        h("p", { class: "five-den" }, h("b", {}, "限制："), "名目是標的股票市值，不是權利金；不在 13F 股票部位的分母裡。"),
+        fiveChart(ser, { label: "13F 選擇權名目", yfmt: (v) => (v === 0 ? "$0" : profUsd(v)), vfmt: profUsd }))));
+    host.hidden = false;
+  }, () => host.remove());
+  return host;
 }
 
 function profFiveCard(P, x) {
   const V = x.five;
-  const c = card({ title: "五大市場：比例、走勢與標的", span: 12,
-    sub: "股市、債市、匯市、商品、現金各一列。每個來源各自的分母（常駐寫在數字下面）；小折線橫軸時間、縱軸占該來源分母的％。點數字看來源，按「看標的」看明細。" });
-  c.el.classList.add("five-card");
-  c.body.append(h("div", { class: "cs-warn prof-persist five-premise" }, h("b", {}, "先看限制："), h("ul", {}, V.premise.map((t) => h("li", {}, t)))));
-  c.body.append(h("p", { class: "note prof-tight five-diffnote" }, "「看到什麼」括號裡的變化量用未四捨五入的原始值計算，和句中兩個顯示值相減可能差 0.1 個百分點。"));
-  if (V.f13) c.body.append(h("p", { class: "note prof-tight" }, `13F：${V.f13.note}`));
-  if (V.nport) c.body.append(h("p", { class: "note prof-tight" }, `N-PORT（${V.nport.funds.join("、")}）：${V.nport.note}`));
-  if (V.bs) c.body.append(h("p", { class: "note prof-tight" }, `資產負債表：${V.bs.note}`));
-  for (const m of V.markets) c.body.append(fiveMarket(P, x, m));
-  if (V.rest) c.body.append(h("section", { class: "five-row five-rest" }, h("h4", { class: "sub-h" }, "資產負債表的其餘"),
-    h("p", {}, `${V.rest.label}：${fivePct(V.rest.value)}（${profUsd(V.rest.usd)}，${V.rest.date}）。股市＋債市＋現金＋其餘＝${fivePct(V.rest.sum_pct)}。`),
-    h("p", { class: "prof-see-line" }, h("b", {}, "看到什麼："), ...emNums(V.rest.see))));
-  if (V.other13) {
-    const o = V.other13, pz = { "crypto-trust": "加密資產信託", "crypto-fund": "加密資產基金", vix: "波動率", "multi-asset": "多資產", unresolved: "基金未細分" };
-    c.body.append(h("section", { class: "five-row five-oth" }, h("h4", { class: "sub-h" }, "13F 的其他（不屬於五大市場）"),
-      h("p", {}, `${o.date}：${fivePct(o.value)}（${profUsd(o.usd)}）＝ ` + Object.entries(o.parts).map(([k, v]) => `${pz[k] || k} ${fivePct(v)}`).join("、") + "。"),
-      h("p", { class: "prof-see-line" }, h("b", {}, "看到什麼："), ...emNums(o.see)),
-      h("p", { class: "note prof-tight" }, "基金未細分＝名稱與 titleOfClass 判斷不出是哪一類的基金（不當成股票）；分類規則見 settings/etf_asset_class.toml，逐檔覆核表 etf_class_review.csv。")));
+  const c = card({ title: `${x.label}：看得到的資產類別`, span: 12 });
+  c.el.classList.add("five-card", "pf5-card");
+  const cats = fiveCells(V);
+  const eq = ((V.markets || []).find((m) => m.id === "equity") || { sources: [] }).sources.filter((s) => !s.none);
+  // a. 來源列：這家有哪些公開來源、各自的分母與日期（字串都是 JSON 既有的 denom）
+  c.body.append(h("p", { class: "pf5-srcline" }, h("b", {}, "公開來源："), ...eq.flatMap((s, i) => [i ? "・" : null, `${s.label}——${s.denom}`])));
+  // b. 常駐限制：只列和這家實際有的來源相關的句子
+  const lim = (V.premise || []).filter((t) => (/^不同來源/.test(t) && eq.length > 1) || (/^13F/.test(t) && V.f13) || (/^N-PORT/.test(t) && V.nport)).slice(0, 3);
+  if (lim.length) c.body.append(h("div", { class: "cs-warn prof-persist five-premise" }, h("b", {}, "先看限制："), h("ul", {}, lim.map((t) => h("li", {}, t)))));
+  // c. 總覽
+  c.body.append(h("h4", { class: "sub-h pf5-h" }, "總覽：每個來源最新一期（不同來源各用自己的分母，不能相加）"), fiveOverview(V, cats));
+  // d. 每個看得到的類別一段（選擇權放在「其他」之前）
+  const vis = cats.filter((q) => q.cells.length);
+  for (const q of vis) {
+    if (q.id === "other") c.body.append(fiveOptSection(P, x));
+    c.body.append(fiveSection(P, x, V, q));
   }
+  if (!vis.some((q) => q.id === "other")) c.body.append(fiveOptSection(P, x));
+  // e. 看不到的類別收成一行（原因點開看）
+  const full = cats.filter((q) => !q.cells.length), part = cats.filter((q) => q.cells.length && q.miss.length);
+  if (full.length || part.length) {
+    const sum = full.length ? `這家看不到：${full.map((q) => q.label).join("、")}（點開看原因）` : "每一類都至少有一個來源看得到（有些來源缺某些類別，點開看）";
+    c.body.append(h("details", { class: "more pf5-miss" }, h("summary", {}, sum), h("div", { class: "more-b" }, h("ul", { class: "hg-list" },
+      full.map((q) => h("li", { "data-mk": q.id }, h("b", {}, `${q.label}：`), [q.gap, ...q.miss].filter(Boolean).join("；"))),
+      part.map((q) => h("li", { "data-mk": q.id }, h("b", {}, `${q.label}（只畫看得到的來源）：`), q.miss.join("；")))))));
+  }
+  // f. 判斷規則
+  c.body.append(h("p", { class: "note prof-tight pf5-rule" }, "判斷規則：某個來源的某一類「看得到」＝那個來源這一類的序列裡至少有一期的原始值不是 0；否則那一格不畫、列進「看不到」。"
+    + "一類在所有來源都看不到才算「這家看不到」。點數字看來源；「看到什麼」括號裡的變化量用未四捨五入的原始值計算，和句中兩個顯示值相減可能差 0.1 個百分點。"));
   return c.el;
 }
 

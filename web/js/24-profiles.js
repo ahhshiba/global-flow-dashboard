@@ -243,8 +243,8 @@ function profQuarter(P, x) {
       const rt = (rows) => h("div", { class: "tbl-wrap" }, h("table", { class: "data prof-rc" }, h("tbody", {}, rows.map((p) => h("tr", {},
         h("td", {}, `${p.old} → ${p.new}`, h("span", { class: "sub" }, `${p.cusip_old} → ${p.cusip_new}；${p.why}；股數比 ${fmtNum(p.ratio, 2)}`)),
         h("td", { class: "n" }, profUsd(p.value)))))));
-      c.body.append(h("h4", { class: "sub-h" }, `疑似換代碼，不算買賣（${q.recode.length} 檔）`), rt(q.recode.slice(0, 8)),
-        q.recode.length > 8 ? moreBox(`其餘 ${q.recode.length - 8} 檔`, rt(q.recode.slice(8))) : null);
+      c.body.append(...vizKids(h("h4", { class: "sub-h" }, `疑似換代碼，不算買賣（${q.recode.length} 檔）`), rt(q.recode.slice(0, 8)),
+        q.recode.length > 8 ? moreBox(`其餘 ${q.recode.length - 8} 檔`, rt(q.recode.slice(8))) : null));   // 2026-12-03：append 不略過 null（原本 ≤ 8 檔時會印出字面 null）
     }
   }
   return c.el;
@@ -428,11 +428,11 @@ function profAlloc(P, x) {
     const hi = Y.reduce((m, a) => (a.cash_pct > m.cash_pct ? a : m)), f = Y[0], l = Y[Y.length - 1];
     see = `${CL}從 ${f.year} 年 ${profPct(f.cash_pct)} 到 ${l.year} 年 ${profPct(l.cash_pct)}（最高 ${hi.year} 年 ${profPct(hi.cash_pct)}）；股票 ${profPct(f.stock_pct)} → ${profPct(l.stock_pct)}。`;
   }
-  c.body.append(A.warn ? h("p", { class: "cs-warn prof-persist" }, h("b", {}, "會改變結論的缺口："), A.warn.replace(/\*\*/g, "")) : null,
+  c.body.append(...vizKids(A.warn ? h("p", { class: "cs-warn prof-persist" }, h("b", {}, "會改變結論的缺口："), A.warn.replace(/\*\*/g, "")) : null,
     h("p", { class: "prof-see-line" }, h("b", {}, "看到什麼："), ...emNums(see)), profLines(null, ser, { label: "波克夏整體資產配置" }),
     h("p", { class: "cs-warn prof-persist" }, A.note),
     h("ul", { class: "hg-list" }, Object.keys(A.used).map((b) => h("li", {}, `${A.labels[b]}：${A.used[b].length ? A.used[b].join("、") : "找不到對應概念"}（${A.have[b].length ? `${A.have[b][0]}～${A.have[b][A.have[b].length - 1]}，${A.have[b].length} 年` : "沒有"}）`))),
-    A.missing.length ? h("p", { class: "cs-warn prof-persist" }, `沒有對應概念的類別：${A.missing.map((b) => A.labels[b]).join("、")}；那一類算 0，比重會偏。`) : null);
+    A.missing.length ? h("p", { class: "cs-warn prof-persist" }, `沒有對應概念的類別：${A.missing.map((b) => A.labels[b]).join("、")}；那一類算 0，比重會偏。`) : null));
   return c.el;
 }
 
@@ -498,18 +498,58 @@ function profCrash(P) {
 }
 
 function profPage(P, x) {
+  // 2026-12-03 規格 T：五大市場卡改成分頁主卡（在收合區外面），這裡不再放
   if (!x.years.length) {
     const c = card({ title: "13F 資料", span: 12 });
     c.body.append(h("p", { class: "empty prof-nodata" }, `${x.label} 還沒有 13F 資料（快取裡沒有它的申報；主對話跑 python3 -m gfd.inst13f --refresh --only ${x.key} 之後重算）。`));
     const mix = typeof profMixCards === "function" ? profMixCards(P, x) : [];
-    const five = typeof profFiveCards === "function" ? profFiveCards(P, x) : [];     // 2026-11-27 五大市場卡（26-five.js）
-    return [profBrief(P, x), ...five, ...mix, c.el, ...(x.key === "berkshire" && !mix.length ? [profAlloc(P, x)] : []), profEvents(P, x)];
+    return [profBrief(P, x), ...mix, c.el, ...(x.key === "berkshire" && !mix.length ? [profAlloc(P, x)] : []), profEvents(P, x)];
   }
   // 2026-11-26（規格 J，25-alloc.js）：「一句話看懂」之後是總資產配置卡、持股明細（＋N-PORT 基金明細）、波克夏資產負債表（取代原本 companyfacts 的現金圖）
   const mix = typeof profMixCards === "function" ? profMixCards(P, x) : [];
-  const five = typeof profFiveCards === "function" ? profFiveCards(P, x) : [];       // 2026-11-27 五大市場卡（26-five.js）：在「13F 持股明細」之前、越上面越好
-  return [profBrief(P, x), ...five, ...mix, profHabits(P, x), profSectors(P, x), profDecomp(P, x),
+  return [profBrief(P, x), ...mix, profHabits(P, x), profSectors(P, x), profDecomp(P, x),
     ...(x.key === "berkshire" && !mix.length ? [profAlloc(P, x)] : []), profRegulars(P, x), profQuarter(P, x), ...profExtras(P, x), profEvents(P, x)];
+}
+
+/* 收合區裡的卡片數（不畫就能算，給收合區標題用）；和 profPage、profCrash、profCross 的組法對齊 */
+function profFoldCount(P, x) {
+  const mix = P.alloc_site && x.mix ? 2 + (x.key === "berkshire" && x.bs ? 1 : 0) + ((x.holdings_meta || {}).nport_funds ? 1 : 0) : 0;
+  const alloc = x.key === "berkshire" && !mix ? 1 : 0;
+  const ext = (window.PROF_EXTRA_SECTIONS || []).filter((s) => s && typeof s.render === "function").length;
+  const page = x.years.length ? 1 + mix + 3 + alloc + 2 + ext + 1 : 1 + mix + 1 + alloc + 1;
+  return page + (P.crash ? 1 : 0) + (P.alloc_site && typeof profCross === "function" ? 1 : 0);
+}
+
+/* 收合區自己的「本頁」目錄（原本在分頁頂端；卡片都收進來了，目錄跟著收進來） */
+function profFoldToc(body) {
+  const old = body.querySelector(":scope > .toc");
+  if (old) old.remove();
+  const list = () => [...body.querySelectorAll(".card")].filter((c) => !c.parentElement.closest(".card") && c.querySelector(":scope > .card-h h3"));
+  const cards = list();
+  if (cards.length < 4) return;
+  body.prepend(h("nav", { class: "toc", "aria-label": "本頁目錄" }, h("span", { class: "lab" }, "本頁"),
+    ...cards.map((c, i) => h("button", { class: "chip", type: "button", onclick: () => { const L = list(); const t = L[i] || L[L.length - 1]; if (t) jumpTo(t); } }, cardLabel(c)))));
+}
+
+/* 打開收合區（第一次打開才畫）；回傳收合區元素 */
+function profFoldOpen() {
+  const d = document.querySelector("#tab-profiles details.pf5-fold");
+  if (!d) return null;
+  if (!d.open) d.open = true;
+  if (d._draw) d._draw();
+  return d;
+}
+/* 跳到收合區裡的某張卡（別的卡、別的分頁的「跳過去」都走這裡）：先打開收合區再捲過去；圖表量完寬度會改高度，稍後再對一次 */
+function profFoldGo(sel) {
+  profFoldOpen();
+  const el = typeof sel === "string" ? document.querySelector(`#tab-profiles ${sel}`) : sel;
+  if (!el) return false;
+  // 剛畫出來的收合區很長、圖表量完寬度還會改高度：用立即捲動（平滑捲動在這種情況會停在半路），稍後再對一次；位移算法同 jumpTo
+  const go = () => { const bar = document.querySelector(".tabs"); window.scrollTo({ top: Math.max(0, el.getBoundingClientRect().top + window.scrollY - (bar ? bar.getBoundingClientRect().height : 0) - 12), behavior: "auto" }); };
+  go();
+  el.classList.remove("gl-flash"); void el.offsetWidth; el.classList.add("gl-flash");
+  setTimeout(() => { if (el.isConnected) go(); }, 450);
+  return true;
 }
 
 TABS.profiles = lazyTab("profiles", (root) => {
@@ -522,30 +562,54 @@ TABS.profiles = lazyTab("profiles", (root) => {
   const k0 = ((P.focus || []).find((k) => P.institutions.some((x) => x.key === k))) || P.institutions[0].key;
   let key = store.get("prof:inst", k0);
   if (!P.institutions.some((x) => x.key === key)) key = k0;
-  root.replaceChildren(tabHead("機構檔案：大型機構的投資習性與標的",
-    "習性數字全部由 SEC 13F 年度申報算出（gfd/inst13f_profiles.py），描述是固定門檻產生的；策略類型、四大市場格子與公開大事來自 settings/knowledge/institutions.toml（附出處等級）。",
-    false, null, "最上面是科技股大跌時各家怎麼跑；再選一家機構：一句話、13F 美股多頭部位上的習性、產業比重與「買的 vs 漲的」、常客標的、最新一季持股與公開大事。"));
-  root.append(h("div", { class: "cs-warn prof-limits prof-persist" }, h("b", {}, "先看限制（會改變結論）："), h("ul", {}, P.limits.map((t) => h("li", {}, t)))));
-  if (P.crash) root.append(h("div", { class: "grid prof-top-grid" }, profCrash(P)));
-  const crossHost = h("div", { class: "grid prof-top-grid prof-cross-grid" });     // 跨機構總表（25-alloc.js）：點機構名稱切到那一家
-  if (P.alloc_site && typeof profCross === "function") root.append(crossHost);
+  // 2026-12-03 規格 T：標題 → 機構選擇 →（數字稽核一行，76-audit.js 插在選擇列後面）→ 主卡「看得到的資產類別」→ 收合區（其餘原有內容，預設關、點開才畫）
+  root.replaceChildren(tabHead("機構檔案：每家看得到的資產類別", "選一家機構，看它公開資料裡看得到的每一個資產類別。"));
   // focus 清單（settings/inst_focus.toml）：直接有按鈕；其餘收在「其他機構」下拉（資料不刪）
   const focus = (P.focus || []).filter((k) => P.institutions.some((x) => x.key === k));
   const fx = focus.length ? P.institutions.filter((x) => focus.includes(x.key)).sort((a, b) => focus.indexOf(a.key) - focus.indexOf(b.key)) : P.institutions;
   const others = P.institutions.filter((x) => !fx.includes(x));
   const chips = h("div", { class: "chips prof-inst", role: "group", "aria-label": "機構" });
-  const page = h("div", { class: "grid prof-page" });
-  const pick = (k) => { if (k === key) return; key = k; store.set("prof:inst", key); draw(); addToc(root); };
+  const main = h("div", { class: "grid pf5-main" });
+  const sum = h("summary", {});
+  const fbody = h("div", { class: "pf5-fold-b" });
+  const fold = h("details", { class: "pf5-fold" }, sum, fbody);
+  let drawn = false;
+  const cur = () => P.institutions.find((x) => x.key === key);
+  // 收合區內容＝原本分頁上（主卡以外）的全部東西，順序不變：分頁說明、本頁目錄、稽核明細、先看限制、科技股大跌、跨機構總表、這家的卡片、資料版本
+  const drawFold = () => {
+    const x = cur();
+    const page = h("div", { class: "grid prof-page" });
+    page.replaceChildren(...profPage(P, x));
+    const crossHost = h("div", { class: "grid prof-top-grid prof-cross-grid" });     // 跨機構總表（25-alloc.js）：點機構名稱切到那一家
+    if (P.alloc_site && typeof profCross === "function") crossHost.replaceChildren(profCross(P, (k) => { pick(k); jumpTo(chips, false); }));
+    fbody.replaceChildren(...vizKids(
+      h("p", { class: "note pf5-fold-how" }, "習性數字全部由 SEC 13F 年度申報算出（gfd/inst13f_profiles.py），描述是固定門檻產生的；策略類型、四大市場格子與公開大事來自 settings/knowledge/institutions.toml（附出處等級）。"
+        + "最上面是科技股大跌時各家怎麼跑；再來是上面選的這家機構：一句話、13F 美股多頭部位上的習性、產業比重與「買的 vs 漲的」、常客標的、最新一季持股與公開大事。"),
+      typeof window.profAuditFull === "function" ? window.profAuditFull() : null,
+      h("div", { class: "cs-warn prof-limits prof-persist" }, h("b", {}, "先看限制（會改變結論）："), h("ul", {}, P.limits.map((t) => h("li", {}, t)))),
+      P.crash ? h("div", { class: "grid prof-top-grid" }, profCrash(P)) : null,
+      P.alloc_site && typeof profCross === "function" ? crossHost : null,
+      page,
+      h("p", { class: "note" }, `資料版本 ${P.version}、產出 ${P.built}。Markdown 全文：python3 -m gfd.inst13f --profiles --md。`)));
+    profFoldToc(fbody);
+    drawn = true;
+  };
+  fold._draw = () => { if (!drawn) drawFold(); };
+  fold.addEventListener("toggle", () => { if (fold.open && !drawn) drawFold(); });
+  const pick = (k) => { if (k === key) return; key = k; store.set("prof:inst", key); draw(); };
   const draw = () => {
     const sel = others.length ? h("select", { class: "i13-sel prof-other", "aria-label": "其他機構", onchange: (e) => e.target.value && pick(e.target.value) },
       h("option", { value: "", selected: others.some((x) => x.key === key) ? null : "" }, `其他機構（${others.length}）`),
       others.map((x) => h("option", { value: x.key, selected: x.key === key ? "" : null }, x.label))) : null;
     chips.replaceChildren(h("span", { class: "lab" }, "機構"), ...fx.map((x) => h("button", { class: "chip", type: "button", "aria-pressed": String(x.key === key),
       onclick: () => pick(x.key) }, x.label)), sel ? h("label", { class: "i13-pick prof-other-l" }, sel) : null);
-    page.replaceChildren(...profPage(P, P.institutions.find((x) => x.key === key)));
+    const x = cur();
+    const five = typeof profFiveCards === "function" ? profFiveCards(P, x) : [];
+    main.replaceChildren(...(five.length ? five : [h("p", { class: "empty" }, `${x.label} 這個版本沒有資產類別資料（先跑 python3 gfd.py analyze）。`)]));
+    sum.textContent = `更多資料：持股明細、投資習性、大事紀、跨機構比較（共 ${profFoldCount(P, x)} 張卡）`;
+    drawn = false;                       // 換機構：收合區開著就重畫，關著就清空（下次打開才畫）
+    if (fold.open) drawFold(); else fbody.replaceChildren();
   };
-  root.append(chips, page);
-  if (P.alloc_site && typeof profCross === "function") crossHost.replaceChildren(profCross(P, (k) => { pick(k); jumpTo(chips, false); }));
+  root.append(chips, main, fold);
   draw();
-  root.append(h("p", { class: "note" }, `資料版本 ${P.version}、產出 ${P.built}。Markdown 全文：python3 -m gfd.inst13f --profiles --md。`));
 });

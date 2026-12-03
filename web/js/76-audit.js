@@ -81,12 +81,27 @@
     return el;
   }
 
+  /* 2026-12-03 規格 T：機構檔案分頁頂端只留一行（筆數與稽核日期）；完整的橫條（看到什麼、類別表、做法、CSV、明細）收進分頁最下面的收合區 */
+  function oneLine(tab) {
+    const A = GFD.audit;
+    const el = h("section", { class: "aud-bar aud-one", "data-tab": tab, role: "region", "aria-label": "數字稽核" });
+    if (!A || !A.by_tab) { el.append(h("p", { class: "aud-line" }, h("b", {}, "數字稽核："), " 還沒有稽核結果（python3 -m gfd.audit）。")); return el; }
+    const c = A.by_tab[tab] || { n: 0, pass_: 0, fail: 0, review: 0, unverifiable: 0, disclosed: 0 };
+    el.classList.toggle("aud-warn", c.fail > 0);
+    el.append(h("p", { class: "aud-line" }, h("b", {}, "數字稽核："),
+      ` 這一頁 ${num(c.n)} 個數字由獨立程式從原始申報重算：通過 ${num(c.pass_)}、`, h("b", { class: c.fail ? "aud-bad" : "" }, `不符 ${num(c.fail)}`),
+      `、待人工核對 ${num(c.review || 0)}、無法驗證 ${num(c.unverifiable)}（稽核日期 ${A.built}）。`,
+      h("button", { class: "linkish aud-go", type: "button", onclick: () => { if (typeof profFoldGo === "function") profFoldGo(".aud-full"); } }, "看明細")));
+    return el;
+  }
+  window.profAuditFull = () => { const b = bar("profiles"); b.classList.add("aud-full"); return b; };
+
   // 分頁自己還在「載入中」（推論分頁自己載入資料、畫完才換掉整個內容）時先等一下再插，不然橫條會被換掉
   function place(root, id, tries) {
-    if (root.querySelector(":scope .aud-bar")) return;
+    if (root.querySelector(":scope > .aud-bar")) return;
     if (root.querySelector(".loading") && tries < 300) { setTimeout(() => place(root, id, tries + 1), 100); return; }
-    const head = root.firstElementChild;
-    const b = bar(id);
+    const head = id === "profiles" ? (root.querySelector(":scope > .prof-inst") || root.firstElementChild) : root.firstElementChild;   // 機構檔案：插在機構選擇列後面
+    const b = id === "profiles" ? oneLine(id) : bar(id);
     if (head && head.nextSibling) root.insertBefore(b, head.nextSibling); else root.prepend(b);
   }
   function attach(id) {

@@ -2145,3 +2145,37 @@ button.linkish.viz-nm { color: var(--accent); }
 .cvz-swipe { margin: 4px 0 0; font-weight: 600; color: var(--ink); }
 /* 推論檢定 B：「反方向不檢定」那一句後面緊接的常駐說明 */
 .it-revnote { font-weight: 600; color: var(--ink); }
+
+/* ── 規格 T（2026-12-03）：機構檔案分頁精簡——主卡「看得到的資產類別」與最下面的收合區 ── */
+.pf5-main { margin: 0 0 14px; }
+.pf5-srcline { margin: 0 0 8px; font-size: 13.5px; color: var(--ink); overflow-wrap: anywhere; }
+.pf5-h { margin-top: 14px; }
+.pf5-sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+.pf5-ovs { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px 22px; margin: 6px 0 10px; }
+.pf5-ov { min-width: 0; }
+.pf5-ov h5 { margin: 4px 0 6px; font-size: 13.5px; color: var(--ink); }
+.pf5-bar { display: flex; height: 18px; border-radius: 4px; overflow: hidden; background: var(--surface-2); }
+.pf5-seg { display: block; height: 100%; min-width: 0; box-shadow: inset -2px 0 0 var(--surface); }
+.pf5-seg:last-child { box-shadow: none; }
+.pf5-ov .viz-lg { margin: 6px 0 4px; }
+.pf5-tbl td, .pf5-tbl th { padding-top: 3px; padding-bottom: 3px; }
+.pf5-np .viz-row { grid-template-columns: minmax(4.5em, 16%) minmax(0, 1fr) 4.6em; }
+@media (max-width: 760px) { .pf5-np .viz-row { grid-template-columns: minmax(0, 1fr); } }
+.pf5-cells.pf5-n1 { grid-template-columns: minmax(0, 1fr); }
+.pf5-cells.pf5-n2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 760px) { .pf5-cells.pf5-n2 { grid-template-columns: minmax(0, 1fr); } }
+.five-lg i.pf5-dash { background: none; width: 18px; height: 0; border-top: 2px dashed; vertical-align: middle; }
+.five-lg i.pf5-dot { border-top-style: dotted; }
+.pf5-miss { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 8px; }
+.pf5-miss > summary { color: var(--ink); font-size: 13.5px; }
+.pf5-rule { margin-top: 8px; }
+.pf5-fold { margin: 18px 0 0; border-top: 1px solid var(--line-strong); padding-top: 10px; }
+.pf5-fold > summary { cursor: pointer; width: fit-content; max-width: 100%; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--surface-2); color: var(--ink); font-weight: 600; }
+.pf5-fold > summary:hover { background: var(--accent-soft); }
+.pf5-fold-b { margin-top: 12px; }
+.pf5-fold-b > .toc { margin: 0 0 12px; }
+.pf5-fold-how { margin: 0 0 10px; color: var(--ink-2); max-width: 66ch; }
+.aud-one .aud-line { margin: 0; }
+.aud-go { margin-left: 6px; }
+.pf5-row > .five-rh .sub-h { font-size: 16px; color: var(--ink); font-weight: 700; }
+.pf5-card .pf5-h { font-size: 14.5px; color: var(--ink); font-weight: 700; }

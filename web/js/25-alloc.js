@@ -46,6 +46,7 @@ function mixPremise(P, short) {
 }
 
 function mixJump(sel) {
+  if (typeof profFoldGo === "function") { profFoldGo(sel); return; }     // 2026-12-03 規格 T：卡片在收合區裡，先打開收合區
   const el = document.querySelector(`#tab-profiles ${sel}`);
   if (el) jumpTo(el);
 }
@@ -149,7 +150,7 @@ function profMix(P, x, browser) {
   // 3. 隨時間變化
   c.body.append(h("h4", { class: "sub-h" }, "隨時間變化"),
     h("p", { class: "note prof-tight" }, "13F 產業比重逐年：見下面「產業比重逐年（13F 股票部位）」卡（同一份資料）。",
-      h("button", { class: "linkish", type: "button", onclick: () => { const t = Array.prototype.find.call(document.querySelectorAll("#tab-profiles .prof-page .card h3"), (e) => /^產業比重逐年/.test(e.textContent)); if (t) jumpTo(t.closest(".card")); } }, "跳過去")));
+      h("button", { class: "linkish", type: "button", onclick: () => { if (typeof profFoldOpen === "function") profFoldOpen(); const t = Array.prototype.find.call(document.querySelectorAll("#tab-profiles .prof-page .card h3"), (e) => /^產業比重逐年/.test(e.textContent)); if (t) jumpTo(t.closest(".card")); } }, "跳過去")));
   if (V.nport_series && V.nport_series.length) {
     const cols = { fx: "var(--s7)", bond: "var(--s10)", equity: "var(--s1)", commodity: "var(--s8)" };
     const ser = [];
