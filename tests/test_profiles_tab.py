@@ -16,7 +16,9 @@ import test_news_tab as T     # noqa: E402
 
 HOOK = ('  window.PROF_EXTRA_SECTIONS = [{ id: "probe-x", title: "探針掛件", order: 5, render: function (host, ctx) {'
         ' var p = document.createElement("p"); p.className = "probe-x"; p.textContent = "掛件 " + ctx.key + " " + ctx.label; return p; } }];\n')
-READY = ('var tab = document.getElementById("tab-profiles");\n'
+# 2026-12-03 規格 T：卡片收進分頁最下面的收合區（details.pf5-fold，預設關、點開才畫）：探針先把它打開；開著時換機構會重畫
+OPEN_FOLD = 'var __pf = tab && tab.querySelector("details.pf5-fold"); if (__pf && !__pf.open) { __pf.open = true; if (__pf._draw) __pf._draw(); }\n'
+READY = ('var tab = document.getElementById("tab-profiles");\n    ' + OPEN_FOLD +
          '    var ready = tab && !tab.hidden && (tab.querySelector(".prof-page .card") || tab.querySelector(".empty:not(.loading)"));')
 VIEWS = r"""
   function views() {
@@ -25,7 +27,8 @@ VIEWS = r"""
     var sel0 = tab ? tab.querySelector(".prof-inst select.prof-other") : null;
     window.__profFocus = { chips: chips0.map(function (c) { return c.textContent; }), pressed: chips0.filter(function (c) { return c.getAttribute("aria-pressed") === "true"; }).map(function (c) { return c.textContent; }),
       others: sel0 ? Array.prototype.slice.call(sel0.options).filter(function (o) { return o.value; }).map(function (o) { return o.textContent; }) : [],
-      crashFirst: !!(tab && tab.querySelector(".prof-top-grid .prof-crash") && tab.querySelector(".prof-top-grid").compareDocumentPosition(tab.querySelector(".prof-inst")) & 4),
+      // 2026-12-03 規格 T：機構選擇列移到分頁最上面，科技股大跌卡收進收合區（在選擇列之後）。改前：大跌卡在選擇列之前
+      crashFirst: !!(tab && tab.querySelector(".pf5-fold .prof-top-grid .prof-crash") && tab.querySelector(".prof-inst").compareDocumentPosition(tab.querySelector(".prof-top-grid")) & 4),
       crashRows: tab ? tab.querySelectorAll(".prof-crash table.prof-cr tbody tr").length : 0,
       crashLimit: !!(tab && tab.querySelector(".prof-crash") && tab.querySelector(".prof-crash").textContent.indexOf("看不到他們是否轉去債券") >= 0) };
     var picks = chips0.map(function (c) { return { lab: c.textContent, how: "chip" }; });
@@ -72,7 +75,7 @@ T.PROBE = (T.PROBE.replace('"#news"', '"#profiles"')
                     '    var out')
            .replace("hidden: tab ? tab.hidden : null",
                     "hidden: tab ? tab.hidden : null, views: window.__profViews || [], focus: window.__profFocus || {}, toggle: window.__profToggle || {}, "
-                    "limits: !!(lim && !lim.closest('details') && lim.textContent.indexOf('看不到') >= 0 && lim.textContent.indexOf('CUSIP') >= 0 && lim.getClientRects().length), "
+                    "limits: !!(lim && !lim.closest('details:not(.pf5-fold)') && lim.textContent.indexOf('看不到') >= 0 && lim.textContent.indexOf('CUSIP') >= 0 && lim.getClientRects().length), "
                     "order: btns.indexOf('profiles') === btns.indexOf('cot') + 1, svgs: tab ? tab.querySelectorAll('svg.prof-mini path').length : 0")
            .replace('tab.querySelectorAll(".ne-event").length', 'tab.querySelectorAll(".prof-page > .card").length')
            .replace('!!tab.querySelector(".ne-notes")', '!!tab.querySelector(".prof-limits")')
@@ -102,7 +105,7 @@ def judge(res):
         if len(fo.get("others") or []) != N_INST - len(FOCUS):
             f.append(f"「其他機構」下拉 {len(fo.get('others') or [])} 家（應有 {N_INST - len(FOCUS)}）")
     if not fo.get("crashFirst") or fo.get("crashRows", 0) < 5 or not fo.get("crashLimit"):
-        f.append(f"科技股大跌卡片沒有在機構選單上面、列數不足或缺常駐限制 {fo}")
+        f.append(f"科技股大跌卡片沒有在收合區裡（機構選單之後）、列數不足或缺常駐限制 {fo}")
     tg = res.get("toggle") or {}
     if not (tg.get("pressed") == "false" and tg.get("after", 0) < tg.get("before", 0)):
         f.append(f"點圖例沒有關掉那條線 {tg}")

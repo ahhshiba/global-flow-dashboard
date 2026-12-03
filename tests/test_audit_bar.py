@@ -19,7 +19,9 @@ import test_news_tab as T     # noqa: E402
 TABS = ("profiles", "cot", "infer")
 _ORIG_JUDGE = T.judge
 EXTRA = r"""
-  function audOpen(tab) { var d = tab ? tab.querySelectorAll(".aud-bar details, .prof-extra[data-extra=audit] details") : []; for (var i = 0; i < d.length; i++) d[i].open = true; }
+  // 2026-12-03 規格 T：機構檔案頂端只留一行，完整橫條（.aud-full）與「這家機構」那段收進分頁最下面的收合區（details.pf5-fold，點開才畫）：先打開收合區
+  function audOpen(tab) { var pf = tab && tab.querySelector("details.pf5-fold"); if (pf && !pf.open) { pf.open = true; if (pf._draw) pf._draw(); }
+    var d = tab ? tab.querySelectorAll(".aud-bar details, .prof-extra[data-extra=audit] details") : []; for (var i = 0; i < d.length; i++) d[i].open = true; }
   function audInfo(tab) {
     var b = tab ? tab.querySelector(".aud-bar") : null, out = { bar: !!b };
     if (!b) return out;
@@ -30,12 +32,16 @@ EXTRA = r"""
     out.inDetails = !!b.closest("details");
     out.visible = !!b.getClientRects().length;
     var first = tab.firstElementChild, idx = Array.prototype.indexOf.call(tab.children, b);
-    out.top = idx >= 0 && idx <= 1;
-    out.rows = b.querySelectorAll("table.aud-tbl tbody tr").length;
-    out.csv = !!b.querySelector('a[href$="audit_checks.csv"], a[href$="audit_checks_public.csv"]');
-    out.seen = !!(b.querySelector(".aud-seen") && /看到什麼/.test(b.querySelector(".aud-seen").textContent));
+    // 規格 T：機構檔案的稽核一行緊接在機構選擇列（.prof-inst）後面＝第 3 個子元素。改前：idx ≤ 1
+    out.top = idx >= 0 && (idx <= 1 || (idx === 2 && !!b.previousElementSibling && b.previousElementSibling.classList.contains("prof-inst")));
+    var full = tab.querySelector(".aud-bar.aud-full") || b;     // 規格 T：明細、CSV、看到什麼在收合區裡的完整橫條；其他分頁就是頂端那條
+    out.rows = full.querySelectorAll("table.aud-tbl tbody tr").length;
+    out.csv = !!full.querySelector('a[href$="audit_checks.csv"], a[href$="audit_checks_public.csv"]');
+    out.seen = !!(full.querySelector(".aud-seen") && /看到什麼/.test(full.querySelector(".aud-seen").textContent));
     out.junk = [];
     var tw = document.createTreeWalker(b, NodeFilter.SHOW_TEXT), nd;
+    while ((nd = tw.nextNode())) { var s0 = nd.nodeValue.trim(); if (s0 === "null" || s0 === "undefined" || s0.indexOf("[object ") >= 0) out.junk.push(s0.slice(0, 40)); }
+    tw = document.createTreeWalker(full, NodeFilter.SHOW_TEXT);   // 規格 T：收合區裡的完整橫條也查
     while ((nd = tw.nextNode())) { var s = nd.nodeValue.trim(); if (s === "null" || s === "undefined" || s.indexOf("[object ") >= 0) out.junk.push(s.slice(0, 40)); }
     var inst = tab.querySelector(".prof-extra[data-extra=audit] .aud-line");
     out.inst = inst ? inst.textContent.replace(/,/g, "") : null;

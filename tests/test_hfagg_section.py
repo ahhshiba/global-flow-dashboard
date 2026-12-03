@@ -32,7 +32,8 @@ assert READY_OLD in BASE and POLL_OLD in BASE
 COT_STAGE = r"""
   function stage() {
     var card = document.getElementById("hfagg");
-    var vis = function (e) { return !!(e && !e.closest("details") && e.getClientRects().length); };
+    // 2026-12-03 規格 T：掛件卡整張收進收合區（details.pf5-fold）；收合區以外的 <details> 仍算藏起來。改前：closest("details")
+    var vis = function (e) { return !!(e && !e.closest("details:not(.pf5-fold)") && e.getClientRects().length); };
     var X = window.__hfx = { hash: location.hash, card: !!card, inCot: !!(card && card.closest("#tab-cot")), rows: [], na: !!(card && card.querySelector(".hf-na")) };
     if (card) {
       Array.prototype.forEach.call(card.querySelectorAll(".hf-row"), function (r) {
@@ -63,7 +64,8 @@ PROF_STAGE = r"""
     var tab = document.getElementById("tab-profiles");
     var X = window.__hfx = { views: [] };
     var want = ["Bridgewater", "D. E. Shaw", "Berkshire Hathaway"];
-    var vis = function (e) { return !!(e && !e.closest("details") && e.getClientRects().length); };
+    // 2026-12-03 規格 T：掛件卡整張收進收合區（details.pf5-fold）；收合區以外的 <details> 仍算藏起來。改前：closest("details")
+    var vis = function (e) { return !!(e && !e.closest("details:not(.pf5-fold)") && e.getClientRects().length); };
     function pick(lab) {
       var c = Array.prototype.find.call(tab.querySelectorAll(".prof-inst .chip"), function (x) { return x.textContent === lab; });
       if (c) { c.click(); return true; }
@@ -100,7 +102,9 @@ def probe(hash_, tab_id, ready, stage):
 
 
 PROBE_COT = probe("#hfagg", "tab-cot", 'tab && !tab.hidden && document.getElementById("hfagg") && document.getElementById("hfagg").querySelector(".hf-rows, .hf-na")', COT_STAGE)
-PROBE_PROF = probe("#profiles", "tab-profiles", 'tab && !tab.hidden && (tab.querySelector(".prof-page .card") || tab.querySelector(".empty:not(.loading)"))', PROF_STAGE)
+# 2026-12-03 規格 T：掛件卡在分頁最下面的收合區（預設關、點開才畫）：等待條件先把它打開（開著時換機構會重畫）
+OPEN_FOLD = '(function () { var pf = tab && tab.querySelector("details.pf5-fold"); if (pf && !pf.open) { pf.open = true; if (pf._draw) pf._draw(); } return true; })() && '
+PROBE_PROF = probe("#profiles", "tab-profiles", OPEN_FOLD + 'tab && !tab.hidden && (tab.querySelector(".prof-page .card") || tab.querySelector(".empty:not(.loading)"))', PROF_STAGE)
 SIX = ["equity", "bonds", "fx", "commodity", "cash", "ird", "other"]
 UNAVAIL = "--expect-unavailable" in sys.argv
 

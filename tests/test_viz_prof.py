@@ -104,7 +104,8 @@ PROBE = r"""<script>
   }
   function snap(lab) {
     var t = tab(), out = { lab: lab, charts: [], persistBad: [], persistN: 0 };
-    $$(".prof-persist", t).forEach(function (e) { out.persistN++; if (e.closest("details")) out.persistBad.push((e.textContent || "").trim().slice(0, 24)); });
+    // 規格 T：常駐限制所在的卡整張收進收合區（details.pf5-fold）；收合區以外的 <details> 仍算「藏起來」。改前：任何 <details> 都算
+    $$(".prof-persist", t).forEach(function (e) { out.persistN++; if (e.closest("details:not(.pf5-fold)")) out.persistBad.push((e.textContent || "").trim().slice(0, 24)); });
     $$("details[data-viz-numbers]", t).forEach(function (d) { d.open = true; });
     $$("[data-viz]", t).forEach(function (root) {
       var id = root.getAttribute("data-viz"), rows = $$(".viz-row:not(.viz-head)", root);
@@ -173,6 +174,8 @@ PROBE = r"""<script>
   var t0 = Date.now();
   function poll() {
     var t = tab();
+    // 2026-12-03 規格 T：這些卡片收進分頁最下面的收合區（預設關、點開才畫）：先打開；開著時換機構會重畫
+    var pf = t && t.querySelector("details.pf5-fold"); if (pf && !pf.open) { pf.open = true; if (pf._draw) pf._draw(); }
     var ready = t && !t.hidden && t.querySelector(".prof-page .card") && t.querySelector("[data-viz=crash]");
     if (ready || Date.now() - t0 > 25000) settle(run); else setTimeout(poll, 100);
   }

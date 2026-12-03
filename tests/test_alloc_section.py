@@ -14,7 +14,9 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_news_tab as T     # noqa: E402
 
-READY = ('var tab = document.getElementById("tab-profiles");\n'
+# 2026-12-03 規格 T：這些卡片收進分頁最下面的收合區（details.pf5-fold，預設關、點開才畫）：探針先把它打開；開著時換機構會重畫
+OPEN_FOLD = 'var __pf = tab && tab.querySelector("details.pf5-fold"); if (__pf && !__pf.open) { __pf.open = true; if (__pf._draw) __pf._draw(); }\n'
+READY = ('var tab = document.getElementById("tab-profiles");\n    ' + OPEN_FOLD +
          '    var ready = tab && !tab.hidden && (tab.querySelector(".prof-page .card") || tab.querySelector(".empty:not(.loading)"));')
 VIEWS = r"""
   function wait(cond, then, t1) { t1 = t1 || Date.now(); if (cond() || Date.now() - t1 > 15000) setTimeout(then, 50); else setTimeout(function () { wait(cond, then, t1); }, 100); }
@@ -31,7 +33,7 @@ VIEWS = r"""
     var xt = tab.querySelector(".mix-cross");
     R.cross = xt ? xt.querySelectorAll("table.mix-xt tbody tr").length : 0;
     var pre = xt && xt.querySelector(".mix-premise");
-    R.premise = !!(pre && !pre.closest("details") && pre.textContent.indexOf("Form PF") >= 0 && pre.getClientRects().length);
+    R.premise = !!(pre && !pre.closest("details:not(.pf5-fold)") && pre.textContent.indexOf("Form PF") >= 0 && pre.getClientRects().length);   // 規格 T：跨機構總表收進收合區；改前 closest("details")，改後只排除收合區本身，其他 <details> 仍算藏起來
     R.crossAfterCrash = !!(xt && tab.querySelector(".prof-crash") && (tab.querySelector(".prof-crash").compareDocumentPosition(xt) & 4));
     var picks = Array.prototype.map.call(tab.querySelectorAll(".prof-inst .chip"), function (c) { return c.textContent; });
     var sel = tab.querySelector(".prof-inst select.prof-other");
@@ -43,7 +45,7 @@ VIEWS = r"""
       R.insts.push({ lab: lab, titles: titles, items: pg.querySelectorAll(".mix-card table.mix-see tbody tr").length, cls: pg.querySelectorAll(".mix-card table.mix-cls tbody tr").length,
         see: pg.querySelectorAll(".mix-card .prof-see-line").length, prov: pg.querySelectorAll(".mix-card .mix-prov").length, np: !!pg.querySelector(".mix-np"), bs: !!pg.querySelector(".mix-bs"),
         bsRows: pg.querySelectorAll(".mix-bs table.mix-bst tbody tr").length, bsNone: !!pg.querySelector(".mix-bs .mix-bs-none"), bsLines: pg.querySelectorAll(".mix-bs svg.prof-lines").length,
-        premise: !!(pg.querySelector(".mix-card .mix-premise") && !pg.querySelector(".mix-card .mix-premise").closest("details")) });
+        premise: !!(pg.querySelector(".mix-card .mix-premise") && !pg.querySelector(".mix-card .mix-premise").closest("details:not(.pf5-fold)")) });   // 規格 T：同上（改前 closest("details")）
     });
     pickInst(tab, /^AQR$/);
     wait(function () { return tab.querySelector(".mix-hold table.mix-tbl tbody tr") && tab.querySelector(".mix-np table.mix-npt"); }, function () {
