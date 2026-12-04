@@ -16,7 +16,8 @@
 #   event           事件代碼（事件庫 events.toml 或本檔 [[event]] 的 id；1980 年以後的事件）
 #   what            這個數字是什麼（白話一句）
 #   usd_bn          金額，十億美元（1 兆美元＝1000）；要是大於 0 的數字
-#   scope           範圍："global"（全球）／"us"（美國）／"jp"／"tw"／"cn"／"eu"／"asia_ex_jp"，或直接寫中文（同一種範圍請用同一個寫法）
+#   scope           範圍："global"（全球）／"us"（美國）／"jp"／"tw"／"cn"／"eu"／"asia_ex_jp"／"company"（單一公司）；
+#                   不是股市的數字用 "global_bond"（全球債市）／"us_bond"（美國債市），網頁會標「不是股市」；或直接寫中文（同一種範圍請用同一個寫法）
 #   period          統計期間（例："1987-10-13～1987-10-19"）
 #   source          出處名稱
 #   url             出處網址（https:// 開頭）
@@ -25,27 +26,169 @@
 #
 # 2005 年以後事件既有的外部金額不用寫在這裡：程式另外讀 data/casestudy/impacts.json 的「市值蒸發」類。
 #
-# 目前的內容：只有兩筆已經對過原文的外部估計（2026-12-04 由本機保存的原文副本逐字核對摘錄）。
-# 補充事件（例：2000 年網路泡沫、2018 年底的下跌）與其餘 2005 年以前的外部估計另由研究整理、審過後再加進來。
+# 目前的內容（2026-12-04 整理；每一句 quote 都重新打開原文逐字核對過——除了國際清算銀行年報那一筆是用當天保存的原文副本核對）：
+#   [[event]] 4 筆：事件庫沒有、但全球股市有一段明顯下跌會因此從排名上消失的事件（1980 年初、1981～82、2000～02、2002 會計醜聞）。
+#     note 裡寫了日期的選法——「到谷底」的規則對事件日很敏感，換一天結果可能差很多。
+#   [[impact]] 11 筆：2005 年以前事件的外部估計。沒有一筆是「全球股市」的數字：都是美國、日本、亞洲、單一公司或債市，只能並列參考。
+#     查過但沒有收的：russia98（J.P. Morgan 估計的新興市場股債損失 950 億美元，只找到個人網站轉貼的全文，出處等級太低）。
+
+[[event]]
+id = "fed80"
+date = "1980-02-15"
+cat = "cb"
+name = "聯準會重貼現率升至 13%"
+note = "沃爾克上任後再升息：重貼現率 12%→13%。接著 3/14 卡特宣布信用管制、3/27 白銀崩跌，全球股市（MSCI World）在 3/27 見到 1980 年的最低收盤。日期的選法：聯準會年報寫這次升息在 2/15 一早宣布、立即生效，所以事件日填 2/15、基準取 2/14 收盤。這一段下跌是通膨、利率、信用管制、白銀一起造成的，這一天只是其中第一個有明確日期的官方動作，不代表升息單獨造成整段跌幅。"
+url = "https://fraser.stlouisfed.org/files/docs/publications/arfr/1980s/arfr_1980.pdf"
+source_quality = "high"
+quote = "Effective February 15, 1980, the Board approved actions taken by the directors of the Federal Reserve Banks of New York, Cleveland, Richmond, Atlanta, Chicago, St. Louis, Minneapolis, Dallas, and San Francisco to increase the discount rate from 12 percent to 13 percent."
+
+[[event]]
+id = "volcker81"
+date = "1981-05-04"
+cat = "cb"
+name = "聯準會重貼現率升至 14%"
+note = "沃爾克緊縮再加碼：基本重貼現率 13%→14%，大型機構頻繁借款的附加利率 3→4 個百分點（5/5 生效）；之後是 1981～82 年的全球熊市與美國衰退。日期的選法：填聯準會的公布日 5/4（基準取 5/1 收盤）。這個日期很敏感：同一套規則如果改用 5/15 當事件日，全球股市 8 月就回到事件前的水準，到谷底只會算到約 3.9%（用 5/4 是約 25.5%；2026-12 試算）。全球股市其實從 1980-11 的高點就開始跌（到 1982-08 共跌 28%），這裡只算到 5 月以後那一段。"
+url = "https://fraser.stlouisfed.org/files/docs/publications/arfr/1980s/arfr_1981.pdf"
+source_quality = "high"
+quote = "On May 4 the Board of Governors announced an increase from 13 to 14 percent in Federal Reserve basic discount rates and an increase from 3 to 4 percentage points in the surcharge on frequent borrowings of large institutions."
+
+[[event]]
+id = "dotcom00"
+date = "2000-03-24"
+cat = "tech"
+name = "網路泡沫頂點（S&P 500 收盤歷史高點）"
+note = "S&P 500 收在 1527 的歷史高點；全球股市（MSCI ACWI）在下一個交易日 3/27 收在最高點，之後兩年半跌掉約一半，2002-10-09 見底。日期的選法：用 S&P 500 收盤歷史高點那天，不是常說的那斯達克 3/10 高點——用 3/10 的話，全球股市之後還漲到 3/27、6 月初就回到事件前的水準，同一套規則會判定「已收回」，到谷底只算到約 6.7%，整段下跌算不到（2026-12 試算）。選 3/24 有出處（聯準銀行的文章寫明這天是歷史高點），但也有一部分是為了讓規則抓得到這一段。"
+url = "https://www.frbsf.org/wp-content/uploads/el2002-16.pdf"
+source_quality = "high"
+quote = "The Standard & Poor’s (S&P) 500 stock index closed at an all-time high of 1527 on March 24, 2000."
+
+[[event]]
+id = "worldcom02"
+date = "2002-06-25"
+cat = "crisis"
+name = "世界通訊會計醜聞"
+note = "美國第二大長途電信商承認 2001 年與 2002 年第一季多報獲利逾 38 億美元，繼安隆之後重挫市場對財報的信任；7/21 聲請破產保護，是當時美國史上最大的破產案。日期的選法：填公告日 6/25（基準取 6/24 收盤）；消息推測是美股收盤後才出來的（當天股價照常收盤、隔天早上停牌），依事件庫的規則仍填公布日，改填 6/26 數字幾乎一樣。它的谷底日和網路泡沫那一段相同（2002-10-09），所以列在那一段的「其他事件」，不單獨排名。出處是美國國會研究處的報告，官方網址這裡抓不到，用的是公開副本（EveryCRSReport）。"
+url = "https://www.everycrsreport.com/reports/RS21253.html"
+source_quality = "high"
+quote = "On June 25, 2002, WorldCom, the Nation’s second largest long distance telecommunications company, announced that it had overstated earnings in 2001 and the first quarter of 2002 by more than $3.8 billion."
 
 [[impact]]
 event = "crash87"
-what = "美國全部上市股票的市值：1987-10-13（週二）收盤到 10-19（週一）收盤少了約 1.0 兆美元（只算美國，不是全球）"
+what = "美國全部上市股票的市值：1987-10-13（週二）收盤到 10-19（週一）收盤少了約 1.0 兆美元（只算美國，不是全球；是這一週，不是只有 10-19 一天）"
 usd_bn = 1000
 scope = "us"
-period = "1987-10-13～1987-10-19"
-source = "Report of the Presidential Task Force on Market Mechanisms（Brady Report，1988-01），Executive Summary"
+period = "1987-10-13 收盤～1987-10-19 收盤"
+source = "Report of the Presidential Task Force on Market Mechanisms（Brady Report，1988-01），Executive Summary（官方報告；網址是大學課程的副本）"
 url = "https://pages.nes.ru/aobizhaeva/BradyReport_1988_on_market_crash.pdf"
 source_quality = "high"
 quote = "From the close of trading Tuesday, October 13, 1987 to the close of trading Monday, October 19, the Dow Jones Industrial Average declined by almost one third, representing a loss in the value of all outstanding United States stocks of approximately $1.0 trillion."
 
 [[impact]]
+event = "crash87"
+what = "紐約證交所上市股票的價值：1987-10-19 一天蒸發超過 5,000 億美元（只算紐約證交所一個交易所、只算這一天）"
+usd_bn = 500
+scope = "us"
+period = "1987-10-19 單日"
+source = "國際清算銀行（BIS）第 58 期年報（1988-06-13），第 89 頁"
+url = "https://www.bis.org/publications/annual-report-1988.pdf"
+source_quality = "high"
+quote = "On Monday, 19th October 1987 the New York Stock Exchange (NYSE) suffered its largest-ever drop in a single day. The Dow Jones index fell by 22.6% and over US$ 500 billion in share values was wiped out."
+
+[[impact]]
+event = "boj89"
+what = "日本股市：1989-12-28 泡沫高點之後，到 1990-12 市值蒸發超過 2 兆美元（只算日本；文中沒有說明怎麼算的）"
+usd_bn = 2000
+scope = "jp"
+period = "1989-12-28 高點～1990-12"
+source = "Justin McCurry（衛報）How Japan has fared since the stock market bubble burst；轉述：Taipei Times 2020-01-03 轉載"
+url = "https://www.taipeitimes.com/News/editorials/archives/2020/01/03/2003728627"
+source_quality = "medium"
+quote = "The stock market plummeted, losing more than US$2 trillion in value by December 1990."
+
+[[impact]]
+event = "fed94"
+what = "全球債市（不是股市）：1994 年債券價值下跌約 1.5 兆美元。這是 1994-10 當時的預估（前提是利率不再上升），不是事後結算"
+usd_bn = 1500
+scope = "global_bond"
+period = "1994 年初～1994-10（文章日期 1994-10-17；預估值）"
+source = "Al Ehrbar, The great bond massacre, Fortune, 1994-10-17"
+url = "https://fortune.com/article/the-great-bond-massacre-fortune-1994"
+source_quality = "medium"
+quote = "the worldwide decline in bond values this year figures to be on the order of $1.5 trillion. That’s assuming that rates rise no further from here, hardly a certainty."
+
+[[impact]]
+event = "fed94"
+what = "美國債市（不是股市）：30 年期公債殖利率從年初 6.2% 升到 9 月中 7.75%，美國債券價值減少超過 6,000 億美元（Fortune 自己的估計）"
+usd_bn = 600
+scope = "us_bond"
+period = "1994 年初～1994-09 中"
+source = "Al Ehrbar, The great bond massacre, Fortune, 1994-10-17"
+url = "https://fortune.com/article/the-great-bond-massacre-fortune-1994"
+source_quality = "medium"
+quote = "Fortune estimates that the rise in 30-year Treasury rates from 6.2% at the start of the year to 7.75% in mid- September has knocked more than $600 billion off the value of U.S. bonds"
+
+[[impact]]
 event = "baht97"
-what = "亞洲（不含日本）股市：1997-06 起到 1998-01 底，全球投資人的亞洲股票損失估計超過 7,000 億美元（只算股市）"
+what = "亞洲（不含日本）股市：1997-06 起到 1998-01 底，全球投資人的亞洲股票損失估計超過 7,000 億美元，其中美國投資人超過 300 億（只算股市；債市與房地產的損失另計）"
 usd_bn = 700
 scope = "asia_ex_jp"
 period = "1997-06～1998-01 底"
-source = "Alan Greenspan 國會證詞 The current Asian crisis and the dynamics of international finance（1998-02-12）"
+source = "Alan Greenspan 國會證詞 The current Asian crisis and the dynamics of international finance（美國眾議院，1998-02-12）"
 url = "https://www.federalreserve.gov/boarddocs/testimony/1998/19980212.htm"
 source_quality = "high"
 quote = "Asian equity losses, excluding Japanese companies, since June 1997, worldwide, are estimated to have exceeded $700 billion, at the end of January, of which more than $30 billion has been lost by U.S. investors."
+
+[[impact]]
+event = "sep11"
+what = "美國上市公司市值：911 之後復市那一週（9-17～9-21）減少約 1.38 兆美元（只算美國）"
+usd_bn = 1380
+scope = "us"
+period = "2001-09-10 收盤～2001-09-21 收盤（9-11～9-14 休市）"
+source = "Bloomberg, US Stocks have worst week since 1933；轉述：Taipei Times 2001-09-23 轉載"
+url = "https://www.taipeitimes.com/News/worldbiz/archives/2001/09/23/0000104185"
+source_quality = "medium"
+quote = "Expectations that the terrorism linked to bin Laden will cause the US economy to slow further and depress corporate earnings were behind this week's decline, which reduced the market value of US companies by about US$1.38 trillion."
+
+[[impact]]
+event = "dotcom00"
+what = "美國股市：涵蓋最廣的 Wilshire 5000 指數從 2000-03-24 高點到 2002-07-18 市值損失 7 兆美元（只算美國；還沒到 2002-10 的谷底）"
+usd_bn = 7000
+scope = "us"
+period = "2000-03-24～2002-07-18"
+source = "Graham, Litan & Sukhtankar, The Bigger They Are, The Harder They Fall（Brookings 工作論文，2002-08-30 版）註 7；轉述：引用 The New York Times 2002-07-21 的報導"
+url = "https://www.brookings.edu/wp-content/uploads/2016/06/20020722Graham.pdf"
+source_quality = "medium"
+quote = "An even broader index, the Wilshire 5000 Index, which tries to capture all publicly traded companies in the United States, shows that the market lost $7 trillion dollars from its peak on March 24, 2000 to July 18, 2002."
+
+[[impact]]
+event = "dotcom00"
+what = "美國股市：廣基指數自 2000-03 跌 34%，約 6.8 兆美元的股票財富消失（只算美國；文中沒有寫是哪個指數）"
+usd_bn = 6800
+scope = "us"
+period = "2000-03～2002-07 中（文章日期 2002-07-17）"
+source = "David R. Francis, Why stocks and economy diverge, The Christian Science Monitor, 2002-07-17"
+url = "https://www.csmonitor.com/2002/0717/p01s01-usec.html"
+source_quality = "medium"
+quote = "A broad-based index is down 34 percent from March 2000. The tech-heavy Nasdaq index is down 72 percent – a collapse of nearly Depression-era magnitude. Some $6.8 trillion of stock wealth has vanished."
+
+[[impact]]
+event = "dotcom00"
+what = "美國股市：過去 27 個月全美股市市值損失約 5.5 兆美元（只算美國；起點約 2000-03，文中沒有寫是哪個指數）"
+usd_bn = 5500
+scope = "us"
+period = "約 2000-03～2002-06 下旬（27 個月；文章日期 2002-06-26）"
+source = "Ron Scherer, Point by falling point, stock losses sap economy's spunk, The Christian Science Monitor, 2002-06-26"
+url = "https://csmonitor.com/2002/0626/p01s02-usec.html"
+source_quality = "medium"
+quote = "Over the past 27 months, the nation's stock markets have lost about $5.5 trillion in value, or nearly three times what the US government spends annually."
+
+[[impact]]
+event = "worldcom02"
+what = "單一公司（世界通訊）：普通股市值從約 1,500 億美元跌到不到 1.5 億美元，約少了 1,500 億（由原文的兩個數字相減；期間從 2000-01 算起，不是從公告日；報告同一段寫到電信業當時本來就因需求下滑而陷入困境，這個跌幅不能全算在造假上）"
+usd_bn = 150
+scope = "company"
+period = "2000-01～2002-07-01"
+source = "美國國會研究處（CRS）報告 RS21253, WorldCom: The Accounting Scandal（2002-08-29；EveryCRSReport 公開副本）"
+url = "https://www.everycrsreport.com/files/20020829_RS21253_e7ed921fa695fd4b8a0986316b6cd894a557e163.html"
+source_quality = "high"
+quote = "investors in WorldCom have suffered major losses: the market value of the company’s common stock plunged from about $150 billion in January 2000 to less than $150 million as of July 1, 2002."

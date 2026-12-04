@@ -1,0 +1,278 @@
+# 「時間軸」分頁（gfd/longview.py）③ 台股：外資買賣超在月資料開始以前（1991～2003 年）的「年度估計」。2026-12-04 整理。
+#
+# 這不是官方直接公布的金額。證交所的三大法人買賣金額統計表（BFI82U）從 2004-04 才有；更早的年份，證交所「證券統計資料年報」
+# 只公布各類投資人的交易「比重」（%），沒有金額。這裡用比重 × 成交金額換算：
+#   買進金額 ＝（僑外法人買進比重 ＋ 僑外自然人買進比重）÷ 100 × 2 × 當年成交金額      （比重的分母是全體投資人的買進加賣出，所以乘 2）
+#   賣出金額 同理；買賣超 ＝ 買進 − 賣出（正＝買超）
+#   誤差上限 ＝ 4 × 0.005 ÷ 100 × 2 × 當年成交金額      （年報的比重只到小數 2 位：四個比重各差最多 0.005 個百分點；原檔有完整小數的年份是 0）
+# 程式（gfd/longview.py 的 annual_calc）會用下面的比重與成交金額重算一次；和檔裡寫的 buy_yi／sell_yi／net_yi／err_yi 差超過 0.5 就報錯，
+# 整個分頁沿用上一次的結果。所以改數字要兩邊一起改。
+#
+# 每個 [[year]]（每一欄都要寫；年份由小到大）：
+#   year            西元年（1991～2003）
+#   edition         比重取自哪一年版的年報（年報會回頭修改舊年份；1998、1999 用有完整小數的 1999 年版）
+#   fj_buy_pct／fj_sell_pct   僑外法人 買進／賣出比重（%）
+#   fi_buy_pct／fi_sell_pct   僑外自然人 買進／賣出比重（%）
+#   pct_exact       true＝原檔的比重有完整小數（誤差上限 0）；false＝只到小數 2 位
+#   turnover_k      當年成交金額（新台幣千元，年報原表的單位；單邊）
+#   turnover_basis  "market_ex_bond"＝歷年證券交易量值總表（C07002，2024 年版）的「成交金額」減「債券」（1995 年起才有這張表的數字）
+#                   "stock"＝歷年股票市場概況表（C07001，1999 年版）的股票「成交總金額」（1991～1994 只有這個；可能略為低估）
+#   buy_yi／sell_yi／net_yi／err_yi   換算出來的買進、賣出、買賣超、誤差上限（新台幣億元，四捨五入到億）
+#   sign_uncertain  true＝正負號不能確定（買賣超不大於誤差上限時一定要是 true；其他原因也可以標）
+#   sign_note       正負號不能確定的原因（sign_uncertain 是 true 時要寫）
+#   url             比重那份年報檔的網址；url_turnover＝成交金額那份年報檔的網址
+#
+# 出處檔案的保存：2026-12-04 由證交所下載的原始 zip／xls 逐格核對過（13 年的比重、成交金額都對得上）。
+# 和 2004 年以後月資料（BFI82U「外資」）的範圍相同：只算上市（集中市場）、僑外法人加僑外自然人；不含上櫃。
+# 1990 年不放：制度上還沒開放（1991-01-02 才開放），年報的比重是 0.00／0.01，換算結果小於誤差。
+# 2004 年不放：月資料從 2004-04-07 開始，不是全年。
+
+# 這套換算拿「有官方金額的年份」對過的結果（會顯示在網頁的算法說明裡）
+check = "同一套換算拿有官方金額的年份對過（官方＝證交所三大法人買賣金額月報表的全年加總）：2005 年換算 +7,210 億、官方 +7,194 億；2015～2024 年每年差 −51～+55 億（差最多的 2015 年是 −2.7%，其餘在 ±1.5% 以內）。"
+
+[[year]]
+year = 1991
+edition = 2000
+fj_buy_pct = 0.04
+fj_sell_pct = 0.01
+fi_buy_pct = 0.00
+fi_sell_pct = 0.00
+pct_exact = false
+turnover_k = 9682737979
+turnover_basis = "stock"
+buy_yi = 77
+sell_yi = 19
+net_yi = 58
+err_yi = 39
+sign_uncertain = false
+sign_note = ""
+url = "https://www.twse.com.tw/staticFiles/inspection/inspection/07/031/2000_C07031.zip"
+url_turnover = "https://www.twse.com.tw/staticFiles/inspection/inspection/07/001/1999_C07001.zip"
+
+[[year]]
+year = 1992
+edition = 2001
+fj_buy_pct = 0.13
+fj_sell_pct = 0.12
+fi_buy_pct = 0.00
+fi_sell_pct = 0.01
+pct_exact = false
+turnover_k = 5917078910
+turnover_basis = "stock"
+buy_yi = 154
+sell_yi = 154
+net_yi = 0
+err_yi = 24
+sign_uncertain = true
+sign_note = "僑外法人是小幅買超（比重 0.13／0.12）、僑外自然人是小幅賣超（0.00／0.01），加起來是 0"
+url = "https://www.twse.com.tw/staticFiles/inspection/inspection/07/031/2001_C07031.zip"
+url_turnover = "https://www.twse.com.tw/staticFiles/inspection/inspection/07/001/1999_C07001.zip"
+
+[[year]]
+year = 1993
+edition = 2002
+fj_buy_pct = 0.36
+fj_sell_pct = 0.13
+fi_buy_pct = 0.00
+fi_sell_pct = 0.01
+pct_exact = false
+turnover_k = 9056717345
+turnover_basis = "stock"
+buy_yi = 652
+sell_yi = 254
+net_yi = 398
+err_yi = 36
+sign_uncertain = false
+sign_note = ""
+url = "https://www.twse.com.tw/staticFiles/inspection/inspection/07/031/2002_C07031.zip"
+url_turnover = "https://www.twse.com.tw/staticFiles/inspection/inspection/07/001/1999_C07001.zip"
+
+[[year]]
+year = 1994
+edition = 2003
+fj_buy_pct = 0.36
+fj_sell_pct = 0.32
+fi_buy_pct = 0.00
+fi_sell_pct = 0.01
+pct_exact = false
+turnover_k = 18812111559
+turnover_basis = "stock"
+buy_yi = 1354
+sell_yi = 1242
+net_yi = 113
+err_yi = 75
+sign_uncertain = false
+sign_note = ""
+url = "https://www.twse.com.tw/staticFiles/inspection/inspection/07/031/2003_C07031.zip"
+url_turnover = "https://www.twse.com.tw/staticFiles/inspection/inspection/07/001/1999_C07001.zip"
+
+[[year]]
+year = 1995
+edition = 2003
+fj_buy_pct = 0.78
+fj_sell_pct = 0.59
+fi_buy_pct = 0.00
+fi_sell_pct = 0.01
+pct_exact = false
+turnover_k = 10303330435
+turnover_basis = "market_ex_bond"
+buy_yi = 1607
+sell_yi = 1236
+net_yi = 371
+err_yi = 41
+sign_uncertain = false
+sign_note = ""
+url = "https://www.twse.com.tw/staticFiles/inspection/inspection/07/031/2003_C07031.zip"
+url_turnover = "https://www.twse.com.tw/staticFiles/inspection/inspection/07/002/2024_C07002.zip"
+
+[[year]]
+year = 1996
+edition = 2005
+fj_buy_pct = 1.12
+fj_sell_pct = 1.00
+fi_buy_pct = 0.00
+fi_sell_pct = 0.01
+pct_exact = false
+turnover_k = 13132451175
+turnover_basis = "market_ex_bond"
+buy_yi = 2942
+sell_yi = 2653
+net_yi = 289
+err_yi = 53
+sign_uncertain = false
+sign_note = ""
+url = "https://www.twse.com.tw/staticFiles/inspection/inspection/07/031/2005_C07031.zip"
+url_turnover = "https://www.twse.com.tw/staticFiles/inspection/inspection/07/002/2024_C07002.zip"
+
+[[year]]
+year = 1997
+edition = 2005
+fj_buy_pct = 0.79
+fj_sell_pct = 0.92
+fi_buy_pct = 0.00
+fi_sell_pct = 0.01
+pct_exact = false
+turnover_k = 37743630664
+turnover_basis = "market_ex_bond"
+buy_yi = 5963
+sell_yi = 7020
+net_yi = -1057
+err_yi = 151
+sign_uncertain = false
+sign_note = ""
+url = "https://www.twse.com.tw/staticFiles/inspection/inspection/07/031/2005_C07031.zip"
+url_turnover = "https://www.twse.com.tw/staticFiles/inspection/inspection/07/002/2024_C07002.zip"
+
+[[year]]
+year = 1998
+edition = 1999
+fj_buy_pct = 0.8078176875173368
+fj_sell_pct = 0.8109352106214046
+fi_buy_pct = 0.0011325770157404379
+fi_sell_pct = 0.01410771488643793
+pct_exact = true
+turnover_k = 29758400833
+turnover_basis = "market_ex_bond"
+buy_yi = 4815
+sell_yi = 4910
+net_yi = -96
+err_yi = 0
+sign_uncertain = false
+sign_note = ""
+url = "https://www.twse.com.tw/staticFiles/inspection/inspection/07/031/1999_C07031.zip"
+url_turnover = "https://www.twse.com.tw/staticFiles/inspection/inspection/07/002/2024_C07002.zip"
+
+[[year]]
+year = 1999
+edition = 1999
+fj_buy_pct = 1.4132071687041463
+fj_sell_pct = 0.9940836470867696
+fi_buy_pct = 0.000847573744721671
+fi_sell_pct = 0.012918719017047709
+pct_exact = true
+turnover_k = 29466876165
+turnover_basis = "market_ex_bond"
+buy_yi = 8334
+sell_yi = 5935
+net_yi = 2399
+err_yi = 0
+sign_uncertain = false
+sign_note = ""
+url = "https://www.twse.com.tw/staticFiles/inspection/inspection/07/031/1999_C07031.zip"
+url_turnover = "https://www.twse.com.tw/staticFiles/inspection/inspection/07/002/2024_C07002.zip"
+
+[[year]]
+year = 2000
+edition = 2005
+fj_buy_pct = 1.89
+fj_sell_pct = 1.73
+fi_buy_pct = 0.00
+fi_sell_pct = 0.01
+pct_exact = false
+turnover_k = 30765435843
+turnover_basis = "market_ex_bond"
+buy_yi = 11629
+sell_yi = 10706
+net_yi = 923
+err_yi = 123
+sign_uncertain = false
+sign_note = ""
+url = "https://www.twse.com.tw/staticFiles/inspection/inspection/07/031/2005_C07031.zip"
+url_turnover = "https://www.twse.com.tw/staticFiles/inspection/inspection/07/002/2024_C07002.zip"
+
+[[year]]
+year = 2001
+edition = 2005
+fj_buy_pct = 3.26
+fj_sell_pct = 2.63
+fi_buy_pct = 0.00
+fi_sell_pct = 0.01
+pct_exact = false
+turnover_k = 18397282177
+turnover_basis = "market_ex_bond"
+buy_yi = 11995
+sell_yi = 9714
+net_yi = 2281
+err_yi = 74
+sign_uncertain = false
+sign_note = ""
+url = "https://www.twse.com.tw/staticFiles/inspection/inspection/07/031/2005_C07031.zip"
+url_turnover = "https://www.twse.com.tw/staticFiles/inspection/inspection/07/002/2024_C07002.zip"
+
+[[year]]
+year = 2002
+edition = 2005
+fj_buy_pct = 3.34
+fj_sell_pct = 3.34
+fi_buy_pct = 0.52
+fi_sell_pct = 0.45
+pct_exact = false
+turnover_k = 21962471823
+turnover_basis = "market_ex_bond"
+buy_yi = 16955
+sell_yi = 16648
+net_yi = 307
+err_yi = 88
+sign_uncertain = true
+sign_note = "年報後來改過這一年：2002 年版的比重（僑外法人 3.27／3.33、僑外自然人 0.00／0.01）換算是賣超約 307 億，2003 年版起改成（3.34／3.34、0.52／0.45）買超約 307 億；這裡用新版"
+url = "https://www.twse.com.tw/staticFiles/inspection/inspection/07/031/2005_C07031.zip"
+url_turnover = "https://www.twse.com.tw/staticFiles/inspection/inspection/07/002/2024_C07002.zip"
+
+[[year]]
+year = 2003
+edition = 2005
+fj_buy_pct = 5.25
+fj_sell_pct = 4.16
+fi_buy_pct = 0.74
+fi_sell_pct = 0.50
+pct_exact = false
+turnover_k = 20502273919
+turnover_basis = "market_ex_bond"
+buy_yi = 24562
+sell_yi = 19108
+net_yi = 5454
+err_yi = 82
+sign_uncertain = false
+sign_note = ""
+url = "https://www.twse.com.tw/staticFiles/inspection/inspection/07/031/2005_C07031.zip"
+url_turnover = "https://www.twse.com.tw/staticFiles/inspection/inspection/07/002/2024_C07002.zip"

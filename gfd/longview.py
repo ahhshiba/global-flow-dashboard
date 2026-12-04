@@ -50,6 +50,7 @@ OUT_DIR = ROOT / "data" / "longview"
 KNOW = ROOT / "settings" / "knowledge"
 EVENTS_TOML = KNOW / "long_events.toml"
 SCHEDULE_TOML = KNOW / "long_schedule.toml"
+ANNUAL_TOML = KNOW / "tw_foreign_annual.toml"
 UA = "Mozilla/5.0 (X11; Linux x86_64)"      # 一般瀏覽器短字串：不帶專案名稱或任何人的聯絡資訊
 OFFLINE_ENV = "GFD_LONGVIEW_OFFLINE"
 TPE = dt.timezone(dt.timedelta(hours=8))
@@ -82,7 +83,13 @@ MARGIN_SHIFT = 2              # 月初第一個交易日那份表查無資料時
 INDEX_NAME = dict(acwi="MSCI ACWI", world="MSCI World")
 QUALITY = ("high", "medium", "low")
 QUALITY_LABEL = dict(high="高", medium="中", low="低", primary="原始出處", secondary="轉述")
-SCOPE_LABEL = {"global": "全球", "us": "美國", "jp": "日本", "tw": "台灣", "cn": "中國", "eu": "歐洲", "asia_ex_jp": "亞洲（不含日本）"}
+SCOPE_LABEL = {"global": "全球", "us": "美國", "jp": "日本", "tw": "台灣", "cn": "中國", "eu": "歐洲", "asia_ex_jp": "亞洲（不含日本）",
+               "global_bond": "全球債市（不是股市）", "us_bond": "美國債市（不是股市）", "company": "單一公司"}
+# ③ 外資年度估計（settings/knowledge/tw_foreign_annual.toml）：月資料開始以前的年份，用證交所年報的交易比重換算
+ANNUAL_FROM, ANNUAL_TO = 1991, int(BFI_MONTH_FROM[:4]) - 1     # 1991（開放外資那一年）～月報表開始的前一年
+ANNUAL_PCT_HALF = 0.005       # 年報的比重只到小數 2 位：每個比重最多差 0.005 個百分點（誤差上限由這個數字算）
+ANNUAL_BASIS = dict(stock="股票成交金額（證交所「歷年股票市場概況表」；1995 年以前沒有全體市場的數字）",
+                    market_ex_bond="全體市場成交金額減債券（證交所「歷年證券交易量值總表」）")
 
 # 四大市場同期變動（事件後第 WIN 個交易日的收盤相對事件前收盤）：(鍵, daily_cascade 代碼, 單位, 名稱)
 MOVES = (("spx", "^GSPC", "pct", "S&P 500"), ("tnx", "^TNX", "bp", "美國 10 年殖利率"), ("dxy", "DX-Y.NYB", "pct", "美元指數"),
@@ -782,6 +789,99 @@ def load_schedule(path, ids):
     return check_schedule(_toml(path), ids, path.name), None
 
 
+ANNUAL_FIELDS = ("year", "edition", "fj_buy_pct", "fj_sell_pct", "fi_buy_pct", "fi_sell_pct", "pct_exact", "turnover_k", "turnover_basis",
+                 "buy_yi", "sell_yi", "net_yi", "err_yi", "sign_uncertain", "sign_note", "url", "url_turnover")
+
+
+def annual_calc(x):
+    """一年的外資交易比重與成交金額 → (買進, 賣出, 買賣超, 誤差上限)，新台幣億元、不四捨五入。純函式。
+    年報的比重＝這類投資人的買進（或賣出）÷ 全體投資人的買進加賣出，所以金額＝比重 × 2 × 成交金額。
+    誤差上限＝四個比重（僑外法人、僑外自然人 × 買、賣）各差 ANNUAL_PCT_HALF 個百分點時買賣超最多差多少；原檔有完整小數的年份是 0。"""
+    t = x["turnover_k"] / 1e5                                     # 千元 → 億元
+    buy = (x["fj_buy_pct"] + x["fi_buy_pct"]) / 100 * 2 * t
+    sell = (x["fj_sell_pct"] + x["fi_sell_pct"]) / 100 * 2 * t
+    err = 0.0 if x["pct_exact"] else 4 * ANNUAL_PCT_HALF / 100 * 2 * t
+    return buy, sell, buy - sell, err
+
+
+def check_tw_annual(d, name="tw_foreign_annual.toml"):
+    """外資年度估計檔（tomllib 解析後的 dict）→ (rows, check)。格式錯、或檔裡寫的金額和比重換算出來的不一樣 → FormatError（列出全部錯誤）。"""
+    errs, rows = [], []
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)  # noqa: E731
+    if not isinstance(d, dict):
+        raise FormatError(f"{name}：最外層不是表格")
+    for k in d:
+        if k not in ("check", "year"):
+            errs.append(f"不認得的設定 {k}（只能有 check 與 [[year]]）")
+    check = d.get("check", "")
+    if not isinstance(check, str) or not check.strip():
+        errs.append("check 要寫一句：這套換算拿有官方金額的年份對過的結果")
+        check = ""
+    seen = []
+    for n, x in enumerate(d.get("year") or [], 1):
+        wh = f"第 {n} 個 [[year]]"
+        if not isinstance(x, dict):
+            errs.append(f"{wh}：不是表格")
+            continue
+        wh += f"（{x.get('year', '?')}）"
+        bad = [k for k in x if k not in ANNUAL_FIELDS]
+        miss = [k for k in ANNUAL_FIELDS if k not in x]
+        if bad or miss:
+            errs.append(f"{wh}：" + "；".join(([f"不認得的欄位 {bad}"] if bad else []) + ([f"缺欄位 {miss}"] if miss else [])))
+            continue
+        e0 = len(errs)
+        for k in ("year", "edition", "turnover_k"):
+            if isinstance(x[k], bool) or not isinstance(x[k], int) or x[k] <= 0:
+                errs.append(f"{wh}：{k} 要是正整數")
+        for k in ("fj_buy_pct", "fj_sell_pct", "fi_buy_pct", "fi_sell_pct"):
+            if not num(x[k]) or not 0 <= x[k] <= 50:
+                errs.append(f"{wh}：{k} 要是 0～50 的數字（百分比）")
+        for k in ("buy_yi", "sell_yi", "net_yi", "err_yi"):
+            if not num(x[k]):
+                errs.append(f"{wh}：{k} 要是數字（新台幣億元）")
+        for k in ("pct_exact", "sign_uncertain"):
+            if not isinstance(x[k], bool):
+                errs.append(f"{wh}：{k} 要是 true 或 false")
+        for k in ("turnover_basis", "sign_note", "url", "url_turnover"):
+            if not isinstance(x[k], str):
+                errs.append(f"{wh}：{k} 要是文字")
+        if len(errs) > e0:
+            continue
+        if not ANNUAL_FROM <= x["year"] <= ANNUAL_TO:
+            errs.append(f"{wh}：year 要在 {ANNUAL_FROM}～{ANNUAL_TO}（{BFI_MONTH_FROM[:4]} 年起有證交所的月資料，不用年度估計）")
+        if x["year"] in seen:
+            errs.append(f"{wh}：year 重複")
+        seen.append(x["year"])
+        if x["turnover_basis"] not in ANNUAL_BASIS:
+            errs.append(f"{wh}：turnover_basis 只能是 {'／'.join(ANNUAL_BASIS)}")
+        for k in ("url", "url_turnover"):
+            if not x[k].startswith("https://"):
+                errs.append(f"{wh}：{k} 要是 https:// 開頭")
+        buy, sell, net, err = annual_calc(x)
+        for k, v in (("buy_yi", buy), ("sell_yi", sell), ("net_yi", net), ("err_yi", err)):
+            if abs(x[k] - v) > 0.5 + 1e-6:        # 檔裡寫的是四捨五入到億元的值
+                errs.append(f"{wh}：{k} 寫 {x[k]}，但由比重與成交金額換算是 {v:.1f}（兩邊要一致）")
+        if abs(net) <= err and not x["sign_uncertain"]:
+            errs.append(f"{wh}：買賣超 {net:.1f} 不大於誤差上限 {err:.1f}，sign_uncertain 要是 true")
+        if x["sign_uncertain"] and not x["sign_note"].strip():
+            errs.append(f"{wh}：sign_uncertain 是 true 時 sign_note 要寫原因")
+        rows.append(dict(x))
+    if not errs and seen != sorted(seen):
+        errs.append("[[year]] 要依年份由小到大排")
+    if errs:
+        raise FormatError(f"{name} 格式錯誤（{len(errs)} 處）：" + "；".join(errs))
+    return rows, check.strip()
+
+
+def load_tw_annual(path):
+    """讀外資年度估計檔。檔案不存在 → ([], "", 警告)；格式錯 → 拋 FormatError。"""
+    path = pathlib.Path(path)
+    if not path.exists():
+        return [], "", f"找不到 {path.name}：這次沒有 {ANNUAL_FROM}～{ANNUAL_TO} 年的外資年度估計"
+    rows, check = check_tw_annual(_toml(path), path.name)
+    return rows, check, None
+
+
 def load_cs_impacts(path):
     """data/casestudy/impacts.json（唯讀）→ {事件代碼: [市值蒸發類的項目]}。檔案不在或壞掉 → {}。"""
     try:
@@ -1034,6 +1134,7 @@ def limits_text():
         "名目金額偏重近年（市場變大了），所以同時列出占全球 GDP 的比重。",
         f"{ACWI_FROM[:4]} 年以前的事件用的指數（MSCI World）只含已開發市場，震央在新興市場的事件會被低估；世界銀行早年的全球市值涵蓋的國家也比較少。",
         "事件後的窗內可能有別的事件，跌幅不全是這個事件造成的。",
+        "影響市值從事件日起算，不是從那一段行情的高點起算；事件發生前已經跌掉的部分不算在內。",
         "外部估計的統計期間與範圍各不相同，只能並列參考，不能和系統估計直接比。",
     ]
 
@@ -1354,6 +1455,58 @@ FGN_WHY_PRE04 = "沒有可用程式取得的官方月買賣超：證交所的三
 FGN_WHY_MISS = "這幾個月的證交所資料還沒有取得（回補未完成，或當月有交易日缺資料）。"
 
 
+def fgn_why_pre04(years):
+    """月報表開始以前那一段空白的原因；有年度估計（years＝有估計的年份）時說明哪幾年有、哪幾個月什麼都沒有。"""
+    if not years:
+        return FGN_WHY_PRE04
+    first = f"{BFI_MONTH_FROM[:4]}-01"
+    tail = f"；{first[:4]} 年 1～{int(BFI_MONTH_FROM[5:7]) - 1} 月沒有資料" if BFI_MONTH_FROM > first else ""
+    return (f"沒有月資料：證交所的三大法人買賣金額統計表從 {BFI_MONTH_FROM} 才開始。{min(years)}～{max(years)} 年只有年度估計"
+            f"（用證交所年報的交易比重換算，不是官方直接公布的金額），另外列在年資料{tail}。")
+
+
+def tw_annual_rows(rows):
+    """外資年度估計檔的每一年 → site.json 的 annual（金額四捨五入到億元：誤差上限就有幾十億，不寫小數）。"""
+    out = []
+    for x in rows:
+        buy, sell, net, err = annual_calc(x)
+        below = abs(net) <= err
+        why = "；".join(([f"買賣超不大於誤差上限（±{err:,.0f} 億）"] if below else []) + ([x["sign_note"].strip()] if x["sign_note"].strip() else []))
+        tbl = "歷年股票市場概況表" if x["turnover_basis"] == "stock" else "歷年證券交易量值總表"
+        out.append(dict(
+            y=x["year"], net=int(round(net)), buy=int(round(buy)), sell=int(round(sell)), err=int(round(err)), estimate=True,
+            sign_uncertain=bool(x["sign_uncertain"]), sign_why=why if x["sign_uncertain"] else None, below_err=below,
+            pct=dict(fj_buy=x["fj_buy_pct"], fj_sell=x["fj_sell_pct"], fi_buy=x["fi_buy_pct"], fi_sell=x["fi_sell_pct"]), pct_exact=bool(x["pct_exact"]),
+            turnover_yi=int(round(x["turnover_k"] / 1e5)), turnover_basis=x["turnover_basis"], turnover_basis_label=ANNUAL_BASIS[x["turnover_basis"]],
+            edition=x["edition"], source=f"證交所 證券統計資料年報「投資人類別交易比重統計表」（{x['edition']} 年版）×「{tbl}」",
+            url=x["url"], url_turnover=x["url_turnover"]))
+    return out
+
+
+def tw_annual_text(annual, check):
+    """年度估計的常駐說明（一句）與算法細節（幾句）。沒有年度估計 → (說明, [])。"""
+    if not annual:
+        return f"{ANNUAL_FROM}～{ANNUAL_TO} 年的外資年度估計這次沒有（找不到 {ANNUAL_TOML.name}）。", []
+    a, b = annual[0]["y"], annual[-1]["y"]
+    unsure = [str(x["y"]) for x in annual if x["sign_uncertain"]]
+    m0 = int(BFI_MONTH_FROM[5:7])
+    note = (f"{a}～{b} 年的外資買賣超是年度估計，不是月資料，也不是官方直接公布的金額：用證交所年報的投資人類別交易比重 × 全市場成交金額換算，"
+            "每年附誤差上限（±）"
+            + (f"；{'、'.join(unsure)} 年的正負號不能確定" if unsure else "") + "。"
+            + (f"{BFI_MONTH_FROM[:4]} 年的月資料從 {m0} 月才開始，不是全年。" if m0 > 1 else ""))
+    method = [
+        "算法：年報「投資人類別交易比重統計表」列出僑外法人、僑外自然人各自的買進比重與賣出比重（%），分母是全體投資人的買進加賣出；"
+        "所以買進金額＝（僑外法人買進比重＋僑外自然人買進比重）÷ 100 × 2 × 當年成交金額，賣出同理，買賣超＝買進 − 賣出。",
+        f"誤差上限：年報的比重大多只到小數 2 位，四個比重各差最多 {ANNUAL_PCT_HALF} 個百分點時買賣超最多差多少（是上限，不是標準差）；"
+        "原檔有完整小數的年份是 0。只算比重四捨五入造成的部分。",
+        "成交金額：1995 年起用全體市場成交金額減債券；1994 年以前證交所只有股票成交金額，那幾年的金額可能略為低估"
+        "（1995～1997 年股票以外的部分占 1.3～1.7%，由此推測）。分母該不該扣債券無法驗證，兩種算法差不到 0.2%。",
+        "範圍和 2004 年以後的月資料相同：只算上市（集中市場），僑外法人加僑外自然人。年報會回頭修改舊年份的數字，這裡每一年用的是哪一年版寫在該年的出處。",
+        check,
+    ]
+    return note, method
+
+
 def build_tw(inp, months, last_month):
     from . import twmarket as TW
     tw = inp["tw"]
@@ -1372,15 +1525,17 @@ def build_tw(inp, months, last_month):
     s_fgn = _series_out("foreign", "外資買賣超（月合計）", fgn, months, 1, "月合計",
                         f"證交所三大法人買賣金額統計表 BFI82U 的月報表（{BFI_MONTH_FROM} 起）"
                         + (f"；{fdaily[0]}～{fdaily[-1]} 有 {len(fdaily)} 個月還沒有月報表，用逐日加總" if fdaily else ""), "新台幣億元", with_index=False)
-    why = lambda m: FGN_WHY_1990 if m < "1991-01" else FGN_WHY_PRE04 if m < BFI_MONTH_FROM else FGN_WHY_MISS  # noqa: E731
+    annual = tw_annual_rows(inp.get("tw_annual") or [])
+    annual_note, annual_method = tw_annual_text(annual, inp.get("tw_annual_check") or "")
+    why_pre04 = fgn_why_pre04([x["y"] for x in annual])
+    why = lambda m: FGN_WHY_1990 if m < "1991-01" else why_pre04 if m < BFI_MONTH_FROM else FGN_WHY_MISS  # noqa: E731
     rows = [
         dict(id="twii", name="加權指數", kind="line", unit="點", scale="log",
              series=[_series_out("twii", "台灣加權指數（月底）", twii, months, 2, "月底",
                                  "系統既有日線 data/raw/daily_cascade.json 的 ^TWII（1997-06 以前是證交所每日加權指數），取每月最後一個收盤", "點", with_index=False)],
              gaps=[]),
         dict(id="foreign", name="外資買賣超", kind="bar", unit="新台幣億元", scale="linear", series=[s_fgn],
-             gaps=_gaps(s_fgn["values"], months, why), annual=[],
-             annual_note="1991～2003 年的年度外資買賣金額（證交所年報）還在查證，這裡先留空。"),
+             gaps=_gaps(s_fgn["values"], months, why), annual=annual, annual_unit="新台幣億元", annual_note=annual_note, annual_method=annual_method),
         dict(id="fx", name="美元兌新台幣", kind="line", unit="新台幣／美元", scale="linear",
              series=[_series_out("usdtwd", "美元兌新台幣（月平均）", fx, months, 3, "月均", "台灣央行 BP01M01「新台幣NTD/USD」月平均", "新台幣／美元", with_index=False)],
              gaps=[]),
@@ -1398,6 +1553,7 @@ def build_tw(inp, months, last_month):
         + "2017-12-18 起證交所另外列出的「外資自營商」已經加回去。2004-04 的資料從 04-07 開始，不是整個月。"
         + (f"有 {len(frec['diff'])} 個月和「台股」分頁的月合計不同（那邊是逐日加總，少了不在系統交易日曆裡的交易日，例如週六的補行交易日），這裡以證交所月報表為準。"
            if frec["diff"] else ""),
+        *([annual_note] if annual else []),
         "融資餘額有兩條線，不拼接：央行統計（1990 年起）與證交所上市（" + (min(m_twse)[:4] if m_twse else "2001") + " 年起）。"
         + (f"重疊期每年年底央行那條是證交所那條的 {min(rr):.2f}～{max(rr):.2f} 倍" + (f"（2016 年以後 {min(r16):.2f}～{max(r16):.2f} 倍）" if r16 else "")
            + "，推測央行那條含上櫃股票（央行的表名寫「上市股票」，這是由數字對照推測的）。" if rr else "央行那條比證交所那條大，推測含上櫃股票。"),
@@ -1423,7 +1579,9 @@ def build_tw(inp, months, last_month):
              bfi_month_check_bad=sorted(m for m, b in tw["bfm"].items() if b["check"] != 0),
              bfi_month_vs_daily=frec, foreign_from_daily=fdaily, foreign_row_names=change,
              margin_months=len(m_twse), margin_first=min(m_twse) if m_twse else None, margin_last=max(m_twse) if m_twse else None,
-             margin_provisional=prov, margin_shifted=shifted, margin_check_bad=mbad[:20], parse_errors=list(tw["bad"])[:20], vs_twmarket=vs)
+             margin_provisional=prov, margin_shifted=shifted, margin_check_bad=mbad[:20], parse_errors=list(tw["bad"])[:20], vs_twmarket=vs,
+             annual=dict(n=len(annual), first=annual[0]["y"] if annual else None, last=annual[-1]["y"] if annual else None,
+                         sign_uncertain=[x["y"] for x in annual if x["sign_uncertain"]]))
     return dict(rows=rows, notes=notes), q
 
 
@@ -1438,7 +1596,8 @@ def _daily(rec):
     return ds, cs
 
 
-def load_inputs(cache=CACHE, raw=RAW, root=ROOT, today=None, events_toml=EVENTS_TOML, schedule_toml=SCHEDULE_TOML, lib=None, tw_cache=None):
+def load_inputs(cache=CACHE, raw=RAW, root=ROOT, today=None, events_toml=EVENTS_TOML, schedule_toml=SCHEDULE_TOML, lib=None, tw_cache=None,
+                annual_toml=ANNUAL_TOML):
     """讀全部輸入（只讀檔，不連網）。必要的原始快取不在 → MissingCache；補充檔格式錯 → FormatError。"""
     cache, raw, root = pathlib.Path(cache), pathlib.Path(raw), pathlib.Path(root)
     today = today or dt.datetime.now(TPE).date()
@@ -1491,6 +1650,9 @@ def load_inputs(cache=CACHE, raw=RAW, root=ROOT, today=None, events_toml=EVENTS_
     schedule, w = load_schedule(schedule_toml, known)
     if w:
         warnings.append(w)
+    tw_annual, tw_annual_check, w = load_tw_annual(annual_toml)
+    if w:
+        warnings.append(w)
     has_table = set()
     try:
         cs = json.loads((root / "data" / "casestudy" / "site.json").read_text(encoding="utf-8"))
@@ -1504,7 +1666,8 @@ def load_inputs(cache=CACHE, raw=RAW, root=ROOT, today=None, events_toml=EVENTS_
         cbc_cap=cbc_col(parse_cbc(rawb("cbc_cap"))[0], SRC["cbc_cap"]["col"]), pink=parse_pink(rawb("pink")), jgb=sorted(jgb.items()),
         cascade=cascade, cascade_fetched=cj.get("fetched_at"), series_json=sj, series_fetched=sj_at,
         events=events, cats=cats, impacts=impacts, cs_impacts=load_cs_impacts(root / "data" / "casestudy" / "impacts.json"),
-        has_table=has_table, schedule=schedule, tw=load_tw(cache, raw, root, td, today, tw_cache=tw_cache), meta=_load_meta(cache), warnings=warnings)
+        has_table=has_table, schedule=schedule, tw=load_tw(cache, raw, root, td, today, tw_cache=tw_cache), tw_annual=tw_annual,
+        tw_annual_check=tw_annual_check, meta=_load_meta(cache), warnings=warnings)
 
 
 def sources_table(inp):
@@ -1526,6 +1689,11 @@ def sources_table(inp):
                     url=None, fetched=str(inp.get("cascade_fetched") or "")[:10] or None, note=None))
     out.append(dict(id="twse", name="證交所 三大法人買賣金額統計表 BFI82U、信用交易統計 MI_MARGN", used="③ 外資買賣超、融資餘額（證交所上市）",
                     url="https://www.twse.com.tw/zh/trading/foreign/bfi82u.html", fetched=None, note=None))
+    if inp.get("tw_annual"):
+        out.append(dict(id="twse_annual", name="證交所 證券統計資料年報：投資人類別交易比重統計表（C07031）、歷年證券交易量值總表（C07002）、歷年股票市場概況表（C07001）；"
+                                              "整理在 settings/knowledge/tw_foreign_annual.toml",
+                        used=f"③ 外資買賣超 {ANNUAL_FROM}～{ANNUAL_TO} 年的年度估計（比重 × 成交金額換算，不是官方直接公布的金額）",
+                        url=None, fetched=None, note="每一年用的檔案網址在 tw.rows[1].annual[].url／url_turnover"))
     out.append(dict(id="events", name="事件庫 settings/knowledge/events.toml＋補充檔 settings/knowledge/long_events.toml；外部估計另讀 data/casestudy/impacts.json 的市值蒸發類",
                     used="② 事件清單與外部估計", url=None, fetched=None, note=None))
     return out
@@ -1708,6 +1876,14 @@ def check_text(eid, site, dbg):
 
 
 # ───────────────────────── 自我測試（封閉：合成資料、暫存目錄、不連網） ─────────────────────────
+
+ANNUAL_OK = dict(year=1992, edition=2001, fj_buy_pct=0.13, fj_sell_pct=0.12, fi_buy_pct=0.0, fi_sell_pct=0.01, pct_exact=False, turnover_k=5917078910,
+                 turnover_basis="stock", buy_yi=154, sell_yi=154, net_yi=0, err_yi=24, sign_uncertain=True, sign_note="加起來是 0",
+                 url="https://example.invalid/a.zip", url_turnover="https://example.invalid/b.zip")       # selftest 用的兩年（數字取自真實的 1992、1999）
+ANNUAL_OK2 = dict(year=1999, edition=1999, fj_buy_pct=1.4132071687041463, fj_sell_pct=0.9940836470867696, fi_buy_pct=0.000847573744721671,
+                  fi_sell_pct=0.012918719017047709, pct_exact=True, turnover_k=29466876165, turnover_basis="market_ex_bond", buy_yi=8334, sell_yi=5935,
+                  net_yi=2399, err_yi=0, sign_uncertain=False, sign_note="", url="https://example.invalid/a.zip", url_turnover="https://example.invalid/b.zip")
+
 
 def _bdays(start, n):
     """從 start 起 n 個平日（週一到週五）的日期。"""
@@ -1911,6 +2087,22 @@ def selftest():
     bad(lambda d: d["impact"][0].update(usd_bn=0), "金額不是正數")
     bad(lambda d: d["impact"][0].update(period=""), "期間空白")
     bad(lambda d: d.update(events=[]), "不認得的區塊")
+    b, sl, n, e = annual_calc(ANNUAL_OK)
+    chk(abs(b - 0.13 / 100 * 2 * 59170.7891) < 1e-9 and abs(sl - 0.13 / 100 * 2 * 59170.7891) < 1e-9 and abs(n) < 1e-9 and abs(e - 0.02 / 100 * 2 * 59170.7891) < 1e-9
+        and annual_calc(ANNUAL_OK2)[3] == 0.0 and round(annual_calc(ANNUAL_OK2)[2]) == 2399, "外資年度估計：買進＝比重 × 2 × 成交金額、誤差上限＝四個比重各差 0.005、原檔有完整小數的年份誤差 0")
+    chk(check_tw_annual(dict(check="對過", year=[dict(ANNUAL_OK), dict(ANNUAL_OK2)])) == ([ANNUAL_OK, ANNUAL_OK2], "對過"), "外資年度估計檔：正確的讀得進來")
+    for label, d in (("買賣超和換算不一致", dict(check="x", year=[dict(ANNUAL_OK, net_yi=30)])), ("誤差上限和換算不一致", dict(check="x", year=[dict(ANNUAL_OK, err_yi=0)])),
+                     ("買賣超不大於誤差卻沒標", dict(check="x", year=[dict(ANNUAL_OK, sign_uncertain=False)])), ("標了正負號不確定卻沒寫原因", dict(check="x", year=[dict(ANNUAL_OK, sign_note=" ")])),
+                     ("年份超出範圍", dict(check="x", year=[dict(ANNUAL_OK, year=2004)])), ("年份重複", dict(check="x", year=[dict(ANNUAL_OK), dict(ANNUAL_OK)])),
+                     ("年份沒有由小到大", dict(check="x", year=[dict(ANNUAL_OK2), dict(ANNUAL_OK)])), ("缺欄位", dict(check="x", year=[{k: v for k, v in ANNUAL_OK.items() if k != "edition"}])),
+                     ("多了不認得的欄位", dict(check="x", year=[dict(ANNUAL_OK, extra=1)])), ("分母口徑不認得", dict(check="x", year=[dict(ANNUAL_OK, turnover_basis="all")])),
+                     ("網址不是 https", dict(check="x", year=[dict(ANNUAL_OK, url="http://x")])), ("比重不是數字", dict(check="x", year=[dict(ANNUAL_OK, fj_buy_pct="0.13")])),
+                     ("沒有 check", dict(year=[dict(ANNUAL_OK)])), ("不認得的區塊", dict(check="x", years=[]))):
+        try:
+            check_tw_annual(d)
+            chk(False, f"外資年度估計檔：{label} 要報錯")
+        except FormatError:
+            chk(True, f"外資年度估計檔：{label} → 報錯")
     chk(check_schedule({}, {"a"}) == dict(start="", done=[]) and check_schedule(dict(start="2026-12-07", done=["a"]), {"a"}) == dict(start="2026-12-07", done=["a"]),
         "每週設定：空的＝未設定；星期一＋已討論清單")
     for d, what in ((dict(start="2026-12-08"), "不是星期一"), (dict(start="12/7"), "日期格式"), (dict(done=["ghost"]), "不認得的事件"),
@@ -2183,7 +2375,8 @@ def _selftest_files(tmp, chk):
             dict(id="kuwait90", date="1990-08-02", cat="crash", name="入侵科威特", note=""), dict(id="sep11", date="2001-09-11", cat="crash", name="九一一", note=""),
             dict(id="calm95", date="1995-06-01", cat="cb", name="沒跌的事件", note="", approx=True), dict(id="fresh03", date="2003-03-10", cat="cb", name="剛發生", note="")],
            dict(crash="崩盤", cb="央行"))
-    kw = dict(cache=cache, raw=raw, root=root, today=today, events_toml=know / "long_events.toml", schedule_toml=know / "long_schedule.toml", lib=lib, tw_cache=twc)
+    kw = dict(cache=cache, raw=raw, root=root, today=today, events_toml=know / "long_events.toml", schedule_toml=know / "long_schedule.toml", lib=lib, tw_cache=twc,
+              annual_toml=know / "tw_foreign_annual.toml")
     inp = load_inputs(**kw)
     site, dbg = make_site(inp)
     text = _dump(site)
@@ -2250,8 +2443,11 @@ def _selftest_files(tmp, chk):
     chk(mt["first"] == "2000-12" and mt["values"][i] == round(20010201 / 1e5, 2) and tw["margin"]["series"][0]["first"] == "1990-01"
         and tw["margin"]["ratio"][0]["y"] == 2000, f"③：證交所融資月底＝下個月第一個交易日那份表的前日餘額（{mt['values'][i]}）；兩條線並列、有年底比值")
     chk(not any("沒有新的收盤" in w for w in site["quality"]["warnings"]), "日線還新：沒有停更警告")
-    chk(len(site["events"]["rules"]) == 10 and str(WIN) in site["events"]["rules"][3] and str(CAP) in site["events"]["rules"][4] and len(site["events"]["limits"]) == 6,
-        "規則文字由常數產生、限制 6 句")
+    chk(len(site["events"]["rules"]) == 10 and str(WIN) in site["events"]["rules"][3] and str(CAP) in site["events"]["rules"][4] and len(site["events"]["limits"]) == 7
+        and any("從事件日起算" in x and "高點" in x for x in site["events"]["limits"]), "規則文字由常數產生、限制 7 句（含「從事件日起算、不是從高點起算」）")
+    chk(tw["foreign"]["annual"] == [] and tw["foreign"]["annual_method"] == [] and "沒有可用程式取得" in tw["foreign"]["gaps"][1]["why"]
+        and any("tw_foreign_annual.toml" in w for w in site["quality"]["warnings"]) and site["quality"]["tw"]["annual"]["n"] == 0
+        and not any(s["id"] == "twse_annual" for s in site["sources"]), "③：沒有外資年度估計檔 → annual 是空的、寫進 warnings、空白原因用原本的說法")
     chk(any(s["id"] == "world" and s["fetched"] == "2003-03-14" for s in site["sources"]) and all(s["fetched"] for s in site["sources"] if s["id"] in SRC),
         "來源表有抓取日")
 
@@ -2275,8 +2471,21 @@ def _selftest_files(tmp, chk):
     (root / "data" / "twmarket" / "site.json").write_text(json.dumps(dict(months=[dict(m="2016-01", fgn=round(2.0 * n1, 1), margin=None, complete=True),
                                                                                        dict(m="2016-02", fgn=123.0, margin=None, complete=True)])), encoding="utf-8")
     (know / "long_schedule.toml").write_text('start = ""\ndone = []\n', encoding="utf-8")
+    (know / "tw_foreign_annual.toml").write_text('check = "對過"\n' + "".join(
+        "[[year]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in y.items()) + "\n" for y in (ANNUAL_OK, ANNUAL_OK2)), encoding="utf-8")
     kw16 = dict(kw, today=dt.date(2016, 3, 2))
     site2, _d = make_site(load_inputs(**kw16))
+    an = {x["id"]: x for x in site2["tw"]["rows"]}["foreign"]
+    chk([(x["y"], x["net"], x["buy"], x["sell"], x["err"], x["sign_uncertain"], x["below_err"], x["estimate"]) for x in an["annual"]]
+        == [(1992, 0, 154, 154, 24, True, True, True), (1999, 2399, 8334, 5935, 0, False, False, True)]
+        and "不大於誤差上限" in an["annual"][0]["sign_why"] and "加起來是 0" in an["annual"][0]["sign_why"] and an["annual"][1]["sign_why"] is None
+        and an["annual"][0]["turnover_yi"] == 59171 and "2001 年版" in an["annual"][0]["source"], f"③：外資年度估計由比重 × 成交金額換算、正負號不能確定的年份有旗標（{an['annual'][0]['net']}±{an['annual'][0]['err']}）")
+    chk("不是官方直接公布的金額" in an["annual_note"] and "1992 年的正負號不能確定" in an["annual_note"] and "從 4 月才開始" in an["annual_note"]
+        and an["annual_note"] in site2["tw"]["notes"] and an["annual_method"][-1] == "對過" and an["annual_unit"] == "新台幣億元"
+        and "年度估計" in an["gaps"][1]["why"] and "2004 年 1～3 月沒有資料" in an["gaps"][1]["why"] and (an["gaps"][1]["from"], an["gaps"][1]["to"]) == ("1991-01", "2004-03")
+        and site2["quality"]["tw"]["annual"] == dict(n=2, first=1992, last=1999, sign_uncertain=[1992])
+        and any(s["id"] == "twse_annual" for s in site2["sources"]) and not any("tw_foreign_annual" in w for w in site2["quality"]["warnings"]),
+        "③：年度估計的常駐說明（是估計、誤差、正負號、2004 年只有 4 月起）、空白原因跟著改、來源表多一列")
     tw2 = {x["id"]: x for x in site2["tw"]["rows"]}
     fg2 = tw2["foreign"]["series"][0]
     M = site2["months"]
