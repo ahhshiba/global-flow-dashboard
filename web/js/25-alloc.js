@@ -99,7 +99,7 @@ function profMix(P, x, browser) {
   if (!V) { c.body.append(h("p", { class: "empty" }, "這個版本沒有資產配置資料。")); return c.el; }
   // 1. 看得到多少
   const mx = Math.max(1, ...V.items.filter((i) => fin(i.usd)).map((i) => i.usd));
-  c.body.append(h("h4", { class: "sub-h" }, "看得到多少（各自的日期與口徑；長條只是比大小，不能相加）"),
+  c.body.append(...vizKids(h("h4", { class: "sub-h" }, "看得到多少（各自的日期與口徑；長條只是比大小，不能相加）"),
     h("p", { class: "prof-see-line" }, h("b", {}, "看到什麼："), ...emNums(V.see)),
     V.ratio && V.ratio.flags && V.ratio.flags.length ? h("p", { class: "cs-warn prof-persist" }, h("b", {}, "倍數的限制："), V.ratio.flags.join("；"), "。") : null,
     vizHow("每條長條從 0 起，長度＝那個數字的大小；各列的日期與口徑不同（名稱下面小字有寫），所以只能比大小、不能相加。具名空單是檔數、不是金額，不畫長條。滑過看來源。"),
@@ -117,7 +117,7 @@ function profMix(P, x, browser) {
     h("div", { class: "prof-acts" },
       V.items.some((i) => i.id === "shorts" && i.count) ? h("button", { class: "tool", type: "button", onclick: () => mixJump('.prof-extra[data-extra="shorts"]') }, "看空單明細") : null,
       V.items.some((i) => i.id === "nport") ? h("button", { class: "tool", type: "button", onclick: () => mixJump(".mix-np") }, "看 N-PORT 基金明細") : null,
-      h("button", { class: "tool", type: "button", onclick: () => mixJump(".mix-hold") }, "看 13F 持股明細")));
+      h("button", { class: "tool", type: "button", onclick: () => mixJump(".mix-hold") }, "看 13F 持股明細"))));   // 2026-12-04 規格 T2：append 不略過 null（沒有「倍數的限制」時會印出字面 null），包一層 vizKids
   // 2. 資產類別比例
   if (V.cols.length) {
     const head = h("tr", {}, h("th", {}, "資產類別"), V.cols.map((col) => h("th", {}, provSpan(col.label, col.prov))));

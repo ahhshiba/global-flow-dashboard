@@ -200,11 +200,11 @@ function npDraw(host, D, key) {
       moreBox("怎麼算的", h("ul", {}, Object.values(D.rules).map((t) => h("li", {}, t)), h("li", {}, D.pre2019))),
       moreBox(`基金清單與依據（${I.funds.length} 檔）`, npFundList(I))));
   };
-  host.replaceChildren(npLimits(D, I),
+  host.replaceChildren(...vizKids(npLimits(D, I),      // 2026-12-04 規格 T2：replaceChildren 不略過 null（只有一檔基金、沒有基金按鈕列時會印出字面 null），包一層 vizKids
     opts.length > 2 ? h("div", { class: "chips np-chips", role: "group", "aria-label": "基金" }, h("span", { class: "lab" }, "基金"),
       opts.map(([k, text]) => h("button", { class: "chip", type: "button", "aria-pressed": String(k === cur),
         onclick: (e) => { cur = k; selQ = null; store.set("np:" + key, k); e.currentTarget.parentElement.querySelectorAll(".chip").forEach((b) => b.setAttribute("aria-pressed", String(b === e.currentTarget))); draw(); } }, text))) : null,
-    box);
+    box));
   draw();
 }
 
