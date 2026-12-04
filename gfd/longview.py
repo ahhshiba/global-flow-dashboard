@@ -1343,7 +1343,7 @@ def build_events(events, ctx, impacts, cs_impacts, has_table, schedule, names):
             used.add(m)
         else:
             e["name"] = auto_name(e)
-            warns.append(f"{e['id']}（{e['peak_date']} → {e['trough_date']}，跌 {f_pct(e['dd_pct'])}{'，進行中' if e['open'] else ''}）沒有人工命名，"
+            warns.append(f"全球股市的一段下跌（{e['peak_date']} → {e['trough_date']}，跌 {f_pct(e['dd_pct'])}{'，進行中' if e['open'] else ''}）沒有人工命名，"
                          f"用自動產生的名字「{e['name']}」")
     for m in sorted(set(names) - used):
         warns.append(f"{EVENTS_TOML.name} 的 [[episode]] trough = \"{m}\"（{names[m]}）對不上任何一段，這個名字這次沒有用到（谷底月份會隨資料改變）")
@@ -1426,7 +1426,7 @@ def rules_text():
         "「事件後到谷底再跌」＝事件前收盤 → 這一段谷底收盤再跌多少（負數＝事件前收盤比谷底還低）。"
         "一個事件最多屬於一段：事件日落在哪一段的高點～谷底就歸哪一段；都不在，才看是不是某一段高點前 "
         f"{EP_LEAD_DAYS} 天內（同時符合兩段時歸高點比較早的那一段）。",
-        f"段名是人工命名（寫在 {EVENTS_TOML.name}，用谷底月份對上規則算出的段），不影響任何數字。"
+        "段名是人工命名（用谷底月份對上規則算出的段），不影響任何數字。"
         "沒有人工命名的段自動叫「高點月份～谷底月份 全球股市下跌 x%」，進行中的加「（進行中）」。",
         "排名＝各段依蒸發市值（美元）由大到小；也可以改依占全球 GDP、跌幅、日期排。每週討論一段，週次＝名次（標成已討論的段不佔後面的週次）。"
         "不在任何一段裡的事件不排名、不給週次，另外列表。",
@@ -1457,7 +1457,7 @@ def limits_text():
         "名目金額偏重近年（市場變大了），所以同時列出占全球 GDP 的比重。",
         f"{ACWI_FROM[:4]} 年以前用的指數（MSCI World）只含已開發市場，震央在新興市場的下跌會被低估；世界銀行早年的全球市值涵蓋的國家也比較少。",
         "一段行情通常不只一個原因。系統只量這一段跌了多少；段名與段內列出的事件是幫助辨認，不代表整段跌幅由它們造成。",
-        f"只有全球股市從高點跌超過 {EP_MIN * 100:g}% 才算一段。沒有落在任何一段裡的事件不排名，另外列表。",
+        f"只有全球股市從高點跌 {EP_MIN * 100:g}% 以上才算一段。沒有落在任何一段裡的事件不排名，另外列表。",
         "外部估計的統計期間與範圍各不相同，只能並列參考，不能和系統估計直接比。",
     ]
 
@@ -2936,7 +2936,7 @@ def _selftest_files(tmp, chk):
                           dict(id="second90", lead_in=False, before_pct=round(100 * (1 - ac[pre2] / ac[pi]), 2), after_pct=round(100 * (1 - ac[ti] / ac[pre2]), 2))]
         and by["kuwait90"]["episode"] == by["second90"]["episode"] == id90, "段內事件：事件前已跌（高點隔天的事件＝0）、事件後到谷底再跌；事件記下所在的段")
     chk(e90["named"] and e90["name"] == "波灣危機" and not e94["named"] and e94["name"] == f"1994-01～1994-01 全球股市下跌 {e94['dd_pct']:.1f}%"
-        and any("ep1994-01" in w and "沒有人工命名" in w for w in site["quality"]["warnings"])
+        and any("→ 1994-01-" in w and "沒有人工命名" in w for w in site["quality"]["warnings"])
         and any('"1999-01"' in w and "對不上" in w for w in site["quality"]["warnings"]) and ev["names_note"],
         "段名：谷底月份對得上就用人工名字；沒有名字的段自動命名並寫進提醒；對不上的 [[episode]] 寫進提醒（不報錯）")
     chk(e94["depth"] == 1 and e94["parent"] == id90 and (e94["peak_date"], e94["trough_date"]) == ("1994-01-07", "1994-01-13") and e94["events"] == []
@@ -3002,8 +3002,8 @@ def _selftest_files(tmp, chk):
     chk(not any("沒有新的收盤" in w for w in site["quality"]["warnings"]), "日線還新：沒有停更警告")
     chk(len(ev["rules"]) == 10 and "10%" in ev["rules"][1] and f"{EP_LEAD_DAYS} 個日曆天" in ev["rules"][7] and str(SPLICE_YEAR) in ev["rules"][0]
         and len(ev["rules_event"]) == 9 and str(WIN) in ev["rules_event"][3] and str(CAP) in ev["rules_event"][4], "規則文字由常數產生：段的規則 10 句、事件明細的算法 9 句")
-    chk(len(ev["limits"]) == 7 and "一段行情通常不只一個原因" in ev["limits"][4] and "跌超過 10% 才算一段" in ev["limits"][5] and "另外列表" in ev["limits"][5]
-        and not any("從事件日起算" in x or "事件後的窗內" in x for x in ev["limits"]), "限制 7 句：換成「一段行情通常不只一個原因」「跌超過 10% 才算一段」兩句")
+    chk(len(ev["limits"]) == 7 and "一段行情通常不只一個原因" in ev["limits"][4] and "跌 10% 以上才算一段" in ev["limits"][5] and "另外列表" in ev["limits"][5]
+        and not any("從事件日起算" in x or "事件後的窗內" in x for x in ev["limits"]), "限制 7 句：換成「一段行情通常不只一個原因」「跌 10% 以上才算一段」兩句")
     chk(tw["foreign"]["annual"] == [] and tw["foreign"]["annual_method"] == [] and "沒有可用程式取得" in tw["foreign"]["gaps"][1]["why"]
         and any("tw_foreign_annual.toml" in w for w in site["quality"]["warnings"]) and site["quality"]["tw"]["annual"]["n"] == 0
         and not any(s["id"] == "twse_annual" for s in site["sources"]), "③：沒有外資年度估計檔 → annual 是空的、寫進 warnings、空白原因用原本的說法")
