@@ -460,7 +460,7 @@ function lngWinTable(e, tw) {
   const src = tw ? e.tw : e, w = src.w60, t = src.trough;
   if (!w || !t) return null;
   const amt = (o) => (tw ? LNG_F.twd(o.loss_yi) : LNG_F.sys(o.loss_bn));
-  const day = (d, n) => (d ? [d, h("span", { class: "sub" }, `第 ${n} 個交易日`)] : "沒有跌破");
+  const day = (d, n) => (d ? [h("span", { class: "lng-nw" }, d), h("span", { class: "sub" }, `第 ${n} 個交易日`)] : "沒有跌破");
   const back = t.dd_pct === 0 ? "沒有跌破事件前收盤" : t.recovered ? ["已收回", h("span", { class: "sub" }, `${t.recover_date}・第 ${t.recover_day} 個交易日`)]
     : t.capped ? "看滿 3 年（756 個交易日）都沒有收回" : t.open ? "尚未收回，數字之後還會變" : "—";
   const p = tw ? "tw-" : "";

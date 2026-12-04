@@ -224,6 +224,15 @@ PROBE = r"""<script>
       if (!vis(el)) return;
       if (el.scrollWidth > el.clientWidth + 1 && a.scroll.length < 6) a.scroll.push((el.firstElementChild.getAttribute("class") || el.className) + " " + el.scrollWidth + ">" + el.clientWidth);
     });
+    // 小卡裡的格子不可以互相蓋住（全站的「第一欄固定在左邊」規則沒蓋掉時，第一格會蓋住旁邊的字）
+    a.cover = [];
+    $$("#tab-long tr.lng-ep-r, #tab-long tr.lng-evt-r, #tab-long table.lng-pts > tbody > tr", t).filter(vis).forEach(function (tr) {
+      var bs = $$(":scope > td", tr).filter(vis).map(function (td) { return td.getBoundingClientRect(); });
+      for (var i = 0; i < bs.length; i++) for (var j = i + 1; j < bs.length; j++) {
+        var ox = Math.min(bs[i].right, bs[j].right) - Math.max(bs[i].left, bs[j].left), oy = Math.min(bs[i].bottom, bs[j].bottom) - Math.max(bs[i].top, bs[j].top);
+        if (ox > 1.5 && oy > 1.5 && a.cover.length < 4) a.cover.push((tr.getAttribute("data-id") || tr.textContent.slice(0, 6)) + " 第 " + (i + 1) + "、" + (j + 1) + " 格");
+      }
+    });
     var r = epRows()[0], th = $("#tab-long table.lng-ep > thead");
     a.rowDisplay = r ? getComputedStyle(r).display : null; a.headDisplay = th ? getComputedStyle(th).display : null;
     var er = $$("#tab-long table.lng-evt > tbody > tr.lng-evt-r").filter(vis)[0];
@@ -668,6 +677,8 @@ def check_layout(f, tag, a, width):
         f.append(f"{tag}：有元素超出視窗右邊：{a['wide']}")
     if a.get("scroll"):
         f.append(f"{tag}：②的表格自己要橫向捲動才看得完：{a['scroll']}")
+    if a.get("cover"):
+        f.append(f"{tag}：同一列的格子互相蓋住：{a['cover']}")
     card = width <= 720
     if (a.get("rowDisplay") == "grid") != card or (a.get("headDisplay") == "none") != card:
         f.append(f"{tag}：主表在 {width} 寬應該{'是小卡（沒有表頭）' if card else '是一般表格'}：列 {a.get('rowDisplay')}、表頭 {a.get('headDisplay')}")
