@@ -2373,20 +2373,112 @@ def selftest():
         "同期變動：不滿 60 個交易日／事件前沒有資料 → None")
     chk(move_after(ds, [-1.0] * 1200, ev, "pct")[0] is None, "同期變動：價格不是正數 → None")
 
-    # ── 3. 同段歸併、排序、每週 ──
-    rows = [dict(id="a", date="2001-01-01", trough_date="2002-10-09", loss=100.0), dict(id="b", date="2001-09-11", trough_date="2002-10-09", loss=300.0),
-            dict(id="c", date="2002-07-01", trough_date="2002-10-09", loss=300.0), dict(id="z1", date="2003-01-01", trough_date=None, loss=0.0),
-            dict(id="z2", date="2004-01-01", trough_date=None, loss=0.0), dict(id="d", date="2008-09-15", trough_date="2009-03-09", loss=900.0),
-            dict(id="n", date="2010-01-01", trough_date=None, loss=None)]
-    seg = group_segments(rows)
-    chk(seg["a"] == ("b", ["b", "c"]) and seg["b"] == ("b", ["a", "c"]) and seg["c"][0] == "b", "同一個谷底日＝同一段；金額最大的是主要事件（同額取較早的）")
-    chk(seg["z1"] == ("z1", []) and seg["z2"] == ("z2", []) and seg["n"] == ("n", []), "跌幅 0 或算不出的事件各自一段")
-    mains = [x for x in rows if seg[x["id"]][0] == x["id"]]
-    order = order_by(mains, lambda x: x["loss"])
-    chk(order == ["d", "b", "z1", "z2", "n"], f"排名：金額由大到小、同額依日期、算不出的排最後（{order}）")
-    wk = assign_weeks(order, "2026-12-07", {"b"})
-    chk(wk["d"] == (1, "2026-12-07") and wk["b"] == (None, None) and wk["z1"] == (2, "2026-12-14") and wk["n"] == (4, "2026-12-28"), "已討論的不佔週次；有開始日才有每週日期")
-    chk(assign_weeks(order, "", set())["z2"] == (4, None), "沒設開始日：只有週次、沒有日期")
+    # ── 3. 段的規則、事件歸段、排序、每週 ──
+    def eps_of(c, start=0):
+        return [(e["p"], e["t"], e["rec"], e["depth"]) for e in find_episodes([float(v) for v in c], start)]
+    chk(eps_of([100, 90, 100]) == [(0, 1, 2, 0)], "門檻：剛好跌 10% 算一段（電腦算出來是 0.09999999999999998，不能因為浮點誤差漏掉）")
+    chk(eps_of([100, 90.01, 100]) == [] and eps_of([100, 90.004, 100]) == [], "門檻：跌 9.99% 不算；跌 9.996%（四捨五入後是 10.00%）也不算——用未進位的值比")
+    chk(eps_of([110, 99, 110]) == [(0, 1, 2, 0)] and eps_of([70, 63, 70]) == [(0, 1, 2, 0)] and eps_of([130, 117, 131]) == [(0, 1, 2, 0)], "門檻：別的價位剛好 10% 也算")
+    chk(eps_of([100, 50, 80, 60, 70, 62, 80, 100]) == [(0, 1, 7, 0), (2, 3, 6, 1), (4, 5, 6, 2)],
+        "巢狀兩層：外層 100→50；回升途中 80→60 另算一段（第 1 層）；它的回升途中 70→62 再算一段（第 2 層），收回日＝回到 70 以上那天")
+    e3 = find_episodes([100.0, 50.0, 80.0, 60.0, 70.0, 62.0, 80.0, 100.0])
+    chk(e3[0]["parent"] is None and e3[1]["parent"] is e3[0] and e3[2]["parent"] is e3[1] and abs(e3[2]["dd"] - (1 - 62 / 70)) < 1e-12, "巢狀：parent 指到外層那一段、跌幅從自己的反彈高點算")
+    chk(eps_of([100, 50, 80, 60, 100]) == [(0, 1, 4, 0), (2, 3, 4, 1)], "巢狀段到外層收回日都沒回到自己的高點：收回日＝外層收回日")
+    chk(eps_of([100, 50, 54, 50.5, 100]) == [(0, 1, 4, 0)], "回升途中只回跌 6.5%：不另算一段")
+    chk(eps_of([100, 80, 85]) == [(0, 1, None, 0)], "進行中：到資料結尾還沒回到高點，rec 是 None、谷底是到目前為止的最低")
+    chk(eps_of([100, 50, 80, 70]) == [(0, 1, None, 0), (2, 3, None, 1)], "進行中的段裡還有進行中的巢狀段")
+    chk(eps_of([100, 95]) == [] and eps_of([100]) == [] and eps_of([]) == [], "跌不到門檻／只有一筆／沒有資料 → 沒有段")
+    chk(eps_of([100, 85, 100, 99, 101]) == [(0, 1, 2, 0)], "收回日：收盤剛好等於高點收盤那天就算收回")
+    chk(eps_of([100, 100, 89, 100]) == [(1, 2, 3, 0)], "高點同值取較晚那天")
+    chk(eps_of([100, 80, 80, 100]) == [(0, 1, 3, 0)], "谷底同值取最早那天")
+    chk(eps_of([100, 80, 120, 100, 120]) == [(0, 1, 2, 0), (2, 3, 4, 0)], "收回日同時是新的累計最高：下一段從那天起算")
+    chk(eps_of([200, 100, 200, 180, 150, 180]) == [(0, 1, 2, 0), (2, 4, None, 0)] and eps_of([200, 100, 200, 180, 150, 180], 2) == [(2, 4, None, 0)]
+        and eps_of([150, 100, 95, 89, 100], 1) == [(1, 3, 4, 0)], "起點之前的收盤不算：累計最高從起點那天開始")
+    import random
+    rng = random.Random(20261205)
+    n_eps, max_depth = 0, 0
+    for trial in range(40):                             # 隨機走勢：逐段用定義檢查（不重疊、巢狀在外層回升期裡、高點／谷底／收回日都合定義、沒有漏掉的段）
+        c, v = [], 100.0
+        for _ in range(900):
+            v *= 1 + rng.gauss(0, 0.02)
+            c.append(v)
+        st = trial % 3 * 7
+        eps = find_episodes(c, st)
+        bad = []
+        for a_, b_ in zip(eps, eps[1:]):
+            if a_["t"] >= b_["p"]:
+                bad.append("高點～谷底重疊")
+        for e in eps:
+            lo = e["parent"]["t"] if e["parent"] else st
+            hi = (e["parent"]["rec"] if e["parent"]["rec"] is not None else len(c) - 1) if e["parent"] else len(c) - 1
+            end = e["rec"] if e["rec"] is not None else len(c)
+            if not (lo <= e["p"] < e["t"] < end <= hi + (e["rec"] is None)):
+                bad.append("位置順序或不在外層的回升期裡")
+            if c[e["p"]] != max(c[lo:e["p"] + 1]) or any(c[k] >= c[e["p"]] for k in range(e["p"] + 1, end)):
+                bad.append("高點不是累計最高，或收回日之前就有收盤回到高點")
+            if e["rec"] is not None and c[e["rec"]] < c[e["p"]]:
+                bad.append("收回日的收盤低於高點")
+            if e["t"] != min(range(e["p"] + 1, end), key=lambda k: (c[k], k)) or 1 - c[e["t"]] / c[e["p"]] < EP_MIN - EP_EPS:
+                bad.append("谷底不是最低收盤或跌幅不到門檻")
+            if e["depth"] != (e["parent"]["depth"] + 1 if e["parent"] else 0):
+                bad.append("層數")
+        top, m, cover = [e for e in eps if e["depth"] == 0], c[st], set()
+        for e in top:
+            cover.update(range(e["p"] + 1, e["rec"] if e["rec"] is not None else len(c)))
+        for k in range(st, len(c)):                     # 最外層不漏：相對累計最高跌到門檻的每一天，都在某一段的高點與收回日之間
+            m = max(m, c[k])
+            if 1 - c[k] / m >= EP_MIN - EP_EPS and k not in cover:
+                bad.append("漏掉一段")
+                break
+        chk(not bad, f"隨機走勢第 {trial} 條：{sorted(set(bad))}（{len(eps)} 段）")
+        n_eps, max_depth = n_eps + len(eps), max([max_depth] + [e["depth"] for e in eps])
+    chk(n_eps >= 200 and max_depth >= 2, f"隨機走勢要真的測到很多段與多層巢狀（{n_eps} 段、最深第 {max_depth} 層）")
+    de = ["2000-01-03", "2000-02-01", "2000-03-01", "2000-04-03"]
+    ids = [e["id"] for e in episode_ids(de * 2, [dict(p=0, t=1), dict(p=2, t=3), dict(p=4, t=5), dict(p=6, t=7)])]
+    chk(ids == ["ep2000-02", "ep2000-04", "ep2000-02b", "ep2000-04b"] and all(re.fullmatch(EP_ID, i) for i in ids), f"段代碼＝ep＋谷底月份；同月第二個谷底加 b（{ids}）")
+    A = dict(id="A", peak_date="2000-03-31", trough_date="2000-06-30")
+    B = dict(id="B", peak_date="2000-07-15", trough_date="2000-07-20")
+    C = dict(id="C", peak_date="2000-07-25", trough_date="2000-09-01")
+    asg = assign_events([("d30", "2000-03-01"), ("d31", "2000-02-29"), ("peak", "2000-03-31"), ("tr", "2000-06-30"), ("tr1", "2000-07-01"),
+                         ("inA", "2000-06-20"), ("gap", "2000-07-05"), ("far", "2001-01-01")], [A, B, C])
+    chk(asg.get("d30") == "A" and "d31" not in asg, "事件歸段：高點前第 30 天算、第 31 天不算")
+    chk(asg.get("peak") == "A" and asg.get("tr") == "A", "事件歸段：高點當天、谷底當天都算在這一段")
+    chk(asg.get("inA") == "A", "事件歸段：日期在前一段的高點～谷底裡、同時也在後一段高點前 30 天內 → 歸日期所在的前一段")
+    chk(asg.get("tr1") == "B" and asg.get("gap") == "B", "事件歸段：前一段谷底隔天起不屬於前一段；同時在兩段高點前 30 天內 → 歸高點比較早的那一段")
+    chk("far" not in asg and assign_events([("x", "2000-07-01")], [A]) == {}, "事件歸段：谷底隔天、又不在任何一段高點前 30 天內 → 不屬於任何一段")
+    try:
+        assign_events([("x", "2000-05-01")], [A, dict(id="Z", peak_date="2000-04-15", trough_date="2000-05-15")])
+        chk(False, "兩段的高點～谷底重疊要報錯")
+    except FormatError:
+        pass
+    wdd, add_ = ["1988-12-28", "1988-12-29", "1988-12-30", "1989-01-02"], ["1988-12-29", "1988-12-30", "1989-01-02", "1989-01-03"]
+    ln = splice_line((wdd, [400.0, 410.0, 420.0, 999.0]), (add_, [99.0, 105.0, 106.0, 107.0]))
+    chk(ln["join"] == "1988-12-30" and ln["k"] == 0.25 and ln["dates"] == wdd[:3] + add_[2:] and ln["closes"] == [100.0, 102.5, 105.0, 106.0, 107.0]
+        and ln["which"] == ["world"] * 3 + ["acwi"] * 2 and ln["raw"] == [400.0, 410.0, 420.0, 106.0, 107.0],
+        "接起來的一條線：1988 年最後一個收盤（含）以前是 MSCI World × 常數、之後是 MSCI ACWI，接軌日兩者相等")
+    ln = splice_line((wdd[:2], [400.0, 410.0]), (add_, [102.5, 105.0, 106.0, 107.0]))
+    chk(ln["join"] == "1988-12-29" and ln["k"] == 0.25 and ln["dates"] == wdd[:2] + add_[1:], "接軌日＝那一年兩條線都有收盤的最後一天")
+    for bad_w, what in ((([], []), "MSCI World 沒有資料"), ((["1989-01-02"], [1.0]), "MSCI World 在 1988 年沒有收盤")):
+        try:
+            splice_line(bad_w, (add_, [99.0, 105.0, 106.0, 107.0]))
+            chk(False, f"接不起來要報錯：{what}")
+        except FormatError:
+            pass
+    cd = ["2000-01-03", "2000-01-04", "2000-01-10", "2000-03-01"]
+    chk(close_on(cd, "2000-01-04")[0] == 1 and close_on(cd, "2000-01-08")[0] == 1 and close_on(cd, "2000-01-25")[0] == 2 and close_on(cd, "2000-01-26")[0] is None
+        and "超過 15 天" in close_on(cd, "2000-01-26")[1] and close_on(cd, "1999-12-31")[0] is None and close_on([], "2000-01-04")[0] is None,
+        "那天或之前最後一個收盤：早超過 15 天、之前沒有收盤、沒有資料 → None 並寫原因")
+    v, why, raw = move_between(cd, [100.0, 110.0, 99.0, 50.0], "2000-01-04", "2000-01-11", "pct")
+    chk(abs(v + 10.0) < 1e-9 and raw["to_date"] == "2000-01-10" and move_between(cd, [1.0, 2.0, 2.5, 3.0], "2000-01-04", "2000-01-10", "bp")[0] == 50.0
+        and move_between(cd, [1.0, -2.0, 2.5, 3.0], "2000-01-04", "2000-01-10", "pct")[0] is None and move_between(cd, [1.0] * 4, "1999-01-01", "2000-01-10", "pct")[0] is None,
+        "段的同期變動：高點日收盤 → 谷底日收盤（% 或基點）；價格不是正數、沒有資料 → None")
+    rows = [dict(id="ep1", peak_date="2001-01-01", loss=100.0), dict(id="ep2", peak_date="2001-09-11", loss=300.0), dict(id="ep3", peak_date="2002-07-01", loss=300.0),
+            dict(id="ep4", peak_date="2008-09-15", loss=900.0), dict(id="ep5", peak_date="2010-01-01", loss=None)]
+    order = order_by(rows, lambda x: x["loss"])
+    chk(order == ["ep4", "ep2", "ep3", "ep1", "ep5"], f"排名：金額由大到小、同額依高點日、算不出的排最後（{order}）")
+    wk = assign_weeks(order, "2026-12-07", {"ep2"})
+    chk(wk["ep4"] == (1, "2026-12-07") and wk["ep2"] == (None, None) and wk["ep3"] == (2, "2026-12-14") and wk["ep5"] == (4, "2026-12-28"), "已討論的不佔週次；有開始日才有每週日期")
+    chk(assign_weeks(order, "", set())["ep1"] == (4, None), "沒設開始日：只有週次、沒有日期")
 
     # ── 4. 月底值與月份 ──
     md = ["2026-10-29", "2026-10-30", "2026-11-02", "2026-11-27"]
@@ -2440,9 +2532,10 @@ def selftest():
                              source_quality="medium", quote="q"),
                         dict(event="crash87", what="w", usd_bn=1000.5, scope="us", period="p", source="s", url="https://example.org/c", source_quality="high", quote="q")])
     today = dt.date(2026, 12, 4)
-    evs, imps = check_long_events(good, {"crash87"}, cats, today)
-    chk(len(evs) == 1 and len(imps) == 2 and imps[1]["usd_bn"] == 1000.5, "補充檔：合格的內容讀得進來")
-    chk(check_long_events({}, {"crash87"}, cats, today) == ([], []), "補充檔：空的也合格")
+    good["episode"] = [dict(trough="2002-10", name=" 網路泡沫 "), dict(trough="2009-03", name="金融海嘯")]
+    evs, imps, nms = check_long_events(good, {"crash87"}, cats, today)
+    chk(len(evs) == 1 and len(imps) == 2 and imps[1]["usd_bn"] == 1000.5 and nms == {"2002-10": "網路泡沫", "2009-03": "金融海嘯"}, "補充檔：合格的內容讀得進來（含人工段名）")
+    chk(check_long_events({}, {"crash87"}, cats, today) == ([], [], {}), "補充檔：空的也合格")
 
     def bad(mut, what, kind="event"):
         d = json.loads(json.dumps(good))
@@ -2469,6 +2562,13 @@ def selftest():
     bad(lambda d: d["impact"][0].update(usd_bn=0), "金額不是正數")
     bad(lambda d: d["impact"][0].update(period=""), "期間空白")
     bad(lambda d: d.update(events=[]), "不認得的區塊")
+    bad(lambda d: d["episode"][0].update(trough="2002-13"), "段名的谷底月份不存在")
+    bad(lambda d: d["episode"][0].update(trough="2002-10-09"), "段名的谷底要是月份不是日期")
+    bad(lambda d: d["episode"][1].update(trough="2002-10"), "段名的谷底月份重複")
+    bad(lambda d: d["episode"][0].update(name="  "), "段名空白")
+    bad(lambda d: d["episode"][0].pop("name"), "段名缺欄位")
+    bad(lambda d: d["episode"][0].update(peak="2000-03"), "段名多了不認得的欄位")
+    bad(lambda d: d["episode"][0].update(name=5), "段名不是文字")
     b, sl, n, e = annual_calc(ANNUAL_OK)
     chk(abs(b - 0.13 / 100 * 2 * 59170.7891) < 1e-9 and abs(sl - 0.13 / 100 * 2 * 59170.7891) < 1e-9 and abs(n) < 1e-9 and abs(e - 0.02 / 100 * 2 * 59170.7891) < 1e-9
         and annual_calc(ANNUAL_OK2)[3] == 0.0 and round(annual_calc(ANNUAL_OK2)[2]) == 2399, "外資年度估計：買進＝比重 × 2 × 成交金額、誤差上限＝四個比重各差 0.005、原檔有完整小數的年份誤差 0")
@@ -2485,12 +2585,14 @@ def selftest():
             chk(False, f"外資年度估計檔：{label} 要報錯")
         except FormatError:
             chk(True, f"外資年度估計檔：{label} → 報錯")
-    chk(check_schedule({}, {"a"}) == dict(start="", done=[]) and check_schedule(dict(start="2026-12-07", done=["a"]), {"a"}) == dict(start="2026-12-07", done=["a"]),
-        "每週設定：空的＝未設定；星期一＋已討論清單")
-    for d, what in ((dict(start="2026-12-08"), "不是星期一"), (dict(start="12/7"), "日期格式"), (dict(done=["ghost"]), "不認得的事件"),
-                    (dict(done=["a", "a"]), "重複"), (dict(done="a"), "done 不是清單"), (dict(begin=""), "不認得的設定")):
+    chk(check_schedule({}) == dict(start="", done=[])
+        and check_schedule(dict(start="2026-12-07", done=["ep2009-03", "ep2011-10b"])) == dict(start="2026-12-07", done=["ep2009-03", "ep2011-10b"]),
+        "每週設定：空的＝未設定；星期一＋已討論的段代碼")
+    for d, what in ((dict(start="2026-12-08"), "不是星期一"), (dict(start="12/7"), "日期格式"), (dict(done=["lehman"]), "事件代碼不是段代碼"),
+                    (dict(done=["ep2009-3"]), "段代碼的月份要兩位"), (dict(done=["ep2009-03", "ep2009-03"]), "重複"), (dict(done="ep2009-03"), "done 不是清單"),
+                    (dict(begin=""), "不認得的設定")):
         try:
-            check_schedule(d, {"a"})
+            check_schedule(d)
             chk(False, f"每週設定應該報錯：{what}")
         except FormatError:
             pass
@@ -2542,9 +2644,15 @@ def _selftest_files(tmp, chk):
         sh[after("1990-08-02", k)] = -4.0                 # kuwait90
     for k in range(40, 43):
         sh[after("1990-08-02", k)] = -4.0                 # 同一段再跌（第 41～43 個交易日）
-    sh[after("1990-08-20", 0)] = -1.0                     # second90：在 kuwait90 的跌勢裡，谷底日相同
+    sh[after("1990-08-20", 0)] = -1.0                     # second90：在 kuwait90 那一段的跌勢裡
+    sh["1988-06-01"] = 35.0                               # 一天漲 35%：crash87 那一段在這天收回，之後每天創新高到 1990-08-01
+    for k in range(0, 4):
+        sh[after("1994-01-10", k)] = -3.5                 # 1990 那一段回升途中再跌 13%：巢狀段（沒有事件、沒有人工名字）
     for k in range(0, 4):
         sh[after("2001-09-11", k)] = -3.0
+    sh["2002-01-02"] = 14.0                               # sep11 那一段在這天收回
+    for d in days[-4:]:
+        sh[d] = -3.0                                      # 資料最後 4 天各 −3%：進行中的一段
     world = series(300.0, {d: v for d, v in sh.items() if d < "1995-01-01"})
     acwi = series(100.0, sh)
 
@@ -2751,11 +2859,13 @@ def _selftest_files(tmp, chk):
     (know / "long_events.toml").write_text(
         '[[event]]\nid = "second90"\ndate = "1990-08-20"\ncat = "crash"\nname = "補充事件"\nnote = "n"\nurl = "https://example.org/e"\nsource_quality = "medium"\nquote = "q"\n'
         '[[impact]]\nevent = "crash87"\nwhat = "美股"\nusd_bn = 1000\nscope = "us"\nperiod = "1987-10-13～10-19"\nsource = "Brady"\nurl = "https://example.org/b"\n'
-        'source_quality = "high"\nquote = "q"\n', encoding="utf-8")
-    (know / "long_schedule.toml").write_text('start = "2026-12-07"\ndone = ["sep11"]\n', encoding="utf-8")
+        'source_quality = "high"\nquote = "q"\n'
+        f'[[episode]]\ntrough = "{after("1990-08-02", 42)[:7]}"\nname = "波灣危機"\n[[episode]]\ntrough = "1999-01"\nname = "對不上的名字"\n', encoding="utf-8")
+    (know / "long_schedule.toml").write_text('start = "2026-12-07"\ndone = ["ep2001-09", "ep1999-01"]\n', encoding="utf-8")
     lib = ([dict(id="old79", date="1979-10-06", cat="cb", name="1980 年以前", note=""), dict(id="crash87", date="1987-10-19", cat="crash", name="黑色星期一", note="n"),
             dict(id="kuwait90", date="1990-08-02", cat="crash", name="入侵科威特", note=""), dict(id="sep11", date="2001-09-11", cat="crash", name="九一一", note=""),
-            dict(id="calm95", date="1995-06-01", cat="cb", name="沒跌的事件", note="", approx=True), dict(id="fresh03", date="2003-03-10", cat="cb", name="剛發生", note="")],
+            dict(id="calm95", date="1995-06-01", cat="cb", name="沒跌的事件", note="", approx=True), dict(id="fresh03", date="2003-03-10", cat="cb", name="剛發生", note=""),
+            dict(id="after87", date="1987-10-26", cat="cb", name="谷底後一個交易日", note=""), dict(id="lead01", date="2001-08-20", cat="cb", name="高點前 21 天", note="")],
            dict(crash="崩盤", cb="央行"))
     kw = dict(cache=cache, raw=raw, root=root, today=today, events_toml=know / "long_events.toml", schedule_toml=know / "long_schedule.toml", lib=lib, tw_cache=twc,
               annual_toml=know / "tw_foreign_annual.toml")
@@ -2765,7 +2875,8 @@ def _selftest_files(tmp, chk):
     chk("NaN" not in text and "Infinity" not in text, "site.json 沒有 NaN／Infinity")
     by = {x["id"]: x for x in site["events"]["list"]}
     ev = site["events"]
-    chk(set(by) == {"crash87", "kuwait90", "second90", "sep11", "calm95", "fresh03"} and ev["n_lib"] == 5 and ev["n_extra"] == 1, f"事件：1980 年以前的不列、補充事件列入（{sorted(by)}）")
+    chk(set(by) == {"crash87", "kuwait90", "second90", "sep11", "calm95", "fresh03", "after87", "lead01"} and ev["n_lib"] == 7 and ev["n_extra"] == 1,
+        f"事件：1980 年以前的不列、補充事件列入（{sorted(by)}）")
     c87 = by["crash87"]
     wd, wc = inp["idx"]["world"]
     i0 = bisect.bisect_left(wd, "1987-10-19") - 1
@@ -2785,16 +2896,70 @@ def _selftest_files(tmp, chk):
     loss = cap * (1 - ac[low] / ac[i0])
     chk(k90["base_year"] == 1989 and k90["cap_pre_bn"] == round(cap, 1) and k90["w60"]["loss_bn"] == round(loss, 1)
         and k90["w60"]["gdp_pct"] == round(100 * loss / (2e12 * 39 / 1e9), 2), "kuwait90：事件前市值、60 日內金額、占 GDP 對得上手算")
-    chk(k90["trough"]["date"] == by["second90"]["trough"]["date"] and k90["seg"] == by["second90"]["seg"] == "kuwait90" and k90["main"] and not by["second90"]["main"]
-        and k90["siblings"] == ["second90"] and by["second90"]["rank"] is None, "同一個谷底日＝同一段：kuwait90 是主要事件、second90 是同段其他事件")
-    chk(by["calm95"]["w60"]["dd_pct"] == 0 and by["calm95"]["trough"]["date"] is None and by["calm95"]["trough"]["loss_bn"] == 0 and by["calm95"]["main"]
-        and by["calm95"]["approx"] is True, "沒跌的事件：兩個窗都是 0、各自一段")
+    chk(by["calm95"]["w60"]["dd_pct"] == 0 and by["calm95"]["trough"]["date"] is None and by["calm95"]["trough"]["loss_bn"] == 0 and by["calm95"]["approx"] is True,
+        "沒跌的事件：兩個窗都是 0")
     chk(by["fresh03"]["w60"]["partial"] and by["fresh03"]["moves"]["spx"] is None and "不滿" in by["fresh03"]["moves"]["why"]["spx"], "剛發生的事件：60 日窗標 partial、同期變動 null 並寫原因")
-    chk(ev["orders"]["loss"][0] in ("sep11", "kuwait90") and set(ev["orders"]["loss"]) == {x["id"] for x in ev["list"] if x["main"]}
-        and all(len(v) == ev["n_main"] for v in ev["orders"].values()), "五種排序都只含主要事件")
-    r1 = by[ev["orders"]["loss"][0]]
-    chk(r1["rank"] == 1 and by["sep11"]["done"] and by["sep11"]["week"] is None and ev["schedule"]["start"] == "2026-12-07"
-        and sorted(x["week"] for x in ev["list"] if x["week"]) == list(range(1, ev["n_main"])), "週次：已討論的不佔週次")
+    # 段：由接起來的那條線算（合成資料：1987 跌 5 天、1990 兩波、1994 回升途中再跌、2001 跌 4 天、資料最後 4 天還在跌）
+    E = {x["id"]: x for x in ev["episodes"]}
+    tr90 = after("1990-08-02", 42)
+    id90 = "ep" + tr90[:7]
+    chk(list(E) == ["ep1987-10", id90, "ep1994-01", "ep2001-09", "ep2003-03"] and ev["n_ep"] == 5 and [x["depth"] for x in ev["episodes"]] == [0, 0, 1, 0, 0],
+        f"段：五段、代碼＝ep＋谷底月份、依高點排序（{list(E)}）")
+    sp = ev["params"]["splice"]
+    chk(sp["date"] == "1988-12-30" and sp["k"] == round(ac[ad.index("1988-12-30")] / wc[wd.index("1988-12-30")], 6) and ev["params"]["ep_min"] == EP_MIN
+        and ev["params"]["ep_lead_days"] == EP_LEAD_DAYS, "params：接軌日、接軌常數、門檻、高點前幾天")
+    e87, e90, e94, e01, e03 = (E[i] for i in E)
+    pi87 = wd.index("1987-10-16")
+    chk(e87["index"] == "world" and e87["trough_index"] == "world" and (e87["peak_date"], e87["trough_date"], e87["recover_date"]) == ("1987-10-16", "1987-10-23", "1988-06-01")
+        and e87["dd_pct"] == round(100 * (1 - 0.95 ** 5), 2) and e87["days"] == 5 and e87["cal_days"] == 7 and e87["recovered"] and not e87["open"]
+        and e87["peak_raw"] == round(wc[pi87], 2) and abs(e87["peak_close"] - wc[pi87] * sp["k"]) < 0.011 and e87["recover_days"] == wd.index("1988-06-01") - pi87,
+        "1987 那一段：用 MSCI World（乘上接軌常數）、高點／谷底／收回日、跌幅、第幾個交易日")
+    chk(e87["base_year"] is None and e87["cap_peak_bn"] is None and e87["loss_bn"] is None and e87["gdp_pct"] is None and e87["why"] and "cap" not in e87["calc"]
+        and ev["orders"]["loss"][-1] == "ep1987-10" and e87["rank"] == 5, "指數沒有前一年的收盤：跌幅照算、金額是 null 並寫原因、排名排最後")
+    pi, ti = ad.index("1990-08-01"), ad.index(tr90)
+    dd90 = 1 - ac[ti] / ac[pi]
+    cap90 = 1e12 * (1989 - 1950) / 1e9 * ac[pi] / ac[ye]
+    chk(e90["index"] == "acwi" and (e90["peak_date"], e90["trough_date"]) == ("1990-08-01", tr90) and e90["dd_pct"] == round(100 * dd90, 2) and e90["days"] == ti - pi == 43
+        and e90["base_year"] == 1989 and not e90["cap_fallback"] and e90["cap_peak_bn"] == round(cap90, 1) and e90["loss_bn"] == round(cap90 * dd90, 1)
+        and e90["gdp_year"] == 1989 and e90["gdp_pct"] == round(100 * cap90 * dd90 / (2e12 * 39 / 1e9), 2) and e90["peak_close"] == e90["peak_raw"] == round(ac[pi], 2),
+        "1990 那一段：高點全球市值＝前一年年底值 × 指數比例、蒸發市值、占 GDP 對得上手算")
+    pre2 = bisect.bisect_left(ad, "1990-08-20") - 1
+    chk(e90["events"] == [dict(id="kuwait90", lead_in=False, before_pct=0.0, after_pct=e90["dd_pct"]),
+                          dict(id="second90", lead_in=False, before_pct=round(100 * (1 - ac[pre2] / ac[pi]), 2), after_pct=round(100 * (1 - ac[ti] / ac[pre2]), 2))]
+        and by["kuwait90"]["episode"] == by["second90"]["episode"] == id90, "段內事件：事件前已跌（高點隔天的事件＝0）、事件後到谷底再跌；事件記下所在的段")
+    chk(e90["named"] and e90["name"] == "波灣危機" and not e94["named"] and e94["name"] == f"1994-01～1994-01 全球股市下跌 {e94['dd_pct']:.1f}%"
+        and any("ep1994-01" in w and "沒有人工命名" in w for w in site["quality"]["warnings"])
+        and any('"1999-01"' in w and "對不上" in w for w in site["quality"]["warnings"]) and ev["names_note"],
+        "段名：谷底月份對得上就用人工名字；沒有名字的段自動命名並寫進提醒；對不上的 [[episode]] 寫進提醒（不報錯）")
+    chk(e94["depth"] == 1 and e94["parent"] == id90 and (e94["peak_date"], e94["trough_date"]) == ("1994-01-07", "1994-01-13") and e94["events"] == []
+        and "波灣危機" in e94["calc"]["nest"] and e90["parent"] is None and "nest" not in e90["calc"] and e90["trough_date"] < e94["peak_date"] < e90["recover_date"],
+        "巢狀段：在外層那一段的回升途中、記 parent 與層數")
+    chk([m["id"] for m in e01["events"]] == ["lead01", "sep11"] and e01["events"][0]["lead_in"] and e01["events"][0]["before_pct"] is None
+        and e01["events"][0]["after_pct"] > 11 and not e01["events"][1]["lead_in"] and e01["recover_date"] == "2002-01-02",
+        "高點前 30 天內的事件掛進這一段：標 lead_in、「事件前已跌」是 null")
+    chk(ev["others"] == ["after87", "calm95"] and by["after87"]["episode"] is None and by["calm95"]["episode"] is None, f"不在任何一段裡的事件另外列（谷底後一個交易日的事件不算；{ev['others']}）")
+    chk(e03["open"] and not e03["recovered"] and e03["recover_date"] is None and e03["recover_days"] is None and e03["trough_date"] == ad[-1] and e03["name"].endswith("（進行中）")
+        and [m["id"] for m in e03["events"]] == ["fresh03"] and e03["events"][0]["before_pct"] == 3.0 and "進行中" in e03["calc"]["recover"],
+        "進行中的段：open、沒有收回日、谷底是到目前為止的最低、自動名字加「（進行中）」")
+    ti_tw, pj_tw = twii_days.index(tr90), twii_days.index("1990-08-01")
+    capyi = (5000000 + 1000 * months.index("1990-07")) / 100 * twii[pj_tw] / twii[pj_tw - 1]
+    chg_tw = twii[ti_tw] / twii[pj_tw] - 1
+    chk(e87["tw"]["ok"] is False and "1990-01-04" in e87["tw"]["why"] and e90["tw"]["ok"] and e90["tw"]["base_month"] == "1990-07" and e90["tw"]["chg_pct"] == round(100 * chg_tw, 2)
+        and e90["tw"]["chg_pct"] < -20 and e90["tw"]["cap_peak_yi"] == round(capyi, 1) and e90["tw"]["chg_yi"] == round(capyi * chg_tw, 1)
+        and e01["tw"]["chg_pct"] > 0 and e01["tw"]["chg_yi"] > 0, "台股同期：全球高點日 → 全球谷底日的漲跌 % × 高點那天的台股市值；可以是正的；1990 年以前標原因")
+    chk(e90["moves"]["oil"] == 0.0 and e87["moves"]["oil"] is None and "1990-01-01" in e87["moves"]["why"]["oil"] and abs(e90["moves"]["tnx"] + 0.1 * (ti - pi)) < 1e-6
+        and e90["moves"]["spx"] == round(100 * ((100 + ti * 0.01) / (100 + pi * 0.01) - 1), 2), "四大市場同期：全球高點日收盤 → 全球谷底日收盤；沒有資料的給 null 並寫原因")
+    chk(set(ev["orders"]) == {"loss", "gdp", "dd", "date"} and all(sorted(v) == sorted(E) for v in ev["orders"].values()) and ev["orders"]["date"] == list(E)
+        and [E[i]["rank"] for i in ev["orders"]["loss"]] == [1, 2, 3, 4, 5]
+        and [E[i]["loss_bn"] for i in ev["orders"]["loss"][:-1]] == sorted((x["loss_bn"] for x in ev["episodes"] if x["loss_bn"] is not None), reverse=True)
+        and [E[i]["dd_pct"] for i in ev["orders"]["dd"]] == sorted((x["dd_pct"] for x in ev["episodes"]), reverse=True), "四種排序都只含段；名次＝依蒸發市值的順序")
+    chk(e01["done"] and e01["week"] is None and ev["schedule"] == dict(start="2026-12-07", done=["ep2001-09"], weeks=4)
+        and sorted(x["week"] for x in ev["episodes"] if x["week"]) == [1, 2, 3, 4] and E[ev["orders"]["loss"][0]]["week_start"] in ("2026-12-07", None)
+        and any("ep1999-01" in w and "done" in w for w in site["quality"]["warnings"]), "週次：已討論的段不佔週次；done 裡對不上的段代碼寫進提醒並略過")
+    chk(e01["ext_n"] == 1 and e01["ext"][0]["event"] == "sep11" and e01["ext_max"]["event"] == "sep11" and e87["ext"][0]["event"] == "crash87" and e87["ext_max"]["usd_bn"] == 1000.0
+        and e94["ext"] == [] and e94["ext_max"] is None, "段的外部估計＝段內事件外部估計的聯集，每筆帶事件代碼")
+    chk(not any(k in x for x in ev["list"] for k in ("seg", "main", "siblings", "rank", "week", "week_start", "done")) and "n_main" not in ev,
+        "事件不再有「同一段的主要事件」那一套欄位")
     chk(c87["ext_n"] == 1 and c87["ext"][0]["origin"] == "long_events" and c87["ext"][0]["scope_label"] == "美國" and c87["ext_max"]["usd_bn"] == 1000.0
         and by["sep11"]["ext_n"] == 1 and by["sep11"]["ext"][0]["origin"] == "casestudy" and by["sep11"]["ext"][0]["quality_label"] == "轉述"
         and by["sep11"]["has_table"] and not c87["has_table"], "外部估計：補充檔＋事件研究的市值蒸發類（其他種類不取）；有沒有事件研究表")
@@ -2825,8 +2990,10 @@ def _selftest_files(tmp, chk):
     chk(mt["first"] == "2000-12" and mt["values"][i] == round(20010201 / 1e5, 2) and tw["margin"]["series"][0]["first"] == "1990-01"
         and tw["margin"]["ratio"][0]["y"] == 2000, f"③：證交所融資月底＝下個月第一個交易日那份表的前日餘額（{mt['values'][i]}）；兩條線並列、有年底比值")
     chk(not any("沒有新的收盤" in w for w in site["quality"]["warnings"]), "日線還新：沒有停更警告")
-    chk(len(site["events"]["rules"]) == 10 and str(WIN) in site["events"]["rules"][3] and str(CAP) in site["events"]["rules"][4] and len(site["events"]["limits"]) == 7
-        and any("從事件日起算" in x and "高點" in x for x in site["events"]["limits"]), "規則文字由常數產生、限制 7 句（含「從事件日起算、不是從高點起算」）")
+    chk(len(ev["rules"]) == 10 and "10%" in ev["rules"][1] and f"{EP_LEAD_DAYS} 個日曆天" in ev["rules"][7] and str(SPLICE_YEAR) in ev["rules"][0]
+        and len(ev["rules_event"]) == 9 and str(WIN) in ev["rules_event"][3] and str(CAP) in ev["rules_event"][4], "規則文字由常數產生：段的規則 10 句、事件明細的算法 9 句")
+    chk(len(ev["limits"]) == 7 and "一段行情通常不只一個原因" in ev["limits"][4] and "跌超過 10% 才算一段" in ev["limits"][5] and "另外列表" in ev["limits"][5]
+        and not any("從事件日起算" in x or "事件後的窗內" in x for x in ev["limits"]), "限制 7 句：換成「一段行情通常不只一個原因」「跌超過 10% 才算一段」兩句")
     chk(tw["foreign"]["annual"] == [] and tw["foreign"]["annual_method"] == [] and "沒有可用程式取得" in tw["foreign"]["gaps"][1]["why"]
         and any("tw_foreign_annual.toml" in w for w in site["quality"]["warnings"]) and site["quality"]["tw"]["annual"]["n"] == 0
         and not any(s["id"] == "twse_annual" for s in site["sources"]), "③：沒有外資年度估計檔 → annual 是空的、寫進 warnings、空白原因用原本的說法")
@@ -2891,8 +3058,10 @@ def _selftest_files(tmp, chk):
     mt2 = tw2["margin"]["series"][1]
     chk(mt2["values"][M.index("2004-12")] == round(20050104 / 1e5, 2) and q2["margin_shifted"] == ["2004-12"], "③：月初第一個交易日查無資料 → 用下一個交易日的表並記下來")
     chk(mt2["values"][M.index("2015-12")] is None and mt2["last"] == "2015-11", "③：下個月的表沒有（2016-01 屬 twmarket 的快取、這裡沒放）→ 那個月空白，不亂補")
-    chk(markdown(site, 3).count("\n| ") == 4 and "兆美元" in markdown(site) and check_text("kuwait90", site, dbg).count("site.json") >= 2
-        and "找不到事件" in check_text("nope", site, dbg), "Markdown 與抽查文字產得出來")
+    chk(markdown(site, 3).count("\n| ") == 4 and "兆美元" in markdown(site) and "波灣危機" in markdown(site, 0) and "回升途中" in markdown(site, 0)
+        and check_text("kuwait90", site, dbg).count("site.json") >= 2 and id90 in check_text("kuwait90", site, dbg)
+        and "cap_peak_bn" in check_text(id90, site, dbg) and "second90" in check_text(id90, site, dbg) and "進行中" in check_text("ep2003-03", site, dbg)
+        and "MSCI World" in check_text("ep1987-10", site, dbg) and "找不到 nope" in check_text("nope", site, dbg), "Markdown 與抽查文字產得出來（段代碼與事件代碼都可以查）")
 
     # ── 10. build()：寫檔、內容沒變不重寫、不連網模式、缺快取 ──
     out = tmp / "out"
