@@ -1,14 +1,14 @@
 "use strict";
-/* 分頁：時間軸（2026-12-04，規格 U；gfd/longview.py）
-   三段：① 四大市場 1990 年起的月資料 ② 1980 年起重大事件依影響市值排序 ③ 台股 1990 年至今。
+/* 分頁：時間軸（2026-12-04，規格 U；2026-12-05 規格 V：②改成以「段」為單位；gfd/longview.py）
+   三張卡：① 四大市場 1990 年起的月資料 ② 1980 年起全球股市每一段下跌（從高點跌 10% 以上）依蒸發市值排序，事件掛在段裡 ③ 台股 1990 年至今。
    資料＝GFD.longview（延後載入鍵 longview；公開版 docs/data/longview.json；結構見 README「時間軸分頁」一節）。
-   三段共用同一個多列時間軸元件 lngPanels：每列一個 SVG（自己的 Y 軸與格線），共用月份軸；十字線、事件標記線、被選事件的線貫穿所有列。
+   ①③共用同一個多列時間軸元件 lngPanels：每列一個 SVG（自己的 Y 軸與格線），共用月份軸；十字線、各段的標記線、被選那一段的線與底色、點開的事件的虛線貫穿所有列。
    這個檔案的頂層名稱一律用 lng／LNG 前綴，樣式一律 .lng- 前綴（web/app.css 檔尾）。圖是站內一貫的純 SVG 寫法，沒有圖表函式庫。 */
 
-const LNG_RANGES = [["all", "全期"], ["20", "近 20 年"], ["10", "近 10 年"], ["event", "所選事件前 1 年～後 2 年"]];
-const LNG_SORTS = [["loss", "影響市值（到谷底）"], ["gdp", "占全球 GDP"], ["loss60", "60 日內"], ["date", "日期"]];
-const LNG_TOPN = 15;     // 時間軸上只標影響市值前幾名的主要事件
-const LNG_FIRST = 20;    // 事件表預設列幾個
+const LNG_RANGES = [["all", "全期"], ["20", "近 20 年"], ["10", "近 10 年"], ["event", "所選這一段前後"]];   // 最後一顆的字會跟著選的東西換（見 lngRangeLabel）
+const LNG_SORTS = [["loss", "蒸發市值"], ["gdp", "占全球 GDP"], ["dd", "跌幅"], ["date", "日期（舊到新）"]];
+const LNG_TOPN = 15;     // 時間軸上只標蒸發市值前幾名的段
+const LNG_EVN = 3;       // 主表每一段的名稱下面最多列幾個段內事件
 /* 顏色：每個市場的第一條線用熱錢部位分頁的市場代表色（匯 --s1、債 --s3、股 --s2、商品 --s7）。
    同一列的其他線用 dataviz 的檢查程式（validate_palette，--pairs all）在亮、暗兩套顏色都過關的組合：
    股市 s2／s7／s9／s10、債市 s3／s1／s9、匯市 s1／s2／s9、商品 s7／s9／s2、融資 s11／s6。
@@ -21,7 +21,8 @@ const LNG_COLOR = {
   tw: { twii: "--s10", foreign: "--s2", usdtwd: "--s9", margin_cbc: "--s11", margin_twse: "--s6" },
 };
 const LNG_DASH = { ndx: "6 3", hsi: "2 3", usdeur: "6 3" };
-const LNG_ST = { range: null, sort: null, sel: null, all: false, on: null };
+/* 畫面狀態：sel＝被選的段（代碼）；ev＝點開的事件（段內的，或「其他事件」表裡的）；focus＝「所選…前後」那顆期間鈕跟著段（ep）還是事件（ev） */
+const LNG_ST = { range: null, sort: null, sel: null, ev: null, focus: "ep", on: null };
 
 /* ── 數字格式（這個分頁的四捨五入規則都在這裡） ──
    後端給的數字已經四捨五入過：百分比小數 2 位、美元＝十億美元小數 1 位、新台幣＝億元小數 1 位。
@@ -60,6 +61,15 @@ function lngT(S, iso) {
   return (y - y0) * 12 + (m - m0) + (d - 1) / new Date(Date.UTC(y, m, 0)).getUTCDate();
 }
 const lngMi = (S, ym) => (Number(ym.slice(0, 4)) - Number(S.start.slice(0, 4))) * 12 + Number(ym.slice(5, 7)) - Number(S.start.slice(5, 7));
+/* 兩個日期差幾個日曆天；日曆天 → 「約 5 週／約 16 個月／約 4 年 7 個月」（給人看的長度，交易日數另外寫） */
+const lngCal = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 864e5);
+function lngDur(days) {
+  if (!fin(days)) return "";
+  if (days < 60) return `約 ${Math.max(1, Math.round(days / 7))} 週`;
+  const mo = Math.round(days / 30.44);
+  if (mo < 24) return `約 ${mo} 個月`;
+  return mo % 12 ? `約 ${Math.floor(mo / 12)} 年 ${mo % 12} 個月` : `約 ${mo / 12} 年`;
+}
 
 /* ── 共用元件：多列時間軸 ──
    cfg：{ S, i0, i1（顯示的月份索引，含頭尾）, rows, marks, sel, info, onPick(id), onToggle(key, on), label }
@@ -67,7 +77,8 @@ const lngMi = (S, ym) => (Number(ym.slice(0, 4)) - Number(S.start.slice(0, 4))) 
      series[]：{ key, name, color, dash, values（畫的值）, on, toggle, text(i)＝這個月要顯示的文字 }
      gaps[]：{ a, b（月份索引，含頭尾）, labels[]（由長到短，放得下哪個用哪個）, why }
      annual[]：{ y, a, b, v（畫的高度）, e（誤差）, uncertain, text }——年資料畫成跨 12 個月的淡色寬長條
-   marks[]：{ id, t, rank, name, tip }（時間軸最上面一排的事件標記）；sel：{ id, t, t2, rank }（被選事件；t2＝谷底日） */
+   marks[]：{ id, t, t2, rank, name, date, tip }（時間軸最上面一排：各段的標記，t＝高點日、t2＝谷底日、date＝高點日）；
+   sel：被選的那一段（同 marks 的形狀；圓圈變色、直線在高點日、底色＝高點 → 谷底）；evline：{ id, t, name, date }（點開的事件：一條虛線） */
 function lngPanels(host, cfg) {
   const S = cfg.S, M = S.months;
   const W = Math.max(280, host.clientWidth || 640), narrow = W < 560;
@@ -117,8 +128,11 @@ function lngPanels(host, cfg) {
   if (span <= 48 && (pw / span) * 3 >= 34) {
     for (let i = n0; i <= n1; i++) { const mo = Number(M[i].slice(5, 7)); if (mo === 4 || mo === 7 || mo === 10) xt.push({ t: i, label: `${mo}月` }); }
   }
-  // 事件標記：太近的錯開成最多三排，還排不下就併到前一個（標記上加「+」）
+  // 各段的標記（圓圈在高點那個月）：太近的錯開成最多三排，還排不下就併到前一個（標記上加「+」）
   const sel = cfg.sel && cfg.sel.t >= n0 && cfg.sel.t < n1 + 1 ? cfg.sel : null;
+  const band = cfg.sel && fin(cfg.sel.t2) && cfg.sel.t2 >= n0 && cfg.sel.t < n1 + 1 ? cfg.sel : null;     // 高點在畫面外、谷底在畫面裡時也畫底色
+  const evl = cfg.evline && cfg.evline.t >= n0 && cfg.evline.t < n1 + 1 ? cfg.evline : null;
+  const mkText = (m) => `第 ${m.rank} 名 ${m.name}（高點 ${m.date}）`;
   const MR = narrow ? 7.5 : 8.5, MD = MR * 2 + 3;
   const all = cfg.marks.filter((m) => m.t >= n0 && m.t < n1 + 1 && (!sel || m.id !== sel.id)).map((m) => ({ ...m }));
   if (sel) all.push({ ...sel, isSel: true });
@@ -141,15 +155,15 @@ function lngPanels(host, cfg) {
   const head = (m) => m.group.find((g) => g.isSel) || m.group.reduce((a, b) => ((a.rank || 999) <= (b.rank || 999) ? a : b));
   const wrap = h("div", { class: "lng-rows", tabindex: "0", role: "group",
     "aria-label": `${cfg.label}：${M[n0]}～${M[n1]}。左右方向鍵逐月查看，數字顯示在圖下方。` });
-  const laneSvg = sv("svg", { viewBox: `0 0 ${W} ${laneH}`, height: laneH, class: "lng-lane", role: "group", "aria-label": "事件標記（數字＝影響市值名次）" });
-  laneSvg.append(sv("text", { x: ml - 8, y: laneH - 9, "text-anchor": "end" }, "事件"));
-  if (!shown.length) laneSvg.append(sv("text", { x: ml + 4, y: laneH - 9 }, `這段期間沒有前 ${LNG_TOPN} 名的事件`));
+  const laneSvg = sv("svg", { viewBox: `0 0 ${W} ${laneH}`, height: laneH, class: "lng-lane", role: "group", "aria-label": "各段的高點（數字＝蒸發市值名次）" });
+  laneSvg.append(sv("text", { x: ml - 8, y: laneH - 9, "text-anchor": "end" }, "高點"));
+  if (!shown.length) laneSvg.append(sv("text", { x: ml + 4, y: laneH - 9 }, `這段期間裡沒有前 ${LNG_TOPN} 名的段的高點`));
   for (const m of shown) {
     const hd = head(m), y = markY(m), on = !!hd.isSel, more = m.group.length > 1;
     laneSvg.append(sv("line", { x1: m.x, x2: m.x, y1: y + MR, y2: laneH, class: "lng-mk-line" }));
-    const names = m.group.slice().sort((a, b) => (a.rank || 999) - (b.rank || 999)).map((g) => `${g.rank ? `第 ${g.rank} 名 ` : ""}${g.name}（${g.date}）`);
-    const g = sv("g", { class: `lng-mk${on ? " lng-mk-on" : ""}`, tabindex: 0, role: "button", "data-id": hd.id, "aria-pressed": String(on),
-      "aria-label": `${names.join("、")}。按 Enter 選這個事件` });
+    const names = m.group.slice().sort((a, b) => (a.rank || 999) - (b.rank || 999)).map(mkText);
+    const g = sv("g", { class: `lng-mk${on ? " lng-mk-on" : ""}`, tabindex: 0, role: "button", "data-id": hd.id, "data-ids": m.group.map((x) => x.id).join(" "), "aria-pressed": String(on),
+      "aria-label": `${names.join("、")}。按 Enter 選這一段` });
     g.append(sv("circle", { cx: m.x, cy: y, r: MR }));
     g.append(sv("text", { x: m.x, y: y + 3.6, "text-anchor": "middle", class: on ? "lng-on-fill" : null }, `${hd.rank || "●"}${more ? "+" : ""}`));
     const pick = () => cfg.onPick(hd.id);
@@ -183,9 +197,9 @@ function lngPanels(host, cfg) {
       svg.append(sv("line", { x1: ml, x2: ml + pw, y1: y, y2: y, class: r.zero && t === 0 ? "lng-zero" : "lng-grid" }));
       svg.append(sv("text", { x: ml - 8, y: y + 3.6, "text-anchor": "end" }, r.fa(t)));
     }
-    if (sel && fin(sel.t2) && sel.t2 > sel.t) {            // 被選事件：事件日到谷底日的底色
-      const x0 = clampX(sel.t), x1 = clampX(sel.t2);
-      if (x1 > x0) svg.append(sv("rect", { x: x0, y: PT, width: x1 - x0, height: PH, class: "lng-sel-band" }));
+    if (band) {                                            // 被選的段：高點日到谷底日的底色（很短的段至少畫 1.5px）
+      const x0 = clampX(band.t), x1 = clampX(band.t2);
+      svg.append(sv("rect", { x: x0, y: PT, width: Math.max(1.5, x1 - x0), height: PH, class: "lng-sel-band" }));
     }
     for (const m of shown) if (!head(m).isSel) svg.append(sv("line", { x1: m.x, x2: m.x, y1: 0, y2: PT + PH, class: "lng-mk-line" }));
     // 年資料（估計值）：跨 12 個月的淡色寬長條＋誤差線；正負號不確定的畫成虛線空心並標「？」
@@ -252,13 +266,14 @@ function lngPanels(host, cfg) {
     wrap.append(h("div", { class: "lng-row", "data-row": r.id },
       h("div", { class: "lng-row-h" }, h("span", { class: "lng-row-t" }, r.title), lg), svg));
   });
-  // 貫穿所有列的線：十字線、被選事件
+  // 貫穿所有列的線：十字線、被選那一段的高點、點開的事件
   const cross = h("div", { class: "lng-cross", hidden: true, style: `top:${laneH}px;bottom:${AX}px` });
   wrap.append(cross);
   if (sel) {
     const sm = shown.find((m) => m.group.some((g) => g.isSel));
     wrap.append(h("div", { class: "lng-sel-line", "data-id": sel.id, style: `left:${X(sel.t).toFixed(1)}px;top:${sm ? markY(sm) + MR : laneH}px;bottom:${AX}px` }));
   }
+  if (evl) wrap.append(h("div", { class: "lng-ev-line", "data-id": evl.id, style: `left:${X(evl.t).toFixed(1)}px;top:${laneH}px;bottom:${AX}px` }));
   let cur = null;
   function idxAt(clientX) {
     const b = wrap.getBoundingClientRect();
@@ -278,7 +293,7 @@ function lngPanels(host, cfg) {
     return i;
   }
   function clear() { cross.hidden = true; dots.flat().forEach((c) => c.setAttribute("visibility", "hidden")); hideTip(); }
-  const evAt = (i) => all.filter((m) => Math.floor(m.t) === i);
+  const evAt = (i) => all.filter((m) => Math.floor(m.t) === i).map(mkText).concat(evl && Math.floor(evl.t) === i ? [`事件：${evl.name}（${evl.date}）`] : []);
   const annAt = (r, i) => (r.annual || []).find((a) => i >= a.a && i <= a.b);
   const gapAt = (r, i) => (r.gaps || []).find((g) => i >= g.a && i <= g.b);
   function items(r, i) {                       // 這個月這一列要列出的數字
@@ -295,13 +310,13 @@ function lngPanels(host, cfg) {
       if (g && !annAt(r, i)) html += `<div class="tip-note">${esc(g.labels[g.labels.length - 1])}</div>`;
     }
     const ev = evAt(i);
-    if (ev.length) html += `<div class="tip-note">${ev.map((m) => esc(`${m.rank ? `第 ${m.rank} 名 ` : ""}${m.name}（${m.date}）`)).join("<br>")}</div>`;
+    if (ev.length) html += `<div class="tip-note">${ev.map(esc).join("<br>")}</div>`;
     return html;
   }
   function pin(i) {                            // 圖下方固定的那一塊（手機、鍵盤、點一下）
     if (!cfg.info) return;
     const ev = evAt(i);
-    cfg.info.replaceChildren(h("div", { class: "lng-info-h" }, M[i], ev.length ? h("span", { class: "sub" }, ev.map((m) => `${m.rank ? `第 ${m.rank} 名 ` : ""}${m.name}（${m.date}）`).join("、")) : null),
+    cfg.info.replaceChildren(h("div", { class: "lng-info-h" }, M[i], ev.length ? h("span", { class: "sub" }, ev.join("、")) : null),
       h("div", { class: "lng-info-g" }, rows.map((r) => h("div", { class: "lng-info-c" }, h("div", { class: "lng-info-t" }, r.short || r.title),
         items(r, i).map((x) => h("div", { class: `lng-info-r${x.est ? " lng-info-est" : ""}` }, h("i", { style: `background:${x.color}` }), h("span", {}, x.name), h("b", {}, x.text))),
         gapAt(r, i) && !annAt(r, i) ? h("div", { class: "lng-info-n" }, gapAt(r, i).why) : null))));
@@ -383,23 +398,64 @@ function lngTwRows(S) {
     return r;
   });
 }
+/* 時間軸上的標記：蒸發市值前 LNG_TOPN 名的段，圓圈放在高點那個月（1990 年以前的段不在月份軸上，由 lngPanels 濾掉） */
 function lngMarks(S) {
-  return S.events.list.filter((e) => e.main && e.rank && e.rank <= LNG_TOPN && e.ok).map((e) => lngMark(S, e));
+  return S.events.episodes.filter((p) => p.rank <= LNG_TOPN).map((p) => lngMark(S, p));
 }
-function lngMark(S, e) {
-  const tr = e.trough || {};
-  return { id: e.id, t: lngT(S, e.date), t2: tr.date ? lngT(S, tr.date) : null, rank: e.rank, name: e.name, date: e.date,
-    tip: `<div class="tip-h">${e.rank ? `第 ${e.rank} 名　` : ""}${esc(e.date)}</div><div><b>${esc(e.name)}</b></div>`
-      + `<div class="tip-note">影響市值（到谷底）${esc(LNG_F.sys(tr.loss_bn))}，全球股市跌 ${esc(LNG_F.pct(tr.dd_pct))}</div>` };
+function lngMark(S, p) {
+  return { id: p.id, t: lngT(S, p.peak_date), t2: lngT(S, p.trough_date), rank: p.rank, name: p.name, date: p.peak_date,
+    tip: `<div class="tip-h">第 ${p.rank} 名　${esc(p.peak_date)} → ${esc(p.trough_date)}</div><div><b>${esc(p.name)}</b></div>`
+      + `<div class="tip-note">全球股市跌 ${esc(LNG_F.pct(p.dd_pct))}，蒸發市值 ${esc(LNG_F.sys(p.loss_bn))}${p.open ? "（進行中，之後還會變）" : ""}</div>` };
 }
-function lngRange(S, sel) {      // 目前的期間 → 月份索引（含頭尾）
+/* 目前的期間 → 月份索引（含頭尾）。「所選…前後」＝起點那個月往前 12 個月～終點那個月往後 24 個月：
+   段的起點是高點、終點是谷底；事件的起點和終點都是事件日。f＝{ t, t2 }（月份軸上的位置）或 null */
+function lngRange(S, f) {
   const n = S.months.length;
-  if (LNG_ST.range === "event" && sel && sel.t >= 0 && sel.t < n) { const m = Math.floor(sel.t); return [Math.max(0, m - 12), Math.min(n - 1, m + 24)]; }
+  if (LNG_ST.range === "event" && f && f.t >= 0 && f.t < n) return [Math.max(0, Math.floor(f.t) - 12), Math.min(n - 1, Math.floor(Math.min(n - 1, f.t2)) + 24)];
   if (LNG_ST.range === "20" || LNG_ST.range === "10") return [Math.max(0, n - Number(LNG_ST.range) * 12), n - 1];
   return [0, n - 1];
 }
+const lngRangeLabel = (f) => (!f ? "所選這一段前後" : f.kind === "ep" ? "所選這一段：高點前 1 年～谷底後 2 年" : "所選事件前 1 年～後 2 年");
 
-/* ── ② 事件明細 ── */
+/* ── ② 明細共用的小塊 ── */
+/* 四大市場同期變動（段與事件共用欄位定義 E.moves；mv＝那一段或那個事件的 moves） */
+function lngMoves(E, mv) {
+  mv = mv || {};
+  return h("div", { class: "lng-moves" }, E.moves.map((m) => h("div", { class: "lng-move", "data-m": m.id, title: (mv.why || {})[m.id] || null },
+    h("span", {}, m.name), fin(mv[m.id]) ? h("b", { class: dirClass(mv[m.id]) }, `${arrow(mv[m.id])} ${LNG_F.move(mv[m.id], m.unit)}`.trim()) : h("b", { class: "flat" }, "—"),
+    !fin(mv[m.id]) && (mv.why || {})[m.id] ? h("span", { class: "sub" }, mv.why[m.id]) : null)));
+}
+/* 外部估計清單：金額一定和範圍、出處等級放在一起；byEv 有給時（段的清單）每筆多寫它原本是哪個事件的估計 */
+function lngExtList(list, byEv) {
+  return h("ul", { class: "lng-ext" }, list.map((x) => h("li", {},
+    h("b", {}, fin(x.usd_bn) ? LNG_F.usd(x.usd_bn) : "沒有金額"),
+    x.range_bn ? h("span", { class: "sub" }, `（${LNG_F.usd(x.range_bn[0])}～${LNG_F.usd(x.range_bn[1])}）`) : null,
+    h("span", { class: "tag" }, `範圍：${x.scope_label || "見說明"}`),
+    h("span", { class: "tag" }, `出處等級：${x.quality_label || x.source_quality || "—"}`),
+    byEv && byEv[x.event] ? h("span", { class: "tag" }, `原本是「${byEv[x.event].name}」的估計`) : null,
+    h("p", {}, x.what),
+    h("p", { class: "lng-ext-s" }, x.period ? `統計期間：${x.period}。` : x.as_of ? `資料日期：${x.as_of}。` : "", "出處：",
+      x.url ? h("a", { href: x.url, target: "_blank", rel: "noopener" }, x.source) : x.source),
+    x.quote ? h("q", {}, x.quote) : null)));
+}
+const lngCalcList = (calc, lab) => {
+  const keys = Object.keys(lab).filter((k) => (calc || {})[k]);
+  return keys.length ? [h("h5", { class: "sub-h" }, "這些數字怎麼來的（來源與算式）"), h("ul", { class: "lng-calc" }, keys.map((k) => h("li", {}, h("b", {}, `${lab[k]}：`), calc[k])))] : [];
+};
+/* 主表與明細共用的幾種寫法（測試會照同樣的規則從 site.json 算期望值） */
+const LNG_EP = {
+  period: (p) => `${p.peak_date.slice(0, 7)} → ${p.trough_date.slice(0, 7)}`,
+  days: (p) => `${lngFix(p.days, 0)} 個交易日`,
+  rec: (p) => (p.recovered ? `${lngFix(p.recover_days, 0)} 個交易日收回` : "還沒收回（進行中）"),
+  names: (p, byEv) => {
+    const names = p.events.map((x) => (byEv[x.id] || {}).name).filter(Boolean);
+    return names.length ? `段內事件：${names.slice(0, LNG_EVN).join("、")}${names.length > LNG_EVN ? ` 等 ${names.length} 個` : ""}` : "事件庫裡沒有事件落在這一段";
+  },
+  twYi: (yi) => (fin(yi) ? `${yi > 0 ? "+" : ""}${LNG_F.twd(yi)}` : "—"),
+  low: (w) => (!w ? "沒有資料" : w.dd_pct === 0 ? "沒有跌破" : `−${LNG_F.pct(w.dd_pct)}${w.partial ? "（還沒滿 60 日）" : ""}`),
+};
+
+/* ── ② 事件明細（事件自己從事件日起算的兩個窗；算法沒有動） ── */
 function lngWinTable(e, tw) {
   const src = tw ? e.tw : e, w = src.w60, t = src.trough;
   if (!w || !t) return null;
@@ -417,28 +473,32 @@ function lngWinTable(e, tw) {
       h("tr", {}, h("td", {}, "最低收盤日"), h("td", { class: "n" }, day(w.low_date, w.day)), h("td", { class: "n" }, day(t.date, t.day))),
       h("tr", {}, h("td", {}, "有沒有收回"), h("td", { class: "n lng-wrap" }, w.partial ? "事件後還沒滿 60 個交易日" : h("span", { class: "sub" }, "只看 60 個交易日")), h("td", { class: "n lng-wrap" }, back)))));
 }
+/* act：{ ep（所在的段，沒有就是 null）, close(), goAxisEv(id) } */
 function lngDetail(S, e, act) {
-  const E = S.events, byId = act.byId, t = e.trough || {}, w = e.w60 || {};
+  const E = S.events, t = e.trough || {}, w = e.w60 || {};
   const t0 = lngT(S, e.date), inAxis = t0 >= 0 && t0 < S.months.length;
-  const box = h("div", { class: "lng-detail", "data-id": e.id });
+  const box = h("div", { class: "lng-detail lng-evd", "data-id": e.id });
   box.append(h("div", { class: "lng-d-h" },
-    h("h4", {}, e.rank ? `第 ${e.rank} 名　` : "", e.name),
+    h("h4", {}, e.name),
     h("span", { class: "sub" }, `${e.date}${e.approx ? "（概略日）" : ""}・${e.cat_name}・用的指數：${e.index_name}`)));
+  box.append(h("p", { class: "lng-d-note lng-evd-lead" }, act.ep
+    ? `下面是這個事件自己的數字，一律從事件日起算；和「${act.ep.name}」這一段從高點起算的數字不是同一件事，排名不用它們。${inAxis ? "兩張時間軸上的虛線＝這個事件的日期。" : ""}`
+    : `這個事件發生時，全球股市沒有從高點跌到 ${lngFix(E.params.ep_min * 100, 0)}%，所以不在任何一段裡、不排名。下面的數字一律從事件日起算。`));
   if (e.note) box.append(h("p", { class: "lng-d-note" }, e.note));
   if (e.src === "extra" && e.url) box.append(h("p", { class: "lng-d-src" }, "事件出處（補充事件）：", h("a", { href: e.url, target: "_blank", rel: "noopener" }, "原文"),
     `　等級 ${E.quality_label[e.source_quality] || e.source_quality || "—"}`, e.quote ? h("q", {}, e.quote) : null));
   box.append(h("div", { class: "lng-d-act" },
-    inAxis ? h("button", { class: "tool lng-go", type: "button", onclick: () => act.goAxis(e.id) }, "在時間軸上看（事件前 1 年～後 2 年）")
+    act.ep ? null : inAxis ? h("button", { class: "tool lng-go lng-go-ev", type: "button", onclick: () => act.goAxisEv(e.id) }, "在時間軸上看（事件前 1 年～後 2 年）")
       : h("span", { class: "lng-d-na" }, `這個事件早於 ${S.start}，兩張時間軸從 ${S.start.slice(0, 4)} 年開始，標不出來。`),
     e.has_table ? h("button", { class: "tool lng-open", type: "button",
       onclick: () => { window.cesSel = e.id; window.gotoTab("scenario", () => { window.scView = "casestudy"; }); } }, "打開研究表（事件研究）") : null,
-    h("button", { class: "tool", type: "button", onclick: () => act.select(null) }, "取消選取")));
+    h("button", { class: "tool lng-close", type: "button", onclick: () => act.close() }, "收起這個事件")));
   if (!e.ok) { box.append(h("p", { class: "lng-d-na" }, `全球股市的數字算不出來：${e.why || ""}`)); return box; }
   box.append(statTiles([
     { label: "事件前全球股市市值", value: h("span", { "data-f": "cap" }, LNG_F.sys(e.cap_pre_bn)), sub: `事件前收盤 ${e.pre_date}` },
-    { label: "影響市值（到谷底）", value: LNG_F.sys(t.loss_bn), sub: `跌 ${LNG_F.pct(t.dd_pct)}・占全球 GDP ${LNG_F.pct(t.gdp_pct)}`, tone: "ok" },
-    { label: "影響市值（60 日內）", value: LNG_F.sys(w.loss_bn), sub: `跌 ${LNG_F.pct(w.dd_pct)}・占全球 GDP ${LNG_F.pct(w.gdp_pct)}` },
-    { label: "台股影響市值（到谷底）", value: e.tw && e.tw.ok ? LNG_F.twd(e.tw.trough.loss_yi) : "—", sub: e.tw && e.tw.ok ? `加權指數跌 ${LNG_F.pct(e.tw.trough.dd_pct)}` : (e.tw || {}).why || "" },
+    { label: "影響市值（事件日起，到谷底）", value: LNG_F.sys(t.loss_bn), sub: `跌 ${LNG_F.pct(t.dd_pct)}・占全球 GDP ${LNG_F.pct(t.gdp_pct)}`, tone: "ok" },
+    { label: "影響市值（事件日起 60 日內）", value: LNG_F.sys(w.loss_bn), sub: `跌 ${LNG_F.pct(w.dd_pct)}・占全球 GDP ${LNG_F.pct(w.gdp_pct)}` },
+    { label: "台股影響市值（事件日起，到谷底）", value: e.tw && e.tw.ok ? LNG_F.twd(e.tw.trough.loss_yi) : "—", sub: e.tw && e.tw.ok ? `加權指數跌 ${LNG_F.pct(e.tw.trough.dd_pct)}` : (e.tw || {}).why || "" },
   ]));
   if (e.why) box.append(h("p", { class: "lng-d-na" }, e.why));
   if (t.open) box.append(h("p", { class: "ces-warn lng-open-warn" }, "這個事件還沒收回到事件前的水準，也還沒看滿 3 年：到谷底的數字之後還會變。"));
@@ -446,37 +506,97 @@ function lngDetail(S, e, act) {
   if (e.tw && e.tw.ok) two.append(h("div", {}, lngWinTable(e, true), h("p", { class: "note" }, `事件前台股市值 ${LNG_F.twd(e.tw.cap_pre_yi)}（事件前收盤 ${e.tw.pre_date}）。`)));
   else two.append(h("p", { class: "lng-d-na" }, `台股：${(e.tw || {}).why || "算不出來"}`));
   box.append(two);
-  // 四大市場同期變動
-  const mv = e.moves || {};
-  box.append(h("h5", { class: "sub-h" }, `四大市場同期變動（事件後第 ${E.params.win} 個交易日的收盤，相對事件前收盤）`),
-    h("div", { class: "lng-moves" }, E.moves.map((m) => h("div", { class: "lng-move", title: (mv.why || {})[m.id] || null },
-      h("span", {}, m.name), fin(mv[m.id]) ? h("b", { class: dirClass(mv[m.id]) }, `${arrow(mv[m.id])} ${LNG_F.move(mv[m.id], m.unit)}`.trim()) : h("b", { class: "flat" }, "—"),
-      !fin(mv[m.id]) && (mv.why || {})[m.id] ? h("span", { class: "sub" }, mv.why[m.id]) : null))));
-  // 外部估計
-  if ((e.ext || []).length) {
-    box.append(h("h5", { class: "sub-h" }, `外部估計 ${e.ext.length} 筆（統計期間與範圍各不相同，只能並列參考，不能和系統估計直接比）`),
-      h("ul", { class: "lng-ext" }, e.ext.map((x) => h("li", {},
-        h("b", {}, fin(x.usd_bn) ? LNG_F.usd(x.usd_bn) : "沒有金額"),
-        x.range_bn ? h("span", { class: "sub" }, `（${LNG_F.usd(x.range_bn[0])}～${LNG_F.usd(x.range_bn[1])}）`) : null,
-        h("span", { class: "tag" }, `範圍：${x.scope_label || "見說明"}`),
-        h("span", { class: "tag" }, `出處等級：${x.quality_label || x.source_quality || "—"}`),
-        h("p", {}, x.what),
-        h("p", { class: "lng-ext-s" }, x.period ? `統計期間：${x.period}。` : x.as_of ? `資料日期：${x.as_of}。` : "", "出處：",
-          x.url ? h("a", { href: x.url, target: "_blank", rel: "noopener" }, x.source) : x.source),
-        x.quote ? h("q", {}, x.quote) : null))));
-  } else box.append(h("p", { class: "lng-d-na" }, "外部估計：沒有查到。"));
-  // 同一段的其他事件
-  if ((e.siblings || []).length) {
-    box.append(h("h5", { class: "sub-h" }, `同一段行情的其他事件（谷底日相同，${e.siblings.length} 個；這一段只算在「${e.name}」名下）`),
-      h("ul", { class: "lng-sib" }, e.siblings.map((id) => byId[id]).filter(Boolean).map((s) => h("li", {}, `${s.date}　${s.name}`,
-        h("span", { class: "sub" }, s.trough ? `從這天起算：跌 ${LNG_F.pct(s.trough.dd_pct)}、${LNG_F.sys(s.trough.loss_bn)}` : "")))));
+  box.append(h("h5", { class: "sub-h" }, `四大市場同期變動（事件後第 ${E.params.win} 個交易日的收盤，相對事件前收盤）`), lngMoves(E, e.moves));
+  if ((e.ext || []).length) box.append(h("h5", { class: "sub-h" }, `外部估計 ${e.ext.length} 筆（統計期間與範圍各不相同，只能並列參考，不能和系統估計直接比）`), lngExtList(e.ext, null));
+  else box.append(h("p", { class: "lng-d-na" }, "外部估計：沒有查到。"));
+  box.append(...lngCalcList(e.calc, { cap: "事件前全球市值", w60: "60 日內", trough: "到谷底", gdp: "占全球 GDP", tw: "台股" }));
+  if ((E.rules_event || []).length) box.append(moreBox(`事件明細怎麼算的（${E.rules_event.length} 條規則）`, h("ul", { class: "lng-notes" }, E.rules_event.map((x) => h("li", {}, x)))));
+  return box;
+}
+/* 事件表（段內事件表與「其他事件」表共用同一種列）：cols＝後兩欄 [{ k, label, sub, cell(e, x) }]；rows＝[{ e, x }]（x＝段內事件的 before／after，其他事件沒有）
+   點一列在下面展開事件明細（openId＝目前點開的事件） */
+function lngEvTable(S, kind, cols, rows, openId, act) {
+  const body = h("tbody", {});
+  for (const { e, x } of rows) {
+    const on = e.id === openId;
+    body.append(h("tr", { class: `lng-evt-r${on ? " lng-on" : ""}`, "data-id": e.id, onclick: (ev) => { if (!ev.target.closest("a")) act.openEvent(e.id); } },
+      h("td", { class: "lng-e-dt" }, e.date, e.approx ? h("span", { class: "sub" }, "概略日") : null),
+      h("td", { class: "lng-e-nm" }, h("button", { class: "rowbtn", type: "button", "aria-expanded": String(on) }, e.name)),
+      h("td", { class: "lng-e-cat" }, e.cat_name),
+      cols.map((c) => h("td", { class: `n lng-e-v lng-e-${c.k}`, "data-l": c.label, "data-f": c.k }, c.cell(e, x)))));
+    if (on) body.append(h("tr", { class: "lng-evdet" }, h("td", { colspan: 3 + cols.length }, lngDetail(S, e, act.detail(e)))));
   }
-  // 每個數字怎麼來的（後端產生的計算說明）
-  const calc = e.calc || {};
-  const lab = { cap: "事件前全球市值", w60: "60 日內", trough: "到谷底", gdp: "占全球 GDP", tw: "台股" };
-  const keys = Object.keys(lab).filter((k) => calc[k]);
-  if (keys.length) box.append(h("h5", { class: "sub-h" }, "這些數字怎麼來的（來源與算式）"),
-    h("ul", { class: "lng-calc" }, keys.map((k) => h("li", {}, h("b", {}, `${lab[k]}：`), calc[k]))));
+  return h("div", { class: "tbl-wrap" }, h("table", { class: `data lng-evt lng-${kind}` },
+    h("thead", {}, h("tr", {}, h("th", {}, "日期"), h("th", {}, "事件"), h("th", {}, "類別"),
+      cols.map((c) => h("th", { class: "n" }, c.label, c.sub ? h("span", { class: "sub" }, c.sub) : null)))), body));
+}
+
+/* ── ② 一段的明細 ── act：{ byEv, inAxis（高點在不在月份軸上）, goAxis(id), select(id), openEvent(id), detail(e), evOpen } */
+function lngEpDetail(S, p, act) {
+  const E = S.events, byEv = act.byEv, tw = p.tw || {};
+  const box = h("div", { class: "lng-detail lng-epd", "data-id": p.id });
+  box.append(h("div", { class: "lng-d-h" },
+    h("h4", {}, `第 ${p.rank} 名　${p.name}`),
+    h("span", { class: "sub" }, `高點 ${p.peak_date} → 谷底 ${p.trough_date}・用的指數：${p.index_name}・${p.named ? "段名是人工命名" : "還沒有人工命名，名稱由系統依日期與跌幅自動產生"}`)));
+  if (p.open) box.append(h("p", { class: "ces-warn lng-open-warn" }, "這一段還在進行中：全球股市還沒回到高點，谷底只是到目前為止的最低點，跌幅、蒸發市值、名次與這一段的代碼之後都還會變。"));
+  if ((p.calc || {}).nest) box.append(h("p", { class: "lng-d-note lng-nest-note" }, h("span", { class: "tag sec" }, "前一段回升途中"), " ", p.calc.nest));
+  box.append(h("div", { class: "lng-d-act" },
+    act.inAxis ? h("button", { class: "tool lng-go", type: "button", onclick: () => act.goAxis(p.id) }, "在時間軸上看（高點前 1 年～谷底後 2 年）")
+      : h("span", { class: "lng-d-na" }, `這一段的高點早於 ${S.start}，兩張時間軸從 ${S.start.slice(0, 4)} 年開始，標不出來。`),
+    h("button", { class: "tool lng-unsel", type: "button", onclick: () => act.select(null) }, "收起這一段")));
+  const recCal = p.recovered ? lngCal(p.peak_date, p.recover_date) : null;
+  box.append(statTiles([
+    { label: "高點那天的全球股市市值", value: h("span", { "data-p": "cap" }, LNG_F.sys(p.cap_peak_bn)), sub: `高點 ${p.peak_date}` },
+    { label: "蒸發市值（高點 → 谷底）", value: h("span", { "data-p": "loss" }, LNG_F.sys(p.loss_bn)), sub: `跌 ${LNG_F.pct(p.dd_pct)}・占全球 GDP ${LNG_F.pct(p.gdp_pct)}`, tone: "ok" },
+    { label: "多久跌到谷底", value: h("span", { "data-p": "days" }, LNG_EP.days(p)), sub: `${lngDur(p.cal_days)}・谷底 ${p.trough_date}` },
+    { label: "多久收回高點", value: h("span", { "data-p": "rec" }, p.recovered ? `${lngFix(p.recover_days, 0)} 個交易日` : "還沒收回"),
+      sub: p.recovered ? `${lngDur(recCal)}・${p.recover_date} 回到高點` : "進行中，之後還會變", tone: p.open ? "warn" : null },
+    { label: "台股同期（加權指數）", value: h("span", { "data-p": "tw-chg" }, tw.ok ? `${lngSg(tw.chg_pct, 2)}%` : "—"),
+      sub: tw.ok ? (fin(tw.chg_yi) ? `台股市值${tw.chg_yi < 0 ? "減少" : "增加"} ${LNG_F.twd(Math.abs(tw.chg_yi))}` : "金額算不出來（原因見下）") : "沒有資料（原因見下）" },
+  ]));
+  if (p.why) box.append(h("p", { class: "lng-d-na" }, p.why));
+  // 高點／谷底／收回：日期與收盤（用那個指數原本的點數，查得到；1988 年底以前另外說明接軌後的值）
+  const raw = (v) => lngFix(v, 2);
+  box.append(h("div", { class: "tbl-wrap" }, h("table", { class: "data lng-pts" },
+    h("thead", {}, h("tr", {}, h("th", {}, ""), h("th", {}, "日期"), h("th", { class: "n" }, `${p.index_name} 收盤`), h("th", { class: "lng-wrap" }, "從高點起算"))),
+    h("tbody", {},
+      h("tr", {}, h("td", {}, "高點"), h("td", { "data-p": "peak" }, p.peak_date), h("td", { class: "n", "data-p": "peak-c" }, raw(p.peak_raw)), h("td", { class: "lng-wrap" }, "到那天為止的最高收盤")),
+      h("tr", {}, h("td", {}, "谷底"), h("td", { "data-p": "trough" }, p.trough_date), h("td", { class: "n", "data-p": "trough-c" }, raw(p.trough_raw)),
+        h("td", { class: "lng-wrap" }, `第 ${lngFix(p.days, 0)} 個交易日（${lngFix(p.cal_days, 0)} 個日曆天），跌 ${LNG_F.pct(p.dd_pct)}`)),
+      p.recovered
+        ? h("tr", {}, h("td", {}, "收回"), h("td", { "data-p": "recover" }, p.recover_date), h("td", { class: "n" }, `回到 ${raw(p.peak_raw)} 以上`),
+          h("td", { class: "lng-wrap" }, `第 ${lngFix(p.recover_days, 0)} 個交易日（${lngFix(recCal, 0)} 個日曆天）`))
+        : h("tr", {}, h("td", {}, "收回"), h("td", { colspan: 3, class: "lng-wrap", "data-p": "recover" }, "還沒收回（進行中）"))))));
+  if (p.peak_raw !== p.peak_close) box.append(h("p", { class: "note" },
+    `${E.params.splice.date} 以前用 ${p.index_name}。為了和之後的 MSCI ACWI 接成一條線，整條乘上 ${E.params.splice.k}：接軌後高點 ${raw(p.peak_close)}、谷底 ${raw(p.trough_close)}。跌幅不受影響。`));
+  // 台股同期、四大市場同期
+  const two = h("div", { class: "lng-two" });
+  if (tw.ok) {
+    two.append(h("div", {}, h("div", { class: "tbl-wrap" }, h("table", { class: "data lng-win lng-twp" },
+      h("thead", {}, h("tr", {}, h("th", {}, "台股同期（加權指數）"), h("th", { class: "n" }, "全球高點日 → 全球谷底日"))),
+      h("tbody", {},
+        h("tr", {}, h("td", {}, "收盤"), h("td", { class: "n lng-wrap" }, `${raw(tw.peak_close)} → ${raw(tw.trough_close)}`, h("span", { class: "sub" }, `${tw.peak_date} → ${tw.trough_date}`))),
+        h("tr", {}, h("td", {}, "漲跌"), h("td", { class: "n", "data-p": "tw-pct" }, `${lngSg(tw.chg_pct, 2)}%`)),
+        h("tr", {}, h("td", {}, "高點那天的台股市值"), h("td", { class: "n", "data-p": "tw-cap" }, LNG_F.twd(tw.cap_peak_yi))),
+        h("tr", {}, h("td", {}, "台股市值變動"), h("td", { class: "n", "data-p": "tw-yi" }, LNG_EP.twYi(tw.chg_yi)))))),
+    tw.why ? h("p", { class: "note" }, tw.why) : null));
+  } else two.append(h("p", { class: "lng-d-na" }, `台股同期：${tw.why || "算不出來"}`));
+  two.append(h("div", {}, h("h5", { class: "sub-h lng-mv-h" }, "四大市場同期變動（全球高點日的收盤 → 全球谷底日的收盤）"), lngMoves(E, p.moves)));
+  box.append(two);
+  // 段內事件
+  const lead = E.params.ep_lead_days;
+  if (p.events.length) {
+    box.append(h("h5", { class: "sub-h" }, `這一段裡的事件（${p.events.length} 個：事件日落在高點前 ${lead} 天～谷底日）`),
+      h("p", { class: "lng-d-note" }, "列在這裡只表示日期落在這一段裡，不代表下跌由它造成。點一列看這個事件自己的明細。"),
+      lngEvTable(S, "in", [
+        { k: "before", label: "事件前已跌", sub: "高點 → 事件前收盤", cell: (e, x) => (x.lead_in ? h("span", { class: "pill pill-neutral" }, "高點之前") : LNG_F.pct(x.before_pct)) },
+        { k: "after", label: "事件後到谷底再跌", sub: "事件前收盤 → 谷底", cell: (e, x) => LNG_F.pct(x.after_pct) },
+      ], p.events.map((x) => ({ e: byEv[x.id], x })).filter((r) => r.e), act.evOpen, act));
+  } else box.append(h("p", { class: "lng-d-na lng-noev" }, `這一段裡的事件：事件庫裡沒有事件的日期落在這一段（高點前 ${lead} 天～谷底日）。`));
+  // 外部估計
+  if ((p.ext || []).length) box.append(h("h5", { class: "sub-h" }, `外部估計 ${p.ext.length} 筆（都是針對段內個別事件、各自的期間與範圍估的，不是這一整段的估計；只能並列參考，不能和系統估計直接比）`), lngExtList(p.ext, byEv));
+  else box.append(h("p", { class: "lng-d-na" }, "外部估計：沒有查到。"));
+  box.append(...lngCalcList(p.calc, { index: "用的指數", dd: "跌幅", recover: "收回", cap: "高點全球市值", loss: "蒸發市值", gdp: "占全球 GDP", nest: "為什麼另算一段", tw: "台股同期", moves: "四大市場同期" }));
   return box;
 }
 
@@ -535,30 +655,42 @@ function lngNums(S, rows, label) {
 TABS.long = lazyTab("long", (root) => {
   const S = GFD.longview;
   const title = "時間軸：四大市場、重大事件、台股";
-  if (!S || !S.months || !S.months.length || !S.events || !S.tw) {
+  if (!S || !S.months || !S.months.length || !S.events || !S.events.episodes || !S.tw) {
     root.replaceChildren(tabHead(title),
       h("p", { class: "empty" }, "時間軸還沒有資料（先執行 python3 -m gfd.longview --build，或 python3 gfd.py analyze）。"));
     return;
   }
-  const E = S.events, byId = {};
-  for (const e of E.list) byId[e.id] = e;
+  const E = S.events, byEv = {}, byEp = {};
+  for (const e of E.list) byEv[e.id] = e;
+  for (const p of E.episodes) byEp[p.id] = p;
+  const nM = S.months.length, pctMin = lngFix(E.params.ep_min * 100, 0);
   if (LNG_ST.range == null) LNG_ST.range = store.get("lng:range", "all");
-  if (!LNG_RANGES.some(([k]) => k === LNG_ST.range) || (LNG_ST.range === "event" && !LNG_ST.sel)) LNG_ST.range = "all";
   if (LNG_ST.sort == null) LNG_ST.sort = store.get("lng:sort", "loss");
   if (!E.orders[LNG_ST.sort]) LNG_ST.sort = "loss";
   if (LNG_ST.on == null) LNG_ST.on = store.get("lng:on", {}) || {};
-  if (LNG_ST.sel && !byId[LNG_ST.sel]) LNG_ST.sel = null;
+  if (LNG_ST.sel && !byEp[LNG_ST.sel]) LNG_ST.sel = null;
+  if (LNG_ST.ev && (!byEv[LNG_ST.ev] || (byEv[LNG_ST.ev].episode && byEv[LNG_ST.ev].episode !== LNG_ST.sel))) LNG_ST.ev = null;
   const marks = lngMarks(S);
-  const selMark = () => (LNG_ST.sel && byId[LNG_ST.sel].ok ? { ...lngMark(S, byId[LNG_ST.sel]), isSel: true } : null);
-  const selInAxis = () => { const m = selMark(); return !!m && m.t >= 0 && m.t < S.months.length; };
+  const selEp = () => (LNG_ST.sel ? byEp[LNG_ST.sel] : null);
+  const openEv = () => (LNG_ST.ev ? byEv[LNG_ST.ev] : null);
+  const onAxis = (iso) => { const t = lngT(S, iso); return t >= 0 && t < nM; };
+  /* 「所選…前後」那顆期間鈕跟著誰：被選的段，或點開的「其他事件」（不在任何一段裡的）；兩個都有時跟最近動的那一個 */
+  function focus() {
+    const p = selEp(), e = openEv() && !openEv().episode ? openEv() : null;
+    const pick = LNG_ST.focus === "ev" ? (e || p) : (p || e);
+    if (!pick) return null;
+    return pick === p ? { kind: "ep", t: lngT(S, p.peak_date), t2: lngT(S, p.trough_date) } : { kind: "ev", t: lngT(S, e.date), t2: lngT(S, e.date) };
+  }
+  const focusOk = () => { const f = focus(); return !!f && f.t >= 0 && f.t < nM; };
+  if (!LNG_RANGES.some(([k]) => k === LNG_ST.range) || (LNG_ST.range === "event" && !focusOk())) LNG_ST.range = "all";
   const onToggle = (key, on) => { LNG_ST.on[key] = on; store.set("lng:on", LNG_ST.on); };
 
   root.replaceChildren(tabHead(title,
-    `${S.start}～${S.end} 的月資料放在同一條時間軸上；重大事件從 ${E.params.since.slice(0, 4)} 年起，共 ${E.n} 個、歸成 ${E.n_main} 段行情，依影響市值排序。選了事件之後，兩張時間軸都會標出它。`));
+    `${S.start}～${S.end} 的月資料放在同一條時間軸上。重大事件從 ${E.params.since.slice(0, 4)} 年起：先由全球股市本身定出每一段下跌（收盤從高點跌 ${pctMin}% 以上，共 ${E.n_ep} 段），依蒸發市值排序，再把 ${E.n} 個事件掛進所在的那一段。選了一段之後，兩張時間軸都會標出它。`));
   const g = h("div", { class: "grid" });
   root.append(g);
 
-  // 兩張時間軸（① ③）共用：期間、被選事件
+  // 兩張時間軸（① ③）共用：期間、被選的段、點開的事件
   const charts = [];
   function makeChart(id, label, rowsOf) {
     const chips = h("div", { class: "chips lng-range", role: "group", "aria-label": "期間" });
@@ -567,23 +699,35 @@ TABS.long = lazyTab("long", (root) => {
     const info = h("div", { class: "lng-info", role: "status", "aria-live": "polite" },
       h("p", { class: "muted" }, "滑過或點圖上任一個月，看那個月每條線的數字（鍵盤：先點圖，再按左右方向鍵逐月移動）。"));
     const drawChips = () => chips.replaceChildren(h("span", { class: "lab" }, "期間"), ...LNG_RANGES.map(([k, lab]) => {
-      const off = k === "event" && !selInAxis();
+      const off = k === "event" && !focusOk();
       return h("button", { class: "chip", type: "button", "aria-pressed": String(k === LNG_ST.range), "data-r": k, disabled: off,
-        title: off ? "先在下面的事件表選一個 1990 年以後的事件" : null, onclick: () => setRange(k) }, lab);
+        title: off ? `先在下面的表選一段（或點開一個事件），而且要在 ${S.start.slice(0, 4)} 年以後` : null, onclick: () => setRange(k) }, k === "event" ? lngRangeLabel(focusOk() ? focus() : null) : lab);
     }));
     const drawNote = () => {
-      const e = LNG_ST.sel ? byId[LNG_ST.sel] : null;
-      if (!e) { note.replaceChildren(); note.hidden = true; return; }
+      const p = selEp(), e = openEv();
+      if (!p && !e) { note.replaceChildren(); note.hidden = true; return; }
       note.hidden = false;
-      const m = selMark(), [i0, i1] = lngRange(S, m);
-      const where = !m || m.t < 0 ? `早於 ${S.start}，這張圖標不出來` : m.t < i0 || m.t >= i1 + 1 ? "不在目前的期間裡（換成「全期」或「所選事件前 1 年～後 2 年」就看得到）"
-        : `直線＝事件日${e.trough && e.trough.date ? `，底色＝到谷底日 ${e.trough.date}` : "（沒有跌破事件前收盤，沒有底色）"}`;
-      note.replaceChildren(h("i", { class: "lng-selsw", "aria-hidden": "true" }), h("b", {}, `所選事件：${e.rank ? `第 ${e.rank} 名　` : ""}${e.name}（${e.date}）`), `　${where}　`,
-        h("button", { class: "tool", type: "button", onclick: () => select(null) }, "取消選取"));
+      const [i0, i1] = lngRange(S, focus());
+      const out = "不在目前的期間裡（換成「全期」就看得到）";
+      const kids = [];
+      if (p) {
+        const t = lngT(S, p.peak_date), t2 = lngT(S, p.trough_date);
+        const where = t < 0 ? `高點早於 ${S.start}，這張圖標不出來` : t2 < i0 || t >= i1 + 1 ? out : `直線＝高點日，底色＝高點到谷底${p.open ? "（進行中，谷底之後還會變）" : ""}`;
+        kids.push(h("span", { class: "lng-sn" }, h("i", { class: "lng-selsw", "aria-hidden": "true" }), h("b", {}, `所選的段：第 ${p.rank} 名　${p.name}（${p.peak_date} → ${p.trough_date}）`), `　${where}`));
+      }
+      if (e) {
+        const t = lngT(S, e.date);
+        const where = t < 0 ? `早於 ${S.start}，這張圖標不出來` : t < i0 || t >= i1 + 1 ? out : "虛線＝事件日";
+        kids.push(h("span", { class: "lng-sn" }, h("i", { class: "lng-selsw lng-selsw-ev", "aria-hidden": "true" }), h("b", {}, `點開的事件：${e.name}（${e.date}）`), `　${where}`));
+      }
+      kids.push(h("button", { class: "tool", type: "button", onclick: () => clearAll() }, "取消選取"));
+      note.replaceChildren(...kids);
     };
     const render = () => {
-      const m = selMark(), [i0, i1] = lngRange(S, m);
-      lngPanels(plot, { S, i0, i1, rows: rowsOf(), marks, sel: m, info, label, onPick: (eid) => select(eid), onToggle });
+      const p = selEp(), e = openEv(), [i0, i1] = lngRange(S, focus());
+      lngPanels(plot, { S, i0, i1, rows: rowsOf(), marks, info, label, onPick: (pid) => select(pid), onToggle,
+        sel: p ? { ...lngMark(S, p), isSel: true } : null,
+        evline: e ? { id: e.id, t: lngT(S, e.date), name: e.name, date: e.date } : null });
     };
     const c = { id, chips, note, plot, info, drawChips, drawNote, render };
     charts.push(c);
@@ -591,30 +735,48 @@ TABS.long = lazyTab("long", (root) => {
     return c;
   }
   function refreshCharts() { for (const c of charts) { c.drawChips(); c.drawNote(); if (c.plot._render) c.plot._render(); } }
+  /* 表格整個重畫：用鍵盤點的話把焦點放回同一列 */
+  function redraw() {
+    const a = document.activeElement, tr = a && c2.el.contains(a) ? a.closest("tr[data-id]") : null;
+    const back = tr ? `tr.${tr.classList[0]}[data-id="${tr.dataset.id}"] .rowbtn` : null;
+    if (LNG_ST.range === "event" && !focusOk()) LNG_ST.range = store.get("lng:range", "all");
+    drawTable(); drawOthers();
+    if (back) { const b = c2.el.querySelector(back); if (b) b.focus(); }
+    refreshCharts();
+  }
   function setRange(k) {
     LNG_ST.range = k;
     if (k !== "event") store.set("lng:range", k);
     refreshCharts();
   }
-  function select(id) {
-    LNG_ST.sel = id && id !== LNG_ST.sel ? id : null;     // 再點一次同一個事件＝取消選取
-    if (!LNG_ST.sel && LNG_ST.range === "event") LNG_ST.range = store.get("lng:range", "all");
-    if (LNG_ST.sel && LNG_ST.range === "event" && !selInAxis()) LNG_ST.range = store.get("lng:range", "all");
-    if (LNG_ST.sel && !LNG_ST.all && E.orders[LNG_ST.sort].indexOf(LNG_ST.sel) >= LNG_FIRST) LNG_ST.all = true;
-    const back = id && tblHost.contains(document.activeElement) ? id : null;     // 表格整個重畫：用鍵盤點的話把焦點放回同一列
-    drawTable();
-    if (back) { const b = tblHost.querySelector(`tr.lng-ev-r[data-id="${back}"] .rowbtn`); if (b) b.focus(); }
-    refreshCharts();
+  function select(id) {                 // 選一段；再點一次同一段＝收起
+    LNG_ST.sel = id && id !== LNG_ST.sel ? id : null;
+    if (LNG_ST.ev && byEv[LNG_ST.ev].episode) LNG_ST.ev = null;      // 原本點開的段內事件跟著收起
+    if (LNG_ST.sel) LNG_ST.focus = "ep";
+    redraw();
   }
+  function openEvent(id) {              // 點開一個事件（段內的，或「其他事件」表裡的）；再點一次＝收起
+    LNG_ST.ev = id && id !== LNG_ST.ev ? id : null;
+    if (LNG_ST.ev) LNG_ST.focus = byEv[id].episode ? "ep" : "ev";
+    redraw();
+  }
+  function clearAll() { LNG_ST.sel = null; LNG_ST.ev = null; redraw(); }
   function goAxis(id) {
-    LNG_ST.sel = id; LNG_ST.range = "event";
-    drawTable(); refreshCharts();
+    LNG_ST.sel = id; LNG_ST.focus = "ep"; LNG_ST.range = "event";
+    redraw();
     jumpTo(c1.el);
   }
+  function goAxisEv(id) {
+    LNG_ST.ev = id; LNG_ST.focus = "ev"; LNG_ST.range = "event";
+    redraw();
+    jumpTo(c1.el);
+  }
+  const act = { byEv, goAxis, goAxisEv, select, openEvent,
+    detail: (e) => ({ ep: e.episode ? byEp[e.episode] : null, close: () => openEvent(e.id), goAxisEv }) };
 
   // ① 四大市場
   const c1 = card({ title: "① 四大市場：股市、債市、匯市、商品", span: 12,
-    sub: `四列共用同一條時間軸（${S.start} 起，月資料）。最上面一排帶數字的圓圈＝影響市值前 ${LNG_TOPN} 名的事件（數字是名次），點圓圈選那個事件。圖例可以點，開關一條線。` });
+    sub: `四列共用同一條時間軸（${S.start} 起，月資料）。最上面一排帶數字的圓圈＝蒸發市值前 ${LNG_TOPN} 名的段：圓圈在高點那個月，數字是名次，點圓圈選那一段。圖例可以點，開關一條線。` });
   c1.el.classList.add("lng-card"); c1.el.id = "lng-markets";
   const ch1 = makeChart("markets", "四大市場時間軸", () => lngMarketRows(S));
   c1.tools.append(ch1.chips);
@@ -622,66 +784,79 @@ TABS.long = lazyTab("long", (root) => {
     h("p", { class: "note lng-basis" }, S.basis_note, " 股市與商品用對數軸（同樣的垂直距離＝同樣的漲跌倍數）；匯市往上＝美元升值；債市是殖利率（%），不指數化。"),
     lngNums(S, lngMarketRows(S), "看數字（每年 12 月與最新一個月）"));
 
-  // ② 重大事件
-  const c2 = card({ title: `② 重大事件：依影響市值排序（${E.n_main} 段行情）`, span: 12,
-    sub: `影響市值＝事件前全球股市市值 × 全球股市跌幅（每個事件都用同一套算法）。每週討論一個，週次＝名次。點一列看明細，兩張時間軸會標出那個事件。` });
+  // ② 重大事件：一列一段
+  const c2 = card({ title: `② 重大事件：${E.params.since.slice(0, 4)} 年起全球股市的每一段下跌，依蒸發市值排序（${E.n_ep} 段）`, span: 12,
+    sub: "蒸發市值＝高點那天的全球股市市值 × 這一段的跌幅。每週討論一段，週次＝名次。點一列看明細與這一段裡的事件，兩張時間軸會標出這一段。" });
   c2.el.classList.add("lng-card"); c2.el.id = "lng-events";
   const sortChips = h("div", { class: "chips lng-sort", role: "group", "aria-label": "排序" });
-  const tblHost = h("div", { class: "lng-ev-host" });
-  const moreBtn = h("button", { class: "tool lng-all", type: "button", onclick: () => { LNG_ST.all = !LNG_ST.all; drawTable(); } });
+  const tblHost = h("div", { class: "lng-ep-host" });
   const today = new Date(), iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  const isThisWeek = (e) => { if (!e.week_start) return false; const a = new Date(`${e.week_start}T00:00:00`), b = new Date(a); b.setDate(b.getDate() + 7); return iso(today) >= iso(a) && iso(today) < iso(b); };
+  const isThisWeek = (p) => { if (!p.week_start) return false; const a = new Date(`${p.week_start}T00:00:00`), b = new Date(a); b.setDate(b.getDate() + 7); return iso(today) >= iso(a) && iso(today) < iso(b); };
   const sched = E.schedule || {};
   function drawTable() {
     const key = LNG_ST.sort, order = E.orders[key] || [];
-    const list = LNG_ST.all ? order : order.slice(0, LNG_FIRST);
     sortChips.replaceChildren(h("span", { class: "lab" }, "排序"), ...LNG_SORTS.map(([k, lab]) => h("button", { class: "chip", type: "button", "aria-pressed": String(k === key), "data-s": k,
       onclick: () => { LNG_ST.sort = k; store.set("lng:sort", k); drawTable(); } }, lab)));
-    const barKey = key === "gdp" ? "gdp" : key === "loss60" ? "loss60" : "loss";
-    const val = { loss: (e) => (e.trough || {}).loss_bn, gdp: (e) => (e.trough || {}).gdp_pct, loss60: (e) => (e.w60 || {}).loss_bn };
-    const max = Math.max(1e-9, ...order.map((id) => val[barKey](byId[id]) || 0));
-    const cell = (k, text, e, lbl) => h("td", { class: `n lng-c-${k}`, "data-l": lbl }, h("span", { class: "lng-num" }, text),
-      k === barKey ? h("span", { class: "lng-bar", "data-k": k, "aria-hidden": "true" }, h("i", { style: `width:${(100 * (val[k](e) || 0) / max).toFixed(1)}%` })) : null);
+    const barKey = key === "date" ? "loss" : key;       // 長條畫在目前排序的那一欄（依日期排時畫在蒸發市值欄）
+    const val = { loss: (p) => p.loss_bn, gdp: (p) => p.gdp_pct, dd: (p) => p.dd_pct };
+    const max = Math.max(1e-9, ...order.map((id) => val[barKey](byEp[id]) || 0));
+    const cell = (k, text, p, lbl) => h("td", { class: `n lng-c-${k}`, "data-l": lbl }, h("span", { class: "lng-num", "data-f": k }, text),
+      k === barKey ? h("span", { class: "lng-bar", "data-k": k, "aria-hidden": "true" }, h("i", { style: `width:${(100 * (val[k](p) || 0) / max).toFixed(1)}%` })) : null);
     const body = h("tbody", {});
-    for (const id of list) {
-      const e = byId[id], t = e.trough || {}, w = e.w60 || {}, on = id === LNG_ST.sel, x = e.ext_max;
-      const tr = h("tr", { class: `lng-ev-r${on ? " lng-on" : ""}`, "data-id": id, onclick: (ev) => { if (!ev.target.closest("a")) select(id); } },
-        h("td", { class: "n lng-c-rk" }, h("b", {}, String(e.rank ?? "—")),
-          e.done ? h("span", { class: "pill pill-neutral" }, "已討論")
-            : sched.start && e.week ? h("span", { class: "sub" }, `第 ${e.week} 週`, e.week_start ? `・${e.week_start.slice(5)} 起` : "", isThisWeek(e) ? h("span", { class: "pill pill-warn" }, "本週") : null) : null),
-        h("td", { class: "lng-c-dt" }, e.date, e.approx ? h("span", { class: "sub" }, "概略日") : null),
-        h("td", { class: "lng-c-ev" }, h("button", { class: "rowbtn", type: "button", "aria-expanded": String(on) }, e.name),
-          h("span", { class: "sub" }, e.cat_name, (e.siblings || []).length ? `・同段另有 ${e.siblings.length} 個事件` : "",
-            t.open ? "・尚未收回，之後還會變" : t.capped ? "・3 年內沒有收回" : "")),
-        e.ok ? h("td", { class: "n lng-c-dd", "data-l": "跌幅" }, LNG_F.pct(t.dd_pct), h("span", { class: "sub" }, t.date ? `谷底 ${t.date}` : "沒有跌破")) : h("td", { class: "lng-c-dd lng-wrap", "data-l": "跌幅" }, `算不出來：${e.why || ""}`),
-        cell("loss", LNG_F.tn(t.loss_bn), e, "影響市值（兆）"),
-        cell("gdp", LNG_F.pct(t.gdp_pct), e, "占 GDP"),
-        cell("loss60", LNG_F.tn(w.loss_bn), e, "60 日內（兆）"),
+    for (const id of order) {
+      const p = byEp[id], on = id === LNG_ST.sel, x = p.ext_max;
+      const tr = h("tr", { class: `lng-ep-r${on ? " lng-on" : ""}`, "data-id": id, onclick: (ev) => { if (!ev.target.closest("a")) select(id); } },
+        h("td", { class: "n lng-c-rk" }, h("b", {}, String(p.rank)),
+          p.done ? h("span", { class: "pill pill-neutral" }, "已討論")
+            : (sched.start || p.week !== p.rank) && p.week ? h("span", { class: "sub lng-wk" }, `第 ${p.week} 週`, p.week_start ? `・${p.week_start.slice(5)} 起` : "", isThisWeek(p) ? h("span", { class: "pill pill-warn" }, "本週") : null) : null),
+        h("td", { class: "lng-c-dt" }, h("span", { class: "lng-num", "data-f": "period" }, LNG_EP.period(p)), p.open ? h("span", { class: "pill pill-warn lng-open-pill" }, "進行中") : null),
+        h("td", { class: "lng-c-ev" }, h("button", { class: "rowbtn", type: "button", "aria-expanded": String(on) }, p.name),
+          p.depth ? h("span", { class: "tag sec lng-nest", title: (p.calc || {}).nest || null }, "前一段回升途中") : null,
+          p.named ? null : h("span", { class: "tag lng-auto" }, "還沒命名"),
+          h("span", { class: "sub lng-evn" }, LNG_EP.names(p, byEv))),
+        cell("dd", LNG_F.pct(p.dd_pct), p, "跌幅"),
+        cell("loss", LNG_F.tn(p.loss_bn), p, "蒸發市值（兆美元）"),
+        cell("gdp", LNG_F.pct(p.gdp_pct), p, "占全球 GDP"),
+        h("td", { class: "n lng-c-days", "data-l": "多久跌到谷底／收回" }, h("span", { class: "lng-num", "data-f": "days" }, LNG_EP.days(p)), h("span", { class: "sub", "data-f": "rec" }, LNG_EP.rec(p))),
         h("td", { class: "lng-c-ext", "data-l": "外部估計" }, x ? [h("span", { class: "lng-num" }, fin(x.usd_bn) ? LNG_F.usd(x.usd_bn) : "有說明、沒有金額"),
-          h("span", { class: "sub" }, `${x.scope_label || "範圍見明細"}・出處：${x.quality_label || "—"}${e.ext_n > 1 ? `・共 ${e.ext_n} 筆` : ""}`)] : h("span", { class: "muted" }, "—")));
+          h("span", { class: "sub" }, `${x.scope_label || "範圍見明細"}・出處：${x.quality_label || "—"}${p.ext_n > 1 ? `・共 ${p.ext_n} 筆` : ""}`)] : h("span", { class: "muted" }, "—")));
       body.append(tr);
-      if (on) body.append(h("tr", { class: "lng-det" }, h("td", { colspan: 8 }, lngDetail(S, e, { byId, goAxis, select }))));
+      if (on) body.append(h("tr", { class: "lng-det" }, h("td", { colspan: 8 }, lngEpDetail(S, p, { ...act, inAxis: onAxis(p.peak_date), evOpen: LNG_ST.ev }))));
     }
-    tblHost.replaceChildren(h("table", { class: "data lng-ev", "data-sort": key },
-      h("thead", {}, h("tr", {}, h("th", { class: "n" }, "名次", h("span", { class: "sub" }, "＝第幾週")), h("th", {}, "日期"), h("th", {}, "事件", h("span", { class: "sub" }, "類別")),
-        h("th", { class: "n" }, "全球股市跌幅", h("span", { class: "sub" }, "到谷底")), h("th", { class: "n" }, "影響市值", h("span", { class: "sub" }, "到谷底，兆美元")),
-        h("th", { class: "n" }, "占全球 GDP", h("span", { class: "sub" }, "到谷底")), h("th", { class: "n" }, "60 日內", h("span", { class: "sub" }, "兆美元")),
+    tblHost.replaceChildren(h("table", { class: "data lng-ep", "data-sort": key },
+      h("thead", {}, h("tr", {}, h("th", { class: "n" }, "名次", h("span", { class: "sub" }, "＝第幾週")), h("th", {}, "期間", h("span", { class: "sub" }, "高點月 → 谷底月")),
+        h("th", {}, "這一段", h("span", { class: "sub" }, "段內事件")),
+        h("th", { class: "n" }, "跌幅", h("span", { class: "sub" }, "高點 → 谷底")), h("th", { class: "n" }, "蒸發市值", h("span", { class: "sub" }, "兆美元")),
+        h("th", { class: "n" }, "占全球 GDP"), h("th", { class: "n" }, "多久跌到谷底", h("span", { class: "sub" }, "多久收回（都從高點起算）")),
         h("th", {}, "外部估計", h("span", { class: "sub" }, "金額最大的一筆・範圍・出處等級")))), body));
-    moreBtn.textContent = LNG_ST.all ? `只看前 ${LNG_FIRST} 個` : `顯示全部 ${order.length} 個`;
-    moreBtn.hidden = order.length <= LNG_FIRST;
   }
-  const zero = E.orders.loss.filter((id) => ((byId[id].trough || {}).dd_pct || 0) === 0).length;
+  // 第二張表：不在任何一段裡的事件（預設收起來；不排名、沒有週次；依日期新到舊）
+  const others = (E.others || []).slice().reverse().map((id) => byEv[id]).filter(Boolean);
+  const othersBody = h("div", { class: "more-b" });
+  const othersBox = h("details", { class: "more lng-others", "data-n": String(others.length) },
+    h("summary", {}, `其他 ${others.length} 個事件：全球股市從高點跌不到 ${pctMin}%，不排名`), othersBody);
+  function drawOthers() {
+    if (openEv() && !openEv().episode) othersBox.open = true;
+    othersBody.replaceChildren(
+      h("p", {}, `這些事件發生時，全球股市沒有從高點跌到 ${pctMin}%，所以不在上面任何一段裡，不排名、也不排進每週討論。依日期由新到舊。下面兩欄是事件日起 ${E.params.win} 個交易日內的最低收盤相對事件前收盤；點一列看這個事件的明細（金額在明細裡）。`),
+      lngEvTable(S, "ot", [
+        { k: "g60", label: `${E.params.win} 日內最低點`, sub: "全球股市", cell: (e) => (e.ok ? LNG_EP.low(e.w60) : LNG_EP.low(null)) },
+        { k: "tw60", label: `台股 ${E.params.win} 日內`, sub: "加權指數", cell: (e) => (e.tw && e.tw.ok ? LNG_EP.low(e.tw.w60) : LNG_EP.low(null)) },
+      ], others.map((e) => ({ e })), LNG_ST.ev, act));
+  }
   c2.body.append(
     h("div", { class: "lng-limits", role: "note" }, h("b", {}, "先看限制（這些數字要這樣讀）"), h("ul", {}, (E.limits || []).map((t) => h("li", {}, t)))),
-    h("p", { class: "lng-sched" }, sched.start ? `每週討論一個：第 1 週從 ${sched.start} 開始，還要 ${sched.weeks} 週。` : `每週討論一個，照名次往下排，共 ${sched.weeks ?? E.n_main} 週（還沒設定開始日，所以不列日期）。`,
-      (sched.done || []).length ? `已討論 ${sched.done.length} 個。` : "", zero ? `最後 ${zero} 個事件之後全球股市沒有跌破事件前收盤，影響市值是 0。` : ""),
-    sortChips, tblHost, moreBtn,
-    moreBox(`怎麼算的（${(E.rules || []).length} 條規則）`, h("ul", { class: "lng-notes" }, (E.rules || []).map((t) => h("li", {}, t)))));
-  drawTable();
+    h("p", { class: "lng-rule" }, h("b", {}, E.names_note || "段名是人工命名，數字由規則算出。"), `一段＝全球股市收盤從高點跌 ${pctMin}% 以上，算到最低點為止。`),
+    h("p", { class: "lng-sched" }, sched.start ? `每週討論一段：第 1 週從 ${sched.start} 開始，還要 ${sched.weeks} 週。` : `每週討論一段，照名次往下排，共 ${sched.weeks ?? E.n_ep} 週（還沒設定開始日，所以不列日期）。`,
+      (sched.done || []).length ? `已討論 ${sched.done.length} 段。` : ""),
+    sortChips, tblHost,
+    moreBox(`每一段怎麼算的（${(E.rules || []).length} 條規則）`, h("ul", { class: "lng-notes" }, (E.rules || []).map((t) => h("li", {}, t)))),
+    othersBox);
+  drawTable(); drawOthers();
 
   // ③ 台股
   const c3 = card({ title: "③ 台股 1990 年至今：加權指數、外資買賣超、美元兌新台幣、融資餘額", span: 12,
-    sub: "四列共用同一條時間軸，期間與事件標記和上面那張圖連動。外資買賣超的月資料從 2004-04 開始；更早的期間在圖上用淡色區塊標出原因。" });
+    sub: "四列共用同一條時間軸，期間、各段的標記與被選的那一段都和上面那張圖連動。外資買賣超的月資料從 2004-04 開始；更早的期間在圖上用淡色區塊標出原因。" });
   c3.el.classList.add("lng-card"); c3.el.id = "lng-tw";
   const ch3 = makeChart("tw", "台股時間軸", () => lngTwRows(S));
   const fRow = S.tw.rows.find((r) => r.id === "foreign") || {};
