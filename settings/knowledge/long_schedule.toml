@@ -1,0 +1,10 @@
+# 「時間軸」分頁的每週討論設定（gfd/longview.py，2026-12-04，規格 U）。
+# 重大事件依影響市值（到谷底）排名，每週討論一個：週次＝名次。改完重新跑 python3 gfd.py analyze（或 python3 -m gfd.longview --build）再 build。
+#
+#   start  第 1 週的星期一 "YYYY-MM-DD"（一定要是星期一）。空字串＝還沒設定：網頁只顯示週次，不顯示每週日期。
+#   done   已經討論過的事件代碼（events.toml 或 long_events.toml 的 id）。標成已討論的事件不佔後面的週次，後面的事件依序往前遞補。
+#
+# 格式錯（start 不是星期一、done 裡有不認得的代碼）會直接報錯、整個分頁沿用上一次的結果。
+
+start = ""
+done = []

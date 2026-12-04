@@ -1,0 +1,51 @@
+# 「時間軸」分頁（gfd/longview.py）的補充檔（2026-12-04，規格 U）。只給這個分頁的「重大事件依影響市值排序」用。
+# 不進事件庫 events.toml：放進事件庫會讓事件研究的清單、前 10 大危機段、事件衝擊與「現在像哪次」跟著變。
+# 改完先跑 python3 -m gfd.longview --build（或 --check 事件代碼）。格式錯會直接報錯、整個分頁沿用上一次的結果，不會靜默略過。
+#
+# [[event]] 補充事件（事件庫沒有、但這份清單需要的重大事件）。每一欄都要寫：
+#   id              事件代碼：小寫英文、數字、底線，40 字以內；不能和事件庫或本檔其他事件重複
+#   date            事件日 "YYYY-MM-DD"（1980-01-01 以後、不能晚於今天）；基準自動取那一天之前最後一個收盤
+#   cat             分類代碼，用事件庫既有的 11 類：geo energy crisis crash cb fx policy election tech pandemic disaster
+#   name            事件名稱
+#   note            一句說明（可以是空字串）
+#   url             出處網址（https:// 開頭）
+#   source_quality  出處等級："high"（官方或原始文件）／"medium"（主要媒體、研究機構）／"low"（其他）
+#   quote           原文裡證明日期與事件的一句（原文照抄）
+#
+# [[impact]] 外部估計的市值損失（別人算的數字；和系統自己算的估計並列，不能直接比）。每一欄都要寫：
+#   event           事件代碼（事件庫 events.toml 或本檔 [[event]] 的 id；1980 年以後的事件）
+#   what            這個數字是什麼（白話一句）
+#   usd_bn          金額，十億美元（1 兆美元＝1000）；要是大於 0 的數字
+#   scope           範圍："global"（全球）／"us"（美國）／"jp"／"tw"／"cn"／"eu"／"asia_ex_jp"，或直接寫中文（同一種範圍請用同一個寫法）
+#   period          統計期間（例："1987-10-13～1987-10-19"）
+#   source          出處名稱
+#   url             出處網址（https:// 開頭）
+#   source_quality  "high"／"medium"／"low"
+#   quote           原文裡寫出這個金額的一句（原文照抄）
+#
+# 2005 年以後事件既有的外部金額不用寫在這裡：程式另外讀 data/casestudy/impacts.json 的「市值蒸發」類。
+#
+# 目前的內容：只有兩筆已經對過原文的外部估計（2026-12-04 由本機保存的原文副本逐字核對摘錄）。
+# 補充事件（例：2000 年網路泡沫、2018 年底的下跌）與其餘 2005 年以前的外部估計另由研究整理、審過後再加進來。
+
+[[impact]]
+event = "crash87"
+what = "美國全部上市股票的市值：1987-10-13（週二）收盤到 10-19（週一）收盤少了約 1.0 兆美元（只算美國，不是全球）"
+usd_bn = 1000
+scope = "us"
+period = "1987-10-13～1987-10-19"
+source = "Report of the Presidential Task Force on Market Mechanisms（Brady Report，1988-01），Executive Summary"
+url = "https://pages.nes.ru/aobizhaeva/BradyReport_1988_on_market_crash.pdf"
+source_quality = "high"
+quote = "From the close of trading Tuesday, October 13, 1987 to the close of trading Monday, October 19, the Dow Jones Industrial Average declined by almost one third, representing a loss in the value of all outstanding United States stocks of approximately $1.0 trillion."
+
+[[impact]]
+event = "baht97"
+what = "亞洲（不含日本）股市：1997-06 起到 1998-01 底，全球投資人的亞洲股票損失估計超過 7,000 億美元（只算股市）"
+usd_bn = 700
+scope = "asia_ex_jp"
+period = "1997-06～1998-01 底"
+source = "Alan Greenspan 國會證詞 The current Asian crisis and the dynamics of international finance（1998-02-12）"
+url = "https://www.federalreserve.gov/boarddocs/testimony/1998/19980212.htm"
+source_quality = "high"
+quote = "Asian equity losses, excluding Japanese companies, since June 1997, worldwide, are estimated to have exceeded $700 billion, at the end of January, of which more than $30 billion has been lost by U.S. investors."
