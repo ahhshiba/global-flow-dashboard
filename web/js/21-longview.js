@@ -560,8 +560,8 @@ function lngEpDetail(S, p, act) {
   box.append(h("div", { class: "tbl-wrap" }, h("table", { class: "data lng-pts" },
     h("thead", {}, h("tr", {}, h("th", {}, ""), h("th", {}, "日期"), h("th", { class: "n" }, `${p.index_name} 收盤`), h("th", { class: "lng-wrap" }, "從高點起算"))),
     h("tbody", {},
-      h("tr", {}, h("td", {}, "高點"), h("td", { "data-p": "peak" }, p.peak_date), h("td", { class: "n", "data-p": "peak-c" }, raw(p.peak_raw)), h("td", { class: "lng-wrap" }, "到那天為止的最高收盤")),
-      h("tr", {}, h("td", {}, "谷底"), h("td", { "data-p": "trough" }, p.trough_date), h("td", { class: "n", "data-p": "trough-c" }, raw(p.trough_raw)),
+      h("tr", {}, h("td", {}, "高點"), h("td", { "data-p": "peak" }, p.peak_date), h("td", { class: "n", "data-p": "peak-c", "data-l": `${p.index_name} 收盤` }, raw(p.peak_raw)), h("td", { class: "lng-wrap" }, "到那天為止的最高收盤")),
+      h("tr", {}, h("td", {}, "谷底"), h("td", { "data-p": "trough" }, p.trough_date), h("td", { class: "n", "data-p": "trough-c", "data-l": `${p.index_name} 收盤` }, raw(p.trough_raw)),
         h("td", { class: "lng-wrap" }, `第 ${lngFix(p.days, 0)} 個交易日（${lngFix(p.cal_days, 0)} 個日曆天），跌 ${LNG_F.pct(p.dd_pct)}`)),
       p.recovered
         ? h("tr", {}, h("td", {}, "收回"), h("td", { "data-p": "recover" }, p.recover_date), h("td", { class: "n" }, `回到 ${raw(p.peak_raw)} 以上`),

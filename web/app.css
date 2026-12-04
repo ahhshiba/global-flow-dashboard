@@ -2401,9 +2401,13 @@ table.lng-win td, table.lng-win th { padding-left: 6px; padding-right: 6px; }
   .lng-evd { margin-left: 0; }
   table.lng-win td.n, table.lng-win th { white-space: normal; font-size: 12px; }
   table.lng-win td, table.lng-win th { padding-left: 4px; padding-right: 4px; }
-  table.lng-pts td, table.lng-pts th { padding-left: 4px; padding-right: 4px; font-size: 12px; white-space: normal; }
-  table.data.lng-pts td:first-child { position: static; min-width: 0; width: 2.6em; box-shadow: none; }
-  table.data.lng-pts th:first-child { position: static; min-width: 0; box-shadow: none; }
+  /* 高點／谷底／收回：一列變兩行（名稱・日期・收盤／從高點起算的說明），不橫向捲動 */
+  table.lng-pts, table.lng-pts > tbody { display: block; }
+  table.lng-pts > thead { display: none; }
+  table.lng-pts > tbody > tr { display: grid; grid-template-columns: 2.8em minmax(0, 1fr) auto; gap: 0 8px; padding: 6px 4px; border-bottom: 1px solid var(--line); }
+  table.data.lng-pts > tbody > tr > td { display: block; position: static; padding: 0; border: 0; background: none; box-shadow: none; white-space: normal; min-width: 0; width: auto; }
+  table.data.lng-pts > tbody > tr > td:last-child { grid-column: 2 / -1; font-size: 12px; color: var(--ink-2); text-align: left; }
+  table.lng-pts td[data-l]::before { content: attr(data-l) " "; font: 11px var(--f-body); color: var(--muted); }
   .lng-range .lab, .lng-sort .lab { flex: none; }
   .lng-detail { padding: 12px 8px 4px 10px; }
   .lng-ann-r { grid-template-columns: 2.8em minmax(0, 1fr) 7.6em; gap: 2px 6px; }
