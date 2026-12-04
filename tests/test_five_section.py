@@ -5,20 +5,27 @@
 而且至少一張 SVG 折線或明確的「沒有公開資料」；點「看標的」會出現表格（13F 明細；N-PORT 三家另有基金多空表；波克夏另有資產負債表逐年表）。
 量對比與橫捲時停在 AQR、五列的標的都打開。探針沿用 tests/test_news_tab.py。
 
+2026-12-03 規格 T：這張卡改寫成分頁主卡（.pf5-main，在收合區外面），只畫「看得到」的類別。
+2026-12-04 規格 T2：看得到的格子再分 一般（有圖）／微量、常數（一行、不畫圖）；期望值改由 docs/data/profiles.json 算（和 tests/test_prof_simple.py 共用 expect()），不再從頁面自己讀。
+下面標「規格 T」「規格 T2」的斷言是跟著版面改的，改前改後寫在旁邊。
+
 用法：python3 tests/test_five_section.py [--root 專案根目錄]（先 python3 gfd.py analyze && python3 gfd.py build && python3 gfd.py build --public）
 結束碼：0 通過、1 失敗、2 沒有瀏覽器／沒有建好的頁面（沒有測）。
 """
+import json
 import pathlib
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_news_tab as T     # noqa: E402
+import test_prof_simple as PS  # noqa: E402    （只借 expect()：從 JSON 算每家每格的期望；它在 import 時不動探針）
 
-# 2026-12-03 規格 T：這張卡改寫成分頁主卡（.pf5-main，在收合區外面），只畫「看得到」的類別；下面標「規格 T」的斷言是跟著新版面改的
 READY = ('var tab = document.getElementById("tab-profiles");\n'
          '    var ready = tab && !tab.hidden && (tab.querySelector(".pf5-main .card") || tab.querySelector(".empty:not(.loading)"));')
 VIEWS = r"""
   function wait(cond, then, t1) { t1 = t1 || Date.now(); if (cond() || Date.now() - t1 > 15000) setTimeout(then, 80); else setTimeout(function () { wait(cond, then, t1); }, 100); }
+  function junk(root) { var out = [], tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), nd;
+    while ((nd = tw.nextNode())) { if (/(^|[^A-Za-z])(null|undefined|NaN)([^A-Za-z]|$)/.test(nd.nodeValue) && nd.parentElement && nd.parentElement.getClientRects().length) out.push(nd.nodeValue.trim().slice(0, 40)); } return out; }
   function pickInst(tab, re) {
     var c = Array.prototype.find.call(tab.querySelectorAll(".prof-inst .chip"), function (x) { return re.test(x.textContent); });
     if (c) { c.click(); return true; }
@@ -27,10 +34,11 @@ VIEWS = r"""
     if (o) { s.value = o.value; s.dispatchEvent(new Event("change")); return true; }
     return false;
   }
+  // 規格 T2：改前這裡量 .five-gap／.five-nodata／[data-flat0]（規格 T 之後頁面已經沒有這三種元素，斷言空轉）；改後逐格回報：有圖的來源格（.five-src）與只寫一行的格（.pf5-mini）
   function rowInfo(r) {
-    var gap = r.querySelector(".five-gap"); var nod = r.querySelectorAll(".five-nodata").length;
-    return { mk: r.dataset.mk, vals: r.querySelectorAll(".five-val").length, dens: r.querySelectorAll(".five-den").length, svgs: r.querySelectorAll("svg.five-svg path.five-line").length,
-      see: r.querySelectorAll(".five-see").length, srcs: r.querySelectorAll(".five-src").length, flat0: r.querySelectorAll(".five-src[data-flat0]").length, nodata: (gap && gap.textContent.indexOf("沒有公開資料") >= 0) || nod > 0, gapInDetails: !!(gap && gap.closest("details")), btn: !!r.querySelector(".five-btn") };
+    return { mk: r.dataset.mk, vals: r.querySelectorAll(".five-val").length, dens: r.querySelectorAll(".five-den").length, svgs: r.querySelectorAll("svg.five-svg path.five-line").length, btn: !!r.querySelector(".five-btn"),
+      cells: Array.prototype.map.call(r.querySelectorAll(".five-srcs > .five-src"), function (c) { return { kind: c.dataset.kind, see: c.querySelectorAll(".five-see").length, svg: c.querySelectorAll("svg.five-svg path.five-line").length }; }),
+      minis: Array.prototype.map.call(r.querySelectorAll(".pf5-minis > .pf5-mini"), function (p) { return { kind: p.dataset.kind, lv: p.querySelectorAll(".pf5-lv").length, svg: p.querySelectorAll("svg").length }; }) };
   }
   function openAll(pg, then) {
     var bs = pg.querySelectorAll(".five-card .five-btn");
@@ -53,12 +61,11 @@ VIEWS = r"""
       var card = pg.querySelector(".five-card");
       var pre = card && card.querySelector(".five-premise");
       var X = { lab: lab, titles: titles, card: !!card, beforeFold: !!(card && fold && (card.compareDocumentPosition(fold) & 4)), foldClosed: !!(fold && !fold.open),
-        rowKinds: card ? Array.prototype.map.call(card.querySelectorAll(".five-row[data-mk]"), function (r) { return Array.prototype.map.call(r.querySelectorAll(".five-src"), function (c) { return c.dataset.kind; }); }) : [], rows: card ? Array.prototype.map.call(card.querySelectorAll(".five-row[data-mk]"), rowInfo) : [],
+        rows: card ? Array.prototype.map.call(card.querySelectorAll(".five-row[data-mk]"), rowInfo) : [],
         premise: !!(pre && !pre.closest("details") && pre.getClientRects().length && /13F 只有美國上市的多頭/.test(pre.textContent)),
-        preNp: !!(pre && /N-PORT 只是/.test(pre.textContent)), preDen: !!(pre && /分母不同/.test(pre.textContent)), nsrc: card ? (card.querySelector(".pf5-srcline").textContent.match(/——/g) || []).length : 0,
-        prov: card ? card.querySelectorAll(".mix-prov").length : 0,
-        flat0: card ? card.querySelectorAll(".five-src[data-flat0]").length : 0,
-        flat0Svg: card ? card.querySelectorAll(".five-src[data-flat0] svg").length : 0,
+        preNp: !!(pre && /N-PORT 只是/.test(pre.textContent)), preDen: !!(pre && /分母不同/.test(pre.textContent)), preEtf: !!(pre && /Form PF 不公開/.test(pre.textContent)),
+        nsrc: card ? card.querySelectorAll(".pf5-srcs > li").length : 0,      // 規格 T2：改前數 .pf5-srcline 裡的「——」；來源列改成每個來源一行（ul.pf5-srcs > li）
+        prov: card ? card.querySelectorAll(".five-row[data-mk] .mix-prov").length : 0,
         dupTicks: card ? Array.prototype.filter.call(card.querySelectorAll("svg.five-svg"), function (g) {
           var t = Array.prototype.map.call(g.querySelectorAll("text.five-yt"), function (x) { return x.textContent; }); return new Set(t).size !== t.length; }).length : 0,
         charts: card ? Array.prototype.map.call(card.querySelectorAll(".five-row[data-mk]"), function (r) { return r.dataset.mk + ":" + r.querySelectorAll(".five-srcs svg.five-svg").length; }).join(" ") : "" };
@@ -69,6 +76,7 @@ VIEWS = r"""
         X.tnp = pg.querySelectorAll(".five-card .five-det table.five-np").length;
         X.npSides = pg.querySelectorAll(".five-card .five-det .five-npd .prof-two").length;
         X.tbs = pg.querySelectorAll(".five-card .five-det table.five-bs").length;
+        X.junkDet = junk(card);       // 規格 T2：每一段的「看標的」都打開之後，主卡上沒有字面的 null／undefined／NaN（波克夏的資產負債表明細原本會印出 nullnull）
         var bd = pg.querySelector('.five-card .five-row[data-mk="bond"] .five-det');
         X.bondNotes = bd ? { tbl: bd.querySelectorAll("table.five-bnt tbody tr").length, lines: bd.querySelectorAll(".five-bn svg.five-svg path.five-line").length,
           recon: bd.querySelectorAll("table.five-bnr tbody tr").length } : null;
@@ -97,73 +105,103 @@ T.PROBE = (T.PROBE.replace('"#news"', '"#profiles"')
                     "if (ready || Date.now() - t0 > 20000) setTimeout(views, 300); else setTimeout(poll, 100);\n  }" + VIEWS))
 assert "tab-news" not in T.PROBE and "__five" in T.PROBE, "探針替換失敗（test_news_tab.py 的探針改過了？）"
 _judge = T.judge
-FOCUS = ["Berkshire Hathaway", "Man Group", "AQR", "D. E. Shaw", "Bridgewater"]
-NP_INST = {"Bridgewater", "AQR", "Man Group"}
-MKS = ["equity", "bond", "fx", "commodity", "cash"]
 
 
-def judge(res):
-    f = [x.replace("時事分頁", "機構檔案分頁").replace("時事", "機構檔案").replace("#news", "#profiles") for x in _judge(res)]
-    M = res.get("five") or {}
-    I = {x["lab"]: x for x in M.get("insts") or []}
-    miss = [k for k in FOCUS if k not in I]
-    if miss:
-        f.append(f"focus 沒切到：{miss}（按鈕 {M.get('chips')}）")
-    print("    圖數：" + "；".join(f"{k} {I[k].get('charts')}（全 0 不畫 {I[k].get('flat0')} 格）" for k in FOCUS if k in I))
-    for lab in FOCUS:
-        x = I.get(lab)
-        if not x:
-            continue
-        bad = []
-        t = x["titles"]
-        if not x["card"]:
-            bad.append(f"沒有五大市場卡 {t}")
-        else:
-            # 規格 T：改前＝卡片順序「一句話看懂 < 五大市場 < 13F 持股明細」、premise 三句都要有、五列固定（股、債、匯、商品、現金）且每列有數值或「沒有公開資料」。
-            # 改後＝主卡在收合區之前（收合區預設關）、13F 那句必有、「分母不同」只在有 ≥ 2 個來源時、「N-PORT 只是」只在有 N-PORT 的三家；成段的類別依序是規格的六類的子集（看不到的不成段，另見 test_prof_simple.py 對 JSON 的核對）
-            if t != [f"{lab}：看得到的資產類別"] or not x.get("beforeFold") or not x.get("foldClosed"):
-                bad.append(f"主卡 {t}、在收合區之前 {x.get('beforeFold')}、收合區關著 {x.get('foldClosed')}")
-            if not x["premise"] or x.get("preNp") != (lab in NP_INST) or x.get("preDen") != (x.get("nsrc", 0) > 1):
-                bad.append(f"限制沒有常駐或句子不對（N-PORT {x.get('preNp')}、分母不同 {x.get('preDen')}、來源 {x.get('nsrc')} 個）")
-            mks = [r["mk"] for r in x["rows"]]
-            if not mks or mks != [m for m in MKS + ["other"] if m in mks]:
-                bad.append(f"類別段落不對 {mks}")
-            for r in x["rows"]:
-                if r["gapInDetails"]:
-                    bad.append(f"{r['mk']}：看不到的說明藏在點開裡")
-                if not (r["vals"] >= 1 and r["dens"] >= 1):
-                    bad.append(f"{r['mk']}：沒有數值／分母（{r}）")
-                if not r["svgs"] >= 1:
-                    bad.append(f"{r['mk']}：沒有折線")
-            for r, k in zip(x["rows"], x.get("rowKinds") or []):     # 規格 T：只有資產負債表「其餘」的「其他」段沒有明細可看（改前那一段也沒有按鈕、也沒有檢查）
-                if r["vals"] and not r["btn"] and ("13f" in k or (r["mk"] != "other" and k)):
-                    bad.append(f"{r['mk']}：沒有「看標的」按鈕")
-            ncell = sum(len(k) for k in x.get("rowKinds") or [])
-            n13 = sum(1 for k in x.get("rowKinds") or [] if "13f" in k)
-            nnp = sum(1 for m, k in zip(mks, x.get("rowKinds") or []) if "nport" in k and m != "other")
-            if x.get("t13", 0) != n13:      # 規格 T：改前「應 5」（每列一張）；改後＝有 13F 格的段數
-                bad.append(f"點「看標的」後 13F 表 {x.get('t13')} 張（應 {n13}）")
-            if (lab in NP_INST) and (x.get("npSides", 0) != nnp or x.get("tnp", 0) < 3):     # 規格 T：改前「應 5」；改後＝有 N-PORT 格的段數
-                bad.append(f"N-PORT 基金明細：畫出 {x.get('npSides')} 段多空（應 {nnp}）、表 {x.get('tnp')} 張（應 ≥ 3；沒有部位的那一邊寫「沒有」）")
-            bn = x.get("bondNotes") or {}
-            if lab == "Berkshire Hathaway" and not (bn.get("tbl", 0) >= 2 and bn.get("lines", 0) >= 2 and bn.get("recon", 0) >= 10):
-                bad.append(f"波克夏債市點開沒有債券依類型的表與折線 {bn}")
-            if lab == "Berkshire Hathaway" and x.get("tbs", 0) < 3:
-                bad.append(f"資產負債表逐年表 {x.get('tbs')} 張（應 3：股、債、現金）")
-            if x.get("flat0Svg"):
-                bad.append(f"全 0 的來源畫了圖（{x['flat0Svg']} 張）")
-            if x.get("dupTicks"):
-                bad.append(f"{x['dupTicks']} 張折線的縱軸刻度標籤重複")
-            if x["prov"] < ncell or not (x.get("provOpen") or "").startswith("來源"):      # 規格 T：改前 ≥ 5（五列各一）；改後 ≥ 來源格數（每格一個來源）
-                bad.append(f"來源（{x['prov']} 個、應 ≥ {ncell}；點開 {x.get('provOpen')}）")
-            if x.get("nPer", 0) > 1 and not x.get("perChange"):
-                bad.append("期的下拉沒有改明細")
-        if bad:
-            f.append(f"{lab}：{'；'.join(bad)}")
-    return f
+def make_judge(P, E):
+    """P＝profiles.json、E＝test_prof_simple.expect() 的結果（鍵是機構 key）。focus 五家的標籤與期望都取自 JSON。"""
+    by_label = {x["label"]: x["key"] for x in P["institutions"]}
+    focus = [x["label"] for k in P.get("focus") or [] for x in P["institutions"] if x["key"] == k and k in E]
+
+    def judge(res):
+        f = [x.replace("時事分頁", "機構檔案分頁").replace("時事", "機構檔案").replace("#news", "#profiles") for x in _judge(res)]
+        M = res.get("five") or {}
+        I = {x["lab"]: x for x in M.get("insts") or []}
+        miss = [k for k in focus if k not in I]
+        if miss or len(focus) < 5:
+            f.append(f"focus 沒切到：{miss}（按鈕 {M.get('chips')}；JSON 的 focus {focus}）")
+        print("    圖數：" + "；".join(f"{k} {I[k].get('charts')}" for k in focus if k in I))
+        for lab in focus:
+            x = I.get(lab)
+            if not x:
+                continue
+            e = E[by_label[lab]]
+            bad = []
+            t = x["titles"]
+            if not x["card"]:
+                bad.append(f"沒有五大市場卡 {t}")
+            else:
+                # 規格 T：改前＝卡片順序「一句話看懂 < 五大市場 < 13F 持股明細」、premise 三句都要有、五列固定（股、債、匯、商品、現金）且每列有數值或「沒有公開資料」。
+                # 改後＝主卡在收合區之前（收合區預設關）、13F 那句必有、「分母不同」只在有 ≥ 2 個來源時、「N-PORT 只是」只在有 N-PORT 的機構。
+                # 規格 T2：來源數、有沒有 N-PORT 改由 JSON 算（改前：來源數讀頁面自己的來源列、N-PORT 是寫死的三家名單）；成段的類別＝JSON 規則算出的清單（改前：只檢查是六類的子集且順序對）
+                if t != [f"{lab}：看得到的資產類別"] or not x.get("beforeFold") or not x.get("foldClosed"):
+                    bad.append(f"主卡 {t}、在收合區之前 {x.get('beforeFold')}、收合區關著 {x.get('foldClosed')}")
+                pe = e["premise"]
+                if not x["premise"] or x.get("preNp") != pe["nport"] or x.get("preDen") != pe["den"] or x.get("nsrc") != len(e["srcs"]):
+                    bad.append(f"限制沒有常駐或句子不對（N-PORT {x.get('preNp')}／應 {pe['nport']}、分母不同 {x.get('preDen')}／應 {pe['den']}、來源列 {x.get('nsrc')} 條／JSON {len(e['srcs'])} 個）")
+                # 規格 T2：改前 gapInDetails（每個類別段裡常駐一段「13F 只看得到 ETF 形式…」，不能藏在點開裡；規格 T 之後那段已不存在，斷言空轉）。
+                # 改後：那句限制收成限制框裡的一句（「…真正的債券、期貨、外匯遠期與交換沒有公開資料（Form PF 不公開）」）；13F 有股市以外的類別看得到的機構，限制框（常駐，x["premise"] 已檢查不在 <details> 裡）要有它
+                if x.get("preEtf") != (pe["f13"] and pe["etf"]):
+                    bad.append(f"限制框的「Form PF 不公開」那句 {x.get('preEtf')}（13F 有股市以外的類別看得到：{pe['etf']}）")
+                mks = [r["mk"] for r in x["rows"]]
+                if mks != e["vis"]:
+                    bad.append(f"類別段落 {mks}（JSON 規則算出 {e['vis']}）")
+                n13 = nnp = ncell = 0
+                for r in x["rows"]:
+                    ec = (e["cats"].get(r["mk"]) or {}).get("cells") or {}
+                    norm = sorted(k for k, v in ec.items() if v["how"] == "normal")
+                    line = sorted(k for k, v in ec.items() if v["how"] != "normal")
+                    n13 += "13f" in ec
+                    nnp += "nport" in ec and r["mk"] != "other"
+                    ncell += len(ec)
+                    # 規格 T2：改前「全 0 的來源畫了圖」讀 [data-flat0]（已不存在）；改後：畫出來的格子＝JSON 算出看得到的來源（每一期都是 0 的來源不畫），一般格有圖、微量／常數格只有一行沒有圖
+                    if sorted(c["kind"] for c in r["cells"]) != norm or sorted(m["kind"] for m in r["minis"]) != line:
+                        bad.append(f"{r['mk']}：有圖的格 {[c['kind'] for c in r['cells']]}／一行的格 {[m['kind'] for m in r['minis']]}（JSON 算出 {norm}／{line}）")
+                    if any(m["svg"] or not m["lv"] for m in r["minis"]):
+                        bad.append(f"{r['mk']}：只寫一行的格畫了圖或沒有最新值（{r['minis']}）")
+                    # 規格 T2：改前每個類別段都要有數值、分母、折線；改後只有「有一般格」的段要（只有微量／常數格的段是一行字，最新值由上一條檢查）
+                    if norm and not (r["vals"] >= len(norm) and r["dens"] >= len(norm)):
+                        bad.append(f"{r['mk']}：沒有數值／分母（{r}）")
+                    if norm and any(c["svg"] < 1 for c in r["cells"]):
+                        bad.append(f"{r['mk']}：沒有折線")
+                    # 規格 T2：還原規格 T 拿掉的斷言——每個有圖的來源格都要有「看到什麼」，唯一例外是「其他」的 13F 格（JSON 的 other13.see 只講一個子類，和圖對不上，不放）
+                    for c in r["cells"]:
+                        if c["see"] != (0 if (r["mk"] == "other" and c["kind"] == "13f") else 1):
+                            bad.append(f"{r['mk']}/{c['kind']}：「看到什麼」{c['see']} 句")
+                    if not r["btn"] and ("13f" in ec or (r["mk"] != "other" and ec)):     # 規格 T：只有資產負債表「其餘」的「其他」段沒有明細可看
+                        bad.append(f"{r['mk']}：沒有「看標的」按鈕")
+                if x.get("t13", 0) != n13:      # 規格 T：改前「應 5」（每列一張）；改後＝有 13F 格的段數（規格 T2：由 JSON 算，含只寫一行的 13F 格）
+                    bad.append(f"點「看標的」後 13F 表 {x.get('t13')} 張（應 {n13}）")
+                if pe["nport"] and (x.get("npSides", 0) != nnp or x.get("tnp", 0) < 3):     # 規格 T：改前「應 5」；改後＝有 N-PORT 格的段數
+                    bad.append(f"N-PORT 基金明細：畫出 {x.get('npSides')} 段多空（應 {nnp}）、表 {x.get('tnp')} 張（應 ≥ 3；沒有部位的那一邊寫「沒有」）")
+                bn = x.get("bondNotes") or {}
+                if lab == "Berkshire Hathaway" and not (bn.get("tbl", 0) >= 2 and bn.get("lines", 0) >= 2 and bn.get("recon", 0) >= 10):
+                    bad.append(f"波克夏債市點開沒有債券依類型的表與折線 {bn}")
+                if lab == "Berkshire Hathaway" and x.get("tbs", 0) < 3:
+                    bad.append(f"資產負債表逐年表 {x.get('tbs')} 張（應 3：股、債、現金）")
+                if x.get("junkDet") is None or x.get("junkDet"):
+                    bad.append(f"「看標的」都打開後主卡有字面 null／undefined／NaN：{x.get('junkDet')}")
+                if x.get("dupTicks"):
+                    bad.append(f"{x['dupTicks']} 張折線的縱軸刻度標籤重複")
+                if x["prov"] < ncell or not (x.get("provOpen") or "").startswith("來源"):      # 規格 T：改前 ≥ 5（五列各一）；改後 ≥ 來源格數（每格一個來源；規格 T2：格數由 JSON 算）
+                    bad.append(f"來源（{x['prov']} 個、應 ≥ {ncell}；點開 {x.get('provOpen')}）")
+                if x.get("nPer", 0) > 1 and not x.get("perChange"):
+                    bad.append("期的下拉沒有改明細")
+            if bad:
+                f.append(f"{lab}：{'；'.join(bad)}")
+        return f
+    return judge
 
 
-T.judge = judge
+def main():
+    root = pathlib.Path(sys.argv[sys.argv.index("--root") + 1]).resolve() if "--root" in sys.argv else T.ROOT
+    pj = root / "docs" / "data" / "profiles.json"
+    if not pj.exists():
+        print(f"SKIP：{pj} 不存在（先 python3 gfd.py build --public）")
+        return 2
+    P = json.loads(pj.read_text(encoding="utf-8"))
+    T.judge = make_judge(P, PS.expect(P, root, P.get("focus") or None))
+    return T.main()
+
 
 if __name__ == "__main__":
-    sys.exit(T.main())
+    sys.exit(main())
