@@ -735,10 +735,12 @@ TABS.long = lazyTab("long", (root) => {
     return c;
   }
   function refreshCharts() { for (const c of charts) { c.drawChips(); c.drawNote(); if (c.plot._render) c.plot._render(); } }
-  /* 表格整個重畫：用鍵盤點的話把焦點放回同一列 */
+  /* 表格整個重畫：用鍵盤點的話把焦點放回同一列（按的是明細裡的「收起」鈕，就放回那個明細所屬的那一列） */
   function redraw() {
-    const a = document.activeElement, tr = a && c2.el.contains(a) ? a.closest("tr[data-id]") : null;
-    const back = tr ? `tr.${tr.classList[0]}[data-id="${tr.dataset.id}"] .rowbtn` : null;
+    const a = document.activeElement, inC2 = !!a && c2.el.contains(a);
+    const tr = inC2 ? a.closest("tr[data-id]") : null, det = inC2 && !tr ? a.closest(".lng-detail[data-id]") : null;
+    const back = tr ? `tr.${tr.classList[0]}[data-id="${tr.dataset.id}"] .rowbtn`
+      : det ? `tr.${det.classList.contains("lng-evd") ? "lng-evt-r" : "lng-ep-r"}[data-id="${det.dataset.id}"] .rowbtn` : null;
     if (LNG_ST.range === "event" && !focusOk()) LNG_ST.range = store.get("lng:range", "all");
     drawTable(); drawOthers();
     if (back) { const b = c2.el.querySelector(back); if (b) b.focus(); }
