@@ -401,7 +401,8 @@ function lngWinTable(e, tw) {
   const src = tw ? e.tw : e, w = src.w60, t = src.trough;
   if (!w || !t) return null;
   const amt = (o) => (tw ? LNG_F.twd(o.loss_yi) : LNG_F.sys(o.loss_bn));
-  const back = t.dd_pct === 0 ? "沒有跌破事件前收盤" : t.recovered ? `已收回：${t.recover_date}（第 ${t.recover_day} 個交易日）`
+  const day = (d, n) => (d ? [d, h("span", { class: "sub" }, `第 ${n} 個交易日`)] : "沒有跌破");
+  const back = t.dd_pct === 0 ? "沒有跌破事件前收盤" : t.recovered ? ["已收回", h("span", { class: "sub" }, `${t.recover_date}・第 ${t.recover_day} 個交易日`)]
     : t.capped ? "看滿 3 年（756 個交易日）都沒有收回" : t.open ? "尚未收回，數字之後還會變" : "—";
   const p = tw ? "tw-" : "";
   return h("div", { class: "tbl-wrap" }, h("table", { class: "data lng-win" },
@@ -410,9 +411,8 @@ function lngWinTable(e, tw) {
       h("tr", {}, h("td", {}, "跌幅"), h("td", { class: "n", "data-f": `${p}w-dd` }, LNG_F.pct(w.dd_pct)), h("td", { class: "n", "data-f": `${p}t-dd` }, LNG_F.pct(t.dd_pct))),
       h("tr", {}, h("td", {}, "影響市值"), h("td", { class: "n", "data-f": `${p}w-loss` }, amt(w)), h("td", { class: "n", "data-f": `${p}t-loss` }, amt(t))),
       tw ? null : h("tr", {}, h("td", {}, "占全球 GDP"), h("td", { class: "n", "data-f": "w-gdp" }, LNG_F.pct(w.gdp_pct)), h("td", { class: "n", "data-f": "t-gdp" }, LNG_F.pct(t.gdp_pct))),
-      h("tr", {}, h("td", {}, "最低收盤日"), h("td", { class: "n" }, w.low_date ? `${w.low_date}（第 ${w.day} 個交易日）` : "沒有跌破"),
-        h("td", { class: "n" }, t.date ? `${t.date}（第 ${t.day} 個交易日）` : "沒有跌破")),
-      h("tr", {}, h("td", {}, "有沒有收回"), h("td", { class: "lng-wrap" }, w.partial ? "事件後還沒滿 60 個交易日" : "（只看 60 個交易日）"), h("td", { class: "lng-wrap" }, back)))));
+      h("tr", {}, h("td", {}, "最低收盤日"), h("td", { class: "n" }, day(w.low_date, w.day)), h("td", { class: "n" }, day(t.date, t.day))),
+      h("tr", {}, h("td", {}, "有沒有收回"), h("td", { class: "n lng-wrap" }, w.partial ? "事件後還沒滿 60 個交易日" : h("span", { class: "sub" }, "只看 60 個交易日")), h("td", { class: "n lng-wrap" }, back)))));
 }
 function lngDetail(S, e, act) {
   const E = S.events, byId = act.byId, t = e.trough || {}, w = e.w60 || {};

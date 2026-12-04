@@ -2286,6 +2286,7 @@ table.data .lng-ev-r.lng-on td { border-bottom-color: transparent; }
 table.data td.lng-wrap, .lng-wrap { white-space: normal; }
 .lng-all { margin-top: 10px; }
 table.data tr.lng-det > td { padding: 0 0 14px; border-bottom: 2px solid var(--accent); white-space: normal; }
+@media (hover: hover) and (pointer: fine) and (min-width: 721px) { table.data tbody tr.lng-det:hover td { background: transparent; } }   /* 明細不是一列資料：滑過不要整塊變色 */
 .lng-detail { padding: 14px 14px 6px; border-left: 3px solid var(--accent); }
 .lng-d-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
 .lng-d-h h4 { margin: 0; font: 700 16px/1.35 var(--f-disp); letter-spacing: 0.02em; }
@@ -2301,6 +2302,8 @@ table.data tr.lng-det > td { padding: 0 0 14px; border-bottom: 2px solid var(--a
 .lng-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 12px 28px; align-items: start; margin-top: 12px; }
 .lng-two .note { margin-top: 6px; }
 .lng-win td:first-child { color: var(--ink-2); }
+table.lng-win td.lng-wrap { font-family: var(--f-body); }
+table.lng-win td, table.lng-win th { padding-left: 6px; padding-right: 6px; }
 .lng-moves { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 8px; }
 .lng-move { min-width: 0; padding: 7px 10px; border-radius: 8px; background: var(--surface-2); font-size: 12px; color: var(--ink-2); }
 .lng-move b { display: block; margin-top: 2px; font: 600 14px var(--f-mono); }
@@ -2333,23 +2336,26 @@ table.data tr.lng-det > td { padding: 0 0 14px; border-bottom: 2px solid var(--a
 .lng-tw-notes { margin-top: 16px; }
 .card p.lng-link { margin: 10px 0 0; }
 @media (max-width: 720px) {
-  table.lng-ev, table.lng-ev tbody { display: block; }
-  table.lng-ev thead { display: none; }
-  table.lng-ev tr.lng-ev-r { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px 8px; padding: 10px 6px; border-bottom: 1px solid var(--line); }
-  table.lng-ev tr.lng-ev-r td { display: block; padding: 0; border: 0; text-align: left; white-space: normal; min-width: 0; }
+  table.lng-ev, table.lng-ev > tbody { display: block; }
+  table.lng-ev > thead { display: none; }
+  table.lng-ev tr.lng-ev-r { display: grid; grid-template-columns: 2.4em repeat(3, minmax(0, 1fr)); gap: 2px 8px; padding: 10px 6px; border-bottom: 1px solid var(--line); }
+  table.lng-ev tr.lng-ev-r > td { display: block; position: static; padding: 0; border: 0; background: none; box-shadow: none; text-align: left; white-space: normal; min-width: 0; }
   table.lng-ev .lng-c-rk { grid-column: 1; grid-row: 1 / span 2; }
   table.lng-ev .lng-c-ev { grid-column: 2 / -1; grid-row: 1; }
   table.lng-ev .lng-c-dt { grid-column: 2 / -1; grid-row: 2; font-size: 12px; color: var(--ink-2); }
   table.lng-ev .lng-c-dt .sub { display: inline; margin-left: 6px; }
   table.lng-ev .lng-c-dd { grid-column: 1 / span 2; grid-row: 3; }
-  table.lng-ev .lng-c-loss { grid-column: 3 / span 2; grid-row: 3; }
-  table.lng-ev .lng-c-gdp, table.lng-ev .lng-c-loss60 { grid-column: 5 / span 2; grid-row: 3; }
+  table.lng-ev .lng-c-loss { grid-column: 3; grid-row: 3; }
+  table.lng-ev .lng-c-gdp, table.lng-ev .lng-c-loss60 { grid-column: 4; grid-row: 3; }
   table.lng-ev tr.lng-ev-r td.lng-c-loss60, table.lng-ev tr.lng-ev-r td.lng-c-ext { display: none; }
   table.lng-ev[data-sort="loss60"] tr.lng-ev-r td.lng-c-gdp { display: none; }
   table.lng-ev[data-sort="loss60"] tr.lng-ev-r td.lng-c-loss60 { display: block; }
   table.lng-ev td[data-l]::before { content: attr(data-l); display: block; margin-top: 4px; font: 11px var(--f-body); color: var(--muted); }
   table.lng-ev tr.lng-det, table.lng-ev tr.lng-det > td { display: block; }
   .lng-bar { min-width: 0; }
+  table.lng-win td.n, table.lng-win th { white-space: normal; font-size: 12px; }
+  table.lng-win td, table.lng-win th { padding-left: 4px; padding-right: 4px; }
+  .lng-range .lab, .lng-sort .lab { flex: none; }
   .lng-detail { padding: 12px 8px 4px 10px; }
   .lng-ann-r { grid-template-columns: 2.8em minmax(0, 1fr) 7.6em; gap: 2px 6px; }
 }
