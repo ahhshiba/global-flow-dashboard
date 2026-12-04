@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """網頁測試（2026-11-28）：最上面分頁列的「更多 ▾」收納（settings/nav.toml、gfd/build.py nav_html、web/js/90-boot.js、web/app.css 尾端）。
 file／http 兩種模式 × 390／1280 寬 × 亮／暗色，每組開兩次頁面（探針做法與 tests/test_news_tab.py 相同，共用它的 find_chrome／inject／run_chrome）：
-  menu   從 #overview 開：常駐鈕剛好是 settings/nav.toml 的 primary 且順序對、15 顆分頁鈕的 id／data-tab／role／aria-controls 都沒變；
+  menu   從 #overview 開：常駐鈕剛好是 settings/nav.toml 的 primary 且順序對、16 顆分頁鈕的 id／data-tab／role／aria-controls 都沒變；
          「更多」預設收起、裡面 8 顆看不到；點開後看得到兩組小標與 8 顆（在視窗內、文字對比 ≥ 4.5）；Esc、點外面、焦點走出去都會收起；
          點「債市」→ #bond、面板收起、「更多」鈕文字含「債市」且是選中狀態、底線指示在「更多」下面；切回「總覽」→ 「更多 ▾」恢復；
          網址 #vol／上一頁；左右鍵只在常駐鈕之間繞（不會跑進「更多」）、面板打開時方向鍵在面板裡走（只移動焦點）；
@@ -30,10 +30,10 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_news_tab as T  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-EXPECT_ROW = ["overview", "cot", "profiles", "infer", "scenario", "news", "glossary"]
+EXPECT_ROW = ["overview", "long", "cot", "profiles", "infer", "scenario", "news", "glossary"]
 EXPECT_MORE = ["fx", "bond", "equity", "twmarket", "commodity", "flow", "vol", "daily"]
 EXPECT_HEADS = ["各市場（重點已在總覽）", "新聞"]
-LABELS = {"overview": "總覽", "fx": "匯市", "bond": "債市", "equity": "股市", "twmarket": "台股", "cot": "熱錢部位", "profiles": "機構檔案",
+LABELS = {"overview": "總覽", "long": "時間軸", "fx": "匯市", "bond": "債市", "equity": "股市", "twmarket": "台股", "cot": "熱錢部位", "profiles": "機構檔案",
           "infer": "推論", "commodity": "商品", "flow": "現金流", "vol": "VIX", "scenario": "沙盤推演", "daily": "鉅亨每日", "news": "時事", "glossary": "FAQ"}
 SCENARIOS = (("menu", "overview"), ("direct", "vol"))
 
@@ -103,9 +103,9 @@ PROBE = r"""<script>
     var more = $("t-more"), panel = $("tabs-panel");
     ck(more && panel, "沒有「更多」鈕或面板");
     if (!(more && panel)) return;
-    // 15 顆分頁鈕的 id／data-tab／role／aria-controls 一個都不能變（既有測試靠它們切分頁）
+    // 16 顆分頁鈕的 id／data-tab／role／aria-controls 一個都不能變（既有測試靠它們切分頁）
     var all = tabsAll();
-    ck(all.length === 15, "分頁鈕應有 15 顆（現在 " + all.length + "）");
+    ck(all.length === 16, "分頁鈕應有 16 顆（現在 " + all.length + "）");
     Object.keys(LABELS).forEach(function (id) {
       var b = $("t-" + id);
       ck(b && b.getAttribute("role") === "tab" && b.dataset.tab === id && b.getAttribute("aria-controls") === "tab-" + id && $("tab-" + id) && norm(b.textContent) === LABELS[id],
@@ -186,7 +186,7 @@ PROBE = r"""<script>
     key($("t-overview"), "ArrowLeft"); await wait(300);
     ck(document.activeElement === $("t-glossary") && shown("glossary"), "「總覽」按左鍵應繞到最後一顆常駐鈕「FAQ」");
     key($("t-glossary"), "ArrowRight"); await wait(200); key($("t-overview"), "ArrowRight"); await wait(300);
-    ck(document.activeElement === $("t-cot") && shown("cot"), "常駐鈕按右鍵應走到下一顆並切過去");
+    ck(document.activeElement === $("t-long") && shown("long"), "常駐鈕按右鍵應走到下一顆（時間軸）並切過去");
     // 鍵盤：「更多」往下進面板、面板裡方向鍵只移動焦點
     more.focus(); key(more, "ArrowDown"); await wait(150);
     ck(!panel.hidden && panelTabs().indexOf(document.activeElement) === 0, "「更多」按下鍵應展開並把焦點放到面板第一顆");
@@ -227,7 +227,7 @@ PROBE = r"""<script>
     ck(norm(more.textContent) === "更多：VIX ▾" && more.getAttribute("aria-current") === "true" && more.classList.contains("is-current"), "直接開 #vol：「更多」應是「更多：VIX ▾」且選中（現在「" + norm(more.textContent) + "」）");
     ck(panel.hidden && more.getAttribute("aria-expanded") === "false", "直接開 #vol：面板應收起");
     ck($("t-vol").getAttribute("aria-selected") === "true", "VIX 鈕 aria-selected 應是 true");
-    ck(same(rowTabs().map(function (b) { return b.dataset.tab; }), EXPECT_ROW) && rowTabs().every(vis), "直接開 #vol：常駐鈕仍是那 7 顆且看得到");
+    ck(same(rowTabs().map(function (b) { return b.dataset.tab; }), EXPECT_ROW) && rowTabs().every(vis), "直接開 #vol：常駐鈕仍是那 8 顆且看得到");
     ck(rowTabs().every(function (b) { return b.getAttribute("aria-selected") === "false"; }), "直接開 #vol：常駐鈕都不該是選中");
     inkUnder(more, "更多（#vol）"); inView(more, "「更多：VIX」鈕");
     contrast("直接開 vol");
@@ -322,8 +322,8 @@ def check_layout(root):
             bad.append(f"{name}：「更多」鈕應{'有' if want_more else '沒有'}")
         if bool(logs) != want_warn or len(logs) > 1:
             bad.append(f"{name}：警告應{'剛好一行' if want_warn else '沒有'}（{logs}）")
-        if len(re.findall(r'<button role="tab" id="t-', html)) != 15:
-            bad.append(f"{name}：分頁鈕不是 15 顆")
+        if len(re.findall(r'<button role="tab" id="t-', html)) != 16:
+            bad.append(f"{name}：分頁鈕不是 16 顆")
         warns.append(logs)
         if name in ("漏列／未知／重複", "只有重複的 id（其他都對）") and (not logs or "重複" not in logs[0]):
             bad.append(f"{name}：重複的 id 要在警告裡提到（{logs}）")

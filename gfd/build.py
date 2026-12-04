@@ -49,7 +49,9 @@ XSECTION_CSVS = ("xsection.csv", "xsection_ranks.csv", "xsection_stats.csv")
 # 避險掃描與前向帳本（gfd/hedge_deep.py，2026-11-10）的三份 CSV：公開版原樣複製到 docs/data/
 HEDGE_CSVS = ("hedge_scan.csv", "hedge_weekly.csv", "hedge_events.csv")
 LAZY_KEYS = ("cascade", "playbook", "scenario", "detail", "daily_latest", "daily", "news_events", "news_history", "casestudy", "inst13f", "policyflow",
-             "twmarket", "cot", "profiles", "shorts", "nport", "audit", "hfagg", "infer", "infer_tests")
+             "twmarket", "cot", "profiles", "shorts", "nport", "audit", "hfagg", "infer", "infer_tests", "longview")
+# 時間軸（gfd/longview.py，2026-12-04）：data/longview/site.json（延後載入鍵 longview；「時間軸」分頁，沒有就是 null）
+LONGVIEW_SITE = ROOT / "data" / "longview" / "site.json"
 # 機構檔案（gfd/inst13f_profiles.py，2026-11-23）：data/inst13f/profiles.json（延後載入鍵 profiles；「機構檔案」分頁，沒有就是 null）
 PROFILES_SITE = ROOT / "data" / "inst13f" / "profiles.json"
 # 機構具名空單（gfd/shorts.py，2026-11-23）：data/shorts/site.json（延後載入鍵 shorts；「機構檔案」分頁的一段，沒有就是 null）
@@ -102,7 +104,7 @@ def _json(obj):
 
 
 # 分頁列的排法（2026-11-28）：settings/nav.toml 決定哪些分頁常駐、哪些收進「更多 ▾」。
-# web/template.html 的 <!--__NAV_TABS__-->…<!--__NAV_TABS_END__--> 之間是「全部常駐」的 15 顆按鈕（分頁的 id 與名稱以它為準），
+# web/template.html 的 <!--__NAV_TABS__-->…<!--__NAV_TABS_END__--> 之間是「全部常駐」的 16 顆按鈕（分頁的 id 與名稱以它為準），
 # build 時依設定重排；設定檔不存在、格式錯、primary 是空的 → 回到全部常駐；漏列的分頁歸進「更多」最後一組；不認得的 id 丟掉。
 # 只印一行警告、不中斷 build（不認得的 id、重複列的 id、漏列的分頁都會進這一行）。按鈕的 id／data-tab／role／aria-controls 一律原樣（許多測試與程式靠它們切分頁）。
 NAV_TOML = ROOT / "settings" / "nav.toml"
@@ -285,6 +287,12 @@ def run(log=print, public=False, run_status=None):
             tw_site = json.loads(TWMARKET_SITE.read_text(encoding="utf-8"))
     except (ValueError, OSError, UnicodeDecodeError) as e:      # 只讓「台股」分頁顯示「還沒有資料」
         log(f"[build] 警告：data/twmarket/site.json 讀不到，台股分頁這次沒有資料：{e}")
+    long_site = None
+    try:
+        if LONGVIEW_SITE.exists():
+            long_site = json.loads(LONGVIEW_SITE.read_text(encoding="utf-8"))
+    except (ValueError, OSError, UnicodeDecodeError) as e:      # 只讓「時間軸」分頁顯示「還沒有資料」
+        log(f"[build] 警告：data/longview/site.json 讀不到，時間軸分頁這次沒有資料：{e}")
     cot_site = None
     try:
         if COT_SITE.exists():
@@ -368,7 +376,7 @@ def run(log=print, public=False, run_status=None):
     lazy = dict(cascade=analysis.get("cascade"), playbook=analysis.get("playbook"), scenario=analysis.get("scenario"), detail=detail_items,
                 daily_latest=daily[0] if daily else None, daily=daily, news_events=news_site, news_history=news_hist, casestudy=case_site, inst13f=inst13f,
                 policyflow=policy_site, twmarket=tw_site, cot=cot_site, profiles=prof_site, shorts=shorts_site, nport=nport_site, audit=audit_site,
-                hfagg=hfagg_site, infer=infer_site, infer_tests=infer_tests_site)
+                hfagg=hfagg_site, infer=infer_site, infer_tests=infer_tests_site, longview=long_site)
     lazy_text = {k: _json(v) for k, v in lazy.items()}
     if public:
         # 公開版：大塊資料各自一個檔，網址帶內容雜湊，內容沒變就沿用瀏覽器快取

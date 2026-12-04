@@ -9,7 +9,7 @@
 #   收起來只是不常駐：每個分頁都還在，網址 #fx、#bond 之類照樣能直接打開，目前看的分頁在「更多」裡時，「更多」按鈕會顯示成「更多：債市 ▾」。
 #
 # 分頁 id 對照（前面是 id，後面是分頁名稱）
-#   overview 總覽　fx 匯市　bond 債市　equity 股市　twmarket 台股　cot 熱錢部位　profiles 機構檔案　infer 推論
+#   overview 總覽　long 時間軸　fx 匯市　bond 債市　equity 股市　twmarket 台股　cot 熱錢部位　profiles 機構檔案　infer 推論
 #   commodity 商品　flow 現金流　vol VIX　scenario 沙盤推演　daily 鉅亨每日　news 時事　glossary FAQ
 #
 # 寫錯了也不會壞掉（建置時會印一行警告，網頁照樣產出）
@@ -18,7 +18,7 @@
 #   - 不認得的 id、重複列的 id → 丟掉（同時列在 primary 與 [[more]] 時以 primary 為準）
 #   - primary 已經包含全部分頁 → 不會有「更多」按鈕
 
-primary = ["overview", "cot", "profiles", "infer", "scenario", "news", "glossary"]
+primary = ["overview", "long", "cot", "profiles", "infer", "scenario", "news", "glossary"]
 
 [[more]]
 label = "各市場（重點已在總覽）"
