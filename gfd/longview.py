@@ -1,4 +1,5 @@
-"""時間軸分頁（2026-12-04，規格 U）：四大市場 1990 年起的月資料、1980 年起重大事件的「影響市值」排序、台股 1990 年至今四列。
+"""時間軸分頁（2026-12-04 規格 U；2026-12-05 規格 V 把②改成以「一段下跌」為單位）：四大市場 1990 年起的月資料、
+1980 年起全球股市每一段下跌的「蒸發市值」排序、台股 1990 年至今四列。
 
 不動既有分析的任何數字：這個模組自己取資料、自己存。
   原始快取  data/raw/longview/           來源回應逐字保存（meta.json 記網址、抓取時間、雜湊）；證交所 2016 年以前的回補放在 twse/ 底下
@@ -11,9 +12,12 @@ GFD_LONGVIEW_OFFLINE=1 時完全不連網，只用快取。
      （data/raw/daily_cascade.json 取月底）；債市＝美國 10 年、3 個月（daily_cascade 月底）、日本 10 年（日本財務省）；
      匯市＝美元指數（daily_cascade 月底）、美元兌日圓／新台幣／歐元（央行 BP01M01 月平均）；商品＝布蘭特原油、黃金、銅（世界銀行 Pink Sheet 月均價）。
      月底值＝該月最後一個有收盤的交易日；還沒走完的月份不輸出。
-  ② 重大事件（1980 起）：事件庫 settings/knowledge/events.toml（唯讀）＋補充檔 settings/knowledge/long_events.toml。
-     每個事件用同一套算法（常數在下面，規則文字由常數產生）：事件前全球市值＝世界銀行全球上市公司總市值（前一年年底）× 指數比例；
-     兩個窗（60 日內、到谷底）的跌幅 × 事件前市值＝影響市值；到谷底的谷底日相同的事件算同一段，段內金額最大的是主要事件，主要事件依金額排名。
+  ② 重大事件（1980 起）：排名的單位是「段」——全球股市（MSCI World 與 MSCI ACWI 接起來的一條線）收盤從高點跌 10% 以上的一段，
+     由規則算出（常數在下面，規則文字由常數產生）：高點、谷底、收回日、回升途中再跌的巢狀段；
+     蒸發市值＝高點全球市值（世界銀行全球上市公司總市值前一年年底 × 指數比例）× 跌幅，依蒸發市值排名、每週討論一段。
+     事件庫 settings/knowledge/events.toml（唯讀）＋補充檔 settings/knowledge/long_events.toml 的事件掛進所在的那一段（高點前 30 天～谷底）；
+     不在任何一段裡的事件另外列表、不排名。段名是人工命名（補充檔的 [[episode]]），數字都由規則算。
+     每個事件自己「從事件日起算」的兩個窗（60 日內、到谷底）照舊保留在事件明細裡。
   ③ 台股（1990-01 起，月資料）：加權指數月底、外資買賣超月合計（證交所 BFI82U：2004-04～2015-12 用月報表，2016 起用逐日加總）、
      美元兌新台幣月平均（央行）、融資餘額兩條線（央行統計 1990 起、證交所上市 2001 起，不拼接）。
      外資 1991～2003 年另有年度估計（settings/knowledge/tw_foreign_annual.toml：證交所年報的交易比重 × 成交金額換算，不是官方金額；和月資料分開）。
@@ -24,8 +28,8 @@ GFD_LONGVIEW_OFFLINE=1 時完全不連網，只用快取。
 
 python3 -m gfd.longview --build            只重算這個模組（會連網更新過期的快取；GFD_LONGVIEW_OFFLINE=1 就不連）
 python3 -m gfd.longview --selftest         封閉自我測試（合成資料、暫存目錄、不連網）
-python3 -m gfd.longview --check crash87    印出這個事件每一步的原始數字（給人手算核對）
-python3 -m gfd.longview --md [--top N]     給研究團隊貼的 Markdown 排名表（預設前 15 名；--top 0＝全部）
+python3 -m gfd.longview --check ep2009-03  印出這一段（或事件代碼，例 crash87）每一步的原始數字（給人手算核對）
+python3 -m gfd.longview --md [--top N]     給研究團隊貼的 Markdown 排名表（各段依蒸發市值；預設前 15 名；--top 0＝全部）
 python3 -m gfd.longview --plan             證交所回補還要幾次請求（不連網）
 python3 -m gfd.longview --backfill         證交所回補（手動；可中斷續抓；被封鎖就停，不重試）
 """
@@ -61,7 +65,13 @@ START_MONTH = "1990-01"       # ①③ 月資料起點
 EVENT_SINCE = "1980-01-01"    # ② 事件起點
 WIN = 60                      # 「60 日內」：事件日起幾個交易日
 CAP = 756                     # 「到谷底」最多看幾個交易日（約 3 年）
-ACWI_FROM = "1989-01-01"      # 事件日在這一天以後用 MSCI ACWI，之前用 MSCI World（ACWI 1988 年才有，要有前一年最後一個收盤）
+SPLICE_YEAR = 1988            # 接起來的一條線：這一年最後一個收盤（含）以前用 MSCI World，之後用 MSCI ACWI（ACWI 1988 年才有）
+ACWI_FROM = f"{SPLICE_YEAR + 1}-01-01"   # 事件自己的兩個窗：事件日在這一天以後用 MSCI ACWI，之前用 MSCI World
+EP_MIN = 0.10                 # 一段：收盤從高點跌這麼多（含剛好）才算；用未進位的跌幅比
+EP_EPS = 1e-12                # 比門檻時容許的浮點誤差（不是放寬門檻：電腦算 1 − 90 ÷ 100 會得到 0.09999999999999998）
+EP_LEAD_DAYS = 30             # 高點前幾個日曆天內的事件也掛進這一段
+EP_STALE_DAYS = 15            # 台股與四大市場取「那天或之前最後一個收盤」：那個收盤最多可以早幾個日曆天，再早就當成沒有資料
+EP_ID = r"ep\d{4}-\d{2}[b-z]?"    # 段的代碼：ep＋谷底月份（同一個月有兩個谷底時，較晚的加 b、c…）
 BASE_BACK = 2                 # 前一年沒有世界銀行的值時，最多往前找幾年（同一條公式，會標出實際用的年份）
 TW_BASE_BACK = 3              # 事件前一個月沒有央行上市總市值時（公布落後），最多往前找幾個月
 RECON_THR = 0.5               # 和 series.json 同月對帳：差超過 0.5% 的月份列出來
@@ -75,7 +85,8 @@ ROUND = dict(pct=2,           # 跌幅、漲跌、占 GDP：百分比，小數 2
              close=2,         # 指數收盤
              bp=1,            # 殖利率變動：基點
              index=2,         # 指數化（第一個有值的月＝100）
-             ratio=3)         # 融資兩條線的比值
+             ratio=3,         # 融資兩條線的比值
+             scale=6)         # 接軌常數（MSCI World 乘上它，和 MSCI ACWI 在接軌日相等）
 BFI_MONTH_FROM = "2004-04"    # 證交所 BFI82U 月報表最早的月份（2004-03 以前證交所回「查詢日期小於 093 年 03 月 31 日」）
 MARGIN_FROM, MARGIN_TO = "2001-01", "2015-12"           # 證交所 MI_MARGN 月初那份表回補的範圍（2016 起沿用 twmarket 的快取）
 TW_SPLIT = "20160101"                                   # 這一天以前的融資表放 data/raw/longview/twse/（不放 twmarket 的快取目錄）
@@ -92,7 +103,7 @@ ANNUAL_PCT_HALF = 0.005       # 年報的比重只到小數 2 位：每個比重
 ANNUAL_BASIS = dict(stock="股票成交金額（證交所「歷年股票市場概況表」；1995 年以前沒有全體市場的數字）",
                     market_ex_bond="全體市場成交金額減債券（證交所「歷年證券交易量值總表」）")
 
-# 四大市場同期變動（事件後第 WIN 個交易日的收盤相對事件前收盤）：(鍵, daily_cascade 代碼, 單位, 名稱)
+# 四大市場同期變動（段：全球高點日 → 全球谷底日；事件：事件後第 WIN 個交易日的收盤相對事件前收盤）：(鍵, daily_cascade 代碼, 單位, 名稱)
 MOVES = (("spx", "^GSPC", "pct", "S&P 500"), ("tnx", "^TNX", "bp", "美國 10 年殖利率"), ("dxy", "DX-Y.NYB", "pct", "美元指數"),
          ("oil", "CL=F", "pct", "原油（WTI）"), ("gold", "GC=F", "pct", "黃金"))
 
@@ -137,7 +148,7 @@ SRC = dict(
     acwi=dict(file="yahoo_acwi.json", kind="yahoo", sym="^892400-USD-STRD", max_age_h=20, stale_h=24 * 6,
               name="MSCI ACWI 日線（Yahoo Finance，代碼 ^892400-USD-STRD；價格指數、美元計價）"),
     world=dict(file="yahoo_msciworld.json", kind="yahoo", sym="^990100-USD-STRD", max_age_h=None, stale_h=None,
-               name="MSCI World 日線（Yahoo Finance，代碼 ^990100-USD-STRD；價格指數、美元計價；只用在 1989 年以前的事件）"),
+               name=f"MSCI World 日線（Yahoo Finance，代碼 ^990100-USD-STRD；價格指數、美元計價；只用在 {SPLICE_YEAR} 年底以前）"),
     wb_cap=dict(file="wb_CM.MKT.LCAP.CD.json", kind="wb", ind="CM.MKT.LCAP.CD", max_age_h=24 * 30, stale_h=24 * 120,
                 name="世界銀行：全球上市公司總市值（CM.MKT.LCAP.CD，WLD，年底值、現價美元）"),
     wb_gdp=dict(file="wb_NY.GDP.MKTP.CD.json", kind="wb", ind="NY.GDP.MKTP.CD", max_age_h=24 * 30, stale_h=24 * 120,
@@ -332,31 +343,136 @@ def move_after(dates, closes, day, unit, win=WIN):
     return 100 * (b / a - 1), None, raw
 
 
-def group_segments(rows):
-    """同一段行情：到谷底的谷底日相同的事件算同一段；跌幅 0（或算不出）的事件各自一段。
-    rows：[{id, date, trough_date, loss}]（loss＝到谷底的影響市值，可為 None）。回傳 {id: (主要事件 id, [同段其他事件 id，依日期])}。"""
-    groups = {}
-    for x in rows:
-        key = ("t", x["trough_date"]) if x.get("trough_date") else ("solo", x["id"])
-        groups.setdefault(key, []).append(x)
+def splice_line(world, acwi, year=SPLICE_YEAR):
+    """兩條全球指數日線（各是 (日期[], 收盤[])）→ 接起來的一條線：接軌日（year 年裡兩條線都有收盤的最後一天；正常就是那一年最後一個收盤）
+    含以前用 MSCI World × k，之後用 MSCI ACWI；k＝接軌日的 ACWI 收盤 ÷ World 收盤，所以兩者在接軌日相等。
+    回傳 dict(dates, closes, which〔每一天用的是 "world" 或 "acwi"〕, raw〔那個指數原本的收盤〕, join〔接軌日〕, k, world_close, acwi_close)。
+    接不起來（哪一條在那一年沒有收盤）→ FormatError：寧可整個分頁沿用上一次的結果，也不要用半條線算出錯的段。"""
+    (wd, wc), (ad, ac) = world, acwi
+    wmap = dict(zip(wd, wc))
+    i = bisect.bisect_right(ad, f"{year:04d}-12-31") - 1
+    while i >= 0 and ad[i][:4] == f"{year:04d}" and ad[i] not in wmap:
+        i -= 1
+    if i < 0 or ad[i][:4] != f"{year:04d}":
+        raise FormatError(f"全球指數接不起來：MSCI World 與 MSCI ACWI 在 {year} 年沒有同一天的收盤"
+                          f"（World {wd[0] if wd else '沒有資料'}～{wd[-1] if wd else ''}、ACWI {ad[0] if ad else '沒有資料'}～{ad[-1] if ad else ''}）")
+    join, k = ad[i], ac[i] / wmap[ad[i]]
+    if not (math.isfinite(k) and k > 0):
+        raise FormatError(f"全球指數接不起來：接軌日 {join} 的收盤不是正數")
+    nw = bisect.bisect_right(wd, join)
+    return dict(dates=wd[:nw] + ad[i + 1:], closes=[c * k for c in wc[:nw]] + ac[i + 1:], which=["world"] * nw + ["acwi"] * (len(ad) - i - 1),
+                raw=wc[:nw] + ac[i + 1:], join=join, k=k, world_close=wmap[join], acwi_close=ac[i])
+
+
+def find_episodes(closes, start=0, min_dd=EP_MIN):
+    """一條收盤序列 → 全部的「段」（依高點排序）。每段是 dict（都是位置與未進位的數字）：
+      p      高點＝從起點累計到那天為止的最高收盤（同值取較晚那天）
+      t      谷底＝高點之後、第一次收盤回到高點（≥ 高點收盤）之前的最低收盤（同值取最早）
+      rec    收回日＝第一次收盤 ≥ 高點收盤的位置；None＝到資料結尾還沒回到（進行中，t 是到目前為止的最低點）
+      dd     跌幅＝1 − 谷底收盤 ÷ 高點收盤（≥ min_dd 才算一段）
+      depth  層數：0＝最外層；1 以上＝外層那一段從谷底回升、還沒回到高點的途中又跌的一段（parent＝外層那一段的 dict）
+    最外層從 start 起累計最高。巢狀：每找到一段，就在它的〔谷底, 收回日〕（進行中＝到資料結尾）把谷底當成新的起點重新累計最高，
+    用同一套規則再找，遞迴到沒有為止；高點 → 谷底的下跌期間內不再細分。巢狀段到外層收回日都沒回到自己的高點時，
+    收回日就是外層收回日（那天的收盤 ≥ 外層高點 > 它的高點）。各段的〔高點, 谷底〕互不重疊。"""
+    n, out = len(closes), []
+
+    def scan(a, b, depth, parent):
+        p, t = a, None
+
+        def close_level(rec):
+            if t is None:
+                return
+            dd = 1 - closes[t] / closes[p]
+            if dd >= min_dd - EP_EPS:
+                ep = dict(p=p, t=t, rec=rec, dd=dd, depth=depth, parent=parent)
+                out.append(ep)
+                scan(t, rec if rec is not None else n - 1, depth + 1, ep)
+
+        for k in range(a + 1, b + 1):
+            if closes[k] >= closes[p]:
+                close_level(k)
+                p, t = k, None
+            elif t is None or closes[k] < closes[t]:
+                t = k
+        close_level(None)          # 範圍走完還沒回到高點：只會發生在資料結尾（巢狀範圍的最後一天＝外層收回日，一定是新的最高，不會走到這裡）
+
+    if n and 0 <= start < n:
+        scan(start, n - 1, 0, None)
+    return sorted(out, key=lambda e: e["p"])
+
+
+def episode_ids(dates, eps):
+    """段的代碼：ep＋谷底月份（例 ep2009-03）。同一個月有兩個谷底（很少見）時，依谷底日較晚的加 b、c…。直接寫進每段的 id。"""
+    seen = {}
+    for e in sorted(eps, key=lambda e: e["t"]):
+        m = dates[e["t"]][:7]
+        k = seen.get(m, 0)
+        seen[m] = k + 1
+        if k > 24:
+            raise FormatError(f"{m} 這個月有超過 25 個谷底，資料不合理")
+        e["id"] = "ep" + m + ("" if k == 0 else chr(ord("b") + k - 1))
+    return eps
+
+
+def assign_events(events, eps, lead=EP_LEAD_DAYS):
+    """事件歸段。events：[(事件代碼, 事件日)]；eps：[dict(id, peak_date, trough_date)]。回傳 {事件代碼: 段代碼}（不屬於任何一段的事件不在裡面）。
+    一個事件最多屬於一段：先看事件日落在哪一段的〔高點日, 谷底日〕（各段不重疊，最多一段）；都不在，
+    再看是不是某一段高點前 lead 個日曆天內（高點日 − lead ≤ 事件日 < 高點日）——同時符合兩段時歸高點比較早的那一段（事件之後最先到的高點）。
+    所以高點前 lead 天如果伸進前一段：日期落在前一段〔高點, 谷底〕裡的事件歸前一段，前一段谷底之後的才歸後面這一段。"""
     out = {}
-    for members in groups.values():
-        main = min(members, key=lambda x: (-(x["loss"] if x["loss"] is not None else -1.0), x["date"], x["id"]))
-        for x in members:
-            out[x["id"]] = (main["id"], [y["id"] for y in sorted(members, key=lambda y: (y["date"], y["id"])) if y["id"] != x["id"]])
+    for eid, day in events:
+        inside = [e for e in eps if e["peak_date"] <= day <= e["trough_date"]]
+        if len(inside) > 1:
+            raise FormatError(f"事件 {eid}（{day}）同時落在兩段的高點～谷底：{[e['id'] for e in inside]}（各段應該互不重疊）")
+        if inside:
+            out[eid] = inside[0]["id"]
+            continue
+        d = dt.date.fromisoformat(day)
+        ahead = [e for e in eps if e["peak_date"] > day and (dt.date.fromisoformat(e["peak_date"]) - d).days <= lead]
+        if ahead:
+            out[eid] = min(ahead, key=lambda e: e["peak_date"])["id"]
     return out
 
 
+def close_on(dates, day, stale=EP_STALE_DAYS):
+    """那天或之前最後一個收盤的位置。回傳 (位置, None) 或 (None, 原因)：沒有資料、那天（含）之前沒有收盤、或最後一個收盤比那天早超過 stale 個日曆天。"""
+    if not dates:
+        return None, "沒有這條日線"
+    i = bisect.bisect_right(dates, day) - 1
+    if i < 0:
+        return None, f"日線從 {dates[0]} 起，{day}（含）以前沒有收盤"
+    if (dt.date.fromisoformat(day) - dt.date.fromisoformat(dates[i])).days > stale:
+        return None, f"{day} 以前最後一個收盤是 {dates[i]}，早了超過 {stale} 天，當成沒有資料"
+    return i, None
+
+
+def move_between(dates, closes, d1, d2, unit):
+    """d1 那天（或之前最後一個收盤）→ d2 那天（或之前最後一個收盤）的變動。回傳 (值, None, 原始數字) 或 (None, 原因, None)。unit：pct（漲跌 %）｜bp（基點）。"""
+    i, why = close_on(dates, d1)
+    if i is None:
+        return None, why, None
+    j, why = close_on(dates, d2)
+    if j is None:
+        return None, why, None
+    a, b = closes[i], closes[j]
+    raw = dict(from_date=dates[i], from_close=a, to_date=dates[j], to_close=b)
+    if unit == "bp":
+        return (b - a) * 100, None, raw
+    if a <= 0 or b <= 0:
+        return None, "價格不是正數（例：2020-04 原油期貨跌成負值）", None
+    return 100 * (b / a - 1), None, raw
+
+
 def order_by(rows, key, desc=True):
-    """依 key 排序的 id 清單；None 排最後；同值依日期、代碼。"""
+    """依 key 排序的段代碼清單；None 排最後；同值依高點日、代碼。"""
     def k(x):
         v = key(x)
-        return (v is None, (-v if desc else v) if v is not None else 0, x["date"], x["id"])
+        return (v is None, (-v if desc else v) if v is not None else 0, x["peak_date"], x["id"])
     return [x["id"] for x in sorted(rows, key=k)]
 
 
 def assign_weeks(ranked_ids, start, done):
-    """每週討論：依名次排，已討論（done）的不佔週次。回傳 {id: (週次 或 None, 那一週的星期一 或 None)}。"""
+    """每週討論：各段依名次排，已討論（done）的不佔週次。回傳 {段代碼: (週次 或 None, 那一週的星期一 或 None)}。"""
     out, wk = {}, 0
     d0 = dt.date.fromisoformat(start) if start else None
     for i in ranked_ids:
@@ -644,6 +760,7 @@ def stale_problems(cache=CACHE, now=None):
 
 EVENT_FIELDS = ("id", "date", "cat", "name", "note", "url", "source_quality", "quote")
 IMPACT_FIELDS = ("event", "what", "usd_bn", "scope", "period", "source", "url", "source_quality", "quote")
+EPISODE_FIELDS = ("trough", "name")
 
 
 def _toml(path):
@@ -662,13 +779,14 @@ def _iso_date(s):
 
 
 def check_long_events(d, lib_ids, cats, today, name="long_events.toml"):
-    """補充檔的內容（tomllib 解析後的 dict）→ (events, impacts)。任何一筆格式錯就拋 FormatError（列出全部錯誤），不靜默略過。"""
-    errs, events, impacts = [], [], []
+    """補充檔的內容（tomllib 解析後的 dict）→ (events, impacts, names)。names＝{谷底月份: 段名}（[[episode]]）。
+    任何一筆格式錯就拋 FormatError（列出全部錯誤），不靜默略過。段名對不對得上規則算出的段不在這裡檢查（那會隨資料變，只寫提醒）。"""
+    errs, events, impacts, names = [], [], [], {}
     if not isinstance(d, dict):
         raise FormatError(f"{name}：最外層不是表格")
     for k in d:
-        if k not in ("event", "impact"):
-            errs.append(f"不認得的區塊 [{k}]（只能有 [[event]] 與 [[impact]]）")
+        if k not in ("event", "impact", "episode"):
+            errs.append(f"不認得的區塊 [{k}]（只能有 [[event]]、[[impact]] 與 [[episode]]）")
     seen = set()
     for n, e in enumerate(d.get("event") or [], 1):
         wh = f"第 {n} 個 [[event]]"
@@ -736,22 +854,45 @@ def check_long_events(d, lib_ids, cats, today, name="long_events.toml"):
         if x["source_quality"] not in QUALITY:
             errs.append(f"{wh}：source_quality 只能是 {'／'.join(QUALITY)}")
         impacts.append({k: x[k] for k in IMPACT_FIELDS})
+    for n, x in enumerate(d.get("episode") or [], 1):
+        wh = f"第 {n} 個 [[episode]]"
+        if not isinstance(x, dict):
+            errs.append(f"{wh}：不是表格")
+            continue
+        wh += f"（{x.get('trough', '?')}）"
+        bad = [k for k in x if k not in EPISODE_FIELDS]
+        miss = [k for k in EPISODE_FIELDS if k not in x]
+        if bad or miss:
+            errs.append(f"{wh}：" + "；".join(([f"不認得的欄位 {bad}"] if bad else []) + ([f"缺欄位 {miss}"] if miss else [])))
+            continue
+        if not all(isinstance(x[k], str) for k in EPISODE_FIELDS):
+            errs.append(f"{wh}：每一欄都要是文字")
+            continue
+        if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", x["trough"]):
+            errs.append(f"{wh}：trough 要是谷底月份 \"YYYY-MM\"，現在是 {x['trough']!r}")
+        elif x["trough"] in names:
+            errs.append(f"{wh}：trough {x['trough']} 重複")
+        if not x["name"].strip():
+            errs.append(f"{wh}：name 不能是空白")
+        names[x["trough"]] = x["name"].strip()
     if errs:
         raise FormatError(f"{name} 格式錯誤（{len(errs)} 處）：" + "；".join(errs))
-    return events, impacts
+    return events, impacts, names
 
 
 def load_long_events(path, lib_ids, cats, today):
-    """讀補充檔。檔案不存在 → ([], [], 警告)；格式錯 → 拋 FormatError。"""
+    """讀補充檔。檔案不存在 → ([], [], {}, 警告)；格式錯 → 拋 FormatError。"""
     path = pathlib.Path(path)
     if not path.exists():
-        return [], [], f"找不到 {path.name}：這次沒有補充事件與 2005 年以前的外部估計"
-    ev, im = check_long_events(_toml(path), lib_ids, cats, today, path.name)
-    return ev, im, None
+        return [], [], {}, f"找不到 {path.name}：這次沒有補充事件、2005 年以前的外部估計與人工段名"
+    ev, im, names = check_long_events(_toml(path), lib_ids, cats, today, path.name)
+    return ev, im, names, None
 
 
-def check_schedule(d, ids, name="long_schedule.toml"):
-    """每週討論設定 → dict(start, done)。start：第 1 週的星期一（空字串＝未設定）；done：已討論的事件代碼。格式錯拋 FormatError。"""
+def check_schedule(d, name="long_schedule.toml"):
+    """每週討論設定 → dict(start, done)。start：第 1 週的星期一（空字串＝未設定）；done：已討論的段代碼（例 "ep2009-03"）。格式錯拋 FormatError。
+    這裡只檢查代碼的樣子：對不上任何一段的代碼在整理時寫進 quality.warnings、略過，不報錯
+    （進行中那一段的代碼會隨谷底月份改變；報錯的話整個分頁會卡在上一次的結果）。"""
     errs = []
     if not isinstance(d, dict):
         raise FormatError(f"{name}：最外層不是表格")
@@ -770,24 +911,24 @@ def check_schedule(d, ids, name="long_schedule.toml"):
             errs.append(f"start {start} 不是星期一（第 1 週的星期一）")
     done = d.get("done", [])
     if not isinstance(done, list) or not all(isinstance(x, str) for x in done):
-        errs.append("done 要是事件代碼的清單")
+        errs.append("done 要是段代碼的清單")
         done = []
     else:
-        unknown = [x for x in done if x not in ids]
-        if unknown:
-            errs.append(f"done 裡有不認得的事件代碼：{unknown}")
+        odd = [x for x in done if not re.fullmatch(EP_ID, x)]
+        if odd:
+            errs.append(f"done 裡有不是段代碼的東西：{odd}（段代碼長得像 \"ep2009-03\"：ep＋谷底月份）")
         if len(set(done)) != len(done):
-            errs.append("done 裡有重複的事件代碼")
+            errs.append("done 裡有重複的段代碼")
     if errs:
         raise FormatError(f"{name} 格式錯誤：" + "；".join(errs))
     return dict(start=start, done=list(done))
 
 
-def load_schedule(path, ids):
+def load_schedule(path):
     path = pathlib.Path(path)
     if not path.exists():
         return dict(start="", done=[]), f"找不到 {path.name}：每週討論的開始日與已討論清單當成未設定"
-    return check_schedule(_toml(path), ids, path.name), None
+    return check_schedule(_toml(path), path.name), None
 
 
 ANNUAL_FIELDS = ("year", "edition", "fj_buy_pct", "fj_sell_pct", "fi_buy_pct", "fi_sell_pct", "pct_exact", "turnover_k", "turnover_basis",
@@ -1061,59 +1202,235 @@ def event_row(ev, ctx):
     return row, dbg
 
 
-def build_events(events, ctx, impacts, cs_impacts, has_table, schedule):
-    """全部事件 → (events 區塊, {id: dbg})。"""
-    rows, dbg = [], {}
+# ───────────────────────── 一段的全部數字 ─────────────────────────
+
+def episode_row(ep, line, ctx):
+    """一段 → (網站用的列, 原始數字 dbg)。ep：find_episodes() 的一段（已經有 id）；line：splice_line() 的結果；ctx 同 event_row。
+    名字、段內事件、外部估計、名次由 build_events 之後補上。"""
+    dates, closes, which, raw = line["dates"], line["closes"], line["which"], line["raw"]
+    p, t, rec = ep["p"], ep["t"], ep["rec"]
+    pday, tday = dates[p], dates[t]
+    nm = INDEX_NAME[which[p]]
+    base = base_value(ctx["wb_cap"], dates, pday)
+    gdp = annual_value(ctx["wb_gdp"], pday)
+    cap = base[1] / 1e9 * closes[p] / closes[base[2]] if base else None                # 十億美元
+    loss = cap * ep["dd"] if cap is not None else None
+    gdp_bn = gdp[1] / 1e9 if gdp else None
+    row = dict(id=ep["id"], name=None, named=False, peak_date=pday, peak_close=rd(closes[p], "close"), peak_raw=rd(raw[p], "close"),
+               trough_date=tday, trough_close=rd(closes[t], "close"), trough_raw=rd(raw[t], "close"), dd_pct=rd(100 * ep["dd"], "pct"),
+               days=t - p, cal_days=(dt.date.fromisoformat(tday) - dt.date.fromisoformat(pday)).days,
+               recovered=rec is not None, recover_date=dates[rec] if rec is not None else None, recover_days=(rec - p) if rec is not None else None,
+               open=rec is None, depth=ep["depth"], parent=ep["parent"]["id"] if ep["parent"] else None,
+               index=which[p], index_name=nm, trough_index=which[t],
+               base_year=base[0] if base else None, base_cap_bn=rd(base[1] / 1e9, "usd_bn") if base else None,
+               base_close_date=dates[base[2]] if base else None, base_close=rd(closes[base[2]], "close") if base else None,
+               cap_peak_bn=rd(cap, "usd_bn"), cap_fallback=bool(base and base[0] != int(pday[:4]) - 1), loss_bn=rd(loss, "usd_bn"),
+               gdp_year=gdp[0] if gdp else None, gdp_bn=rd(gdp_bn, "usd_bn"),
+               gdp_pct=rd(100 * loss / gdp_bn, "pct") if loss is not None and gdp_bn else None,
+               why=None if base else f"世界銀行沒有 {int(pday[:4]) - 1} 年（或往前 {BASE_BACK} 年內）的全球市值，或指數那一年沒有收盤，金額算不出來")
+    dbg = dict(kind="episode", ep=ep, line=line, base=base, gdp=gdp, cap=cap, loss=loss, gdp_bn=gdp_bn)
+
+    def shown(i):                  # 說明句裡的收盤：MSCI World 那一段另外寫出原始收盤
+        v = f_num(rd(closes[i], "close"))
+        return v + (f"（MSCI World 原始收盤 {f_num(rd(raw[i], 'close'))} × {line['k']:.{ROUND['scale']}f}）" if which[i] == "world" else "")
+    calc = dict(
+        index=(f"全球指數是接起來的一條線：{line['join']}（含）以前用 MSCI World 乘上 {line['k']:.{ROUND['scale']}f}"
+               f"（讓它在 {line['join']} 和 MSCI ACWI 相等），之後用 MSCI ACWI。這一段的高點在 {pday}，用的是 {nm}"
+               + (f"；谷底在 {tday}，已經換成 {INDEX_NAME[which[t]]}" if which[t] != which[p] else "") + "。"),
+        dd=(f"{nm}：{pday} 收盤 {shown(p)}（到那天為止的最高收盤）→ {tday} 收盤 {shown(t)}"
+            f"（回到高點以前的最低收盤；高點後第 {t - p} 個交易日），跌 {f_pct(row['dd_pct'])}"),
+        recover=(f"{dates[rec]} 收盤 {shown(rec)}，回到高點收盤以上（高點後第 {rec - p} 個交易日）" if rec is not None
+                 else f"到 {dates[-1]} 還沒有回到高點（進行中）：谷底是到目前為止的最低收盤，之後還會變"))
+    if base:
+        calc["cap"] = (f"高點全球市值＝世界銀行 {base[0]} 年底全球上市公司總市值 {f_tn(row['base_cap_bn'])} × 指數（{pday} 高點收盤 {f_num(row['peak_close'])}"
+                       f" ÷ {base[0]} 年最後一個收盤 {f_num(row['base_close'])}〔{dates[base[2]]}〕）＝{f_tn(row['cap_peak_bn'])}")
+        calc["loss"] = f"蒸發市值＝高點全球市值 {f_tn(row['cap_peak_bn'])} × 跌幅 {f_pct(row['dd_pct'])}＝{f_tn(row['loss_bn'])}"
+        if gdp:
+            calc["gdp"] = f"占全球 GDP＝蒸發市值 {f_tn(row['loss_bn'])} ÷ 世界銀行 {gdp[0]} 年全球 GDP {f_tn(row['gdp_bn'])}＝{f_pct(row['gdp_pct'])}"
+    # 台股同期：全球高點日 → 全球谷底日
+    td, tc = ctx["twii"]
+    i, why_i = close_on(td, pday)
+    j, why_j = close_on(td, tday)
+    if i is None or j is None:
+        tw = dict(ok=False, why="台灣加權指數" + (why_i or why_j))
+    else:
+        chg = tc[j] / tc[i] - 1
+        tb = tw_base(ctx["tw_cap"], td, pday)
+        cap_yi = tb[1] / 100 * tc[i] / tc[tb[2]] if tb else None                       # 百萬元 → 億元
+        tw = dict(ok=True, why=None if tb else (f"高點前一個月（{month_add(pday[:7], -1)}，或往前 {TW_BASE_BACK} 個月內）沒有央行的上市總市值"
+                                               f"或加權指數收盤（加權指數日線從 {td[0]} 起），只有漲跌 %、算不出金額"),
+                  peak_date=td[i], peak_close=rd(tc[i], "close"), trough_date=td[j], trough_close=rd(tc[j], "close"), chg_pct=rd(100 * chg, "pct"),
+                  base_month=tb[0] if tb else None, base_cap_yi=rd(tb[1] / 100, "twd_yi") if tb else None,
+                  base_close_date=td[tb[2]] if tb else None, base_close=rd(tc[tb[2]], "close") if tb else None,
+                  cap_peak_yi=rd(cap_yi, "twd_yi"), cap_fallback=bool(tb and tb[0] != month_add(pday[:7], -1)),
+                  chg_yi=rd(cap_yi * chg, "twd_yi") if cap_yi is not None else None)
+        calc["tw"] = (f"加權指數：{td[i]} 收盤 {f_num(tw['peak_close'])} → {td[j]} 收盤 {f_num(tw['trough_close'])}（全球高點日與谷底日，各取那天或之前最後一個收盤），"
+                      f"{'漲' if chg >= 0 else '跌'} {f_pct(abs(tw['chg_pct']))}"
+                      + (f"；高點那天的台股市值＝央行 {tb[0]} 月底上市股票總市值 {f_twd(tw['base_cap_yi'])} × 加權指數（{f_num(tw['peak_close'])}"
+                         f" ÷ {tb[0]} 最後一個收盤 {f_num(tw['base_close'])}〔{tw['base_close_date']}〕）＝{f_twd(tw['cap_peak_yi'])}；"
+                         f"市值變動＝{f_twd(tw['cap_peak_yi'])} × {tw['chg_pct']:+.2f}%＝{'增加' if chg >= 0 else '減少'} {f_twd(abs(tw['chg_yi']))}" if tb else ""))
+        dbg.update(tw=dict(i=i, j=j, chg=chg, tb=tb, cap_yi=cap_yi), tw_dates=td, tw_closes=tc)
+    row["tw"] = tw
+    # 四大市場同期：全球高點日 → 全球谷底日
+    mv, mv_why, mv_raw = {}, {}, {}
+    for key, sym, unit, _nm in MOVES:
+        sd, sc = ctx["cascade"].get(sym) or ([], [])
+        v, why, mraw = move_between(sd, sc, pday, tday, unit)
+        mv[key] = rd(v, "bp" if unit == "bp" else "pct")
+        if why:
+            mv_why[key] = why
+        mv_raw[key] = mraw
+    row["moves"] = dict(mv, why=mv_why)
+    calc["moves"] = f"全球高點日 {pday} 的收盤 → 全球谷底日 {tday} 的收盤（各市場取那天或之前最後一個收盤）"
+    dbg["moves"] = mv_raw
+    row["calc"] = calc
+    return row, dbg
+
+
+def auto_name(row):
+    """沒有人工命名的段：自動產生的名字。"""
+    return (f"{row['peak_date'][:7]}～{row['trough_date'][:7]} 全球股市下跌 {f_pct(row['dd_pct'], 1)}" + ("（進行中）" if row["open"] else ""))
+
+
+def _ext_max(items):
+    top = max((i for i in items if i["usd_bn"] is not None), key=lambda i: i["usd_bn"], default=None)
+    if not top:
+        return None
+    out = dict(usd_bn=top["usd_bn"], source_quality=top["source_quality"], quality_label=top["quality_label"], scope_label=top["scope_label"], origin=top["origin"])
+    if "event" in top:
+        out["event"] = top["event"]
+    return out
+
+
+def build_events(events, ctx, impacts, cs_impacts, has_table, schedule, names):
+    """全部事件與全部段 → (events 區塊, {事件代碼或段代碼: dbg}, 提醒[])。ctx 多一個 line（splice_line() 的結果）；names＝{谷底月份: 人工段名}。"""
+    rows, dbg, warns = [], {}, []
     for ev in sorted(events, key=lambda e: (e["date"], e["id"])):
         row, d = event_row(ev, ctx)
         rows.append(row)
         dbg[ev["id"]] = d
-    seg = group_segments([dict(id=x["id"], date=x["date"],
-                               trough_date=(x["trough"] or {}).get("date") if x["trough"] else None,
-                               loss=(x["trough"] or {}).get("loss_bn") if x["trough"] else None) for x in rows])
-    by_id = {x["id"]: x for x in rows}
     for x in rows:
-        main, others = seg[x["id"]]
-        x["seg"] = main
-        x["main"] = main == x["id"]
-        x["siblings"] = others
         x["ext"] = external_items(x["id"], impacts, cs_impacts)
-        top = max((i for i in x["ext"] if i["usd_bn"] is not None), key=lambda i: i["usd_bn"], default=None)
-        x["ext_max"] = dict(usd_bn=top["usd_bn"], source_quality=top["source_quality"], quality_label=top["quality_label"],
-                            scope_label=top["scope_label"], origin=top["origin"]) if top else None
+        x["ext_max"] = _ext_max(x["ext"])
         x["ext_n"] = len(x["ext"])
         x["has_table"] = x["id"] in has_table
-    mains = [x for x in rows if x["main"]]
-    tr = lambda x, k: (x["trough"] or {}).get(k) if x["trough"] else None  # noqa: E731
-    orders = dict(loss=order_by(mains, lambda x: tr(x, "loss_bn")),
-                  gdp=order_by(mains, lambda x: tr(x, "gdp_pct")),
-                  loss60=order_by(mains, lambda x: (x["w60"] or {}).get("loss_bn") if x["w60"] else None),
-                  dd=order_by(mains, lambda x: tr(x, "dd_pct")),
-                  date=[x["id"] for x in sorted(mains, key=lambda x: (x["date"], x["id"]))])
-    done = set(schedule["done"])
-    weeks = assign_weeks(orders["loss"], schedule["start"], done)
-    for n, i in enumerate(orders["loss"], 1):
-        by_id[i]["rank"] = n
-        by_id[i]["week"], by_id[i]["week_start"] = weeks[i]
+    # 段：由接起來的那條線算
+    line = ctx["line"]
+    dates, closes = line["dates"], line["closes"]
+    start = bisect.bisect_left(dates, EVENT_SINCE)
+    eps = episode_ids(dates, find_episodes(closes, start))
+    for a, b in zip(eps, eps[1:]):                       # 依高點排序後，前一段的谷底一定在後一段的高點之前
+        if a["t"] >= b["p"]:
+            raise FormatError(f"段的高點～谷底區間重疊：{a['id']} 與 {b['id']}（規則算錯了，不輸出）")
+    erows = []
+    for ep in eps:
+        row, d = episode_row(ep, line, ctx)
+        erows.append(row)
+        dbg[row["id"]] = d
+    by_ep = {e["id"]: e for e in erows}
+    # 段名：人工命名用谷底月份對上；同一個月有兩段時只給谷底較早的那一段
+    used = set()
+    for e in sorted(erows, key=lambda e: e["trough_date"]):
+        m = e["trough_date"][:7]
+        if m in names and m not in used:
+            e["name"], e["named"] = names[m], True
+            used.add(m)
+        else:
+            e["name"] = auto_name(e)
+            warns.append(f"{e['id']}（{e['peak_date']} → {e['trough_date']}，跌 {f_pct(e['dd_pct'])}{'，進行中' if e['open'] else ''}）沒有人工命名，"
+                         f"用自動產生的名字「{e['name']}」")
+    for m in sorted(set(names) - used):
+        warns.append(f"{EVENTS_TOML.name} 的 [[episode]] trough = \"{m}\"（{names[m]}）對不上任何一段，這個名字這次沒有用到（谷底月份會隨資料改變）")
+    for e in erows:
+        if e["parent"]:
+            par = by_ep[e["parent"]]
+            e["calc"]["nest"] = (f"這一段發生在「{par['name']}」從谷底（{par['trough_date']}）回升、還沒回到高點（{par['peak_date']}）的途中，"
+                                 f"所以另算一段（第 {e['depth']} 層）。")
+    # 事件歸段
+    where = assign_events([(x["id"], x["date"]) for x in rows], erows)
+    pos = {e["id"]: e for e in eps}
+    for e in erows:
+        e["events"] = []
+        dbg[e["id"]]["events"] = {}
     for x in rows:
-        if not x["main"]:
-            x["rank"] = x["week"] = x["week_start"] = None
-        x["done"] = x["id"] in done
+        x["episode"] = where.get(x["id"])
+        if x["episode"] is None:
+            continue
+        ep = pos[x["episode"]]
+        pre = idx_before(dates, x["date"])
+        lead_in = x["date"] <= dates[ep["p"]]
+        before = None if lead_in or pre < 0 else 100 * (1 - closes[pre] / closes[ep["p"]])
+        after = 100 * (1 - closes[ep["t"]] / closes[pre]) if pre >= 0 else None
+        by_ep[x["episode"]]["events"].append(dict(id=x["id"], lead_in=lead_in, before_pct=rd(before, "pct"), after_pct=rd(after, "pct")))
+        dbg[x["episode"]]["events"][x["id"]] = dict(pre=pre, before=before, after=after)
+    by_ev = {x["id"]: x for x in rows}
+    for e in erows:
+        e["ext"] = [dict(i, event=m["id"]) for m in e["events"] for i in by_ev[m["id"]]["ext"]]
+        e["ext_max"] = _ext_max(e["ext"])
+        e["ext_n"] = len(e["ext"])
+    # 排名與每週
+    orders = dict(loss=order_by(erows, lambda x: x["loss_bn"]), gdp=order_by(erows, lambda x: x["gdp_pct"]), dd=order_by(erows, lambda x: x["dd_pct"]),
+                  date=[x["id"] for x in sorted(erows, key=lambda x: (x["peak_date"], x["id"]))])
+    unknown = [i for i in schedule["done"] if i not in by_ep]
+    if unknown:
+        warns.append(f"{SCHEDULE_TOML.name} 的 done 裡有對不上任何一段的代碼 {unknown}，這次略過（進行中那一段的代碼會隨谷底月份改變）")
+    done = [i for i in schedule["done"] if i in by_ep]
+    weeks = assign_weeks(orders["loss"], schedule["start"], set(done))
+    for n, i in enumerate(orders["loss"], 1):
+        by_ep[i]["rank"] = n
+        by_ep[i]["week"], by_ep[i]["week_start"] = weeks[i]
+        by_ep[i]["done"] = i in done
     n_lib = sum(1 for x in rows if x["src"] == "lib")
     block = dict(
-        params=dict(win=WIN, cap=CAP, acwi_from=ACWI_FROM, since=EVENT_SINCE, round=dict(ROUND)),
-        rules=rules_text(), limits=limits_text(), cats=dict(ctx["cats"]), quality_label=dict(QUALITY_LABEL),
-        n=len(rows), n_lib=n_lib, n_extra=len(rows) - n_lib, n_main=len(mains),
-        list=rows, orders=orders,
-        schedule=dict(start=schedule["start"] or None, done=[i for i in schedule["done"]], weeks=sum(1 for i in orders["loss"] if i not in done)),
+        params=dict(win=WIN, cap=CAP, acwi_from=ACWI_FROM, since=EVENT_SINCE, ep_min=EP_MIN, ep_lead_days=EP_LEAD_DAYS, ep_stale_days=EP_STALE_DAYS,
+                    splice=dict(year=SPLICE_YEAR, date=line["join"], k=rd(line["k"], "scale"), world_close=rd(line["world_close"], "close"),
+                                acwi_close=rd(line["acwi_close"], "close")), round=dict(ROUND)),
+        rules=rules_text(), rules_event=rules_event_text(), limits=limits_text(), names_note="段名是人工命名，數字由規則算出。",
+        cats=dict(ctx["cats"]), quality_label=dict(QUALITY_LABEL),
+        n=len(rows), n_lib=n_lib, n_extra=len(rows) - n_lib, n_ep=len(erows),
+        episodes=erows, orders=orders, others=[x["id"] for x in rows if x["episode"] is None], list=rows,
+        schedule=dict(start=schedule["start"] or None, done=done, weeks=sum(1 for i in orders["loss"] if i not in done)),
         moves=[dict(id=k, name=nm, unit="bp" if u == "bp" else "%") for k, _s, u, nm in MOVES])
-    return block, dbg
+    return block, dbg, warns
 
 
 def rules_text():
-    """規則文字：由常數產生（改常數，文字跟著變）。"""
+    """段的規則文字：由常數產生（改常數，文字跟著變）。"""
+    pct = f"{EP_MIN * 100:g}%"
     return [
-        f"用哪個全球指數：事件日在 {ACWI_FROM} 以後用 MSCI ACWI（含新興市場），之前用 MSCI World（只含已開發市場；ACWI 1988 年才有）。每個事件都標出用的是哪一個。",
+        f"全球指數（接起來的一條線）：{SPLICE_YEAR} 年最後一個收盤（含）以前用 MSCI World（只含已開發市場），之後用 MSCI ACWI（含新興市場；{SPLICE_YEAR} 年才有）。"
+        f"MSCI World 整條乘上一個常數，讓兩條線在 {SPLICE_YEAR} 年最後一個收盤相等。只用 {EVENT_SINCE[:4]} 年第一個收盤以後的部分。"
+        "這條線只用來定日期與跌幅；每一段都標出高點那天用的是哪個指數。",
+        f"一段＝收盤從高點跌 {pct} 以上（剛好 {pct} 也算；用沒有四捨五入的跌幅來比）。"
+        f"高點＝從 {EVENT_SINCE[:4]} 年第一個收盤累計到那天為止的最高收盤（同樣高的取比較晚的那天）。",
+        "谷底＝高點之後、第一次收盤回到高點（收盤 ≥ 高點收盤）之前的最低收盤（同樣低的取最早那天）。收回日＝第一次收盤 ≥ 高點收盤的那天；"
+        "到資料結尾還沒回到就是「進行中」，谷底是到目前為止的最低點，之後還會變。",
+        f"回升途中再跌：在「谷底 → 收回日」這段回升期間，把谷底當成新的起點重新累計最高；如果又從反彈的高點跌 {pct} 以上，另算一段，"
+        "並標出它在哪一段的回升途中、是第幾層。一層一層做到沒有為止；高點 → 谷底的下跌期間內不再細分。"
+        "這種段的收回日是回到它自己的反彈高點那天，最晚就是外層那一段的收回日。各段的「高點 → 谷底」互不重疊。",
+        "高點全球市值＝世界銀行「全球上市公司總市值」高點那一年的前一年年底值 × 指數（高點收盤 ÷ 前一年最後一個收盤，用同一條接起來的線）；"
+        f"前一年沒有值時最多往前找 {BASE_BACK} 年，並標出實際用的年份。蒸發市值＝高點全球市值 × 跌幅；占全球 GDP＝蒸發市值 ÷ 前一年全球 GDP（世界銀行）。",
+        "台股同期＝全球高點日 → 全球谷底日，台灣加權指數的漲跌 %（各取那天或之前最後一個收盤；可以是正的）。"
+        "台股市值變動＝高點那天的台股市值（央行統計的上市股票總市值，高點前一個月月底值 × 指數比例）× 這個漲跌 %，單位是新台幣。"
+        "1990 年以前沒有加權指數日線，會標出原因。",
+        "四大市場同期＝全球高點日的收盤 → 全球谷底日的收盤（各取那天或之前最後一個收盤）：S&P 500、美元指數、原油（WTI）、黃金是漲跌 %，"
+        f"美國 10 年殖利率是變動幾個基點。台股與四大市場取到的收盤如果比那天早超過 {EP_STALE_DAYS} 天，當成沒有資料。",
+        f"段內事件：事件日落在「高點前 {EP_LEAD_DAYS} 個日曆天 ～ 谷底日」的事件掛進這一段，每個事件列兩個數——"
+        "「事件前已跌」＝高點收盤 → 事件前收盤跌了多少（事件在高點之前或當天就不算，標成「高點之前」）；"
+        "「事件後到谷底再跌」＝事件前收盤 → 這一段谷底收盤再跌多少（負數＝事件前收盤比谷底還低）。"
+        "一個事件最多屬於一段：事件日落在哪一段的高點～谷底就歸哪一段；都不在，才看是不是某一段高點前 "
+        f"{EP_LEAD_DAYS} 天內（同時符合兩段時歸高點比較早的那一段）。",
+        f"段名是人工命名（寫在 {EVENTS_TOML.name}，用谷底月份對上規則算出的段），不影響任何數字。"
+        "沒有人工命名的段自動叫「高點月份～谷底月份 全球股市下跌 x%」，進行中的加「（進行中）」。",
+        "排名＝各段依蒸發市值（美元）由大到小；也可以改依占全球 GDP、跌幅、日期排。每週討論一段，週次＝名次（標成已討論的段不佔後面的週次）。"
+        "不在任何一段裡的事件不排名、不給週次，另外列表。",
+    ]
+
+
+def rules_event_text():
+    """事件明細的算法（每個事件自己「從事件日起算」的兩個窗）：由常數產生。"""
+    return [
+        f"用哪個全球指數：事件日在 {ACWI_FROM} 以後用 MSCI ACWI（含新興市場），之前用 MSCI World（只含已開發市場；ACWI {SPLICE_YEAR} 年才有）。每個事件都標出用的是哪一個。",
         "事件前收盤＝事件日之前最後一個收盤。",
         "事件前全球市值＝世界銀行「全球上市公司總市值」前一年年底的值 × 指數（事件前收盤 ÷ 前一年最後一個收盤）。",
         f"{WIN} 日內＝事件日起 {WIN} 個交易日內的最低收盤，相對事件前收盤跌多少；沒有低於事件前收盤就是 0。",
@@ -1122,20 +1439,19 @@ def rules_text():
         "影響市值＝事件前全球市值 × 跌幅（兩個窗各算一個）；占全球 GDP＝影響市值 ÷ 前一年全球 GDP（世界銀行）。",
         "台股：同樣兩個窗，用台灣加權指數日線與央行統計的上市股票總市值（事件前一個月月底值 × 指數比例），單位是新台幣。",
         f"四大市場同期變動＝事件後第 {WIN} 個交易日的收盤相對事件前收盤：S&P 500、美元指數、原油（WTI）、黃金是漲跌 %，美國 10 年殖利率是變動幾個基點。",
-        "同一段行情：到谷底的谷底日相同的事件算同一段，段內影響市值（到谷底）最大的是主要事件，其餘列為「同一段的其他事件」；跌幅為 0 的事件各自一段。",
-        "排名＝主要事件依影響市值（到谷底，美元）由大到小；每週討論一個，週次＝名次（標成已討論的事件不佔後面的週次）。",
+        "這些數字都從事件日起算，事件發生前已經跌掉的部分不算在內；排名不用它們，只放在事件明細裡參考。",
     ]
 
 
 def limits_text():
     """常駐限制（前端要一直顯示，不可以收起來）。"""
     return [
-        "這些是估計值，不是精確數字：世界銀行只有每年年底的全球市值，系統用指數的漲跌比例推到事件前一天。",
+        "這些是估計值，不是精確數字：世界銀行只有每年年底的全球市值，系統用指數的漲跌比例推到高點那一天。",
         "只算股市，不含債市、房市、匯市的損失。",
         "名目金額偏重近年（市場變大了），所以同時列出占全球 GDP 的比重。",
-        f"{ACWI_FROM[:4]} 年以前的事件用的指數（MSCI World）只含已開發市場，震央在新興市場的事件會被低估；世界銀行早年的全球市值涵蓋的國家也比較少。",
-        "事件後的窗內可能有別的事件，跌幅不全是這個事件造成的。",
-        "影響市值從事件日起算，不是從那一段行情的高點起算；事件發生前已經跌掉的部分不算在內。",
+        f"{ACWI_FROM[:4]} 年以前用的指數（MSCI World）只含已開發市場，震央在新興市場的下跌會被低估；世界銀行早年的全球市值涵蓋的國家也比較少。",
+        "一段行情通常不只一個原因。系統只量這一段跌了多少；段名與段內列出的事件是幫助辨認，不代表整段跌幅由它們造成。",
+        f"只有全球股市從高點跌超過 {EP_MIN * 100:g}% 才算一段。沒有落在任何一段裡的事件不排名，另外列表。",
         "外部估計的統計期間與範圍各不相同，只能並列參考，不能和系統估計直接比。",
     ]
 
@@ -1640,7 +1956,7 @@ def load_inputs(cache=CACHE, raw=RAW, root=ROOT, today=None, events_toml=EVENTS_
         st = ST.cur()
         lib = ([dict(e) for e in st.events], dict(st.cats))
     lib_events, cats = lib
-    extra, impacts, w = load_long_events(events_toml, {e["id"] for e in lib_events}, set(cats), today)
+    extra, impacts, ep_names, w = load_long_events(events_toml, {e["id"] for e in lib_events}, set(cats), today)
     if w:
         warnings.append(w)
     events = [dict(e, src="lib") for e in lib_events if e["date"] >= EVENT_SINCE] + [dict(e, src="extra") for e in extra]
@@ -1648,7 +1964,7 @@ def load_inputs(cache=CACHE, raw=RAW, root=ROOT, today=None, events_toml=EVENTS_
     drop = sorted({x["event"] for x in impacts} - known)
     if drop:
         raise FormatError(f"{pathlib.Path(events_toml).name}：[[impact]] 指到 {EVENT_SINCE[:4]} 年以前的事件 {drop}（這份清單從 {EVENT_SINCE[:4]} 年起）")
-    schedule, w = load_schedule(schedule_toml, known)
+    schedule, w = load_schedule(schedule_toml)
     if w:
         warnings.append(w)
     tw_annual, tw_annual_check, w = load_tw_annual(annual_toml)
@@ -1667,16 +1983,17 @@ def load_inputs(cache=CACHE, raw=RAW, root=ROOT, today=None, events_toml=EVENTS_
         cbc_cap=cbc_col(parse_cbc(rawb("cbc_cap"))[0], SRC["cbc_cap"]["col"]), pink=parse_pink(rawb("pink")), jgb=sorted(jgb.items()),
         cascade=cascade, cascade_fetched=cj.get("fetched_at"), series_json=sj, series_fetched=sj_at,
         events=events, cats=cats, impacts=impacts, cs_impacts=load_cs_impacts(root / "data" / "casestudy" / "impacts.json"),
-        has_table=has_table, schedule=schedule, tw=load_tw(cache, raw, root, td, today, tw_cache=tw_cache), tw_annual=tw_annual,
+        has_table=has_table, schedule=schedule, ep_names=ep_names, tw=load_tw(cache, raw, root, td, today, tw_cache=tw_cache), tw_annual=tw_annual,
         tw_annual_check=tw_annual_check, meta=_load_meta(cache), warnings=warnings)
 
 
 def sources_table(inp):
     meta = inp.get("meta") or {}
     out = []
-    used = dict(acwi="① 全球股市月底；② 1989 年以後事件的跌幅與事件前市值", world="② 1989 年以前事件的跌幅與事件前市值",
-                wb_cap="② 事件前全球市值的年底基準", wb_gdp="② 占全球 GDP 的分母", cbc_fx="①③ 美元兌日圓、新台幣、歐元（月平均）",
-                cbc_margin="③ 融資餘額（央行統計）", cbc_cap="② 台股影響市值的月底基準", pink="① 布蘭特原油、黃金、銅（月均價）",
+    used = dict(acwi=f"① 全球股市月底；② {SPLICE_YEAR + 1} 年起各段與事件的日期、跌幅、市值",
+                world=f"② {SPLICE_YEAR} 年底以前各段與事件的日期、跌幅、市值（各段用的是乘上接軌常數後的值）",
+                wb_cap="② 高點全球市值、事件前全球市值的年底基準", wb_gdp="② 占全球 GDP 的分母", cbc_fx="①③ 美元兌日圓、新台幣、歐元（月平均）",
+                cbc_margin="③ 融資餘額（央行統計）", cbc_cap="② 台股市值的月底基準", pink="① 布蘭特原油、黃金、銅（月均價）",
                 mof_all="① 日本 10 年公債殖利率", mof_cur="① 日本 10 年公債殖利率（當月）")
     for key, spec in SRC.items():
         row = meta.get(key) or {}
@@ -1686,7 +2003,7 @@ def sources_table(inp):
         out.append(dict(id=key, name=spec["name"], used=used[key], url=row.get("url") and re.sub(r"[?&]period2=\d+", "", row["url"]), fetched=at,
                         note=row.get("note")))
     out.append(dict(id="cascade", name="系統既有日線 data/raw/daily_cascade.json（Yahoo Finance；台灣加權 1997-06 以前是證交所每日加權指數）",
-                    used="① S&P 500、日經、台灣加權、那斯達克 100、恆生、美國 10 年與 3 個月殖利率、美元指數的月底值；② 台股跌幅與四大市場同期變動；③ 加權指數",
+                    used="① S&P 500、日經、台灣加權、那斯達克 100、恆生、美國 10 年與 3 個月殖利率、美元指數的月底值；② 台股同期與四大市場同期；③ 加權指數",
                     url=None, fetched=str(inp.get("cascade_fetched") or "")[:10] or None, note=None))
     out.append(dict(id="twse", name="證交所 三大法人買賣金額統計表 BFI82U、信用交易統計 MI_MARGN", used="③ 外資買賣超、融資餘額（證交所上市）",
                     url="https://www.twse.com.tw/zh/trading/foreign/bfi82u.html", fetched=None, note=None))
@@ -1696,18 +2013,19 @@ def sources_table(inp):
                         used=f"③ 外資買賣超 {ANNUAL_FROM}～{ANNUAL_TO} 年的年度估計（比重 × 成交金額換算，不是官方直接公布的金額）",
                         url=None, fetched=None, note="每一年用的檔案網址在 tw.rows[1].annual[].url／url_turnover"))
     out.append(dict(id="events", name="事件庫 settings/knowledge/events.toml＋補充檔 settings/knowledge/long_events.toml；外部估計另讀 data/casestudy/impacts.json 的市值蒸發類",
-                    used="② 事件清單與外部估計", url=None, fetched=None, note=None))
+                    used="② 事件清單、外部估計與人工段名（段的日期與數字不靠這些檔，由全球指數算出）", url=None, fetched=None, note=None))
     return out
 
 
 def make_site(inp):
-    """純整理：輸入 → (site.json 的內容, {事件代碼: 原始數字})。不讀檔、不連網。"""
+    """純整理：輸入 → (site.json 的內容, {事件代碼或段代碼: 原始數字})。不讀檔、不連網。"""
     last_month = last_complete_month(inp["today"])
     months = month_range(START_MONTH, last_month)
     markets, recon = build_markets(inp, months, last_month)
-    ctx = dict(idx=inp["idx"], wb_cap=inp["wb_cap"], wb_gdp=inp["wb_gdp"], twii=inp["cascade"].get("^TWII") or ([], []),
-               tw_cap=inp["cbc_cap"], cascade=inp["cascade"], cats=inp["cats"])
-    events, dbg = build_events(inp["events"], ctx, inp["impacts"], inp["cs_impacts"], inp["has_table"], inp["schedule"])
+    ctx = dict(idx=inp["idx"], line=splice_line(inp["idx"]["world"], inp["idx"]["acwi"]), wb_cap=inp["wb_cap"], wb_gdp=inp["wb_gdp"],
+               twii=inp["cascade"].get("^TWII") or ([], []), tw_cap=inp["cbc_cap"], cascade=inp["cascade"], cats=inp["cats"])
+    events, dbg, ep_warns = build_events(inp["events"], ctx, inp["impacts"], inp["cs_impacts"], inp["has_table"], inp["schedule"],
+                                         inp.get("ep_names") or {})
     tw, twq = build_tw(inp, months, last_month)
     # 月份軸尾端：全部序列都還沒有值的月份不輸出
     allser = [s for mk in markets for s in mk["series"]] + [s for row in tw["rows"] for s in row["series"]]
@@ -1721,7 +2039,7 @@ def make_site(inp):
         for row in tw["rows"]:
             row["gaps"] = [g for g in ({**g, "to": min(g["to"], months[-1])} for g in row["gaps"] if months and g["from"] <= months[-1])]
     idxq = {k: dict(first=d[0] if d else None, last=d[-1] if d else None, n=len(d)) for k, (d, _c) in inp["idx"].items()}
-    warnings = list(inp.get("warnings") or [])
+    warnings = list(inp.get("warnings") or []) + ep_warns
     for label, d, limit in (("MSCI ACWI", inp["idx"]["acwi"][0], STALE_DAYS_ACWI), ("系統既有日線（S&P 500）", (inp["cascade"].get("^GSPC") or ([], []))[0], STALE_DAYS_CASCADE)):
         if d and (inp["today"] - dt.date.fromisoformat(d[-1])).days > limit:      # 抓得到檔但內容沒有往前走（來源停更）也要看得到
             warnings.append(f"{label} 的日線只到 {d[-1]}，已超過 {limit} 天沒有新的收盤")
@@ -1760,7 +2078,7 @@ def build(log=print, out_dir=None, offline=None, today=None, cache=CACHE, raw=RA
     ev, q = site["events"], site["quality"]
     over = [f"{x['id']} {x['n_over']} 個月" for x in q["recon"] if x["n_over"]]
     log(f"[longview] 時間軸：{site['start']}～{site['end']} 共 {len(site['months'])} 個月、"
-        f"事件 {ev['n']} 個（事件庫 {ev['n_lib']}＋補充 {ev['n_extra']}）、主要事件 {ev['n_main']} 段、"
+        f"全球股市下跌 {ev['n_ep']} 段、事件 {ev['n']} 個（事件庫 {ev['n_lib']}＋補充 {ev['n_extra']}；不在任何一段裡的 {len(ev['others'])} 個）、"
         f"外資月資料 {q['tw']['bfi_month_cached']}/{q['tw']['bfi_month_expected']} 份、證交所融資 {q['tw']['margin_months']} 個月 → {dest}"
         f"（{dest.stat().st_size / 1024:.0f} KB）")
     log(f"[longview] 對帳（和 series.json 同月，差 > {RECON_THR}%）：" + ("、".join(over) if over else "沒有"))
@@ -1780,33 +2098,98 @@ def _ext_text(x):
 
 def markdown(site, top=MD_TOP):
     ev = site["events"]
+    eps = {x["id"]: x for x in ev["episodes"]}
     by = {x["id"]: x for x in ev["list"]}
     ids = ev["orders"]["loss"][:top] if top else ev["orders"]["loss"]
-    out = [f"## 重大事件依影響市值排序（{EVENT_SINCE[:4]} 年起，主要事件 {ev['n_main']} 段"
-           + (f"，列前 {len(ids)} 名" if top and ev["n_main"] > len(ids) else "") + "）", ""]
+    out = [f"## 全球股市各段下跌依蒸發市值排序（{EVENT_SINCE[:4]} 年起，共 {ev['n_ep']} 段"
+           + (f"，列前 {len(ids)} 名" if top and ev["n_ep"] > len(ids) else "") + "）", "", ev["names_note"], ""]
     out += ["- " + s for s in ev["limits"]]
-    out += ["", "| 名次 | 日期 | 事件 | 類別 | 全球股市跌幅（到谷底） | 谷底日 | 影響市值（到谷底） | 占全球 GDP | 60 日內 | 外部估計 | 同一段的其他事件 |",
-            "|---:|---|---|---|---:|---|---:|---:|---:|---|---|"]
+    out += ["", "| 名次 | 高點 → 谷底 | 段名 | 跌幅 | 蒸發市值 | 占全球 GDP | 收回 | 台股同期 | 段內事件 | 外部估計（最大的一筆） |",
+            "|---:|---|---|---:|---:|---:|---|---:|---|---|"]
     for i in ids:
-        x = by[i]
-        t, w = x["trough"], x["w60"]
-        sib = "、".join(f"{by[s]['name']}（{by[s]['date']}）" for s in x["siblings"]) or "—"
-        state = "" if not t or t["date"] is None else "" if t["recovered"] else "（3 年內沒收回）" if t["capped"] else "（尚未收回）"
-        out.append(f"| {x['rank']} | {x['date']} | {x['name']} | {x['cat_name']} | {f_pct(t['dd_pct'], 1) if t else '—'}〔{x['index_name']}〕 | "
-                   f"{(t['date'] or '—') + state if t else '—'} | {f_tn(t['loss_bn']) if t else '—'} | {f_pct(t['gdp_pct'], 1) if t else '—'} | "
-                   f"{f_tn(w['loss_bn']) if w else '—'} | {_ext_text(x)} | {sib} |")
+        x = eps[i]
+        members = "、".join(f"{by[m['id']]['name']}（{by[m['id']]['date']}）" for m in x["events"]) or "—"
+        nest = f"〔「{eps[x['parent']]['name']}」回升途中〕" if x["parent"] else ""
+        rec = f"{x['recover_date']}（第 {x['recover_days']} 個交易日）" if x["recovered"] else "進行中，還沒收回"
+        tw = f"{x['tw']['chg_pct']:+.1f}%" if x["tw"]["ok"] else "—"
+        out.append(f"| {x['rank']} | {x['peak_date']} → {x['trough_date']} | {x['name']}{nest} | {f_pct(x['dd_pct'], 1)}〔{x['index_name']}〕 | "
+                   f"{f_tn(x['loss_bn'])} | {f_pct(x['gdp_pct'], 1)} | {rec} | {tw} | {members} | {_ext_text(x)} |")
     out += ["", "怎麼算的：", ""] + [f"{n}. {s}" for n, s in enumerate(ev["rules"], 1)]
-    out += ["", f"資料：{site['start']}～{site['end']}；事件 {ev['n']} 個（事件庫 {ev['n_lib']}＋補充 {ev['n_extra']}）。金額單位兆美元（1 兆＝1,000 個十億）。"]
+    out += ["", f"資料：全球指數到 {site['quality']['index']['acwi']['last']}；事件 {ev['n']} 個（事件庫 {ev['n_lib']}＋補充 {ev['n_extra']}），"
+                f"其中 {len(ev['others'])} 個不在任何一段裡、不排名。金額單位兆美元（1 兆＝1,000 個十億）。"]
     return "\n".join(out) + "\n"
 
 
+def check_episode_text(x, site, d):
+    """--check 段代碼：這一段每一步的原始數字（未四捨五入）與 site.json 的值，給人手算核對。"""
+    ep, line = d["ep"], d["line"]
+    dates, closes, which, raw = line["dates"], line["closes"], line["which"], line["raw"]
+    p, t, rec = ep["p"], ep["t"], ep["rec"]
+    by = {e["id"]: e for e in site["events"]["list"]}
+    L = [f"段 {x['id']}｜{x['name']}｜{'人工命名' if x['named'] else '自動命名'}｜第 {x['depth']} 層" + (f"（在 {x['parent']} 的回升途中）" if x["parent"] else ""),
+         f"接起來的一條線：{line['join']}（含）以前 MSCI World × {line['k']!r}，之後 MSCI ACWI（接軌日 World {line['world_close']!r}、ACWI {line['acwi_close']!r}）",
+         "", "【高點、谷底、收回日】",
+         f"  高點：{dates[p]}  {closes[p]!r}（{INDEX_NAME[which[p]]} 原始收盤 {raw[p]!r}）；前一個收盤 {dates[p - 1]} {closes[p - 1]!r}、後一個 {dates[p + 1]} {closes[p + 1]!r}",
+         f"  谷底：{dates[t]}  {closes[t]!r}（{INDEX_NAME[which[t]]} 原始收盤 {raw[t]!r}；高點後第 {t - p} 個交易日）",
+         f"  跌幅＝1 − {closes[t]!r} ÷ {closes[p]!r} ＝ {ep['dd']!r}  → site.json dd_pct＝{x['dd_pct']}（門檻 {EP_MIN}）"]
+    if rec is not None:
+        L.append(f"  收回日：{dates[rec]}  {closes[rec]!r} ≥ 高點收盤（高點後第 {rec - p} 個交易日）；前一個收盤 {dates[rec - 1]} {closes[rec - 1]!r}")
+    else:
+        L.append(f"  到 {dates[-1]}（{closes[-1]!r}）還沒有回到高點：進行中")
+    L += ["", "【高點全球市值、蒸發市值、占全球 GDP】"]
+    if d["base"]:
+        y, v, bi = d["base"]
+        L += [f"  世界銀行 CM.MKT.LCAP.CD（WLD）{y} 年：{v!r} 美元；{y} 年最後一個收盤：{dates[bi]}  {closes[bi]!r}",
+              f"  高點全球市值＝{v!r} ÷ 1e9 × {closes[p]!r} ÷ {closes[bi]!r} ＝ {d['cap']!r} 十億美元  → cap_peak_bn＝{x['cap_peak_bn']}",
+              f"  蒸發市值＝{d['cap']!r} × {ep['dd']!r} ＝ {d['loss']!r} 十億美元  → loss_bn＝{x['loss_bn']}"]
+        if d["gdp"]:
+            L.append(f"  世界銀行 NY.GDP.MKTP.CD（WLD）{d['gdp'][0]} 年：{d['gdp'][1]!r} 美元 → 占 GDP＝{100 * d['loss'] / d['gdp_bn']!r}%  → gdp_pct＝{x['gdp_pct']}")
+    else:
+        L.append(f"  {x['why']}")
+    L += ["", "【台股同期】"]
+    tw = x["tw"]
+    if not tw["ok"]:
+        L.append(f"  算不出來：{tw['why']}")
+    else:
+        w, td, tc = d["tw"], d["tw_dates"], d["tw_closes"]
+        L.append(f"  加權指數：{td[w['i']]} {tc[w['i']]!r} → {td[w['j']]} {tc[w['j']]!r}，漲跌 {100 * w['chg']!r}%  → tw.chg_pct＝{tw['chg_pct']}")
+        if w["tb"]:
+            tb = w["tb"]
+            L += [f"  央行 EG27M01 上市總市值 {tb[0]}：{tb[1]!r} 百萬元；{tb[0]} 最後一個收盤：{td[tb[2]]}  {tc[tb[2]]!r}",
+                  f"  高點那天台股市值＝{tb[1]!r} ÷ 100 × {tc[w['i']]!r} ÷ {tc[tb[2]]!r} ＝ {w['cap_yi']!r} 億元  → tw.cap_peak_yi＝{tw['cap_peak_yi']}",
+                  f"  市值變動＝{w['cap_yi']!r} × {w['chg']!r} ＝ {w['cap_yi'] * w['chg']!r} 億元  → tw.chg_yi＝{tw['chg_yi']}"]
+        else:
+            L.append(f"  金額算不出來：{tw['why']}")
+    L += ["", "【四大市場同期】（全球高點日的收盤 → 全球谷底日的收盤）"]
+    for key, sym, unit, nm in MOVES:
+        m = d["moves"].get(key)
+        if m:
+            L.append(f"  {nm}（{sym}）：{m['from_date']} {m['from_close']!r} → {m['to_date']} {m['to_close']!r}  → moves.{key}＝{x['moves'][key]} {'bp' if unit == 'bp' else '%'}")
+        else:
+            L.append(f"  {nm}（{sym}）：null（{x['moves']['why'].get(key)}）")
+    L += ["", f"【段內事件】{len(x['events'])} 個（事件日在 {(dt.date.fromisoformat(dates[p]) - dt.timedelta(days=EP_LEAD_DAYS)).isoformat()}～{dates[t]} 之間）"]
+    for m in x["events"]:
+        e, q = by[m["id"]], d["events"][m["id"]]
+        L.append(f"  {e['date']} {e['id']}（{e['name']}）：事件前收盤 {dates[q['pre']]} {closes[q['pre']]!r}；"
+                 + ("高點之前或當天" if m["lead_in"] else f"事件前已跌 {q['before']!r}% → {m['before_pct']}") + f"；事件後到谷底再跌 {q['after']!r}% → {m['after_pct']}")
+    L += ["", "【排名、每週】", f"  名次 {x['rank']}、週次 {x['week']}、那一週的星期一 {x['week_start']}、已討論 {x['done']}"]
+    L += ["", f"【外部估計】{len(x['ext'])} 筆（段內事件的外部估計合在一起）"]
+    for e in x["ext"]:
+        L.append(f"  {e['event']}｜{e['usd_bn']} 十億美元｜{e['scope_label'] or '範圍見說明'}｜{e['period'] or e['as_of'] or '—'}｜{e['quality_label']}｜{e['source'][:50]}｜{e['origin']}")
+    return "\n".join(L) + "\n"
+
+
 def check_text(eid, site, dbg):
-    """--check：這個事件每一步的原始數字（未四捨五入）與 site.json 的值，給人手算核對。"""
+    """--check：這一段或這個事件每一步的原始數字（未四捨五入）與 site.json 的值，給人手算核對。"""
+    ep = next((e for e in site["events"]["episodes"] if e["id"] == eid), None)
+    if ep is not None:
+        return check_episode_text(ep, site, dbg[eid])
     x = next((e for e in site["events"]["list"] if e["id"] == eid), None)
     if x is None:
-        return f"找不到事件 {eid}（可用：{'、'.join(e['id'] for e in site['events']['list'])}）\n"
+        return (f"找不到 {eid}。\n段：{'、'.join(e['id'] for e in site['events']['episodes'])}\n事件：{'、'.join(e['id'] for e in site['events']['list'])}\n")
     d = dbg[eid]
-    L = [f"事件 {x['id']}｜{x['date']}｜{x['name']}｜{x['cat_name']}｜來源 {x['src']}", f"用的全球指數：{x['index_name']}（事件日 {'≥' if x['index'] == 'acwi' else '<'} {ACWI_FROM}）"]
+    L = [f"事件 {x['id']}｜{x['date']}｜{x['name']}｜{x['cat_name']}｜來源 {x['src']}", f"用的全球指數：{x['index_name']}（事件日 {'≥' if x['index'] == 'acwi' else '<'} {ACWI_FROM}）",
+         f"所在的段：{x['episode'] or '不在任何一段裡（不排名）'}" + ("（這一段的數字用 --check " + x["episode"] + " 看）" if x["episode"] else "")]
     if not x["ok"]:
         L.append(f"算不出來：{x['why']}")
     else:
@@ -1867,9 +2250,7 @@ def check_text(eid, site, dbg):
             L.append(f"  {nm}（{sym}）：{raw['pre_date']} {raw['pre']!r} → {raw['date']} {raw['close']!r}  → moves.{key}＝{x['moves'][key]} {'bp' if unit == 'bp' else '%'}")
         else:
             L.append(f"  {nm}（{sym}）：null（{x['moves']['why'].get(key)}）")
-    L += ["", "【同一段、排名、每週】",
-          f"  同一段的主要事件：{x['seg']}；這個事件{'是' if x['main'] else '不是'}主要事件；同段其他事件：{'、'.join(x['siblings']) or '無'}",
-          f"  名次 {x['rank']}、週次 {x['week']}、那一週的星期一 {x['week_start']}、已討論 {x['done']}、有事件研究表 {x['has_table']}"]
+    L += ["", f"【其他】有事件研究表 {x['has_table']}"]
     L += ["", f"【外部估計】{len(x['ext'])} 筆"]
     for e in x["ext"]:
         L.append(f"  {e['usd_bn']} 十億美元｜{e['scope_label'] or '範圍見說明'}｜{e['period'] or e['as_of'] or '—'}｜{e['quality_label']}｜{e['source'][:50]}｜{e['origin']}")
@@ -2541,12 +2922,12 @@ def _selftest_files(tmp, chk):
 # ───────────────────────── CLI ─────────────────────────
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="時間軸分頁（四大市場 1990 起、重大事件影響市值、台股 1990 至今）")
+    ap = argparse.ArgumentParser(description="時間軸分頁（四大市場 1990 起、全球股市各段下跌的蒸發市值、台股 1990 至今）")
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--build", action="store_true", help="只重算這個模組，寫 data/longview/site.json")
     g.add_argument("--selftest", action="store_true", help="封閉自我測試（不連網）")
-    g.add_argument("--check", metavar="事件代碼", help="印出這個事件每一步的原始數字")
-    g.add_argument("--md", action="store_true", help="Markdown 排名表")
+    g.add_argument("--check", metavar="代碼", help="印出這一段（例 ep2009-03）或這個事件（例 crash87）每一步的原始數字")
+    g.add_argument("--md", action="store_true", help="Markdown 排名表（各段依蒸發市值）")
     g.add_argument("--plan", action="store_true", help="證交所回補還要幾次請求（不連網）")
     g.add_argument("--backfill", action="store_true", help="證交所回補（手動；被封鎖就停）")
     ap.add_argument("--top", type=int, default=MD_TOP, help=f"--md 列前幾名（預設 {MD_TOP}；0＝全部）")
