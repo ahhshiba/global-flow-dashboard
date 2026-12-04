@@ -255,7 +255,10 @@ function lngPanels(host, cfg) {
   // 貫穿所有列的線：十字線、被選事件
   const cross = h("div", { class: "lng-cross", hidden: true, style: `top:${laneH}px;bottom:${AX}px` });
   wrap.append(cross);
-  if (sel) wrap.append(h("div", { class: "lng-sel-line", "data-id": sel.id, style: `left:${X(sel.t).toFixed(1)}px;top:${markY(shown.find((m) => m.group.some((g) => g.isSel))) + MR}px;bottom:${AX}px` }));
+  if (sel) {
+    const sm = shown.find((m) => m.group.some((g) => g.isSel));
+    wrap.append(h("div", { class: "lng-sel-line", "data-id": sel.id, style: `left:${X(sel.t).toFixed(1)}px;top:${sm ? markY(sm) + MR : laneH}px;bottom:${AX}px` }));
+  }
   let cur = null;
   function idxAt(clientX) {
     const b = wrap.getBoundingClientRect();
@@ -598,7 +601,9 @@ TABS.long = lazyTab("long", (root) => {
     if (!LNG_ST.sel && LNG_ST.range === "event") LNG_ST.range = store.get("lng:range", "all");
     if (LNG_ST.sel && LNG_ST.range === "event" && !selInAxis()) LNG_ST.range = store.get("lng:range", "all");
     if (LNG_ST.sel && !LNG_ST.all && E.orders[LNG_ST.sort].indexOf(LNG_ST.sel) >= LNG_FIRST) LNG_ST.all = true;
+    const back = id && tblHost.contains(document.activeElement) ? id : null;     // 表格整個重畫：用鍵盤點的話把焦點放回同一列
     drawTable();
+    if (back) { const b = tblHost.querySelector(`tr.lng-ev-r[data-id="${back}"] .rowbtn`); if (b) b.focus(); }
     refreshCharts();
   }
   function goAxis(id) {
