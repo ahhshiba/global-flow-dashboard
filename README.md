@@ -11,6 +11,7 @@
 | 分頁 | 內容 |
 |---|---|
 | 總覽 | 風險偏好代理指數（六訊號 z 分數合成）、跨資產相對強弱、狀態分區後報酬、各市場自動重點、資料缺口；最下面有收合的「資產關聯熱圖」（全期 vs 近 36 月，展開才畫；舊網址 `#research` 會打開它） |
+| 時間軸 | 2026-12-04 起（`gfd/longview.py`、`web/js/21-longview.js`；常駐分頁、排在總覽後面）：研究會議的三項需求放在同一條時間軸上——① 四大市場（股、債、匯、商品）1990 年起的月資料；② 1980 年起的重大事件依「影響市值」排序（系統用同一套算法估計：事件前全球市值 × 全球股市跌幅），每週討論一個，週次＝名次；③ 台股 1990 年至今的加權指數、外資買賣超、美元兌新台幣、融資餘額。限制常駐（是估計值、只算股市、名目金額偏重近年…）。不動既有分析的任何數字。見下方「時間軸分頁」一節。網址 `#long` |
 | 匯市（含國力面板、外匯存底總表） | 美元指數、美元/台幣・日圓、歐元、英鎊、澳幣、人民幣（觀察用）；國力面板（GDP、成長、CPI、政策利率、實質利率、經常帳、存底）；外匯存底總表（GDP 前十大＋台灣：進口月數、美債占比）；台灣外匯存底月資料 |
 | 債市 | 美 3M/5Y/10Y/30Y、日 10Y、台灣重貼現率；10Y−3M 利差；公債與公司債基金；波克夏 |
 | 股市 | S&P 500、那斯達克、道瓊、費半、恆生、台灣加權（日經、上證參考）；美／台／港龍頭股各 10 檔 |
@@ -394,6 +395,37 @@ ETF 與期貨大多 1999–2000 年才有日線，所以 1980–1999 的事件�
 - **描述性關係**（月資料）：外資月買賣超 vs 當月新台幣升貶、vs 當月加權報酬；融資月增率 vs 之後 1／3 個月加權報酬（3 個月重疊，有效樣本約 1/3）；融資月增率排過去 36 個月前 1/3（只用當時以前）的月份之後平均 vs 其他月份。隨機月份對照＝其中一條整段環狀平移 ≥ 12 個月（全部平移都算、沒有亂數），給 90% 範圍與雙尾 p。
 - **檢查**：`--selftest`（封閉：假證交所回應的成功、格式變化、封鎖頁、缺日、速率、續抓、月合計＝日加總、偷看檢查與它抓得到偷看）、`--leakcheck`（真實資料：月底之後換成垃圾，當月以前的訊號不變）、`--check 2024-08-05`（抽查一天：原始回應 vs 整理後）、`--check-month 2024-01`（月報對照日加總，1 次請求）、`--md`（給團隊的文字摘要）。測試：`tests/test_twmarket_tab.py`。
 - **產出**：`data/twmarket/site.json`（延後載入鍵 `twmarket`；公開版 `docs/data/twmarket.json`）。不寫 analysis.json，既有產出位元組不變。
+
+## 時間軸分頁（2026-12-04，`gfd/longview.py`）
+
+「時間軸」分頁（常駐，排在「總覽」後面，網址 `#long`）對應研究會議的三項需求：四大市場分開整理但列在同一條時間軸（1990 起）、近 50 年重大事件依影響市值排序並每週討論一個、台股 1990 年至今的大盤／外資／匯率／融資。
+既有的月資料從 1995 起、事件研究只收 2005 年以後；直接改起點會讓 `analysis.json` 與事件研究的既有數字全部跟著變，所以這是一個**獨立模組**：自己取資料、自己存，不改 `config.START_MONTH`、`series.json`、`analysis.json`、`data/casestudy/*`、`data/twmarket/site.json`、`settings/knowledge/events.toml`。
+
+- **檔案**：原始快取 `data/raw/longview/`（來源回應逐字保存；`meta.json` 記網址、抓取時間、雜湊、上次失敗；證交所回補的回應在 `twse/` 底下）；產出 `data/longview/site.json`（延後載入鍵 `longview`；公開版 `docs/data/longview.json`）；補充事件與外部估計 `settings/knowledge/long_events.toml`；每週討論設定 `settings/knowledge/long_schedule.toml`。
+- **① 四大市場**（1990-01 起到最新完整月）：股市＝MSCI ACWI（Yahoo 日線取月底）、S&P 500、日經 225、台灣加權、那斯達克 100、恆生（`data/raw/daily_cascade.json` 取月底；台灣加權不用 series.json 的 eq_twii，那條 1997-06 以前是央行月平均）；債市＝美國 10 年、3 個月（daily_cascade 月底）、日本 10 年（日本財務省）；匯市＝美元指數（月底）、美元兌日圓／新台幣／歐元（央行 BP01M01 月平均；歐元 1994-01 起、取倒數，所以四條都是往上＝美元升值）；商品＝布蘭特原油、黃金、銅（世界銀行 Pink Sheet 月均價）。月底值＝該月最後一個有收盤的交易日；一條日線的最後一個月要「後面還有更晚的資料，或最後一筆已經在那個月最後一個平日」才輸出。每條序列給原值、口徑、來源、起始月與指數化（第一個有值的月＝100）；股市與商品用對數軸、匯市線性軸、債市直接畫殖利率。用既有快取的序列會和 `series.json` 1995 年起同月對帳，差超過 0.5% 的月份寫進 `quality.recon` 與 build 的訊息（目前只有台灣加權 1997-06 以前那 31 個月，原因就是上面說的口徑不同）。
+- **② 重大事件**：事件庫 88 筆（唯讀）＋補充檔 `long_events.toml` 的 `[[event]]`。每個事件同一套算法（常數與純函式在 `gfd/longview.py` 最前面，規則文字由常數產生）：
+  - 全球指數：事件日在 1989-01-01 以後用 MSCI ACWI，之前用 MSCI World（ACWI 1988 年才有）。事件前收盤＝事件日之前最後一個收盤。
+  - 事件前全球市值＝世界銀行全球上市公司總市值（`CM.MKT.LCAP.CD`，WLD）前一年年底值 × 指數（事件前收盤 ÷ 前一年最後一個收盤）。
+  - 60 日內＝事件日起 60 個交易日內最低收盤的跌幅（沒有低於事件前收盤就是 0）；到谷底＝從 60 日內的低點繼續往後，直到第一次收盤回到事件前收盤以上、或滿 756 個交易日為止的最低收盤（輸出谷底日、第幾個交易日、有沒有收回、是不是被 3 年上限截斷、資料是不是還沒走完）。
+  - 影響市值＝事件前全球市值 × 跌幅；占全球 GDP＝÷ 前一年全球 GDP（`NY.GDP.MKTP.CD`，WLD）。
+  - 台股：同樣兩個窗，台灣加權日線＋央行 EG27M01 上市總市值（事件前一個月月底值 × 指數比例），1990 年以前算不出來並寫原因。
+  - 四大市場同期變動：事件後第 60 個交易日相對事件前收盤——S&P 500、美元指數、原油（WTI）、黃金（%）與美國 10 年殖利率（基點），用 daily_cascade、各自的交易日，沒有資料是 null 並寫原因。
+  - 同一段行情：到谷底的谷底日相同的事件算同一段，段內影響市值（到谷底）最大的是主要事件；跌幅 0 的事件各自一段。主要事件依影響市值由大到小排名，週次＝名次；另外給占 GDP、60 日內金額、跌幅、日期四種順序。
+  - 外部估計：`long_events.toml` 的 `[[impact]]`（要有範圍、期間、出處、等級、原文摘錄）＋ `data/casestudy/impacts.json` 的市值蒸發類（唯讀；檔案不在或壞掉就當沒有）。只並列，不參與排名。
+  - 常駐限制六句（`events.limits`）：是估計值、只算股市、名目金額偏重近年所以同時給占 GDP、1989 年以前的指數只含已開發市場且世界銀行早年涵蓋國家少、窗內可能有別的事件、外部估計的期間與範圍各不相同。
+- **補充檔與每週設定**：`long_events.toml` 的欄位寫在檔頭；格式錯（缺欄位、多了不認得的欄位、id 重複、日期不存在、分類不存在、網址不是 https、等級不認得、金額不是正數、`[[impact]]` 指到不存在的事件…）會**直接報錯**，整個分頁沿用上一次的 site.json，不會靜默略過。`long_schedule.toml`：`start`（第 1 週的星期一，空字串＝未設定，只顯示週次不顯示日期）與 `done`（已討論的事件代碼，不佔後面的週次）；預設都是空的。
+- **③ 台股**（月資料）：加權指數月底（daily_cascade `^TWII`）；外資買賣超月合計（證交所 BFI82U 的月報表 `type=month`，2004-04 起；2004～2009 年那一列叫「外資」，之後叫「外資及陸資」，2017-12-18 起另列的「外資自營商」加回去；還沒有月報表的近月用逐日加總，那個月每個交易日都有資料才算）；美元兌新台幣月平均（央行 BP01M01）；融資餘額**兩條線並列、不拼接**——央行統計（EG25M01，1990 起，月底）與證交所上市（MI_MARGN，2000-12 起，月底＝下一個月第一個交易日那份表的「前日餘額」）。央行那條比證交所那條大，推測含上櫃（由數字對照推測；`tw.rows[3].ratio` 有重疊期每年年底的比值）。外資的空白寫在 `gaps`：1990 年制度上尚未開放（1991-01-02 才開放外國專業投資機構直接投資，出處：證期局「我國開放外資投資國內證券簡史」）、1991-01～2004-03 沒有可用程式取得的官方月買賣超；年資料預留 `annual`（目前是空的）。
+  - 月報表與逐日加總兩種取法會逐元對帳（`quality.tw.bfi_month_vs_daily`）。不同的月份代表逐日那邊少了交易日（系統的交易日曆來自 Yahoo 的 `^TWII`，沒有週六補行交易日），以月報表為準；所以這裡的月合計在那幾個月會和「台股」分頁不同。
+- **連網與快取**：`analyze` 時只更新過期的原始快取——MSCI ACWI 超過 20 小時、央行／Pink Sheet／日本財務省超過 5 天、世界銀行超過 30 天才重抓；MSCI World 只在沒有檔案時抓（只用在 1989 年以前的事件）。每個來源一次請求、不重試，失敗後 20 小時內不再試，整體超過 150 秒就停；抓回來的內容要解析得出來、而且不比舊快取短才取代舊檔。對外一律用一般瀏覽器 User-Agent（`Mozilla/5.0 (X11; Linux x86_64)`），不帶專案名稱或任何人的聯絡資訊。來源太久沒更新成功（ACWI 6 天、月資料 45 天、世界銀行 120 天）才記進 `SOFT_FAILS`（`longview`）；單次抓不到只印警告、用快取。`GFD_LONGVIEW_OFFLINE=1` 完全不連網。整理失敗（缺快取、補充檔格式錯…）由 `analysis.run` 接住，記 `SOFT_FAILS`，網頁沿用上一次的檔。
+- **證交所回補**（手動，日常 `analyze` 不連證交所）：`python3 -m gfd.longview --plan` 看還要幾次；`--backfill` 抓 2001-01～2015-12 每個月第一個交易日的融資表（180 次）與 2004-04 到最新完整月的三大法人月報表。只經由 `gfd/twmarket.py` 的 `Fetcher`（兩次請求至少隔 3.2 秒、遇 403／429／非 JSON 立刻停並寫 `data/raw/twmarket/blocked.json`、07:20–07:40 與 18:20–18:40 暫停、請求記在 `data/raw/twmarket/requests.jsonl`），可中斷續抓，被封鎖就停、不重試。回應存在 `data/raw/longview/twse/`——不放 twmarket 的 `margin/` 目錄，因為 twmarket 會掃那個目錄底下所有檔案，放進去會改變 `data/twmarket/site.json`。
+- **指令**：`python3 -m gfd.longview --build`（只重算這個模組）、`--selftest`（封閉：合成資料、暫存目錄、不連網；涵蓋兩個窗的邊界——沒跌、60 日後才更低、3 年內沒收回、資料還沒走完、同段歸併、年初事件的前一年年底值——與來源解析、補充檔驗證、快取更新、假證交所回補、整包整理）、`--check 事件代碼`（印出每一步的原始數字，給人手算）、`--md [--top N]`（給研究團隊貼的排名表）、`--plan`／`--backfill`。
+- **`data/longview/site.json` 的結構**（數字欄位都是未格式化的數字；百分比小數 2 位、美元＝十億美元小數 1 位、新台幣＝億元小數 1 位；`null`＝沒有這個值，原因在旁邊的 `why`／`gaps`）：
+  - `v`、`start`、`end`、`months`（共用月份軸，①③ 的陣列都和它等長）、`basis_note`（月底／月均混用的常駐說明）。
+  - `markets[4]`（股市、債市、匯市、商品）：`id`、`name`、`mode`（`index` 畫指數化、`level` 畫原值）、`scale`（`log`／`linear`）、`title`、`caption`、`series[]`。`series[]`：`id`、`name`、`on`（預設顯示與否）、`basis`（月底／月均）、`unit`、`source`、`first`、`last`、`n`、`dp`、`values[]`（原值）、`base_month`、`index[]`（第一個有值的月＝100；債市沒有這兩欄）。
+  - `events`：`params`（常數與四捨五入）、`rules[]`（規則文字）、`limits[]`（常駐限制）、`cats`、`quality_label`、`moves[]`（同期變動的欄位）、`n`／`n_lib`／`n_extra`／`n_main`、`orders`（`loss`／`gdp`／`loss60`／`dd`／`date`，主要事件的代碼清單）、`schedule`（`start`、`done`、`weeks`）、`list[]`。
+  - `events.list[]`：`id`、`date`、`name`、`cat`、`cat_name`、`note`、`approx`、`src`（`lib`／`extra`；`extra` 另有 `url`、`source_quality`、`quote`）、`index`／`index_name`、`ok`／`why`、`pre_date`／`pre_close`、`base_year`／`base_cap_bn`／`base_close_date`／`base_close`、`cap_pre_bn`（事件前全球市值）、`cap_fallback`、`gdp_year`／`gdp_bn`、`w60`（`dd_pct`、`low_date`、`low_close`、`day`、`loss_bn`、`gdp_pct`、`partial`）、`trough`（`dd_pct`、`date`、`close`、`day`、`loss_bn`、`gdp_pct`、`recovered`、`recover_date`、`recover_day`、`capped`、`open`）、`tw`（`ok`／`why`、`pre_*`、`base_month`、`base_cap_yi`、`cap_pre_yi`、`w60`、`trough`，金額鍵 `loss_yi`）、`moves`（`spx`、`tnx`、`dxy`、`oil`、`gold`、`why`）、`calc`（已格式化的計算說明：`cap`、`w60`、`trough`、`gdp`、`tw`）、`seg`（這一段的主要事件）、`main`、`siblings[]`、`rank`、`week`、`week_start`、`done`、`ext[]`（`what`、`usd_bn`、`scope`／`scope_label`、`period`、`as_of`、`range_bn`、`source`、`url`、`source_quality`／`quality_label`、`quote`、`origin`）、`ext_max`、`ext_n`、`has_table`（事件研究有沒有這個事件的研究表）。
+  - `tw`：`rows[4]`（`twii`、`foreign`、`fx`、`margin`；各有 `name`、`kind`（`line`／`bar`）、`unit`、`scale`、`series[]`、`gaps[]`（`from`、`to`、`why`）；外資多 `annual`、`annual_note`，融資多 `ratio[]`）、`notes[]`（常駐口徑說明）。
+  - `sources[]`（`id`、`name`、`used`、`url`、`fetched`、`note`）、`quality`（`recon[]` 對帳、`index` 兩條全球指數的起訖、`tw` 台股那一段的檢查、`warnings[]`）。
 
 ## 預測帳本
 
@@ -789,6 +821,10 @@ python3 -m gfd.settings --add-proposals 提案.json
 | 每日新聞、指數、匯率、龍頭股 | 鉅亨網 | 日收盤 |
 | 每日期貨、VIX、美債殖利率 | Yahoo Finance；日債：日本財務省 | 日收盤 |
 | 三大法人買賣金額、融資餘額 | 台灣證券交易所（BFI82U、MI_MARGN） | 三大法人逐日；融資 2016 年起月底、之後逐日（前日餘額＝最終數字） |
+| 時間軸分頁：全球股市（MSCI ACWI、MSCI World 日線） | Yahoo Finance（`^892400-USD-STRD`、`^990100-USD-STRD`） | 日收盤（價格指數、美元）；月資料取月底 |
+| 時間軸分頁：全球上市公司總市值、全球 GDP | 世界銀行 API（`CM.MKT.LCAP.CD`、`NY.GDP.MKTP.CD`，WLD） | 年資料（年底值、現價美元） |
+| 時間軸分頁：台股上市總市值、融資餘額（央行統計） | 台灣中央銀行統計資料庫（EG27M01、EG25M01） | 月底 |
+| 時間軸分頁：外資買賣超月合計、融資餘額（證交所上市）2001～2015 | 台灣證券交易所（BFI82U 月報表、MI_MARGN） | 外資月合計；融資月底 |
 
 ## 已知缺口
 
@@ -824,6 +860,7 @@ gfd/casestudy.py    事件研究：2005 年以後事件清單＋四段研究表�
 gfd/hedge_deep.py   站得住的避險：56 對掃描（樣本外＋BH 校正）、對沖比例與效果、滾動穩定度、前向帳本 data/hedge_ledger/，放在 scenario.hedge.deep
 gfd/daily.py        鉅亨每日 → data/daily/YYYY-MM-DD.json
 gfd/twmarket.py     台股資金面：證交所三大法人＋融資（限速、快取、封鎖即停）→ 大盤／外資／新台幣／融資同步時間軸、異常日、描述性關係 → data/twmarket/（--backfill／--md／--selftest／--leakcheck／--check）
+gfd/longview.py     時間軸分頁：四大市場 1990 起月資料、重大事件依影響市值排序、台股 1990 至今 → data/longview/（--build／--selftest／--check 事件／--md／--plan／--backfill）
 gfd/build.py        內嵌資料 → dashboard.html、dashboard.artifact.html；--public → docs/index.html＋docs/data/*.json
 web/                版面、樣式、前端程式（純 SVG 圖表，無外部函式庫）
 ```
@@ -865,7 +902,7 @@ web/                版面、樣式、前端程式（純 SVG 圖表，無外部�
 
 ## 分頁列「更多 ▾」（2026-11-28，`settings/nav.toml`、`gfd/build.py` 的 `nav_html()`、`web/js/90-boot.js`）
 
-最上面的分頁列只常駐 7 個（總覽、熱錢部位、機構檔案、推論、沙盤推演、時事、FAQ），其餘 8 個收進最右邊的「更多 ▾」（點開才顯示）：「各市場（重點已在總覽）」匯市、債市、股市、台股、商品、現金流、VIX；「新聞」鉅亨每日。**只是收起來，沒有刪**：每個分頁鈕的 `id`／`data-tab`／`role="tab"` 不變，`#fx` 之類的網址照樣直接打開，目前在「更多」裡的分頁會讓按鈕顯示成「更多：債市 ▾」、底線移到它下面；鉅亨每日的未讀小圓點會鏡射在「更多」上。
+最上面的分頁列只常駐 8 個（總覽、時間軸〔2026-12-04 加〕、熱錢部位、機構檔案、推論、沙盤推演、時事、FAQ），其餘 8 個收進最右邊的「更多 ▾」（點開才顯示）：「各市場（重點已在總覽）」匯市、債市、股市、台股、商品、現金流、VIX；「新聞」鉅亨每日。**只是收起來，沒有刪**：每個分頁鈕的 `id`／`data-tab`／`role="tab"` 不變，`#fx` 之類的網址照樣直接打開，目前在「更多」裡的分頁會讓按鈕顯示成「更多：債市 ▾」、底線移到它下面；鉅亨每日的未讀小圓點會鏡射在「更多」上。
 - 要改哪些常駐：編輯 `settings/nav.toml`（檔頭有分頁 id 對照與寫法），重新 `python3 gfd.py build`（公開版再 `build --public`）。`primary` 是常駐的分頁（照順序）、每個 `[[more]]` 是面板裡的一組（`label` 小標、`tabs` 分頁）。
 - 保底（只印一行 `[build] 警告`、不中斷）：檔案不存在／TOML 格式錯／`primary` 是空的 → 全部常駐（等於改版前）；沒列到的分頁自動歸進「更多」最後一組；不認得或重複的 id 丟掉。
 - 版面：常駐鈕在 `.tabs-row`（手機上可橫捲）、「更多」鈕固定在它右邊；面板在 ≤720px 用整寬。左右鍵只在常駐鈕之間走，「更多」按 ↓ 進面板（面板裡方向鍵只移動焦點），Esc／點外面／焦點走出去會收起。

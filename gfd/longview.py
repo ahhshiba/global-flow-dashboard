@@ -149,6 +149,8 @@ SRC = dict(
 )
 RETRY_H = 20                  # 某個來源抓失敗後，幾小時內不再試（同一天重跑 analyze 不重複打）
 FETCH_GAP = 1.0               # 兩次請求之間至少隔幾秒
+STALE_DAYS_ACWI = 10          # MSCI ACWI 日線最後一筆距今超過幾天 → 寫進 quality.warnings（檔抓得到但內容停更）
+STALE_DAYS_CASCADE = 16       # 系統既有日線（每週更新一次）最後一筆距今超過幾天 → 寫進 quality.warnings
 FETCH_TIMEOUT = 30            # 單次請求逾時（秒）
 FETCH_BUDGET = 150            # 一次更新最多花幾秒；超過就停，剩下的來源下次再更新（排程不會被拖住）
 
@@ -1550,11 +1552,15 @@ def make_site(inp):
         for row in tw["rows"]:
             row["gaps"] = [g for g in ({**g, "to": min(g["to"], months[-1])} for g in row["gaps"] if months and g["from"] <= months[-1])]
     idxq = {k: dict(first=d[0] if d else None, last=d[-1] if d else None, n=len(d)) for k, (d, _c) in inp["idx"].items()}
+    warnings = list(inp.get("warnings") or [])
+    for label, d, limit in (("MSCI ACWI", inp["idx"]["acwi"][0], STALE_DAYS_ACWI), ("系統既有日線（S&P 500）", (inp["cascade"].get("^GSPC") or ([], []))[0], STALE_DAYS_CASCADE)):
+        if d and (inp["today"] - dt.date.fromisoformat(d[-1])).days > limit:      # 抓得到檔但內容沒有往前走（來源停更）也要看得到
+            warnings.append(f"{label} 的日線只到 {d[-1]}，已超過 {limit} 天沒有新的收盤")
     site = dict(
         v=1, start=START_MONTH, end=months[-1] if months else None, months=months,
         basis_note="月底與月均混用：股市、殖利率、美元指數是每月最後一個交易日的收盤；美元兌日圓／新台幣／歐元（央行）與商品（世界銀行）是月平均。還沒走完的月份不列。",
         markets=markets, events=events, tw=tw, sources=sources_table(inp),
-        quality=dict(recon=recon, recon_thr=RECON_THR, recon_from=RECON_FROM, index=idxq, tw=twq, warnings=list(inp.get("warnings") or [])))
+        quality=dict(recon=recon, recon_thr=RECON_THR, recon_from=RECON_FROM, index=idxq, tw=twq, warnings=warnings))
     return site, dbg
 
 
@@ -2243,6 +2249,7 @@ def _selftest_files(tmp, chk):
     i = site["months"].index("2001-01")
     chk(mt["first"] == "2000-12" and mt["values"][i] == round(20010201 / 1e5, 2) and tw["margin"]["series"][0]["first"] == "1990-01"
         and tw["margin"]["ratio"][0]["y"] == 2000, f"③：證交所融資月底＝下個月第一個交易日那份表的前日餘額（{mt['values'][i]}）；兩條線並列、有年底比值")
+    chk(not any("沒有新的收盤" in w for w in site["quality"]["warnings"]), "日線還新：沒有停更警告")
     chk(len(site["events"]["rules"]) == 10 and str(WIN) in site["events"]["rules"][3] and str(CAP) in site["events"]["rules"][4] and len(site["events"]["limits"]) == 6,
         "規則文字由常數產生、限制 6 句")
     chk(any(s["id"] == "world" and s["fetched"] == "2003-03-14" for s in site["sources"]) and all(s["fetched"] for s in site["sources"] if s["id"] in SRC),
@@ -2281,6 +2288,7 @@ def _selftest_files(tmp, chk):
         and q2["bfi_month_vs_daily"] == dict(n=1, n_same=0, diff=[dict(m="2016-01", month_table=200000000 * n1 + 5, daily_sum=200000000 * n1, diff=5)], daily_incomplete=[]),
         f"③：同一個月的月報表與逐日加總逐元對帳（差 5 元要列出來）（{q2['bfi_month_vs_daily']}）")
     chk(q2["vs_twmarket"]["n"] == 2 and q2["vs_twmarket"]["n_bad"] == 1 and q2["vs_twmarket"]["bad"][0]["m"] == "2016-02", f"③：和 data/twmarket/site.json 的月彙總對帳（{q2['vs_twmarket']}）")
+    chk(sum("沒有新的收盤" in w for w in site2["quality"]["warnings"]) == 2, "日線停在很久以前：寫進 quality.warnings（MSCI ACWI 與系統既有日線）")
     chk([c["row"] for c in q2["foreign_row_names"]] == ["外資", "外資及陸資"] and q2["foreign_row_names"][1]["m"] == "2010-01", "③：外資那一列改名的月份")
     g2 = tw2["foreign"]["gaps"]
     chk([(g["from"], g["to"]) for g in g2] == [("1990-01", "1990-12"), ("1991-01", "2004-03"), ("2016-02", "2016-02")] and "還沒有取得" in g2[2]["why"], f"③：空白三段（{g2}）")
