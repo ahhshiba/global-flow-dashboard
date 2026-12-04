@@ -2908,6 +2908,8 @@ def _selftest_files(tmp, chk):
     sp = ev["params"]["splice"]
     chk(sp["date"] == "1988-12-30" and sp["k"] == round(ac[ad.index("1988-12-30")] / wc[wd.index("1988-12-30")], 6) and ev["params"]["ep_min"] == EP_MIN
         and ev["params"]["ep_lead_days"] == EP_LEAD_DAYS, "params：接軌日、接軌常數、門檻、高點前幾天")
+    if len(E) != 5:
+        return                                           # 段數不對：上面已經記了一項失敗，後面逐段的檢查沒有對象
     e87, e90, e94, e01, e03 = (E[i] for i in E)
     pi87 = wd.index("1987-10-16")
     chk(e87["index"] == "world" and e87["trough_index"] == "world" and (e87["peak_date"], e87["trough_date"], e87["recover_date"]) == ("1987-10-16", "1987-10-23", "1988-06-01")
