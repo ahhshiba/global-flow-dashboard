@@ -1701,9 +1701,7 @@ table.data td .sub { overflow-wrap: anywhere; }
 .five-date { font-size: 13px; color: var(--ink-2); }
 .five-den, .five-sub { margin: 2px 0; font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
 .five-den b { color: var(--ink); }
-.five-nodata { margin: 2px 0; font-size: 13.5px; color: var(--ink); }
 .five-see { font-size: 13.5px; }
-.five-gap { margin: 6px 0; }
 .five-chw { min-width: 0; margin: 4px 0; }
 .five-ch { min-width: 0; }
 .five-svg { display: block; width: 100%; }
@@ -2149,15 +2147,24 @@ button.linkish.viz-nm { color: var(--accent); }
 /* ── 規格 T（2026-12-03）：機構檔案分頁精簡——主卡「看得到的資產類別」與最下面的收合區 ── */
 .pf5-main { margin: 0 0 14px; }
 .pf5-srcline { margin: 0 0 8px; font-size: 13.5px; color: var(--ink); overflow-wrap: anywhere; }
+.pf5-srcs { list-style: none; margin: 2px 0 0; padding: 0; display: grid; gap: 2px; line-height: 1.55; }
+.pf5-srcs li { min-width: 0; overflow-wrap: anywhere; }
+.pf5-funds { display: inline; margin-left: 6px; }
+.pf5-funds > summary { display: inline; cursor: pointer; color: var(--accent); }
+.pf5-funds-b { display: block; margin: 2px 0 2px 1em; color: var(--ink-2); }
 .pf5-h { margin-top: 14px; }
 .pf5-sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
 .pf5-ovs { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px 22px; margin: 6px 0 10px; }
-.pf5-ov { min-width: 0; }
+/* 規格 T2：只有一個總覽區塊時不拉滿整個寬度（類別和數字離太遠）；只有一列的來源寫成一行、橫跨整列 */
+.pf5-ov { min-width: 0; max-width: 560px; }
+.pf5-ov.pf5-ov1 { grid-column: 1 / -1; max-width: none; }
+.pf5-card p.pf5-one { max-width: none; }
+.pf5-one { margin: 2px 0; font-size: 14.5px; color: var(--ink); overflow-wrap: anywhere; }
+.pf5-one .pf5-v { font-weight: 700; }
 .pf5-ov h5 { margin: 4px 0 6px; font-size: 13.5px; color: var(--ink); }
 .pf5-bar { display: flex; height: 18px; border-radius: 4px; overflow: hidden; background: var(--surface-2); }
 .pf5-seg { display: block; height: 100%; min-width: 0; box-shadow: inset -2px 0 0 var(--surface); }
 .pf5-seg:last-child { box-shadow: none; }
-.pf5-ov .viz-lg { margin: 6px 0 4px; }
 .pf5-tbl td, .pf5-tbl th { padding-top: 3px; padding-bottom: 3px; }
 .pf5-np .viz-row { grid-template-columns: minmax(4.5em, 16%) minmax(0, 1fr) 4.6em; }
 @media (max-width: 760px) { .pf5-np .viz-row { grid-template-columns: minmax(0, 1fr); } }
@@ -2166,6 +2173,19 @@ button.linkish.viz-nm { color: var(--accent); }
 @media (max-width: 760px) { .pf5-cells.pf5-n2 { grid-template-columns: minmax(0, 1fr); } }
 .five-lg i.pf5-dash { background: none; width: 18px; height: 0; border-top: 2px dashed; vertical-align: middle; }
 .five-lg i.pf5-dot { border-top-style: dotted; }
+/* 規格 T2：微量格／常數格（一行、不畫圖）、類別名旁的「微量」標記、N-PORT 最後一季不同期的註記、讀圖說明 */
+.pf5-minis { margin-top: 6px; }
+.pf5-mini { margin: 3px 0; font-size: 13.5px; line-height: 1.6; color: var(--ink-2); overflow-wrap: anywhere; }
+/* 站上的通則把卡片裡的 p 限制在 44em（.card p:not(.empty)）；這幾行是整行的說明，放寬到和限制框一樣寬 */
+.pf5-card p.pf5-mini, .pf5-card p.pf5-how, .pf5-card p.pf5-rule, .pf5-card p.pf5-late { max-width: 64em; }
+.pf5-mini b, .pf5-mini .pf5-lv { color: var(--ink); }
+.pf5-mini .pf5-lv { font-weight: 600; }
+.pf5-tag { margin-left: 8px; padding: 0 6px; border-radius: 3px; background: var(--surface-2); color: var(--ink-2); font-size: 11.5px; font-weight: 500; vertical-align: 2px; }
+.pf5-late { color: var(--warn-ink); background: var(--warn-soft); border-radius: 4px; padding: 3px 8px; }
+.pf5-how { margin: 10px 0 0; }
+.pf5-how b { color: var(--ink-2); }
+.pf5-card .five-premise ul { margin: 4px 0 0; padding-left: 18px; }
+.pf5-card .five-premise { max-width: 64em; }
 .pf5-miss { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 8px; }
 .pf5-miss > summary { color: var(--ink); font-size: 13.5px; }
 .pf5-rule { margin-top: 8px; }

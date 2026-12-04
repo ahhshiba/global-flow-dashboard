@@ -563,7 +563,7 @@ TABS.profiles = lazyTab("profiles", (root) => {
   let key = store.get("prof:inst", k0);
   if (!P.institutions.some((x) => x.key === key)) key = k0;
   // 2026-12-03 規格 T：標題 → 機構選擇 →（數字稽核一行，76-audit.js 插在選擇列後面）→ 主卡「看得到的資產類別」→ 收合區（其餘原有內容，預設關、點開才畫）
-  root.replaceChildren(tabHead("機構檔案：每家看得到的資產類別", "選一家機構，看它公開資料裡看得到的每一個資產類別。"));
+  root.replaceChildren(tabHead("機構檔案：每家看得到的資產類別", "選一家機構；「看得到」＝公開申報裡至少有一期不是 0。"));
   // focus 清單（settings/inst_focus.toml）：直接有按鈕；其餘收在「其他機構」下拉（資料不刪）
   const focus = (P.focus || []).filter((k) => P.institutions.some((x) => x.key === k));
   const fx = focus.length ? P.institutions.filter((x) => focus.includes(x.key)).sort((a, b) => focus.indexOf(a.key) - focus.indexOf(b.key)) : P.institutions;
@@ -606,7 +606,7 @@ TABS.profiles = lazyTab("profiles", (root) => {
     const x = cur();
     const five = typeof profFiveCards === "function" ? profFiveCards(P, x) : [];
     main.replaceChildren(...(five.length ? five : [h("p", { class: "empty" }, `${x.label} 這個版本沒有資產類別資料（先跑 python3 gfd.py analyze）。`)]));
-    sum.textContent = `更多資料：持股明細、投資習性、大事紀、跨機構比較（共 ${profFoldCount(P, x)} 張卡）`;
+    sum.textContent = `更多資料：持股明細、空單、N-PORT 基金明細、投資習性、大事紀、跨機構比較（共 ${profFoldCount(P, x)} 張卡）`;
     drawn = false;                       // 換機構：收合區開著就重畫，關著就清空（下次打開才畫）
     if (fold.open) drawFold(); else fbody.replaceChildren();
   };
