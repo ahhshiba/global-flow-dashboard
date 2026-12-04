@@ -233,6 +233,12 @@ PROBE = r"""<script>
         if (ox > 1.5 && oy > 1.5 && a.cover.length < 4) a.cover.push((tr.getAttribute("data-id") || tr.textContent.slice(0, 6)) + " 第 " + (i + 1) + "、" + (j + 1) + " 格");
       }
     });
+    // 標籤（進行中、已討論、本週…）不可以跑出自己那一格
+    a.spill = [];
+    $$("#tab-long tr.lng-ep-r > td .pill, #tab-long tr.lng-ep-r > td .tag, #tab-long tr.lng-ep-r > td .lng-wk", t).filter(vis).forEach(function (el) {
+      var b = el.getBoundingClientRect(), c = el.closest("td").getBoundingClientRect();
+      if ((b.left < c.left - 1 || b.right > c.right + 1) && a.spill.length < 4) a.spill.push(el.textContent + "（" + el.closest("tr").getAttribute("data-id") + "）");
+    });
     var r = epRows()[0], th = $("#tab-long table.lng-ep > thead");
     a.rowDisplay = r ? getComputedStyle(r).display : null; a.headDisplay = th ? getComputedStyle(th).display : null;
     var er = $$("#tab-long table.lng-evt > tbody > tr.lng-evt-r").filter(vis)[0];
@@ -538,8 +544,8 @@ def row_want(p, exp):
     by, sched = exp["by"], exp["ev"].get("schedule") or {}
     names = [by[x["id"]]["name"] for x in p["events"]]
     evn = ("段內事件：" + "、".join(names[:EVN]) + (f" 等 {len(names)} 個" if len(names) > EVN else "")) if names else "事件庫裡沒有事件落在這一段"
-    wk = "已討論" if p["done"] else (f"第 {p['week']} 週" + (f"・{p['week_start'][5:]} 起" if p["week_start"] else "")
-                                  if (sched.get("start") or p["week"] != p["rank"]) and p["week"] else "")
+    has_wk = bool(sched.get("start")) or any(q["done"] or q["week"] != q["rank"] for q in exp["ev"]["episodes"])
+    wk = "已討論" if p["done"] else (f"第 {p['week']} 週" + (f"{p['week_start'][5:]} 起" if p["week_start"] else "") if has_wk and p["week"] else "")
     return dict(id=p["id"], rank=str(p["rank"]), name=p["name"], evn=evn, nest=p["depth"] >= 1, open=p["open"], auto=not p["named"], wk=wk,
                 f={"period": f"{p['peak_date'][:7]} → {p['trough_date'][:7]}", "dd": pct(p["dd_pct"]), "loss": tn(p["loss_bn"]), "gdp": pct(p["gdp_pct"]),
                    "days": f"{fix(p['days'], 0)} 個交易日", "rec": f"{fix(p['recover_days'], 0)} 個交易日收回" if p["recovered"] else "還沒收回（進行中）"})
@@ -679,6 +685,8 @@ def check_layout(f, tag, a, width):
         f.append(f"{tag}：②的表格自己要橫向捲動才看得完：{a['scroll']}")
     if a.get("cover"):
         f.append(f"{tag}：同一列的格子互相蓋住：{a['cover']}")
+    if a.get("spill"):
+        f.append(f"{tag}：主表的標籤或週次跑出自己那一格：{a['spill']}")
     card = width <= 720
     if (a.get("rowDisplay") == "grid") != card or (a.get("headDisplay") == "none") != card:
         f.append(f"{tag}：主表在 {width} 寬應該{'是小卡（沒有表頭）' if card else '是一般表格'}：列 {a.get('rowDisplay')}、表頭 {a.get('headDisplay')}")

@@ -793,6 +793,8 @@ TABS.long = lazyTab("long", (root) => {
   const today = new Date(), iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   const isThisWeek = (p) => { if (!p.week_start) return false; const a = new Date(`${p.week_start}T00:00:00`), b = new Date(a); b.setDate(b.getDate() + 7); return iso(today) >= iso(a) && iso(today) < iso(b); };
   const sched = E.schedule || {};
+  /* 名次下面要不要另外寫週次：有設定開始日（才有日期）、或有已討論的段（週次和名次不同）才寫；否則週次＝名次，表頭已經說了 */
+  const hasWk = !!sched.start || E.episodes.some((p) => p.done || p.week !== p.rank);
   function drawTable() {
     const key = LNG_ST.sort, order = E.orders[key] || [];
     sortChips.replaceChildren(h("span", { class: "lab" }, "排序"), ...LNG_SORTS.map(([k, lab]) => h("button", { class: "chip", type: "button", "aria-pressed": String(k === key), "data-s": k,
@@ -808,7 +810,8 @@ TABS.long = lazyTab("long", (root) => {
       const tr = h("tr", { class: `lng-ep-r${on ? " lng-on" : ""}`, "data-id": id, onclick: (ev) => { if (!ev.target.closest("a")) select(id); } },
         h("td", { class: "n lng-c-rk" }, h("b", {}, String(p.rank)),
           p.done ? h("span", { class: "pill pill-neutral" }, "已討論")
-            : (sched.start || p.week !== p.rank) && p.week ? h("span", { class: "sub lng-wk" }, `第 ${p.week} 週`, p.week_start ? `・${p.week_start.slice(5)} 起` : "", isThisWeek(p) ? h("span", { class: "pill pill-warn" }, "本週") : null) : null),
+            : hasWk && p.week ? h("span", { class: "sub lng-wk" }, h("span", {}, `第 ${p.week} 週`), p.week_start ? h("span", {}, `${p.week_start.slice(5)} 起`) : null,
+              isThisWeek(p) ? h("span", { class: "pill pill-warn" }, "本週") : null) : null),
         h("td", { class: "lng-c-dt" }, h("span", { class: "lng-num", "data-f": "period" }, LNG_EP.period(p)), p.open ? h("span", { class: "pill pill-warn lng-open-pill" }, "進行中") : null),
         h("td", { class: "lng-c-ev" }, h("button", { class: "rowbtn", type: "button", "aria-expanded": String(on) }, p.name),
           p.depth ? h("span", { class: "tag sec lng-nest", title: (p.calc || {}).nest || null }, "前一段回升途中") : null,
@@ -823,8 +826,8 @@ TABS.long = lazyTab("long", (root) => {
       body.append(tr);
       if (on) body.append(h("tr", { class: "lng-det" }, h("td", { colspan: 8 }, lngEpDetail(S, p, { ...act, inAxis: onAxis(p.peak_date), evOpen: LNG_ST.ev }))));
     }
-    tblHost.replaceChildren(h("table", { class: "data lng-ep", "data-sort": key },
-      h("thead", {}, h("tr", {}, h("th", { class: "n" }, "名次", h("span", { class: "sub" }, "＝第幾週")), h("th", {}, "期間", h("span", { class: "sub" }, "高點月 → 谷底月")),
+    tblHost.replaceChildren(h("table", { class: `data lng-ep${hasWk ? " lng-has-wk" : ""}`, "data-sort": key },
+      h("thead", {}, h("tr", {}, h("th", { class: "n" }, "名次", h("span", { class: "sub" }, hasWk ? "下面是週次" : "＝第幾週")), h("th", {}, "期間", h("span", { class: "sub" }, "高點月 → 谷底月")),
         h("th", {}, "這一段", h("span", { class: "sub" }, "段內事件")),
         h("th", { class: "n" }, "跌幅", h("span", { class: "sub" }, "高點 → 谷底")), h("th", { class: "n" }, "蒸發市值", h("span", { class: "sub" }, "兆美元")),
         h("th", { class: "n" }, "占全球 GDP"), h("th", { class: "n" }, "多久跌到谷底", h("span", { class: "sub" }, "多久收回（都從高點起算）")),

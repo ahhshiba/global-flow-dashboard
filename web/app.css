@@ -2290,6 +2290,8 @@ table.data td.lng-c-ev .sub { margin-top: 2px; max-width: 30em; }
 .lng-c-days .lng-num { font-weight: 400; }
 .lng-c-rk b { font: 700 15px var(--f-disp); }
 .lng-c-rk .pill { margin-top: 2px; }
+.lng-wk > span { display: block; }
+.lng-wk > .pill { display: inline-flex; }
 .lng-c-ev { min-width: 15em; }
 .lng-c-ext { min-width: 12em; }
 .lng-c-ext .lng-num { font-weight: 500; }
@@ -2335,7 +2337,7 @@ table.lng-win td.lng-wrap { font-family: var(--f-body); }
 table.lng-win td, table.lng-win th { padding-left: 6px; padding-right: 6px; }
 .lng-moves { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 8px; }
 .lng-move { min-width: 0; padding: 7px 10px; border-radius: 8px; background: var(--surface-2); font-size: 12px; color: var(--ink-2); }
-.lng-move b { display: block; margin-top: 2px; font: 600 14px var(--f-mono); }
+.lng-move b { display: block; margin-top: 2px; font: 600 14px var(--f-mono); word-break: keep-all; }
 .lng-move .sub { display: block; font-size: 11px; }
 .lng-ext, .lng-calc, .lng-notes { margin: 4px 0 8px; padding-left: 1.2em; font-size: 13px; line-height: 1.65; color: var(--ink-2); }
 .lng-ext li { margin-bottom: 10px; max-width: 62em; }
@@ -2370,6 +2372,7 @@ table.lng-win td, table.lng-win th { padding-left: 6px; padding-right: 6px; }
   table.lng-ep > thead { display: none; }
   table.lng-ep > tbody > tr.lng-ep-r { display: grid; grid-template-columns: 2.4em minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr); gap: 2px 8px; padding: 10px 6px; border-bottom: 1px solid var(--line); }
   #tab-long table.lng-ep > tbody > tr.lng-ep-r > td { display: block; position: static; padding: 0; border: 0; background: none; box-shadow: none; text-align: left; white-space: normal; min-width: 0; }
+  table.lng-ep.lng-has-wk > tbody > tr.lng-ep-r { grid-template-columns: 4.6em minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr); }   /* 名次下面有週次與日期時，第一欄放寬 */
   table.lng-ep .lng-c-rk { grid-column: 1; grid-row: 1 / span 2; }
   table.lng-ep .lng-c-ev { grid-column: 2 / -1; grid-row: 1; }
   table.lng-ep .lng-c-ev .tag { margin-left: 0; margin-right: 6px; }
