@@ -71,6 +71,7 @@ EP_MIN = 0.10                 # 一段：收盤從高點跌這麼多（含剛好
 EP_EPS = 1e-12                # 比門檻時容許的浮點誤差（不是放寬門檻：電腦算 1 − 90 ÷ 100 會得到 0.09999999999999998）
 EP_LEAD_DAYS = 30             # 高點前幾個日曆天內的事件也掛進這一段
 EP_STALE_DAYS = 15            # 台股與四大市場取「那天或之前最後一個收盤」：那個收盤最多可以早幾個日曆天，再早就當成沒有資料
+EP_JUMP_WARN = 0.15           # 接起來那條線單日漲跌超過這麼多（1980 年以來真實資料最大約 10%）→ 寫進 quality.warnings，提醒核對來源（不擋整理）
 EP_ID = r"ep\d{4}-\d{2}[b-z]?"    # 段的代碼：ep＋谷底月份（同一個月有兩個谷底時，較晚的加 b、c…）
 BASE_BACK = 2                 # 前一年沒有世界銀行的值時，最多往前找幾年（同一條公式，會標出實際用的年份）
 TW_BASE_BACK = 3              # 事件前一個月沒有央行上市總市值時（公布落後），最多往前找幾個月
@@ -1318,6 +1319,11 @@ def build_events(events, ctx, impacts, cs_impacts, has_table, schedule, names):
     line = ctx["line"]
     dates, closes = line["dates"], line["closes"]
     start = bisect.bisect_left(dates, EVENT_SINCE)
+    jumps = [k for k in range(max(start, 1), len(closes)) if abs(closes[k] / closes[k - 1] - 1) > EP_JUMP_WARN]
+    if jumps:
+        warns.append(f"全球指數有 {len(jumps)} 天單日漲跌超過 {EP_JUMP_WARN * 100:g}%（"
+                     + "、".join(f"{dates[k]} {100 * (closes[k] / closes[k - 1] - 1):+.1f}%" for k in jumps[:5]) + ("…" if len(jumps) > 5 else "")
+                     + "），可能是來源資料有錯，段的日期與跌幅請核對")
     eps = episode_ids(dates, find_episodes(closes, start))
     for a, b in zip(eps, eps[1:]):                       # 依高點排序後，前一段的谷底一定在後一段的高點之前
         if a["t"] >= b["p"]:
@@ -2960,6 +2966,8 @@ def _selftest_files(tmp, chk):
         and any("ep1999-01" in w and "done" in w for w in site["quality"]["warnings"]), "週次：已討論的段不佔週次；done 裡對不上的段代碼寫進提醒並略過")
     chk(e01["ext_n"] == 1 and e01["ext"][0]["event"] == "sep11" and e01["ext_max"]["event"] == "sep11" and e87["ext"][0]["event"] == "crash87" and e87["ext_max"]["usd_bn"] == 1000.0
         and e94["ext"] == [] and e94["ext_max"] is None, "段的外部估計＝段內事件外部估計的聯集，每筆帶事件代碼")
+    chk(any("單日漲跌超過 15%" in w and "1988-06-01 +35.0%" in w and "2002-01-02" not in w for w in site["quality"]["warnings"]),
+        "全球指數單日漲跌超過 15%（合成資料故意放的一天 +35%）寫進提醒；+14% 不算")
     chk(not any(k in x for x in ev["list"] for k in ("seg", "main", "siblings", "rank", "week", "week_start", "done")) and "n_main" not in ev,
         "事件不再有「同一段的主要事件」那一套欄位")
     chk(c87["ext_n"] == 1 and c87["ext"][0]["origin"] == "long_events" and c87["ext"][0]["scope_label"] == "美國" and c87["ext_max"]["usd_bn"] == 1000.0
