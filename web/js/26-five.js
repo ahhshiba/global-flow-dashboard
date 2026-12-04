@@ -81,7 +81,7 @@ function fiveRows(rows, eq) {
     h("thead", {}, h("tr", {}, h("th", { class: "n" }, "#"), h("th", {}, "名稱"), h("th", { class: "n" }, "市值"), h("th", { class: "n" }, "占 13F"), h("th", {}, "判定規則"))),
     h("tbody", {}, rows.length ? rows.map((r, i) => h("tr", {}, h("td", { class: "n" }, String(i + 1)),
       h("td", {}, r[0], h("span", { class: "sub" }, [r[1], r[4]].filter(Boolean).join("；"))),
-      h("td", { class: "n" }, profUsd(r[2])), h("td", { class: "n" }, fivePct(r[3])), h("td", {}, r[5] === "prn" ? "PRN（可轉債）" : r[5] === "unresolved" ? "基金未細分" : r[5])))
+      h("td", { class: "n" }, fiveUsd(r[2])), h("td", { class: "n" }, fivePct(r[3])), h("td", {}, r[5] === "prn" ? "PRN（可轉債）" : r[5] === "unresolved" ? "基金未細分" : r[5])))
       : h("tr", {}, h("td", { colspan: "5", class: "muted" }, "這一期沒有。")))));
 }
 
@@ -94,11 +94,11 @@ function five13Detail(P, x, mk, F, host) {
     const sel = h("label", { class: "i13-pick" }, h("span", { class: "lab" }, "期"), h("select", { class: "i13-sel five-per", "aria-label": "期",
       onchange: (e) => { pi = Number(e.target.value); draw(); } }, ps.map((p, i) => h("option", { value: String(i), selected: i === pi ? "" : null }, p.label))));
     const head = mk === "equity"
-      ? `${Pd.label}：股市共 ${fmtNum(C.n, 0)} 檔、${profUsd(C.value)}（占 13F ${fivePct(C.w)}）；其中個股 ${fmtNum(C.n_stock, 0)} 檔 ${profUsd(C.stock_value)}、股票型 ETF ${fmtNum(C.n_listed, 0)} 檔。下面只列股票型 ETF 前 ${C.rows.length}。`
-      : `${Pd.label}：${CLASS_ZH5[mk]}共 ${fmtNum(C.n, 0)} 檔、${profUsd(C.value)}（占 13F ${fivePct(C.w)}）；列前 ${C.rows.length}。`;
+      ? `${Pd.label}：股市共 ${fmtNum(C.n, 0)} 檔、${fiveUsd(C.value)}（占 13F ${fivePct(C.w)}）；其中個股 ${fmtNum(C.n_stock, 0)} 檔 ${fiveUsd(C.stock_value)}、股票型 ETF ${fmtNum(C.n_listed, 0)} 檔。下面只列股票型 ETF 前 ${C.rows.length}。`
+      : `${Pd.label}：${CLASS_ZH5[mk]}共 ${fmtNum(C.n, 0)} 檔、${fiveUsd(C.value)}（占 13F ${fivePct(C.w)}）；列前 ${C.rows.length}。`;
     box.replaceChildren(...vizKids(h("div", { class: "mix-ctl" }, sel),
       h("p", { class: "note prof-tight" }, ...emNums(head), " 來源：", provSpan(Pd.prov.acc || "13F", Pd.prov)),
-      h("p", { class: "note prof-tight five-recon" }, "對帳：", `六類加總 ${fivePct(Pd.recon.w_sum)}；分母 ${profUsd(eq)}`,
+      h("p", { class: "note prof-tight five-recon" }, "對帳：", `六類加總 ${fivePct(Pd.recon.w_sum)}；分母 ${fiveUsd(eq)}`,
         Pd.recon.equity_ok ? "＝持股明細的 13F 股票部位" : h("b", { class: "down" }, "和持股明細的 13F 股票部位不符"), Pd.trimmed ? "；這一期檔案太大，只列前 10。" : ""),
       fiveRows(C.rows, eq),
       mk === "equity" ? h("p", { class: "note prof-tight" }, "個股見下面「更多資料」裡的「13F 持股明細」卡。",
@@ -124,13 +124,13 @@ function fiveNpDetail(P, x, mk, host) {
         const G = ids.map((id) => (f.groups[id] || {})[sd]).filter(Boolean);
         const rows = G.flatMap((g) => g.rows).sort((a, b) => b[4] - a[4]).slice(0, 30);
         const n = G.reduce((a, g) => a + g.n, 0), usd = G.reduce((a, g) => a + g.usd, 0);
-        return h("div", {}, h("h5", {}, `${zh}（${fmtNum(n, 0)} 筆、名目 ${profUsd(usd)}、占淨資產 ${fivePct(f.nav ? usd / f.nav : null)}）`),
+        return h("div", {}, h("h5", {}, `${zh}（${fmtNum(n, 0)} 筆、名目 ${fiveUsd(usd)}、占淨資產 ${fivePct(f.nav ? usd / f.nav : null)}）`),
           rows.length ? h("div", { class: "tbl-wrap" }, h("table", { class: "data five-np" }, h("tbody", {}, rows.map((r) => h("tr", {},
-            h("td", {}, r[0], h("span", { class: "sub" }, [r[1], r[2], r[3]].filter(Boolean).join("；"))), h("td", { class: "n" }, profUsd(r[4])), h("td", { class: "n" }, fivePct(r[5]))))))) : h("p", { class: "muted" }, "沒有"));
+            h("td", {}, r[0], h("span", { class: "sub" }, [r[1], r[2], r[3]].filter(Boolean).join("；"))), h("td", { class: "n" }, fiveUsd(r[4])), h("td", { class: "n" }, fivePct(r[5]))))))) : h("p", { class: "muted" }, "沒有"));
       };
       box.replaceChildren(h("div", { class: "mix-ctl" }, h("label", { class: "i13-pick" }, h("span", { class: "lab" }, "基金"), h("select", { class: "i13-sel five-fund", "aria-label": "基金",
         onchange: (e) => { fi = Number(e.target.value); draw(); } }, fs.map((y, i) => h("option", { value: String(i), selected: i === fi ? "" : null }, `${y.name}（${y.q}）`))))),
-        h("p", { class: "note prof-tight" }, `${f.report} 申報；淨資產 ${profUsd(f.nav)}。來源：`, provSpan(f.prov.acc, f.prov), mk === "fx" ? "　匯市含美元指數期貨。" : ""),
+        h("p", { class: "note prof-tight" }, `${f.report} 申報；淨資產 ${fiveUsd(f.nav)}。來源：`, provSpan(f.prov.acc, f.prov), mk === "fx" ? "　匯市含美元指數期貨。" : ""),
         h("div", { class: "prof-two" }, side("long", "多"), side("short", "空")));
     };
     draw();
@@ -146,8 +146,8 @@ function fiveBsDetail(mk, F, host) {
   host.append(...vizKids(h("h5", {}, "資產負債表（逐年，占總資產）"), h("div", { class: "tbl-wrap" }, h("table", { class: "data five-bs" },
     h("thead", {}, h("tr", {}, h("th", {}, "年"), h("th", { class: "n" }, "總資產"), ...cols.map(([, z]) => h("th", { class: "n" }, z)), cols.length > 1 ? h("th", { class: "n" }, "合計") : null)),
     h("tbody", {}, Y.map((b) => h("tr", {}, h("td", {}, provSpan(String(b.year), { src: "10-K R 頁", acc: b.acc, url: b.url, period: `${b.year}-12-31`, denom: "總資產" })),
-      h("td", { class: "n" }, profUsd(b.assets)),
-      ...cols.map(([k]) => h("td", { class: "n" }, fivePct(b[k] / b.assets), h("span", { class: "sub" }, profUsd(b[k])))),
+      h("td", { class: "n" }, fiveUsd(b.assets)),
+      ...cols.map(([k]) => h("td", { class: "n" }, fivePct(b[k] / b.assets), h("span", { class: "sub" }, fiveUsd(b[k])))),
       cols.length > 1 ? h("td", { class: "n" }, fivePct(cols.reduce((a, [k]) => a + b[k], 0) / b.assets)) : null))))),
   mk === "equity" ? h("p", { class: "note prof-tight" }, "上市股票的逐檔明細見下面「更多資料」裡的「13F 持股明細」卡（13F 只涵蓋美國上市的部分）。") : null,
   mk === "bond" ? fiveBondNotes(F.bs.bond_notes) : null,
@@ -166,8 +166,8 @@ function fiveBondNotes(BN) {
     h("div", { class: "tbl-wrap" }, h("table", { class: "data five-bnt" },
       h("thead", {}, h("tr", {}, h("th", {}, `${L.year} 年底（列名照原文）`), h("th", { class: "n" }, "公允價值"), h("th", { class: "n" }, "占附註合計"))),
       h("tbody", {}, L.rows.map((r) => h("tr", {}, h("td", {}, provSpan(r[0], pv(L, r[0])), r[1] ? h("span", { class: "sub" }, r[1]) : null),
-        h("td", { class: "n" }, profUsd(r[2])), h("td", { class: "n" }, fivePct(r[3])))),
-        h("tr", {}, h("td", {}, "合計"), h("td", { class: "n" }, profUsd(L.total)), h("td", { class: "n" }, fivePct(1)))))),
+        h("td", { class: "n" }, fiveUsd(r[2])), h("td", { class: "n" }, fivePct(r[3])))),
+        h("tr", {}, h("td", {}, "合計"), h("td", { class: "n" }, fiveUsd(L.total)), h("td", { class: "n" }, fivePct(1)))))),
     fiveChart(BN.labels.map((lab, i) => ({ key: `b${i}`, label: lab, color: ["var(--s1)", "var(--s10)", "var(--s8)", "var(--s4)", "var(--s7)", "var(--s2)", "var(--s3)", "var(--s9)"][i % 8],
       dash: i >= 4 ? "4 3" : null, pts: ok.map((y) => { const r = y.rows.filter((q) => q[0] === lab); return { x: y.year, v: r.length ? r.reduce((a, q) => a + q[3], 0) : null, lab: String(y.year) }; }) })),
     { label: "波克夏債券依類型占附註合計" }),
@@ -176,7 +176,7 @@ function fiveBondNotes(BN) {
     h("div", { class: "tbl-wrap" }, h("table", { class: "data five-bnr" },
       h("thead", {}, h("tr", {}, h("th", {}, "年"), h("th", { class: "n" }, "附註合計"), h("th", { class: "n" }, "資產負債表"), h("th", { class: "n" }, "差"), h("th", {}, "說明"))),
       h("tbody", {}, BN.years.slice().reverse().map((y) => y.rows
-        ? h("tr", {}, h("td", {}, provSpan(String(y.year), pv(y, "合計"))), h("td", { class: "n" }, profUsd(y.total)), h("td", { class: "n" }, profUsd(y.bs_fixed)),
+        ? h("tr", {}, h("td", {}, provSpan(String(y.year), pv(y, "合計"))), h("td", { class: "n" }, fiveUsd(y.total)), h("td", { class: "n" }, fiveUsd(y.bs_fixed)),
           h("td", { class: "n" }, fin(y.bs_gap) ? (Math.abs(y.bs_gap) > 0.01 ? h("b", { class: "down" }, fmtSigned(100 * y.bs_gap, 2, "%")) : fmtSigned(100 * y.bs_gap, 2, "%")) : "—"), h("td", {}, y.bs_note || ""))
         : h("tr", {}, h("td", {}, String(y.year)), h("td", { colspan: "4", class: "muted" }, `解析不出：${y.why}`)))))));
   return h("div", { class: "five-bn" }, out);

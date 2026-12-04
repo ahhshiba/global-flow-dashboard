@@ -38,6 +38,7 @@ BSK = {"equity": ["equity", "eqm"], "bond": ["fixed"], "cash": ["cash", "tbills"
 MINI = 0.01          # 規格 T2 A1：歷年每一期的絕對值都小於 1% → 微量
 OVK = {"13f": "13F（看穿 ETF）", "bs": "資產負債表", "nport": "N-PORT"}
 ETF_NOTE = "Form PF 不公開"
+AUD_DISC = 0   # main() 從 docs/data/audit.json 讀
 FIXED = ["科技股大跌時，機構的 13F 怎麼跑", "跨機構總表：每家公開看得到多少", "一句話看懂", "總資產配置（公開看得到的部分）", "13F 持股明細（可以點進去看標的）",
          "投資習性（13F 美股多頭部位）", "產業比重逐年（13F 股票部位）", "比重變化：主動買賣 vs 股價漲跌", "常客標的", "最新一季持股", "公開大事時間軸"]
 
@@ -96,6 +97,7 @@ VIEWS = r"""
         return { kind: c.dataset.kind, val: txt(c.querySelector(".five-val .pf5-lv")), date: (c.querySelector(".five-val .five-date") || {}).textContent || "", den: c.querySelectorAll(".five-den").length,
           svg: c.querySelectorAll("svg.five-svg").length, lines: ps.length, see: see ? see.textContent : null,
           stroke: Array.prototype.map.call(ps, function (p) { return getComputedStyle(p).stroke; }),
+          dash: Array.prototype.map.call(ps, function (p) { return getComputedStyle(p).strokeDasharray; }),
           lastM: Array.prototype.every.call(ps, function (p) { return /M[^LM]*$/.test(p.getAttribute("d") || ""); }),
           labs: each(c, "svg.five-svg circle title", function (t) { return t.textContent; }).slice(-1)[0] || "",
           late: late ? { text: late.textContent, shown: shown(late) } : null }; }),
@@ -128,12 +130,13 @@ VIEWS = r"""
       wait(function () { return optReady(tab) && (!NP[k] || npReady()); }, function () {
         var X = mainInfo(tab, k); R.insts.push(X);
         var card = tab.querySelector(".pf5-main .pf5-card");
-        if (k !== "berkshire" || !card) return next();
-        // 波克夏：主卡每一段按「看標的」（資產負債表明細原本會印出字面 nullnull）
+        if (!card) return next();
+        // 每一家：主卡每一段按「看標的」（資產負債表明細原本會印出字面 nullnull；展開的明細原本還有「$0K」）
         var bs = card.querySelectorAll(".five-btn");
         Array.prototype.forEach.call(bs, function (b) { b.click(); });
-        wait(function () { return Array.prototype.every.call(card.querySelectorAll(".five-det"), function (d) { return d.hidden || d.querySelector("table") || d.querySelector(".empty:not(.loading)"); }); }, function () {
-          X.dets = { btns: bs.length, tables: card.querySelectorAll(".five-det table").length, junk: junk(card) };
+        wait(function () { return Array.prototype.every.call(card.querySelectorAll(".five-det"), function (d) { return d.hidden || (!d.querySelector(".loading") && (d.querySelector("table") || d.querySelector(".empty"))); }); }, function () {
+          X.dets = { btns: bs.length, tables: card.querySelectorAll(".five-det table").length, junk: junk(card), usd0K: card.textContent.indexOf("$0K") >= 0,
+            open: Array.prototype.filter.call(card.querySelectorAll(".five-det"), function (d) { return !d.hidden; }).length };
           next();
         });
       });
@@ -368,6 +371,9 @@ def check_inst(k, x, e, w):
     a = x.get("aud") or {}
     if not a or a.get("lines") != 1 or a.get("inDet") or not a.get("fail") or not a.get("afterChips"):
         bad.append(f"稽核一行 {dict(a, text='')}")
+    # 一行版也要有「已揭露的差異」那半句（少了會讓人以為通過的都是無條件通過）
+    if AUD_DISC and f"通過裡有 {AUD_DISC} 筆是已揭露的差異" not in (a.get("text") or ""):
+        bad.append(f"稽核一行少了「通過裡有 {AUD_DISC} 筆是已揭露的差異」")
     fo = x.get("fold") or {}
     if not fo or fo.get("open") or fo.get("cards"):
         bad.append(f"收合區應存在、預設關、關著沒有卡片 {fo}")
@@ -458,6 +464,10 @@ def check_inst(k, x, e, w):
                 st = g["stroke"]
                 if len(st) == 3 and (st[2] == st[0] or st[0] != st[1]):
                     bad.append(f"{c}/nport 折線顏色：多 {st[0]}、空 {st[1]}、淨 {st[2]}（淨要和多方不同色、多空同色）")
+                # 多空同色，只靠線型分：多方實線、空方虛線、淨點線，三種都要不同（2026-12-05 複驗：拿掉虛線後多空變成同一條線、測試全過）
+                ds = g.get("dash") or []
+                if len(ds) == 3 and (ds[0] != "none" or ds[1] == "none" or ds[2] == "none" or ds[1] == ds[2]):
+                    bad.append(f"{c}/nport 折線線型：多 {ds[0]}、空 {ds[1]}、淨 {ds[2]}（多方要實線、空方虛線、淨點線，三種不同）")
                 if g["labs"].split("：")[0] != v["lastlab"]:
                     bad.append(f"{c}/nport 圖點標籤「{g['labs'][:20]}」應以「{v['lastlab']}」開頭")
                 if bool(g["late"]) != bool(v.get("late")) or (g["late"] and (g["late"]["text"] != v["late"] or not g["late"]["shown"] or not g["lastM"])):
@@ -519,10 +529,11 @@ def check_inst(k, x, e, w):
         v = x.get(nm) or [0, 0]
         if v[0] > v[1] + 1:
             bad.append(f"整頁橫向捲動（{nm} {v}）")
-    if k == "berkshire":
-        d = x.get("dets") or {}
-        if not d.get("btns") or d.get("tables", 0) < d.get("btns", 0) or d.get("junk"):
-            bad.append(f"波克夏主卡按「看標的」：{d.get('btns')} 顆、表 {d.get('tables')} 張、字面 null {d.get('junk')}")
+    d = x.get("dets") or {}
+    if not d.get("btns") or d.get("open", 0) < d.get("btns", 0) or d.get("junk") or d.get("usd0K"):
+        bad.append(f"主卡每段按「看標的」：{d.get('btns')} 顆、打開 {d.get('open')} 段、字面 null {d.get('junk')}、有「$0K」{d.get('usd0K')}（金額 0 一律寫 $0）")
+    if k == "berkshire" and d.get("tables", 0) < d.get("btns", 0):
+        bad.append(f"波克夏主卡按「看標的」：{d.get('btns')} 顆、表 {d.get('tables')} 張")
     return bad, n
 
 
@@ -589,6 +600,10 @@ def main():
         print(f"SKIP：{pj} 不存在（先 python3 gfd.py build --public）")
         return 2
     P = json.loads(pj.read_text(encoding="utf-8"))
+    global AUD_DISC
+    aj = root / "docs" / "data" / "audit.json"
+    AUD_DISC = (((json.loads(aj.read_text(encoding="utf-8")).get("by_tab") or {}).get("profiles") or {}).get("disclosed") or 0) if aj.exists() else 0
+    print(f"  稽核：機構檔案分頁已揭露的差異 {AUD_DISC} 筆")
     E = expect(P, root)
     focus = [k for k in P.get("focus") or [] if k in E]
     keys = focus + [k for k in E if k not in focus]
