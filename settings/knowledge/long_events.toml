@@ -1,13 +1,15 @@
-# 「時間軸」分頁（gfd/longview.py）的補充檔（2026-12-04，規格 U）。只給這個分頁的「重大事件依影響市值排序」用。
+# 「時間軸」分頁（gfd/longview.py）的補充檔（2026-12-04 規格 U；2026-12-05 規格 V 加上段名）。只給這個分頁的「重大事件」用。
+# 排名的單位是「段」：全球股市收盤從高點跌 10% 以上的一段，日期與數字全部由規則算出，不靠這個檔。
+# 這個檔只提供三樣東西：補充事件（掛進所在的那一段）、外部估計、段的人工名字。
 # 不進事件庫 events.toml：放進事件庫會讓事件研究的清單、前 10 大危機段、事件衝擊與「現在像哪次」跟著變。
 # 改完先跑 python3 -m gfd.longview --build（或 --check 事件代碼）。格式錯會直接報錯、整個分頁沿用上一次的結果，不會靜默略過。
 #
 # [[event]] 補充事件（事件庫沒有、但這份清單需要的重大事件）。每一欄都要寫：
 #   id              事件代碼：小寫英文、數字、底線，40 字以內；不能和事件庫或本檔其他事件重複
-#   date            事件日 "YYYY-MM-DD"（1980-01-01 以後、不能晚於今天）；基準自動取那一天之前最後一個收盤
+#   date            事件日 "YYYY-MM-DD"（1980-01-01 以後、不能晚於今天）；事件日落在某一段的「高點前 30 天～谷底日」就掛進那一段
 #   cat             分類代碼，用事件庫既有的 11 類：geo energy crisis crash cb fx policy election tech pandemic disaster
 #   name            事件名稱
-#   note            一句說明（可以是空字串）
+#   note            兩三句說明，給報告的人看：發生什麼事、日期怎麼選的（可以是空字串）
 #   url             出處網址（https:// 開頭）
 #   source_quality  出處等級："high"（官方或原始文件）／"medium"（主要媒體、研究機構）／"low"（其他）
 #   quote           原文裡證明日期與事件的一句（原文照抄）
@@ -26,9 +28,18 @@
 #
 # 2005 年以後事件既有的外部金額不用寫在這裡：程式另外讀 data/casestudy/impacts.json 的「市值蒸發」類。
 #
-# 目前的內容（2026-12-04 整理；每一句 quote 都重新打開原文逐字核對過——除了國際清算銀行年報那一筆是用當天保存的原文副本核對）：
-#   [[event]] 4 筆：事件庫沒有、但全球股市有一段明顯下跌會因此從排名上消失的事件（1980 年初、1981～82、2000～02、2002 會計醜聞）。
-#     note 裡寫了日期的選法——「到谷底」的規則對事件日很敏感，換一天結果可能差很多。
+# [[episode]] 段的人工名字（名字不影響任何數字；網頁會標明「段名是人工命名，數字由規則算出」）。每一欄都要寫：
+#   trough          這一段谷底所在的月份 "YYYY-MM"（用來對上規則算出的段；段的代碼就是 ep＋這個月份，例 ep2009-03）
+#   name            段名
+#   對不上任何一段的 [[episode]]、以及沒有名字的段，都只寫進提醒（quality.warnings，build 時會印出來），不會報錯：
+#   谷底月份會隨資料改變，尤其是還在進行中的那一段。沒有名字的段自動叫「高點月份～谷底月份 全球股市下跌 x%」。
+#   想知道現在有哪些段：python3 -m gfd.longview --md --top 0
+#
+# 目前的內容（2026-12-04 整理、2026-12-05 加段名；每一句 quote 都重新打開原文逐字核對過——除了國際清算銀行年報那一筆是用當天保存的原文副本核對）：
+#   [[event]] 4 筆：事件庫沒有的重大事件（1980 年初、1981～82、2000～02、2002 會計醜聞）；note 裡寫了日期怎麼選的。
+#     排名已經不靠事件日（段由全球股市本身定出來），事件日只決定它掛在哪一段、以及「事件前已跌／事件後到谷底再跌」兩個數。
+#   [[episode]] 24 筆：1980 年以來每一段的名字。2026 年還在進行中的那一段沒有命名（原因還不清楚，不猜）。
+#     其中三段（2006-06、2011-11、2012-06）用站內資料核對不出原因，名字只描述市場本身。
 #   [[impact]] 11 筆：2005 年以前事件的外部估計。沒有一筆是「全球股市」的數字：都是美國、日本、亞洲、單一公司或債市，只能並列參考。
 #     查過但沒有收的：russia98（J.P. Morgan 估計的新興市場股債損失 950 億美元，只找到個人網站轉貼的全文，出處等級太低）。
 
@@ -37,7 +48,7 @@ id = "fed80"
 date = "1980-02-15"
 cat = "cb"
 name = "聯準會重貼現率升至 13%"
-note = "沃爾克上任後再升息：重貼現率 12%→13%。接著 3/14 卡特宣布信用管制、3/27 白銀崩跌，全球股市（MSCI World）在 3/27 見到 1980 年的最低收盤。日期的選法：聯準會年報寫這次升息在 2/15 一早宣布、立即生效，所以事件日填 2/15、基準取 2/14 收盤。這一段下跌是通膨、利率、信用管制、白銀一起造成的，這一天只是其中第一個有明確日期的官方動作，不代表升息單獨造成整段跌幅。"
+note = "聯準會把重貼現率從 12% 調到 13%，是沃爾克上任後的又一次升息。接著 3 月 14 日卡特宣布信用管制、3 月 27 日白銀崩跌，全球股市在 3 月 27 日跌到 1980 年的最低收盤。日期用聯準會年報寫的生效日 2 月 15 日（當天一早宣布、立即生效）。"
 url = "https://fraser.stlouisfed.org/files/docs/publications/arfr/1980s/arfr_1980.pdf"
 source_quality = "high"
 quote = "Effective February 15, 1980, the Board approved actions taken by the directors of the Federal Reserve Banks of New York, Cleveland, Richmond, Atlanta, Chicago, St. Louis, Minneapolis, Dallas, and San Francisco to increase the discount rate from 12 percent to 13 percent."
@@ -47,7 +58,7 @@ id = "volcker81"
 date = "1981-05-04"
 cat = "cb"
 name = "聯準會重貼現率升至 14%"
-note = "沃爾克緊縮再加碼：基本重貼現率 13%→14%，大型機構頻繁借款的附加利率 3→4 個百分點（5/5 生效）；之後是 1981～82 年的全球熊市與美國衰退。日期的選法：填聯準會的公布日 5/4（基準取 5/1 收盤）。這個日期很敏感：同一套規則如果改用 5/15 當事件日，全球股市 8 月就回到事件前的水準，到谷底只會算到約 3.9%（用 5/4 是約 25.5%；2026-12 試算）。全球股市其實從 1980-11 的高點就開始跌（到 1982-08 共跌 28%），這裡只算到 5 月以後那一段。"
+note = "聯準會把基本重貼現率從 13% 調到 14%，大型機構頻繁借款的附加利率也從 3 個百分點加到 4 個百分點（5 月 5 日生效）；之後是 1981～1982 年的全球熊市與美國衰退。日期用聯準會的公布日 5 月 4 日。"
 url = "https://fraser.stlouisfed.org/files/docs/publications/arfr/1980s/arfr_1981.pdf"
 source_quality = "high"
 quote = "On May 4 the Board of Governors announced an increase from 13 to 14 percent in Federal Reserve basic discount rates and an increase from 3 to 4 percentage points in the surcharge on frequent borrowings of large institutions."
@@ -57,7 +68,7 @@ id = "dotcom00"
 date = "2000-03-24"
 cat = "tech"
 name = "網路泡沫頂點（S&P 500 收盤歷史高點）"
-note = "S&P 500 收在 1527 的歷史高點；全球股市（MSCI ACWI）在下一個交易日 3/27 收在最高點，之後兩年半跌掉約一半，2002-10-09 見底。日期的選法：用 S&P 500 收盤歷史高點那天，不是常說的那斯達克 3/10 高點——用 3/10 的話，全球股市之後還漲到 3/27、6 月初就回到事件前的水準，同一套規則會判定「已收回」，到谷底只算到約 6.7%，整段下跌算不到（2026-12 試算）。選 3/24 有出處（聯準銀行的文章寫明這天是歷史高點），但也有一部分是為了讓規則抓得到這一段。"
+note = "S&P 500 收在 1527 的歷史高點；全球股市在下一個交易日 3 月 27 日收在最高點，之後兩年半跌掉約一半，2002 年 10 月 9 日見底。日期用 S&P 500 收盤創歷史高點的 3 月 24 日（舊金山聯邦準備銀行的文章寫明是這一天），不是常說的那斯達克 3 月 10 日高點。"
 url = "https://www.frbsf.org/wp-content/uploads/el2002-16.pdf"
 source_quality = "high"
 quote = "The Standard & Poor’s (S&P) 500 stock index closed at an all-time high of 1527 on March 24, 2000."
@@ -67,10 +78,106 @@ id = "worldcom02"
 date = "2002-06-25"
 cat = "crisis"
 name = "世界通訊會計醜聞"
-note = "美國第二大長途電信商承認 2001 年與 2002 年第一季多報獲利逾 38 億美元，繼安隆之後重挫市場對財報的信任；7/21 聲請破產保護，是當時美國史上最大的破產案。日期的選法：填公告日 6/25（基準取 6/24 收盤）；消息推測是美股收盤後才出來的（當天股價照常收盤、隔天早上停牌），依事件庫的規則仍填公布日，改填 6/26 數字幾乎一樣。它的谷底日和網路泡沫那一段相同（2002-10-09），所以列在那一段的「其他事件」，不單獨排名。出處是美國國會研究處的報告，官方網址這裡抓不到，用的是公開副本（EveryCRSReport）。"
+note = "美國第二大長途電信公司承認 2001 年與 2002 年第一季多報獲利超過 38 億美元，繼安隆之後再次重挫市場對財報的信任；7 月 21 日聲請破產保護，是當時美國史上最大的破產案。日期用公告日 6 月 25 日（消息應該是美股收盤後才公布的：當天股價照常收盤、隔天早上停牌；依事件庫的慣例仍填公布日）。出處是美國國會研究處的報告，用的是公開副本。"
 url = "https://www.everycrsreport.com/reports/RS21253.html"
 source_quality = "high"
 quote = "On June 25, 2002, WorldCom, the Nation’s second largest long distance telecommunications company, announced that it had overstated earnings in 2001 and the first quarter of 2002 by more than $3.8 billion."
+
+[[episode]]
+trough = "1980-03"
+name = "1980 年初：升息、信用管制與白銀崩跌"
+
+[[episode]]
+trough = "1982-08"
+name = "1980～1982 高利率與全球衰退"
+
+[[episode]]
+trough = "1984-07"
+name = "1984 利率走高與伊利諾大陸銀行擠兌"
+
+[[episode]]
+trough = "1987-10"
+name = "1987 黑色星期一"
+
+[[episode]]
+trough = "1990-09"
+name = "1990 日本泡沫破裂與波灣危機"
+
+[[episode]]
+trough = "1991-08"
+name = "1991 年中回檔（谷底在蘇聯八一九政變）"
+
+[[episode]]
+trough = "1992-04"
+name = "1992 年初：日本股市續跌"
+
+[[episode]]
+trough = "1997-11"
+name = "1997 亞洲金融風暴"
+
+[[episode]]
+trough = "1998-10"
+name = "1998 俄羅斯違約與長期資本管理公司危機"
+
+[[episode]]
+trough = "2002-10"
+name = "2000～2002 網路泡沫破裂"
+
+[[episode]]
+trough = "2003-03"
+name = "2003 伊拉克戰爭前夕與 SARS"
+
+[[episode]]
+trough = "2006-06"
+name = "2006 年 5～6 月全球股市回檔（日本股市與黃金跌得最多）"
+
+[[episode]]
+trough = "2007-08"
+name = "2007 年 8 月次貸風暴初起"
+
+[[episode]]
+trough = "2009-03"
+name = "2007～2009 全球金融海嘯"
+
+[[episode]]
+trough = "2010-07"
+name = "2010 希臘債務危機"
+
+[[episode]]
+trough = "2011-10"
+name = "2011 歐債危機擴大與美國主權評等遭降"
+
+[[episode]]
+trough = "2011-11"
+name = "2011 年 10～11 月全球股市再跌（德國股市跌得最多）"
+
+[[episode]]
+trough = "2012-06"
+name = "2012 年 3～6 月全球股市回檔（日本與德國股市跌得最多）"
+
+[[episode]]
+trough = "2016-02"
+name = "2015～2016 中國股災、人民幣貶值與油價崩跌"
+
+[[episode]]
+trough = "2018-12"
+name = "2018 美中貿易戰與聯準會緊縮"
+
+[[episode]]
+trough = "2020-03"
+name = "2020 新冠疫情"
+
+[[episode]]
+trough = "2022-10"
+name = "2022 通膨、急速升息與俄烏戰爭"
+
+[[episode]]
+trough = "2023-10"
+name = "2023 下半年美債殖利率急升"
+
+[[episode]]
+trough = "2025-04"
+name = "2025 美國對等關稅"
 
 [[impact]]
 event = "crash87"
