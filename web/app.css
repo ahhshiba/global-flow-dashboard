@@ -2257,6 +2257,9 @@ button.linkish.viz-nm { color: var(--accent); }
 .lng-info-r { display: grid; grid-template-columns: 10px minmax(4em, 1fr) minmax(0, auto); gap: 7px; align-items: baseline; }
 .lng-info-r i { width: 10px; height: 10px; border-radius: 2px; align-self: center; }
 .lng-info-r b { font: 500 12.5px var(--f-mono); font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
+.lng-info-est { grid-template-columns: 10px minmax(0, 1fr); }
+.lng-info-est i { opacity: 0.45; }
+.lng-info-est b { grid-column: 2; text-align: left; }
 .lng-info-n { font-size: 12px; color: var(--ink-2); }
 .tip .lng-tip-g { font-size: 11px; color: var(--muted); margin-top: 5px; }
 .lng-basis { max-width: 60em; }

@@ -300,7 +300,7 @@ function lngPanels(host, cfg) {
     const ev = evAt(i);
     cfg.info.replaceChildren(h("div", { class: "lng-info-h" }, M[i], ev.length ? h("span", { class: "sub" }, ev.map((m) => `${m.rank ? `第 ${m.rank} 名 ` : ""}${m.name}（${m.date}）`).join("、")) : null),
       h("div", { class: "lng-info-g" }, rows.map((r) => h("div", { class: "lng-info-c" }, h("div", { class: "lng-info-t" }, r.short || r.title),
-        items(r, i).map((x) => h("div", { class: "lng-info-r" }, h("i", { style: `background:${x.color}` }), h("span", {}, x.name), h("b", {}, x.text))),
+        items(r, i).map((x) => h("div", { class: `lng-info-r${x.est ? " lng-info-est" : ""}` }, h("i", { style: `background:${x.color}` }), h("span", {}, x.name), h("b", {}, x.text))),
         gapAt(r, i) && !annAt(r, i) ? h("div", { class: "lng-info-n" }, gapAt(r, i).why) : null))));
   }
   wrap.addEventListener("keydown", (e) => {
