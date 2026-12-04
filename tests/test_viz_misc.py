@@ -156,7 +156,8 @@ PROBE = r"""<script>
       var sel = spec.prefix ? '[data-viz^="' + spec.id + '"]' : '[data-viz="' + spec.id + '"]';
       var figs = Array.prototype.slice.call(document.querySelectorAll(sel));
       var rec = { id: spec.id, n: figs.length, probs: [], rows: [] };
-      if (!figs.length) { rec.probs.push("圖不存在"); out.figs.push(rec); return; }
+      // 圖不存在：只有「照資料本來就該是 0 張」才不算錯（例：當天時事 0 則，ne-judg／ne-prec 沒有東西可畫；2026-12-05 首次遇到）
+      if (!figs.length) { var w0 = spec.rowsList ? ev(spec.rowsList) : null; if (!(Array.isArray(w0) && w0.length === 0)) rec.probs.push("圖不存在"); out.figs.push(rec); return; }
       var want = spec.rowsList ? ev(spec.rowsList) : null;
       if (spec.rowsList && !(Array.isArray(want))) rec.probs.push("預期列數算不出來：" + want);
       if (want && want.length !== figs.length) rec.probs.push("圖的張數 " + figs.length + " ≠ 預期 " + want.length);
