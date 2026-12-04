@@ -90,8 +90,14 @@
     el.classList.toggle("aud-warn", c.fail > 0);
     el.append(h("p", { class: "aud-line" }, h("b", {}, "數字稽核："),
       ` 這一頁 ${num(c.n)} 個數字由獨立程式從原始申報重算：通過 ${num(c.pass_)}、`, h("b", { class: c.fail ? "aud-bad" : "" }, `不符 ${num(c.fail)}`),
-      `、待人工核對 ${num(c.review || 0)}、無法驗證 ${num(c.unverifiable)}（稽核日期 ${A.built}）。`,
-      h("button", { class: "linkish aud-go", type: "button", onclick: () => { if (typeof profFoldGo === "function") profFoldGo(".aud-full"); } }, "看明細")));
+      `、待人工核對 ${num(c.review || 0)}、無法驗證 ${num(c.unverifiable)}（稽核日期 ${A.built}）。` + (c.disclosed ? `通過裡有 ${c.disclosed} 筆是已揭露的差異（封面總值對帳超過 ±0.5%，網站已註明）。` : ""),
+      // 2026-12-04 規格 T2（B7）：除了打開收合區、捲到完整稽核列，也把裡面的明細（moreBox）打開
+      h("button", { class: "linkish aud-go", type: "button", onclick: () => {
+        if (typeof profFoldGo !== "function") return;
+        profFoldGo(".aud-full");
+        const d = document.querySelector("#tab-profiles .aud-full > details.more");
+        if (d) d.open = true;
+      } }, "看明細")));
     return el;
   }
   window.profAuditFull = () => { const b = bar("profiles"); b.classList.add("aud-full"); return b; };
