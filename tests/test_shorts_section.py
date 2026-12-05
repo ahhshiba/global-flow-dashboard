@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """網頁測試（2026-11-23）：「機構檔案」分頁裡的「公開揭露的空單（歐洲／英國／日本）」那一段（web/js/74-shorts.js 的 shortsSection）
-在 file／http、390／1280、亮／暗沒有 JS 錯誤、限制說明常駐（不在點開裡，含「不代表回補完」與「美股」）、10 家都畫得出來、
+在 file／http、390／1280、亮／暗沒有 JS 錯誤、限制說明（2026-12-05 起收在預設關閉的「先看這裡」點開處，點開看得到，含「不代表回補完」與「美股」）、10 家都畫得出來、
 有月別小圖與表格、沒有橫向捲動、文字對比足夠。
 
 「機構檔案」分頁（另一個分支 feat/profiles）合併前沒有掛點，所以探針自己在 <main> 最前面放一個 .tab＋.grid 容器，
@@ -16,6 +16,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_news_tab as T     # noqa: E402
+from limfold_js import with_lim     # noqa: E402
 
 KEYS = ["bridgewater", "millennium", "citadel", "renaissance", "twosigma", "deshaw", "aqr", "elliott", "man", "point72"]
 
@@ -37,7 +38,7 @@ HOST_JS = r"""
     });
     return h;
   };
-  function openAll() { var d = document.querySelectorAll("#sh-host details"); for (var i = 0; i < d.length; i++) d[i].open = true; }
+  function openAll() { limOpenAll(document.getElementById("sh-host")); }   // 2026-12-05：lim-fold 打開前先記下「原本是關的」
 """
 
 
@@ -46,9 +47,11 @@ def make_probe():
     p = p.replace('  function lum(c) {', HOST_JS.replace("__KEYS__", repr(KEYS).replace("'", '"')) + '  function lum(c) {', 1)
     p = p.replace('  function finish() {\n    var tab = document.getElementById("tab-news");', '  function finish() {\n    openAll();\n    var tab = window.__shhost();', 1)
     p = p.replace('tab.querySelectorAll(".ne-event").length', 'tab.querySelectorAll(".sh-tbl tbody tr").length')
+    # 2026-12-05 擁有者「橘色的東西都先隱藏」：每段的限制說明收在預設關閉的 details.lim-fold（摘要「先看這裡」）、外面沒有別的收合、點開看得到；
+    # 改前：!n.closest("details") && 看得到（常駐）
     p = p.replace('!!tab.querySelector(".ne-notes")',
                   '(function () { var n = tab.querySelectorAll(".sh-notes"); if (n.length !== __N__) return false;'
-                  ' for (var i = 0; i < n.length; i++) { var t = n[i].textContent; if (n[i].closest("details") || !n[i].getClientRects().length'
+                  ' for (var i = 0; i < n.length; i++) { var t = n[i].textContent; if (!limShown(n[i]) || limFold(n[i]).firstElementChild.textContent !== "先看這裡"'
                   ' || t.indexOf("不代表回補完") < 0 || t.indexOf("美股") < 0) return false; } return true; })()')
     p = p.replace('    var tab = document.getElementById("tab-news");\n    var ready = tab && !tab.hidden && (tab.querySelector(".ne-event") || tab.querySelector(".ne-notes") || tab.querySelector(".empty:not(.loading)"));',
                   '    var tab = window.__shhost();\n    var ready = tab && tab.querySelectorAll(".sh-notes, #sh-host .empty:not(.loading)").length >= __N__ && !tab.querySelector(".loading");')
@@ -59,14 +62,14 @@ def make_probe():
     for must in ("__shhost();\n    var ready", "openAll();", ".sh-tbl tbody tr", ".sh-notes", "svg.sh-chart"):
         if must not in p:
             raise SystemExit(f"探針替換失敗（test_news_tab.py 的探針改過了？）：{must}")
-    return p.replace("document.getElementById(\"tab-news\")", "window.__shhost()")
+    return with_lim(p.replace("document.getElementById(\"tab-news\")", "window.__shhost()"))
 
 
 _ORIG_JUDGE = T.judge
 
 
 def judge(res):
-    f = [x.replace("時事分頁沒有顯示（#news 沒有打開）", "空單段落沒有畫出來").replace("時事分頁", "空單段落").replace("限制說明", "常駐限制說明（10 家每段都要有）")
+    f = [x.replace("時事分頁沒有顯示（#news 沒有打開）", "空單段落沒有畫出來").replace("時事分頁", "空單段落").replace("限制說明", "限制說明（10 家每段都要有、收在預設關閉的「先看這裡」點開處）")
          for x in _ORIG_JUDGE(dict(res, text=max(res["text"], 200)))]
     if res.get("cards", 0) < 50:
         f.append(f"表格列數 {res.get('cards')} < 50（最大空單／現行表沒有畫出來？）")

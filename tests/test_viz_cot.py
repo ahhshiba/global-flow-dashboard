@@ -4,7 +4,8 @@
   hf-overview（對沖基金業整體五大市場多空）、hf-fed（聯準會資產負債表最新一季）、hf-strat（九種策略）、hf-size（規模分群）。
 每張圖：存在（data-viz）、SVG 標記數量符合 JSON、≥ 2 個系列有圖例、有「怎麼讀這張圖」與「看到什麼」、「看數字」一開始是收起的、點開後原表還在而且列數不變、
 滑過（pointermove）會出現提示框而且數值和 JSON 一致（每張圖抽 3 個資料點，另外比對圖上的數值標籤）、方向鍵可逐列查看、SVG 文字對比 ≥ 4.5；
-原本常駐的限制（先看限制、檢定結論、登記後的改動、不是價格漲跌、基差交易、只能逐段看、已停止更新、債權人數會低估…）仍不在 <details> 裡；
+原本常駐的限制：不是橘色的（登記後的改動、只能逐段看、債權人數會低估…）仍不在 <details> 裡；橘色框（先看限制、檢定結論、不是價格漲跌、基差交易、已停止更新）
+  2026-12-05 起收在預設關閉的限制點開處（摘要＝框開頭的粗體字），點開後看得到；
 沒有 JS 錯誤、整頁（點開全部「看數字」之後也是）沒有橫向捲動。探針與瀏覽器沿用 tests/test_news_tab.py、tests/test_hfagg_section.py。
 
 用法：python3 tests/test_viz_cot.py [--root 專案根目錄]（先 python3 gfd.py build && python3 gfd.py build --public）
@@ -23,6 +24,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_news_tab as T     # noqa: E402
+from limfold_js import with_lim     # noqa: E402
 
 BASE = T._BASE_PROBE
 READY_OLD = ('var ready = tab && !tab.hidden && (tab.querySelector(".ne-event") || tab.querySelector(".ne-notes") || tab.querySelector(".empty:not(.loading)"));')
@@ -96,16 +98,19 @@ STAGE = r"""
     });
     // 原本常駐的限制：要看得到、不在 <details> 裡
     var L = V.limits, any = function (sel, kw) { return Array.prototype.some.call(tab.querySelectorAll(sel), function (e) { return vis(e) && e.textContent.indexOf(kw) >= 0; }); };
-    L.cotLimits = any(".cot-limits", "檢定結論") && any(".cot-limits", "基差");
+    // 2026-12-05 擁有者「橘色的東西都先隱藏」：橘色框（.cot-limits、.cot-warn、.ces-warn、.hf-limits、.hf-warn）改收在預設關閉的 details.lim-fold，
+    // 摘要＝框開頭的粗體字、外面沒有別的收合、點開看得到（anyf）；改前 any()＝常駐。不是橘色的（p.note、li、.cvz-note）照舊 any()
+    var anyf = function (sel, kw) { return Array.prototype.some.call(tab.querySelectorAll(sel), function (e) { return limShown(e) && e.textContent.indexOf(kw) >= 0; }); };
+    L.cotLimits = anyf(".cot-limits", "檢定結論") && anyf(".cot-limits", "基差");
     L.postReg = any("p.note", "登記後的改動");
-    L.verdictWarn = any(".cot-warn", "歷史上看不出來");
-    L.tableNote = any(".ces-warn", "不是價格漲跌");
-    L.basisTrade = any(".cot-warn", "基差交易");
+    L.verdictWarn = anyf(".cot-warn", "歷史上看不出來");
+    L.tableNote = anyf(".ces-warn", "不是價格漲跌");
+    L.basisTrade = anyf(".cot-warn", "基差交易");
     L.cmpOnly = any(".cot-cr-sum li", "只能逐段看");
     L.cmpSmall = any(".cot-cr-sum li", "只有 3 段");
     L.crisisNote = any("[data-viz=cot-crisis] .cvz-note", "不是同一群人");
-    L.hfLimits = any(".hf-limits", "合計不是任何一家");
-    L.fedStop = any(".hf-sec .hf-warn", "已停止更新");
+    L.hfLimits = anyf(".hf-limits", "合計不是任何一家");
+    L.fedStop = anyf(".hf-sec .hf-warn", "已停止更新");
     L.sizeNote = any("[data-viz=hf-size] .note", "會低估");
     L.stratNote = any(".hf-sec .note", "OFR 原文");
     L.ovNote = any("[data-viz=hf-overview] .cvz-note", "不在這張圖裡");
@@ -126,7 +131,7 @@ STAGE = r"""
     tbl.strat = rowsOf("[data-viz=hf-strat] table.hf-strat-t");
     tbl.size = rowsOf("[data-viz=hf-size] table.hf-size-t");
     V.tblClosed = tbl;
-    Array.prototype.forEach.call(tab.querySelectorAll("details"), function (d) { d.open = true; });
+    limOpenAll(tab);
     V.tblOpen = { heat: rowsOf("[data-viz=cot-heat] table.cot-heat"), test: rowsOf("[data-viz=cot-test] table.cot-test"), env: rowsOf("[data-viz=cot-env] table.cot-groups"),
       fed: rowsOf("[data-viz=hf-fed] table.hf-fed-t"), strat: rowsOf("[data-viz=hf-strat] table.hf-strat-t"), size: rowsOf("[data-viz=hf-size] table.hf-size-t") };
     V.openDetVisible = Array.prototype.every.call(tab.querySelectorAll("details[data-viz-table]"), function (d) { return d.getClientRects().length > 0; });
@@ -139,7 +144,7 @@ def probe(theme_unused=None):
     p = p.replace(READY_OLD, 'var ready = tab && !tab.hidden && document.getElementById("hfagg") && document.getElementById("hfagg").querySelector(".hf-rows, .hf-na") && tab.querySelectorAll("[data-viz]").length >= 8;')
     p = p.replace("hidden: tab ? tab.hidden : null", "hidden: tab ? tab.hidden : null, viz: window.__viz || {}")
     st = STAGE.replace("__IDS__", json.dumps(IDS)).replace("__PICK__", json.dumps(PICK))
-    return p.replace(POLL_OLD, "if (ready || Date.now() - t0 > 25000) setTimeout(stage, 300); else setTimeout(poll, 100);\n  }" + st)
+    return with_lim(p).replace(POLL_OLD, "if (ready || Date.now() - t0 > 25000) setTimeout(stage, 300); else setTimeout(poll, 100);\n  }" + st)
 
 
 # ── 把 JS 的格式化函式照抄成 Python（四捨五入：先用精確值，.5 進位，同 toFixed）──
@@ -318,7 +323,7 @@ def judge(res, E):
              "sizeNote": "規模分群「債權人數會低估」", "stratNote": "策略分群 OFR 原文說明", "ovNote": "五大市場圖「不在這張圖裡」", "ovOther": "五大市場圖「其他」裡含商品、不能當成商品曝險", "envSeen": "環境分組「樣本少」", "noNullText": "頁面上沒有多餘的「null」文字"}
     for k, n in names.items():
         if not L.get(k):
-            f.append(f"常駐限制被收進點開或看不到：{n}")
+            f.append(f"限制不見：橘色框要收在預設關閉的限制點開處、點開看得到，其餘要常駐：{n}")
     return f
 
 
