@@ -12,12 +12,19 @@
      事件前已跌或「高點之前」、事件後到谷底再跌）；外部估計筆數；①③ 兩張圖都出現被選的標記、直線與「高點 → 谷底」的底色（位置對得上）；
      點開一個段內事件：事件明細（60 日內、到谷底…）的數字、「打開研究表」鈕、兩張圖上的事件虛線（位置對得上）；
      「在時間軸上看」把兩張圖切到高點前 1 年～谷底後 2 年；
-  6. 第二張表（不在任何一段裡的事件）：預設收起來、摘要寫明個數與「不排名」、依日期新到舊、五欄而且沒有美元金額欄、兩個 % 欄等於 JSON；
-     點開一個事件會展開明細、圖上出現虛線、「在時間軸上看」切到事件前 1 年～後 2 年；
+  6. 第二張表（不在任何一段裡的事件）：預設收起來、摘要與說明逐字等於規格的白話（事件日不在任何一段的「高點前 30 天～谷底」之內；不可以再說「全球股市跌不到 10%」，
+     30 與 10 取自 params）、依日期新到舊、六欄（多一欄「當時離高點」，每列對 JSON 的 gap_pct，寫成 −x.xx%、剛好在高點寫 0.00%）而且沒有美元金額欄、兩個 % 欄等於 JSON；
+     點開一個事件會展開明細（開頭一句逐字比，離高點 0 與離高點最遠的各看一個）、圖上出現虛線、「在時間軸上看」切到事件前 1 年～後 2 年；
   7. 進行中的段、1990 年以前的段、沒有段內事件的段點開後各自的說明；收起後圖上的標示全部消失；
   8. 常駐文字（限制逐句、「段名是人工命名…」與規則摘要）不在任何 <details> 裡；滑過圖有數字（桌機＝提示框、手機＝圖下方固定那一塊）；鍵盤左右鍵會動；
   9. ③ 外資那一列：月資料是長條、空白區塊有原因文字、年度估計與正負號不確定的標示；
- 10. 沒有 JS 錯誤、畫面與 SVG 屬性沒有字面 null／undefined／NaN、整頁沒有橫向捲動、表格容器本身也不用橫捲（390 寬時主表與事件表是小卡）、文字對比 ≥ 4.5。
+ 10. 沒有 JS 錯誤、畫面與 SVG 屬性沒有字面 null／undefined／NaN、整頁沒有橫向捲動、表格容器本身也不用橫捲（390 寬時主表與事件表是小卡）、文字對比 ≥ 4.5；
+ 11. 第一輪驗收後的前端修正（2026-12-05，規格 W2）：每週那一句沒有開始日時不提設定檔；進行中的警告寫「名次與名稱」；段內事件表下面有「兩個百分比基準不同」一行；
+     ① 副標解釋圓圈上的「+」；基準月和多數線不同的線（美元兌歐元）的圖例與提示框寫出自己的基準月（讀 base_month）；資料不見時的訊息不帶指令；
+     「來源與資料品質」的對帳用序列中文名並接上後端的 note、不出現欄位路徑／內部代碼／檔名；③ 年度估計用後端的白話句、推導細節收進點開處；
+     ③ 滑過 2004-01～03 這種沒有任何資料的月份寫「沒有資料（月資料從 … 起，年度估計到 … 年）」（月份邊界由資料決定）；
+     四顆期間鈕在 390 寬時都完整在卡片與視窗內（換行、不被切掉）；選取線與事件虛線不蓋住各列標題與圖例（標題有不透明底色、疊在線上面）；
+     鍵盤：Enter／空白鍵按排序鈕、期間鈕後焦點留在同一顆，用鍵盤選圓圈後焦點留在那個圓圈，按「取消選取」後焦點移到原本被選的那一列。
 等待一律等「畫面屬於目標狀態」；停滯超過 1.2 秒就直接呼叫圖的 _render()（無頭虛擬時間下 requestAnimationFrame 偶爾不觸發），並印出補畫次數。
 只用標準庫＋一個無頭 Chromium；找瀏覽器與注入方式沿用 tests/test_news_tab.py，探針是這支自己的。
 
@@ -31,6 +38,7 @@ import functools
 import http.server
 import json
 import pathlib
+import re
 import shutil
 import sys
 import tempfile
@@ -205,6 +213,11 @@ PROBE = r"""<script>
     o.ann = $$("#lng-tw .lng-ann-r").length; o.annQ = $$("#lng-tw .lng-ann-q").length;
     o.annWhy = $$("#lng-tw .lng-ann-w").filter(function (e) { return !e.closest("details") && e.getClientRects().length > 0; }).length;
     o.annHead = ($("#lng-tw .lng-ann-h") || {}).textContent || "";
+    var ad = $("#lng-tw .lng-ann-detail");
+    o.annDetail = ad ? { t: ad.textContent, inDetails: !!ad.closest("details"), first: ad.previousElementSibling === null } : null;
+    o.annMethod = $$("#lng-tw .lng-ann-box details.more .lng-notes li").length;
+    o.annNoteCount = CFG.annNote ? (($("#lng-tw") || {}).textContent || "").split(CFG.annNote).length - 1 : -1;
+    o.annSummaries = $$("#lng-tw .lng-ann-box > details.more > summary").map(txt);
     o.link = !!$("#lng-tw .lng-link button");
     return o;
   }
@@ -238,6 +251,15 @@ PROBE = r"""<script>
     $$("#tab-long tr.lng-ep-r > td .pill, #tab-long tr.lng-ep-r > td .tag, #tab-long tr.lng-ep-r > td .lng-wk", t).filter(vis).forEach(function (el) {
       var b = el.getBoundingClientRect(), c = el.closest("td").getBoundingClientRect();
       if ((b.left < c.left - 1 || b.right > c.right + 1) && a.spill.length < 4) a.spill.push(el.textContent + "（" + el.closest("tr").getAttribute("data-id") + "）");
+    });
+    // 其他事件表的小卡：「當時離高點」與另外兩個數字要排在同一排、一樣寬、都在小卡裡（少了 3 欄的排法，第 3 格會被擠成另一種寬度）
+    a.otCells = [];
+    $$("#tab-long table.lng-ot tr.lng-evt-r").filter(vis).filter(function (tr) { return getComputedStyle(tr).display === "grid"; }).forEach(function (tr) {
+      var tb = tr.getBoundingClientRect(), cs = $$(":scope > td.lng-e-v", tr).map(function (td) { return td.getBoundingClientRect(); });
+      if (cs.length !== 3 || cs.some(function (b) { return Math.abs(b.top - cs[0].top) > 1.5 || Math.abs(b.width - cs[0].width) > 2 || b.right > tb.right + 1 || b.left < tb.left - 1; })) {
+        if (a.otCells.length < 3) a.otCells.push(tr.getAttribute("data-id") + "：" + cs.length + " 格、top " + cs.map(function (b) { return Math.round(b.top); }).join("/") + "、right " + cs.map(function (b) { return Math.round(b.right); }).join("/") + "（小卡右緣 " + Math.round(tb.right) + "）");
+      }
+      a.otN = (a.otN || 0) + 1;
     });
     var r = epRows()[0], th = $("#tab-long table.lng-ep > thead");
     a.rowDisplay = r ? getComputedStyle(r).display : null; a.headDisplay = th ? getComputedStyle(th).display : null;
@@ -273,6 +295,50 @@ PROBE = r"""<script>
     a.bodyL = lum(getComputedStyle(document.body).backgroundColor).L;
     return a;
   }
+  function chipGeo() {    // 期間鈕：四顆都要完整在視窗、卡片與工具列裡（390 寬時不能被切掉）
+    var o = {};
+    [["markets", "#lng-markets"], ["tw", "#lng-tw"]].forEach(function (c) {
+      var card = $(c[1]), cr = card.getBoundingClientRect(), tools = $(".tools", card), tr = tools.getBoundingClientRect();
+      o[c[0]] = { vw: window.innerWidth, card: [cr.left, cr.right], tools: [tr.left, tr.right], clip: tools.scrollWidth > tools.clientWidth + 1,
+        chips: $$(".lng-range .chip", card).map(function (b) { var r = b.getBoundingClientRect(); return { r: b.getAttribute("data-r"), l: r.left, rt: r.right, text: b.textContent }; }) };
+    });
+    return o;
+  }
+  function lineOver() {    // 選取線、事件虛線不可以蓋在列標題與圖例上：標題要有不透明底色、而且疊在線的上面
+    var o = { n: 0, bad: [], opaque: true }, y0 = window.scrollY;
+    ["markets", "tw"].forEach(function (id) {
+      var p = plot(id);
+      $$(".lng-sel-line, .lng-ev-line", p).forEach(function (ln) {
+        var pe = ln.style.pointerEvents; ln.style.pointerEvents = "auto";      // 讓線也能被 elementsFromPoint 找到，才分得出誰在上面
+        $$(".lng-row-h", p).forEach(function (hd) {
+          hd.scrollIntoView({ block: "center", behavior: "instant" });          // elementsFromPoint 只認視窗裡的點
+          var b = ln.getBoundingClientRect(), x = b.left + b.width / 2, r = hd.getBoundingClientRect(), y = r.top + r.height / 2;
+          if (!r.height || x < r.left || x > r.right || y < b.top || y > b.bottom) return;
+          o.n++;
+          var stack = document.elementsFromPoint(x, y), il = stack.indexOf(ln), ih = stack.indexOf(hd);
+          if (ih < 0 || (il >= 0 && il < ih)) o.bad.push(id + "：" + ln.className + " 在「" + (hd.textContent || "").slice(0, 12) + "」上面");
+          var bg = lum(getComputedStyle(hd).backgroundColor);
+          if (!bg || bg.a < 0.99) o.opaque = false;
+        });
+        ln.style.pointerEvents = pe;
+      });
+    });
+    window.scrollTo({ top: y0, behavior: "instant" });
+    return o;
+  }
+  function actDesc() {     // 目前的鍵盤焦點
+    var a = document.activeElement; if (!a || a === document.body) return null;
+    var tr = a.closest("tr[data-id]");
+    return { tag: a.tagName.toLowerCase(), cls: a.getAttribute("class") || "", id: a.getAttribute("data-id"), r: a.getAttribute("data-r"), s: a.getAttribute("data-s"),
+      ids: a.getAttribute("data-ids"), pressed: a.getAttribute("aria-pressed"), conn: a.isConnected, row: tr ? tr.getAttribute("data-id") : null,
+      where: a.closest("#lng-markets") ? "markets" : a.closest("#lng-tw") ? "tw" : a.closest("#lng-events") ? "events" : "other", others: !!a.closest(".lng-others"), text: (a.textContent || "").trim().slice(0, 20) };
+  }
+  /* 鍵盤的 Enter／空白鍵：按鈕＝先聚焦再 click（瀏覽器對按鈕的預設動作）；圓圈是 role=button 的 <g>，自己聽 keydown */
+  function press(el, key) {
+    el.focus();
+    if (el.tagName === "BUTTON") el.click(); else el.dispatchEvent(new KeyboardEvent("keydown", { key: key, bubbles: true, cancelable: true }));
+  }
+  function plain(html) { var d = document.createElement("div"); d.innerHTML = html; return d.textContent; }
   function click(sel, root) { var el = $(sel, root); if (el) el.click(); return !!el; }
   function epd() { return $("#tab-long .lng-epd"); }
   function evd() { return $("#tab-long .lng-evd"); }
@@ -280,7 +346,8 @@ PROBE = r"""<script>
   function epDetail() {    // 一段的明細（不含裡面點開的事件明細）
     var d = epd(); if (!d) return null;
     return { id: d.getAttribute("data-id"), p: fields(d, "data-p"), inDetails: !!d.closest("details"), head: txt($(".lng-d-h", d)),
-      go: !!$(":scope > .lng-d-act .lng-go", d), na: txt($(":scope > .lng-d-act .lng-d-na", d)), openWarn: !!$(":scope > .lng-open-warn", d), nestNote: txt($(":scope > .lng-nest-note", d)),
+      go: !!$(":scope > .lng-d-act .lng-go", d), na: txt($(":scope > .lng-d-act .lng-d-na", d)), openWarn: !!$(":scope > .lng-open-warn", d), warnText: txt($(":scope > .lng-open-warn", d)),
+      pct: txt($(":scope > .lng-pctnote", d)), nestNote: txt($(":scope > .lng-nest-note", d)),
       moves: (function () { var o = {}; $$(":scope > .lng-two .lng-move", d).forEach(function (m) { o[m.getAttribute("data-m")] = txt($("b", m)); }); return o; })(),
       events: (function () { var t = $("table.lng-in", d); return t ? evtRows(t) : null; })(), noev: txt($(":scope > .lng-noev", d)),
       ext: $$(":scope > ul.lng-ext > li", d).length, extEv: $$(":scope > ul.lng-ext > li", d).filter(function (li) { return /原本是「/.test(li.textContent); }).length,
@@ -315,7 +382,34 @@ PROBE = r"""<script>
       out.sortChips = $$("#lng-events .lng-sort .chip").map(function (c) { return c.getAttribute("data-s"); });
       out.title = txt($("#lng-events .card-h h3"));
       var ob = $("#lng-events details.lng-others");
-      out.others = ob ? { open: ob.open, summary: txt($(":scope > summary", ob)), after: !!(ob.compareDocumentPosition($("#tab-long .lng-ep-host")) & Node.DOCUMENT_POSITION_PRECEDING),
+      out.c1sub = txt($("#lng-markets .card-sub"));
+      out.empty = (function () {    // 資料不見時的訊息（拿一個沒掛在頁面上的容器畫畫看，不影響畫面）
+        var saved = GFD.longview, d = document.createElement("div");
+        GFD.longview = {};
+        try { TABS.long(d); } finally { GFD.longview = saved; }
+        return d.textContent;
+      })();
+      out.chipGeo0 = chipGeo();
+      out.fx = (function () {
+        var o = { legend: {} };
+        $$('.lng-row[data-row="fx"] .lng-lg .lg', plot("markets")).forEach(function (b) { o.legend[b.getAttribute("data-k")] = b.textContent; });
+        return o;
+      })();
+      out.src = (function () {
+        var d = $$("#tab-long details.more").filter(function (x) { return x.querySelector("table.lng-src"); })[0];
+        if (!d) return null;
+        return { text: d.textContent, recon: txt($(".lng-recon", d)), noted: $$(".lng-recon-n", d).map(function (li) { return { s: li.getAttribute("data-s"), t: li.textContent }; }),
+          warns: $$("ul.lng-notes > li", d).length, closed: !d.open };
+      })();
+      out.twTips = (function () {
+        var p = plot("tw"), o = { none: [], ann: null, first: null, closed: null };
+        o.none = CFG.tip.none.map(function (i) { return plain(p._at(i)); });
+        if (CFG.tip.ann != null) o.ann = plain(p._at(CFG.tip.ann));
+        if (CFG.tip.first != null) o.first = plain(p._at(CFG.tip.first));
+        if (CFG.tip.closed != null) o.closed = plain(p._at(CFG.tip.closed));
+        return o;
+      })();
+      out.others = ob ? { open: ob.open, why: txt($(".lng-oth-why", ob)), cols: txt($(".lng-oth-cols", ob)), summary: txt($(":scope > summary", ob)), after: !!(ob.compareDocumentPosition($("#tab-long .lng-ep-host")) & Node.DOCUMENT_POSITION_PRECEDING),
         heads: $$("table.lng-ot > thead th", ob).map(function (th) { return th.textContent; }), rows: evtRows($("table.lng-ot", ob)),
         visible: $$("table.lng-ot tr.lng-evt-r", ob).filter(vis).length } : null;
       out.rulesBox = (function () { var d = $$("#lng-events > div > details.more").filter(function (x) { return !x.classList.contains("lng-others"); })[0]; return d ? { open: d.open, n: d.querySelectorAll("li").length } : null; })();
@@ -363,13 +457,14 @@ PROBE = r"""<script>
       waitFor("event-open", function () { var d = evd(), s = selState(); return d && d.getAttribute("data-id") === CFG.ev && s.markets.evLine === CFG.ev && s.tw.evLine === CFG.ev; }, function () {
         out.evDetail = evDetail(); out.sel1e = selState(); out.detailE = epDetail();
         out.audit = audit();
+        out.lineOver = lineOver();
         next();
       });
     },
     function (next) {   // 6. 在時間軸上看：兩張圖都切到這一段前後，再切回全期
       click("#tab-long .lng-epd > .lng-d-act .lng-go");
       waitFor("go-axis", function () { var s = selState(); return s.markets.chip === "event" && s.tw.chip === "event" && s.markets.i0 === CFG.sel.i0 && s.tw.i0 === CFG.sel.i0; }, function () {
-        out.sel2 = selState();
+        out.sel2 = selState(); out.chipGeo6 = chipGeo();
         out.geoEvent = { markets: geometry("markets"), tw: geometry("tw") };
         click('#lng-markets .lng-range .chip[data-r="all"]');
         waitFor("range-all", function () { var s = selState(); return s.markets.chip === "all" && s.tw.chip === "all" && s.markets.i0 === 0; }, function () { out.sel3 = selState(); next(); });
@@ -415,6 +510,64 @@ PROBE = r"""<script>
         out.sel9 = selState(); out.rowOn9 = $$("#tab-long tr.lng-on").length; out.geo9 = { markets: geometry("markets"), tw: geometry("tw") };
         next();
       });
+    },
+    function (next) {   // 10. 基準月不同的線（匯市的美元兌歐元）：圖例與提示框寫出它自己的基準月
+      out.fxTip = {};
+      var bs = CFG.bases, i = 0;
+      (function one() {
+        if (i >= bs.length) return next();
+        var b = bs[i++], p = plot("markets");
+        click('.lg[data-k="' + b.key + '"]', p);
+        waitFor("base-on-" + b.key, function () { return lineCounts("markets")[b.row] === CFG.lines[b.row] + 1; }, function () {
+          out.fxTip[b.key] = plain(p._at(CFG.n - 1));
+          click('.lg[data-k="' + b.key + '"]', p);
+          waitFor("base-off-" + b.key, function () { return lineCounts("markets")[b.row] === CFG.lines[b.row]; }, one);
+        });
+      })();
+    },
+    function (next) {   // 11. 「其他事件」的開頭一句：離高點 0 的與離高點最遠的各點開一次
+      out.leads = {};
+      var ids = CFG.leads, i = 0;
+      (function one() {
+        if (i >= ids.length) return next();
+        var id = ids[i++];
+        click('#tab-long .lng-others tr.lng-evt-r[data-id="' + id + '"] .rowbtn');
+        waitFor("lead-" + id, function () { var d = evd(); return d && d.getAttribute("data-id") === id; }, function () {
+          out.leads[id] = evDetail().lead;
+          click('#tab-long .lng-others .lng-evd .lng-close');
+          waitFor("lead-close-" + id, function () { return !evd(); }, one);
+        });
+      })();
+    },
+    function (next) {   // 12. 鍵盤：Enter／空白鍵按排序鈕、期間鈕、圓圈、取消選取之後，焦點要留在（或回到）對的那一顆
+      var k = out.kb = {};
+      press($('#lng-events .lng-sort .chip[data-s="' + CFG.sorts[2] + '"]'), "Enter"); k.sort = actDesc();
+      press($('#lng-events .lng-sort .chip[data-s="' + CFG.sorts[0] + '"]'), " "); k.sortBack = actDesc();
+      [["markets", "#lng-markets"], ["tw", "#lng-tw"]].forEach(function (c) {
+        press($(c[1] + ' .lng-range .chip[data-r="20"]'), "Enter"); k["range_" + c[0]] = actDesc();
+        press($(c[1] + ' .lng-range .chip[data-r="all"]'), " "); k["rangeBack_" + c[0]] = actDesc();
+      });
+      var m = $("#lng-markets .lng-lane .lng-mk"), pid = m.getAttribute("data-id"); k.pid = pid;
+      press(m, "Enter"); k.circle = actDesc(); k.circleOn = $$("#tab-long tr.lng-ep-r.lng-on").map(function (r) { return r.getAttribute("data-id"); });
+      press($("#lng-markets .lng-selnote .tool"), "Enter"); k.cancel = actDesc(); k.cancelOn = $$("#tab-long tr.lng-on").length;
+      var m2 = $("#lng-tw .lng-lane .lng-mk"); k.pid2 = m2.getAttribute("data-id");
+      press(m2, " "); k.circle2 = actDesc();
+      press($("#lng-tw .lng-selnote .tool"), "Enter"); k.cancel2 = actDesc();
+      // 滑鼠點「取消選取」：焦點一樣移到原本那一列，但頁面不可以因此捲動
+      var de = document.documentElement, sb = de.style.scrollBehavior;
+      de.style.scrollBehavior = "auto";
+      press($("#lng-markets .lng-lane .lng-mk"), "Enter");
+      window.scrollTo(0, 0); k.mouseY0 = window.scrollY;
+      $("#lng-markets .lng-selnote .tool").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+      k.mouseY1 = window.scrollY; k.mouse = actDesc(); k.mouseOn = $$("#tab-long tr.lng-on").length;
+      de.style.scrollBehavior = sb;
+      if (CFG.oth) {
+        click('#tab-long .lng-others tr.lng-evt-r[data-id="' + CFG.oth.id + '"] .rowbtn');
+        waitFor("kb-other", function () { return !!evd(); }, function () {
+          press($("#lng-markets .lng-selnote .tool"), "Enter"); k.cancelOth = actDesc(); k.cancelOthOpen = !!evd();
+          next();
+        });
+      } else next();
     }
   ];
   function finish() {
@@ -478,6 +631,19 @@ def low(w):
     return "沒有跌破" if w["dd_pct"] == 0 else f"−{pct(w['dd_pct'])}" + ("（還沒滿 60 日）" if w.get("partial") else "")
 
 
+def gap_txt(e):
+    """其他事件表「當時離高點」：後端給正數（＝比高點低多少），畫面寫成 −x.xx%；剛好在高點是 0.00%。"""
+    g = e.get("gap_pct")
+    return "—" if g is None else pct(0) if g == 0 else f"−{pct(g)}"
+
+
+def gap_lead(e, lead_d):
+    """其他事件點開後的開頭一句。"""
+    g = e["gap_pct"]
+    tail = "事件前一個收盤就是當時的最高點。" if g == 0 else f"事件前一個收盤比先前的最高點低 {pct(g)}。"
+    return f"這個事件的事件日不在任何一段的「高點前 {lead_d} 天～谷底」之內，所以不排名。{tail}下面的數字一律從事件日起算。"
+
+
 def ev_want(e):
     """事件明細裡 data-f 的期望文字（事件自己從事件日起算的兩個窗）。"""
     t, w = e["trough"], e["w60"]
@@ -528,14 +694,48 @@ def expect(site):
     foreign = next(r for r in site["tw"]["rows"] if r["id"] == "foreign")
     ann = foreign.get("annual") or []
     top = [p for p in ev["episodes"] if p["rank"] <= TOPN and on_axis(p["peak_date"])]
-    cfg = dict(lines=lines, offRow=off_row, offKey=off_key, onKey=on_key, sorts=list(SORTS),
+    # ③ 滑過外資空白區塊的提示：年度估計蓋不到的月份（例：年度估計之後、月資料開始之前）、蓋得到的月份、月資料開始的第一個月
+    ann_years = {a["y"] for a in ann}
+    tip = dict(none=[], ann=None, first=None, closed=None, want=None, closed_why=None)
+    for g in foreign.get("gaps") or []:
+        a, b = mi(g["from"]), mi(g["to"])
+        idx = list(range(a, b + 1))
+        if ann_years and any(int(months[i][:4]) in ann_years for i in idx):
+            tip["none"] = [i for i in idx if int(months[i][:4]) not in ann_years]
+            tip["ann"] = max((i for i in idx if int(months[i][:4]) in ann_years), default=None)
+            tip["first"] = b + 1 if b + 1 < n else None
+            nxt = f"月資料從 {months[b + 1]} 起，" if b + 1 < n else ""
+            tip["want"] = f"沒有資料（{nxt}年度估計到 {max(ann_years)} 年）"
+        elif "還沒有開放" in g["why"]:
+            tip["closed"], tip["closed_why"] = a, "尚未開放"
+    # 指數化的列：基準月和多數線不同的線（例：歐元 1999 年才有），圖例與提示框要寫出它自己的基準月
+    bases = []
+    for m in site["markets"]:
+        if m["mode"] != "index":
+            continue
+        cnt = {}
+        for s_ in m["series"]:
+            if s_.get("base_month"):
+                cnt[s_["base_month"]] = cnt.get(s_["base_month"], 0) + 1
+        common = min(cnt, key=lambda k: (-cnt[k], k)) if cnt else None
+        for s_ in m["series"]:
+            if s_.get("base_month") and s_["base_month"] != common:
+                bases.append(dict(key=f"{m['id']}.{s_['id']}", row=m["id"], name=s_["name"], base=s_["base_month"], common=common))
+    # 「其他事件」開頭一句：離高點 0 的與離高點最遠的各一個
+    oth_ids = list(ev["others"])
+    zero = next((i for i in oth_ids if by[i]["gap_pct"] == 0), None)
+    far = max(oth_ids, key=lambda i: by[i]["gap_pct"] if by[i]["gap_pct"] is not None else -1) if oth_ids else None
+    leads = [i for i in dict.fromkeys([zero, far]) if i]
+    cfg = dict(lines=lines, offRow=off_row, offKey=off_key, onKey=on_key, sorts=list(SORTS), n=n,
+               tip=dict(none=tip["none"], ann=tip["ann"], first=tip["first"], closed=tip["closed"]), bases=bases, leads=leads, annNote=foreign.get("annual_note") if ann else None,
                sel=dict(id=sel["id"], i0=max(0, mi(sel["peak_date"][:7]) - 12), i1=min(n - 1, mi(sel["trough_date"][:7]) + 24)),
                ev=ev_in, oth=(dict(id=oth["id"], i0=max(0, mi(oth["date"][:7]) - 12), i1=min(n - 1, mi(oth["date"][:7]) + 24)) if oth else None), kinds=kinds)
     exp = dict(lines=lines, ev=ev, by=by, eps=eps, t_of=t_of, on_axis=on_axis, sel=sel, others=others, oth=oth, top=top,
                gaps=foreign.get("gaps") or [], ann=len(ann), ann_q=sum(1 for a in ann if a["sign_uncertain"]),
                last=[months[-1], months[-2]], tw_rows=[r["id"] for r in site["tw"]["rows"]], n=n,
                tw_lines={r["id"]: (0 if r["kind"] == "bar" else len(r["series"])) for r in site["tw"]["rows"]},
-               legend=[len(m["series"]) for m in site["markets"]], basis=site["basis_note"], start=site["start"])
+               legend=[len(m["series"]) for m in site["markets"]], basis=site["basis_note"], start=site["start"],
+               tip=tip, bases=bases, foreign=foreign, months=months, quality=site.get("quality") or {}, sources=site.get("sources") or [], mk=site["markets"], tw_notes=site["tw"].get("notes") or [])
     return cfg, exp
 
 
@@ -598,6 +798,11 @@ def check_detail(f, tag, d, p, exp):
         f.append(f"{tag}：計算說明應有 {len(p['calc'])} 條：{d.get('calc')}")
     if bool(d.get("openWarn")) != p["open"]:
         f.append(f"{tag}：「進行中」的警告 {d.get('openWarn')}，JSON open={p['open']}")
+    if p["open"] and d.get("openWarn") and ("名次與名稱之後都還會變" not in d["warnText"] or "代碼" in d["warnText"]):
+        f.append(f"{tag}：進行中的警告要寫「名次與名稱之後都還會變」、不提畫面上看不到的代碼：{d['warnText']!r}")
+    want_pct = "兩個百分比的基準不同（一個從高點算、一個從事件前收盤算），不能相加。"
+    if (d.get("pct") or None) != (want_pct if p["events"] else None):
+        f.append(f"{tag}：段內事件表下面要有一行「{want_pct}」（沒有事件的段不寫）：{d.get('pct')!r}")
     if (p["depth"] >= 1) != bool(d.get("nestNote")) or (p["depth"] >= 1 and p["calc"].get("nest", "") not in (d.get("nestNote") or "")):
         f.append(f"{tag}：回升途中的說明不對：{d.get('nestNote')!r}")
     if d.get("go") != exp["on_axis"](p["peak_date"]) or (not d.get("go") and exp["start"] not in (d.get("na") or "")):
@@ -685,6 +890,8 @@ def check_layout(f, tag, a, width):
         f.append(f"{tag}：②的表格自己要橫向捲動才看得完：{a['scroll']}")
     if a.get("cover"):
         f.append(f"{tag}：同一列的格子互相蓋住：{a['cover']}")
+    if a.get("otCells"):
+        f.append(f"{tag}：其他事件表的三個數字格沒有排在同一排、一樣寬、或跑出小卡：{a['otCells']}")
     if a.get("spill"):
         f.append(f"{tag}：主表的標籤或週次跑出自己那一格：{a['spill']}")
     card = width <= 720
@@ -739,9 +946,17 @@ def judge(res, exp, cfg, width):
         f.append(f"主表上方要常駐「{ev['names_note']}」與規則摘要一句（不在 <details> 裡）：{rule}")
     sched = ev.get("schedule") or {}
     sc = res.get("sched") or []
-    if len(sc) != 1 or not sc[0]["ok"] or "每週討論一段" not in sc[0]["t"] or (sched.get("start") or "還沒設定開始日") not in sc[0]["t"] or f"{sched.get('weeks')} 週" not in sc[0]["t"] \
-            or (bool(sched.get("done")) != (f"已討論 {len(sched.get('done') or [])} 段" in sc[0]["t"])):
-        f.append(f"每週討論那一句不對（開始日 {sched.get('start')}、還要 {sched.get('weeks')} 週、已討論 {len(sched.get('done') or [])} 段）：{sc}")
+    done_txt = f"已討論 {len(sched.get('done') or [])} 段。" if sched.get("done") else ""
+    want_sc = (f"每週討論一段：第 1 週從 {sched['start']} 開始，還要 {sched.get('weeks')} 週。" if sched.get("start")
+               else f"每週討論一段，照名次往下排，共 {sched.get('weeks') if sched.get('weeks') is not None else ev['n_ep']} 週。") + done_txt
+    if len(sc) != 1 or not sc[0]["ok"] or sc[0]["t"] != want_sc or "還沒設定" in sc[0]["t"]:
+        f.append(f"每週討論那一句不對（沒有開始日時只寫「每週討論一段，照名次往下排，共 N 週。」，不提設定檔；開始日 {sched.get('start')}）：{sc}，應為 {want_sc!r}")
+    em = res.get("empty") or ""
+    if "還沒有資料" not in em or re.search(r"python3|--build|--backfill|gfd|analyze|\.py|\.json", em):
+        f.append(f"資料不見時的訊息要白話、不帶指令或檔名：{em!r}")
+    want_sub = "靠得太近的圓圈會併成一個並加上「+」，點它會選到名次較前面的那一段"
+    if want_sub not in (res.get("c1sub") or ""):
+        f.append(f"① 副標要解釋圓圈上的「+」（{want_sub}）：{res.get('c1sub')!r}")
     if not res["basis"] or exp["basis"] not in res["basis"]["t"] or not res["basis"]["ok"]:
         f.append("① 卡片下方的口徑說明（basis_note）不見了或被收起來")
     rb = res.get("rulesBox") or {}
@@ -793,12 +1008,20 @@ def judge(res, exp, cfg, width):
     else:
         if ot["open"] or ot["visible"] or not ot["after"]:
             f.append(f"② 第二張表要放在主表下面、預設收起來：open={ot['open']}、看得到 {ot['visible']} 列、在主表之後 {ot['after']}")
-        if f"其他 {len(others)} 個事件" not in ot["summary"] or "不排名" not in ot["summary"] or f"跌不到 {pmin}%" not in ot["summary"]:
-            f.append(f"② 第二張表的摘要要寫明個數、跌不到 {pmin}%、不排名：{ot['summary']!r}")
-        if len(ot["heads"]) != 5 or any("美元" in t or "市值" in t for t in ot["heads"]):
-            f.append(f"② 第二張表應是五欄而且沒有金額欄：{ot['heads']}")
+        lead_d, win = ev["params"]["ep_lead_days"], ev["params"]["win"]
+        want_sum = f"其他 {len(others)} 個事件：事件日不在任何一段的「高點前 {lead_d} 天～谷底」之內，不排名"
+        if ot["summary"] != want_sum or "跌不到" in ot["summary"]:
+            f.append(f"② 第二張表的摘要不對（不能再說「全球股市跌不到 {pmin}%」；16 個事件日其實離高點 10% 以上）：{ot['summary']!r}，應為 {want_sum!r}")
+        want_why = (f"這些事件的事件日不在上面任何一段的「高點前 {lead_d} 天～谷底」之內，所以只列出來、不排名、不排進每週討論。"
+                    f"有些發生時全球股市離高點不到 {pmin}%；有些發生在某一段的谷底之後、股市正在回升的途中，當時離先前的高點可能還很遠（見「當時離高點」一欄）。")
+        if ot.get("why") != want_why:
+            f.append(f"② 第二張表上方的說明不對：{ot.get('why')!r}，應為 {want_why!r}")
+        if f"後兩欄是事件日起 {win} 個交易日內的最低收盤" not in (ot.get("cols") or ""):
+            f.append(f"② 第二張表要說明後兩欄是 {win} 個交易日內的最低收盤：{ot.get('cols')!r}")
+        if len(ot["heads"]) != 6 or any("美元" in t or "市值" in t for t in ot["heads"]) or not ot["heads"][3].startswith("當時離高點"):
+            f.append(f"② 第二張表應是六欄（第 4 欄「當時離高點」）而且沒有金額欄：{ot['heads']}")
         want_ot = [dict(id=e["id"], date=e["date"], name=e["name"], cat=e["cat_name"],
-                        f={"g60": low(e["w60"]) if e["ok"] else low(None), "tw60": low(e["tw"]["w60"]) if e["tw"].get("ok") else low(None)}) for e in others]
+                        f={"gap": gap_txt(e), "g60": low(e["w60"]) if e["ok"] else low(None), "tw60": low(e["tw"]["w60"]) if e["tw"].get("ok") else low(None)}) for e in others]
         if ot["rows"] != want_ot:
             bad = [(a, b) for a, b in zip(ot["rows"], want_ot) if a != b][:2]
             f.append(f"② 第二張表和 JSON 不同（畫面 {len(ot['rows'])} 列、JSON {len(want_ot)} 列、依日期新到舊）：{bad}")
@@ -848,8 +1071,8 @@ def judge(res, exp, cfg, width):
             diff = {k: (d["f"].get(k), v) for k, v in want.items() if d["f"].get(k) != v}
             if diff:
                 f.append(f"其他事件 {e['id']} 的明細和 JSON 不同（畫面, 應為）：{diff}")
-            if d.get("open") != e["has_table"] or not d.get("goEv") or "不排名" not in (d.get("lead") or ""):
-                f.append(f"其他事件 {e['id']} 的明細：打開研究表 {d.get('open')}（has_table={e['has_table']}）、時間軸鈕 {d.get('goEv')}、開頭說明 {(d.get('lead') or '')[:30]!r}")
+            if d.get("open") != e["has_table"] or not d.get("goEv") or d.get("lead") != gap_lead(e, ev["params"]["ep_lead_days"]):
+                f.append(f"其他事件 {e['id']} 的明細：打開研究表 {d.get('open')}（has_table={e['has_table']}）、時間軸鈕 {d.get('goEv')}、開頭說明 {d.get('lead')!r}（應為 {gap_lead(e, ev['params']['ep_lead_days'])!r}）")
         check_sel(f, "點開其他事件後", res.get("sel5"), sel, exp, ev=e, focus="ev")
         check_sel(f, "其他事件「在時間軸上看」之後", res.get("sel6"), sel, exp, ev=e, i0=cfg["oth"]["i0"], i1=cfg["oth"]["i1"], focus="ev")
         ao = res.get("auditOth") or {}
@@ -885,6 +1108,66 @@ def judge(res, exp, cfg, width):
         f.append("③ 圖例與小圖標題要寫明「年度估計…不是官方金額」")
     if not tw["link"]:
         f.append("③ 沒有連到「台股」分頁的按鈕")
+    # ③ 年度估計的說明：常駐一句白話（後端的 annual_note，只出現一次）；推導細節收進點開處、放在算法清單前面
+    fr = exp["foreign"]
+    if exp["ann"]:
+        if fr.get("annual_note") not in tw["annHead"] or tw.get("annNoteCount") != 1:
+            f.append(f"③ 年度估計小圖要常駐後端那一句白話說明（annual_note），而且整張卡只出現一次（{tw.get('annNoteCount')} 次）：{tw['annHead'][:60]!r}")
+        ad = tw.get("annDetail")
+        if fr.get("annual_detail") and (not ad or ad["t"] != fr["annual_detail"] or not ad["inDetails"] or not ad["first"]):
+            f.append(f"③ 推導細節（annual_detail）要放在「年度估計怎麼算的」點開處、排在算法清單最前面：{ad}")
+        if tw.get("annMethod") != len(fr.get("annual_method") or []) or "年度估計怎麼算的" not in tw.get("annSummaries", []):
+            f.append(f"③ 年度估計的算法清單 {tw.get('annMethod')} 條（應 {len(fr.get('annual_method') or [])}）、點開處 {tw.get('annSummaries')}")
+        for bad in ("由交易比重換算", "接軌常數", "掛進"):
+            if bad in tw["annHead"] or bad in tw["legend"]:
+                f.append(f"③ 年度估計的常駐說明不應該出現行話「{bad}」")
+    # ③ 滑過空白區塊的提示：沒有任何資料的月份不能寫「只有年度估計」
+    tt, tp = res.get("twTips") or {}, exp["tip"]
+    if tp["want"]:
+        for i, t in zip(tp["none"], tt.get("none") or []):
+            if tp["want"] not in t or "只有年度估計" in t:
+                f.append(f"③ 外資 {exp['months'][i]} 的提示要寫「{tp['want']}」，不能寫「只有年度估計」：{t[-70:]!r}")
+        if not tp["none"] or len(tt.get("none") or []) != len(tp["none"]):
+            f.append(f"③ 找不到年度估計蓋不到的月份可以驗提示：{tp['none']}")
+        if tp["ann"] is not None and (not tt.get("ann") or "年度估計，不是官方金額" not in tt["ann"] or "沒有資料（" in tt["ann"]):
+            f.append(f"③ 外資 {exp['months'][tp['ann']]}（年度估計蓋得到）的提示要列年度估計、不寫沒有資料：{(tt.get('ann') or '')[-70:]!r}")
+        if tp["first"] is not None and (not tt.get("first") or "沒有資料（" in tt["first"]):
+            f.append(f"③ 外資 {exp['months'][tp['first']]}（月資料開始的第一個月）的提示不應該寫沒有資料：{(tt.get('first') or '')[-70:]!r}")
+    if tp["closed"] is not None and "尚未開放" not in (tt.get("closed") or ""):
+        f.append(f"③ 外資 {exp['months'][tp['closed']]}（制度上還沒開放）的提示要寫「尚未開放」：{(tt.get('closed') or '')[-70:]!r}")
+    # 基準月和多數線不同的線：圖例與提示框寫出它自己的基準月
+    for b in exp["bases"]:
+        suffix = f"（{b['base']}＝100）"
+        lg = (res.get("fx") or {}).get("legend", {}).get(b["key"])
+        if lg is None or b["name"] + suffix != lg.strip():
+            f.append(f"① {b['name']} 的圖例要寫出自己的基準月「{suffix}」（列標題寫的是 {b['common']}＝100）：{lg!r}")
+        if suffix not in (res.get("fxTip") or {}).get(b["key"], ""):
+            f.append(f"① {b['name']} 的提示框要寫出自己的基準月「{suffix}」：{(res.get('fxTip') or {}).get(b['key'], '')[-60:]!r}")
+    if not exp["bases"]:
+        f.append("① 資料裡沒有基準月不同的線，這項沒有測到（匯市的美元兌歐元應該是 1994-01）")
+    for k, t in ((res.get("fx") or {}).get("legend") or {}).items():
+        if not any(b["key"] == k for b in exp["bases"]) and "＝100" in t:
+            f.append(f"① 基準月和多數線相同的線不用另外標：{k}：{t!r}")
+    # 來源與資料品質：對帳用序列中文名、接著寫白話原因；不出現內部代碼、欄位路徑、檔名
+    src, q = res.get("src"), exp["quality"]
+    if not src:
+        f.append("沒有「來源與資料品質」那個點開處")
+    else:
+        recon = q.get("recon") or []
+        over = [x for x in recon if x["n_over"] > 0]
+        names = "、".join("%s %d 個月" % (x["name"], x["n_over"]) for x in over)
+        want_head = (f"和系統既有的月資料對帳（{q.get('recon_from', '')} 起、同一個月）：{len(recon)} 條序列裡，差超過 {q.get('recon_thr')}% 的有 {len(over)} 條"
+                     + (f"（{names}）。" if over else "。"))
+        if src.get("recon") != want_head:
+            f.append(f"對帳那一行要用序列中文名：{src.get('recon')!r}，應為 {want_head!r}")
+        want_noted = [dict(s=x["id"], t=f"{x['name']}：{x['note']}") for x in recon if x.get("note")]
+        if src.get("noted") != want_noted or not want_noted:
+            f.append(f"有原因說明的序列要各寫一行「名稱：後端的 note」：{src.get('noted')} ≠ {want_noted}")
+        junk = re.findall(r"\.json|\[\]|\b(?:tw|events|quality|markets)\.[a-z_]+|\b(?:eq|fx)_[a-z0-9]+|\bb_us\w*|\bc_[a-z]+\b|\btwii \d", src.get("text") or "")
+        if junk:
+            f.append(f"「來源與資料品質」不應該出現欄位路徑、內部代碼或檔名：{junk[:6]}")
+        if not src.get("closed"):
+            f.append("「來源與資料品質」要預設收起來")
     # 互動
     for cid, hv in res["hover"].items():
         shown = hv["info"] if width < 560 else hv["tip"]
@@ -902,6 +1185,66 @@ def judge(res, exp, cfg, width):
         f.append(f"對比不足（< {MIN_TEXT}）：{a['low']}")
     if a.get("texts", 0) < 300:
         f.append(f"量到的文字太少（{a.get('texts')}），對比檢查可能沒有跑")
+    # 期間鈕：四顆都完整在視窗、卡片與工具列裡（390 寬時第 4 顆不能被切掉；沒選東西時與選了段之後字最長時各量一次）
+    for tag, geo in (("一開始", res.get("chipGeo0")), ("選了一段、最後一顆字最長時", res.get("chipGeo6"))):
+        for cid, g in (geo or {}).items():
+            chips = g["chips"]
+            if [c["r"] for c in chips] != ["all", "20", "10", "event"]:
+                f.append(f"{tag} [{cid}] 期間鈕應有四顆（全期、近 20 年、近 10 年、所選…）：{[c['r'] for c in chips]}")
+            for c in chips:
+                lo = max(g["card"][0], g["tools"][0], 0) - 0.5
+                hi = min(g["card"][1], g["tools"][1], g["vw"]) + 0.5
+                if c["l"] < lo or c["rt"] > hi:
+                    f.append(f"{tag} [{cid}] 期間鈕「{c['text']}」被切掉了（{c['l']:.0f}～{c['rt']:.0f}，可見範圍 {lo:.0f}～{hi:.0f}）")
+            if g["clip"]:
+                f.append(f"{tag} [{cid}] 期間鈕那一列還要橫向捲動才看得完")
+    if not res.get("chipGeo6"):
+        f.append("沒有量到「在時間軸上看」之後的期間鈕")
+    # 選取線與事件虛線：不可以蓋住各列標題與圖例的字
+    lo_ = res.get("lineOver") or {}
+    if not lo_.get("n"):
+        f.append("沒有量到選取線／事件虛線和列標題的上下關係（應該要有）")
+    if lo_.get("bad") or not lo_.get("opaque", True):
+        f.append(f"選取線或事件虛線蓋住了列標題與圖例（標題要有不透明底色、疊在線上面）：{(lo_.get('bad') or [])[:3]}、不透明 {lo_.get('opaque')}")
+    # 「其他事件」開頭一句：離高點 0 與最遠的各看一個
+    for i in cfg.get("leads") or []:
+        want = gap_lead(by[i], ev["params"]["ep_lead_days"])
+        if (res.get("leads") or {}).get(i) != want:
+            f.append(f"其他事件 {i} 的開頭一句不對：{(res.get('leads') or {}).get(i)!r}，應為 {want!r}")
+    if not cfg.get("leads"):
+        f.append("沒有可以驗「其他事件」開頭一句的事件")
+    # 鍵盤焦點：Enter／空白鍵之後焦點留在同一顆（或回到原本被選的那一列）
+    kb = res.get("kb") or {}
+
+    def same(what, d, **kw):
+        if not d or not d["conn"] or any(d.get(k) != v for k, v in kw.items()):
+            f.append(f"鍵盤焦點：{what}之後，焦點應該在 {kw}：{d}")
+    same("按排序鈕「" + SORTS[2] + "」", kb.get("sort"), tag="button", s=SORTS[2], pressed="true", where="events")
+    same("再按回排序鈕「" + SORTS[0] + "」（空白鍵）", kb.get("sortBack"), tag="button", s=SORTS[0], pressed="true", where="events")
+    for cid in ("markets", "tw"):
+        same(f"按 [{cid}] 的期間鈕「近 20 年」", kb.get("range_" + cid), tag="button", r="20", pressed="true", where=cid)
+        same(f"再按回 [{cid}] 的「全期」（空白鍵）", kb.get("rangeBack_" + cid), tag="button", r="all", pressed="true", where=cid)
+    pid = kb.get("pid")
+    c1 = kb.get("circle") or {}
+    same("用鍵盤選圓圈（①）", c1, tag="g", pressed="true", where="markets")
+    if pid and pid not in (c1.get("ids") or "").split() or kb.get("circleOn") != [pid]:
+        f.append(f"鍵盤選圓圈：選到的段應是 {pid}、焦點在含它的圓圈：{c1.get('ids')}、主表選取列 {kb.get('circleOn')}")
+    same("按「取消選取」（①）", kb.get("cancel"), tag="button", row=pid, where="events", others=False)
+    if "rowbtn" not in ((kb.get("cancel") or {}).get("cls") or "") or kb.get("cancelOn"):
+        f.append(f"按「取消選取」後焦點應在原本被選那一列的按鈕、而且沒有任何選取列：{kb.get('cancel')}、選取列 {kb.get('cancelOn')}")
+    same("用滑鼠點「取消選取」", kb.get("mouse"), tag="button", where="events", others=False)
+    if kb.get("mouseOn") or abs((kb.get("mouseY1") or 0) - (kb.get("mouseY0") or 0)) > 1:
+        f.append(f"用滑鼠點「取消選取」不可以讓頁面捲動（{kb.get('mouseY0')} → {kb.get('mouseY1')}）、也要真的取消（選取列 {kb.get('mouseOn')}）")
+    pid2 = kb.get("pid2")
+    c2_ = kb.get("circle2") or {}
+    same("用鍵盤（空白鍵）選圓圈（③）", c2_, tag="g", pressed="true", where="tw")
+    if pid2 and pid2 not in (c2_.get("ids") or "").split():
+        f.append(f"鍵盤選圓圈（③）：焦點應在含 {pid2} 的圓圈：{c2_.get('ids')}")
+    same("按「取消選取」（③）", kb.get("cancel2"), tag="button", row=pid2, where="events", others=False)
+    if cfg["oth"]:
+        same("選「其他事件」之後按「取消選取」", kb.get("cancelOth"), tag="button", row=cfg["oth"]["id"], where="events", others=True)
+        if kb.get("cancelOthOpen"):
+            f.append("按「取消選取」後，其他事件的明細應該收起來")
     return f
 
 

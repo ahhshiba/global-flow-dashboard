@@ -2217,7 +2217,7 @@ button.linkish.viz-nm { color: var(--accent); }
 .lng-plot .lng-mk-on text { fill: var(--on-accent); }
 .lng-mk-line { stroke: var(--line-strong); stroke-width: 1; opacity: 0.75; }
 .lng-row + .lng-row { margin-top: 12px; }
-.lng-row-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; margin: 0 0 2px; }
+.lng-row-h { position: relative; z-index: 1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; margin: 0 0 2px; background: var(--surface); }   /* 有不透明底色、疊在選取線／事件虛線／十字線上面：線只出現在繪圖區，不穿過標題與圖例的字 */
 .lng-row-t { font: 600 12.5px/1.5 var(--f-body); color: var(--ink); }
 .lng-lg { margin: 0; }
 .lng-lg .lg { max-width: 100%; text-align: left; }
@@ -2414,6 +2414,12 @@ table.lng-win td, table.lng-win th { padding-left: 6px; padding-right: 6px; }
   #tab-long table.lng-pts > tbody > tr > td:last-child { grid-column: 2 / -1; font-size: 12px; color: var(--ink-2); text-align: left; }
   table.lng-pts td[data-l]::before { content: attr(data-l) " "; font: 11px var(--f-body); color: var(--muted); }
   .lng-range .lab, .lng-sort .lab { flex: none; }
+  /* 期間鈕：全站手機版把卡片右上的工具列排成一列可橫滑，這裡的第 4 顆字很長會被切掉；改成換行，四顆都完整看得到 */
+  .lng-card .card-h .tools { overflow: visible; -webkit-mask-image: none; mask-image: none; }
+  .lng-card .card-h .tools .lng-range { flex-wrap: wrap; }
+  /* 其他事件表：多一欄「當時離高點」，小卡的數字格從 2 欄改成 3 欄 */
+  table.lng-ot > tbody > tr.lng-evt-r { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  table.lng-ot .lng-e-cat { grid-column: 2 / -1; }
   .lng-detail { padding: 12px 8px 4px 10px; }
   .lng-ann-r { grid-template-columns: 2.8em minmax(0, 1fr) 7.6em; gap: 2px 6px; }
 }
