@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """網頁測試（2026-11-27，規格 N）：對沖基金業整體（web/js/27-hfagg.js）在 file／http、390／1280、亮／暗下：
 (a) 用網址 #hfagg 打開：會切到「熱錢部位」分頁（網址換成 #cot）、有 id=hfagg 的卡；七列：股市、債市、匯市、現金、利率衍生品、其他（含商品）有數值與 SVG 折線，商品列沒有任何百分比與折線、只寫「沒有單獨的商品欄」並連到 CFTC、
-    每列有「看到什麼」；常駐限制（合計不是任何一家、合格對沖基金門檻、名目曝險不是風險、落後兩季會修訂、兩張表不能加減）不在點開裡；
-    商品列常駐「沒有單獨的商品欄」；聯準會那段常駐「已停止更新」；策略分群表 9 列、規模分群表 3 列、11 家歸群表。
-(b) 機構檔案分頁：Bridgewater 與 D. E. Shaw 有 peer 段（常駐「不是 Form PF 的實際申報」、4 格數字、兩張折線、連到 #hfagg）；Berkshire Hathaway 顯示「不是對沖基金，不適用」。
+    每列有「看到什麼」；限制（2026-12-05 起橘色框收在預設關閉的點開處，點開後逐條照查：合計不是任何一家、合格對沖基金門檻、名目曝險不是風險、落後兩季會修訂、兩張表不能加減）；
+    商品列「沒有單獨的商品欄」；聯準會那段「已停止更新」；策略分群表 9 列、規模分群表 3 列、11 家歸群表。
+(b) 機構檔案分頁：Bridgewater 與 D. E. Shaw 有 peer 段（「不是 Form PF 的實際申報」，收在限制點開處、4 格數字、兩張折線、連到 #hfagg）；Berkshire Hathaway 顯示「不是對沖基金，不適用」。
 兩者都要：沒有 JS 錯誤、沒有橫向捲動（點開全部打開之後也是）、對比足夠。探針與瀏覽器沿用 tests/test_news_tab.py。
 
 用法：python3 tests/test_hfagg_section.py [--root 專案根目錄] [--expect-unavailable]
@@ -21,6 +21,7 @@ import threading
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_news_tab as T     # noqa: E402
+from limfold_js import with_lim     # noqa: E402
 
 BASE = T._BASE_PROBE
 assert BASE.count('document.getElementById("tab-news")') == 2 and BASE.count('"#news"') == 2, "test_news_tab.py 的探針改過了？"
@@ -34,6 +35,9 @@ COT_STAGE = r"""
     var card = document.getElementById("hfagg");
     // 2026-12-03 規格 T：掛件卡整張收進收合區（details.pf5-fold）；收合區以外的 <details> 仍算藏起來。改前：closest("details")
     var vis = function (e) { return !!(e && !e.closest("details:not(.pf5-fold)") && e.getClientRects().length); };
+    // 2026-12-05 擁有者「橘色的東西都先隱藏」：橘色框（.hf-warn／.hf-limits）改收在預設關閉的 details.lim-fold、點開看得到（web/js/89-limfold.js）；
+    // 改前：vis(e)＝常駐，而且列裡的警語用 :scope > .hf-warn 找（包進收合後多一層 details.lim-fold）
+    var lv = function (e) { return !!(e && limShownIn(e, ".pf5-fold")); };
     var X = window.__hfx = { hash: location.hash, card: !!card, inCot: !!(card && card.closest("#tab-cot")), rows: [], na: !!(card && card.querySelector(".hf-na")) };
     if (card) {
       Array.prototype.forEach.call(card.querySelectorAll(".hf-row"), function (r) {
@@ -41,19 +45,19 @@ COT_STAGE = r"""
         X.rows.push({ m: r.getAttribute("data-m"), nums: nums, pct: /\d%/.test(r.textContent),
           svgs: r.querySelectorAll("svg").length, cftc: !!r.querySelector("a.hf-cftc"), paths: r.querySelectorAll(":scope > .hf-plotwrap svg.hf-chart path.hf-line").length,
           seen: vis(r.querySelector(":scope > .hf-seen")) ? r.querySelector(":scope > .hf-seen").textContent.length : 0,
-          warn: Array.prototype.filter.call(r.querySelectorAll(":scope > .hf-warn"), vis).map(function (e) { return e.textContent; }) });
+          warn: Array.prototype.filter.call(r.querySelectorAll(":scope > details.lim-fold > .hf-warn"), lv).map(function (e) { return e.textContent; }) });
       });
       var lim = card.querySelector(".hf-limits");
-      X.limits = vis(lim) ? lim.textContent : "";
-      X.fedStop = Array.prototype.some.call(card.querySelectorAll(".hf-sec .hf-warn"), function (e) { return vis(e) && e.textContent.indexOf("已停止更新") >= 0; });
+      X.limits = lv(lim) && limFold(lim).firstElementChild.textContent === "先看限制" ? lim.textContent : "";
+      X.fedStop = Array.prototype.some.call(card.querySelectorAll(".hf-sec .hf-warn"), function (e) { return lv(e) && e.textContent.indexOf("已停止更新") >= 0; });
       X.strat = card.querySelectorAll("table.hf-strat-t tbody tr").length;
       X.size = card.querySelectorAll("table.hf-size-t tbody tr").length;
       X.coh = card.querySelectorAll("table.hf-coh-t tbody tr").length;
       X.fedRows = card.querySelectorAll("table.hf-fed-t tbody tr").length;
       X.svgs = card.querySelectorAll("svg.hf-chart").length;
-      X.cohNote = Array.prototype.some.call(card.querySelectorAll(".hf-warn"), function (e) { return vis(e) && e.textContent.indexOf("不是 Form PF 的實際申報") >= 0; });
+      X.cohNote = Array.prototype.some.call(card.querySelectorAll(".hf-warn"), function (e) { return lv(e) && e.textContent.indexOf("不是 Form PF 的實際申報") >= 0; });
       X.toc = Array.prototype.some.call(document.querySelectorAll("#tab-cot .toc .chip"), function (c) { return c.textContent.indexOf("對沖基金業整體") >= 0; });
-      Array.prototype.forEach.call(card.querySelectorAll("details"), function (d) { d.open = true; });
+      limOpenAll(card);
       X.partsPaths = card.querySelectorAll(".hf-part svg.hf-chart path.hf-line").length;
     }
     setTimeout(finish, 500);
@@ -66,6 +70,9 @@ PROF_STAGE = r"""
     var want = ["Bridgewater", "D. E. Shaw", "Berkshire Hathaway"];
     // 2026-12-03 規格 T：掛件卡整張收進收合區（details.pf5-fold）；收合區以外的 <details> 仍算藏起來。改前：closest("details")
     var vis = function (e) { return !!(e && !e.closest("details:not(.pf5-fold)") && e.getClientRects().length); };
+    // 2026-12-05 擁有者「橘色的東西都先隱藏」：橘色框（.hf-warn／.hf-limits）改收在預設關閉的 details.lim-fold、點開看得到（web/js/89-limfold.js）；
+    // 改前：vis(e)＝常駐，而且列裡的警語用 :scope > .hf-warn 找（包進收合後多一層 details.lim-fold）
+    var lv = function (e) { return !!(e && limShownIn(e, ".pf5-fold")); };
     function pick(lab) {
       var c = Array.prototype.find.call(tab.querySelectorAll(".prof-inst .chip"), function (x) { return x.textContent === lab; });
       if (c) { c.click(); return true; }
@@ -82,7 +89,7 @@ PROF_STAGE = r"""
         var done = sec && ((sec.querySelector(".hf-peer-why") && sec.querySelectorAll("svg.hf-chart").length >= 2) || sec.querySelector(".hf-na-t") || sec.querySelector(".hf-na") || sec.querySelector(".muted"));   // 折線在 requestAnimationFrame 才畫
         if (!done && Date.now() - t1 < 10000) return setTimeout(wait, 100);
         X.views.push({ lab: want[k], picked: ok, sec: !!sec, title: sec ? sec.querySelector(".card-h h3").textContent : "",
-          warn: !!(sec && Array.prototype.some.call(sec.querySelectorAll(".hf-warn"), function (e) { return vis(e) && e.textContent.indexOf("不是 Form PF 的實際申報") >= 0; })),
+          warn: !!(sec && Array.prototype.some.call(sec.querySelectorAll(".hf-warn"), function (e) { return lv(e) && e.textContent.indexOf("不是 Form PF 的實際申報") >= 0; })),
           why: sec && sec.querySelector(".hf-peer-why") ? sec.querySelector(".hf-peer-why").textContent.slice(0, 60) : "",
           tiles: sec ? sec.querySelectorAll(".stat-tile").length : 0, paths: sec ? sec.querySelectorAll("svg.hf-chart path.hf-line").length : 0,
           link: !!(sec && sec.querySelector('a[href="#hfagg"]')), seen: !!(sec && vis(sec.querySelector(".hf-seen"))),
@@ -98,7 +105,7 @@ def probe(hash_, tab_id, ready, stage):
     p = BASE.replace('"#news"', f'"{hash_}"').replace('document.getElementById("tab-news")', f'document.getElementById("{tab_id}")')
     p = p.replace(READY_OLD, f"var ready = {ready};")
     p = p.replace("hidden: tab ? tab.hidden : null", "hidden: tab ? tab.hidden : null, hfx: window.__hfx || {}")
-    return p.replace(POLL_OLD, "if (ready || Date.now() - t0 > 20000) setTimeout(stage, 300); else setTimeout(poll, 100);\n  }" + stage)
+    return with_lim(p).replace(POLL_OLD, "if (ready || Date.now() - t0 > 20000) setTimeout(stage, 300); else setTimeout(poll, 100);\n  }" + stage)
 
 
 PROBE_COT = probe("#hfagg", "tab-cot", 'tab && !tab.hidden && document.getElementById("hfagg") && document.getElementById("hfagg").querySelector(".hf-rows, .hf-na")', COT_STAGE)
@@ -144,26 +151,26 @@ def judge_cot(res):
             continue
         if m == "commodity":
             if r["nums"] or r["pct"] or r["svgs"] or not r["cftc"] or not any("沒有單獨的商品欄" in w for w in r["warn"]):
-                f.append(f"商品列應該沒有百分比數字與折線、要常駐「沒有單獨的商品欄」並連到 CFTC：{r}")
+                f.append(f"商品列應該沒有百分比數字與折線、要有「沒有單獨的商品欄」（收在預設關閉的限制點開處）並連到 CFTC：{r}")
             continue
         if not r["nums"] or not any("%" in t for t in r["nums"]) or r["paths"] < 1 or r["seen"] < 30:
             f.append(f"{m} 列缺數值／折線／看到什麼：{r}")
         if m in ("equity", "bonds", "fx", "other", "ird") and (r["paths"] < 2 or sum("%" in t for t in r["nums"]) < 3):
             f.append(f"{m} 列應有多／空／淨三個數與兩條線：{r}")
     if rows.get("other") and not any("不是商品" in w for w in rows["other"]["warn"]):
-        f.append("「其他」列沒有常駐「不是商品」")
+        f.append("「其他」列沒有「不是商品」（要收在預設關閉的限制點開處、點開看得到）")
     if rows.get("cash") and not any("2013Q2" in w for w in rows["cash"]["warn"]):
         f.append("現金列沒有寫出缺值的 2013Q2")
     lim = X.get("limits") or ""
     for k in ("合計不是任何一家", "合格對沖基金", "5 億美元", "名目曝險不是風險", "落後兩季", "修訂", "不能互相加減"):
         if k not in lim:
-            f.append(f"常駐限制少了「{k}」")
+            f.append(f"限制（預設關閉的「先看限制」點開處）少了「{k}」")
     if not X.get("fedStop"):
-        f.append("聯準會那段沒有常駐「已停止更新」")
+        f.append("聯準會那段沒有「已停止更新」（要收在預設關閉的限制點開處、點開看得到）")
     if X.get("strat") != 9 or X.get("size") != 3 or X.get("coh") != 11 or (X.get("fedRows") or 0) < 10:
         f.append(f"表格列數：策略 {X.get('strat')}／規模 {X.get('size')}／歸群 {X.get('coh')}／聯準會 {X.get('fedRows')}")
     if not X.get("cohNote"):
-        f.append("歸群表沒有常駐「不是 Form PF 的實際申報」")
+        f.append("歸群表沒有「不是 Form PF 的實際申報」（要收在預設關閉的限制點開處、點開看得到）")
     if (X.get("partsPaths") or 0) < 12:
         f.append(f"債市三類＋公債、股票現貨／衍生品點開後的折線只有 {X.get('partsPaths')} 條")
     return f

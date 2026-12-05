@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """網頁測試（2026-11-27，規格 M）：機構檔案分頁的「五大市場：比例、走勢與標的」卡（web/js/26-five.js）在 file／http、390／1280、亮／暗下：
 沒有 JS 錯誤、沒有橫向捲動、對比足夠；focus 五家都切過：每家都有這張卡，在「一句話看懂」之後、「13F 持股明細」之前；
-限制（不同來源分母不同、13F 只有美國上市的多頭、N-PORT 只是公開基金）常駐、不在點開裡；五列（股市、債市、匯市、商品、現金）每列都有數值與分母，
+限制（不同來源分母不同、13F 只有美國上市的多頭、N-PORT 只是公開基金）收在預設關閉的「讀這些數字要知道」點開處、點開後看得到（2026-12-05 起；改前常駐）；五列（股市、債市、匯市、商品、現金）每列都有數值與分母，
 而且至少一張 SVG 折線或明確的「沒有公開資料」；點「看標的」會出現表格（13F 明細；N-PORT 三家另有基金多空表；波克夏另有資產負債表逐年表）。
 量對比與橫捲時停在 AQR、五列的標的都打開。探針沿用 tests/test_news_tab.py。
 
@@ -18,6 +18,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_news_tab as T     # noqa: E402
+from limfold_js import with_lim     # noqa: E402
 import test_prof_simple as PS  # noqa: E402    （只借 expect()：從 JSON 算每家每格的期望；它在 import 時不動探針）
 
 READY = ('var tab = document.getElementById("tab-profiles");\n'
@@ -62,7 +63,9 @@ VIEWS = r"""
       var pre = card && card.querySelector(".five-premise");
       var X = { lab: lab, titles: titles, card: !!card, beforeFold: !!(card && fold && (card.compareDocumentPosition(fold) & 4)), foldClosed: !!(fold && !fold.open),
         rows: card ? Array.prototype.map.call(card.querySelectorAll(".five-row[data-mk]"), rowInfo) : [],
-        premise: !!(pre && !pre.closest("details") && pre.getClientRects().length && /13F 只有美國上市的多頭/.test(pre.textContent)),
+        // 2026-12-05 擁有者「橘色的東西都先隱藏」：限制框改收在預設關閉的 details.lim-fold（摘要「讀這些數字要知道」）、外面沒有別的收合、點開看得到；
+        // 改前：!pre.closest("details") && pre.getClientRects().length（常駐）。句子照舊逐條查
+        premise: !!(pre && limShown(pre) && limFold(pre).firstElementChild.textContent === "讀這些數字要知道" && /13F 只有美國上市的多頭/.test(pre.textContent)),
         preNp: !!(pre && /N-PORT 只是/.test(pre.textContent)), preDen: !!(pre && /分母不同/.test(pre.textContent)), preEtf: !!(pre && /Form PF 不公開/.test(pre.textContent)),
         nsrc: card ? card.querySelectorAll(".pf5-srcs > li").length : 0,      // 規格 T2：改前數 .pf5-srcline 裡的「——」；來源列改成每個來源一行（ul.pf5-srcs > li）
         prov: card ? card.querySelectorAll(".five-row[data-mk] .mix-prov").length : 0,
@@ -103,6 +106,7 @@ T.PROBE = (T.PROBE.replace('"#news"', '"#profiles"')
            .replace('var tab = document.getElementById("tab-news");\n    var ready = tab && !tab.hidden && (tab.querySelector(".ne-event") || tab.querySelector(".ne-notes") || tab.querySelector(".empty:not(.loading)"));', READY)
            .replace("if (ready || Date.now() - t0 > 15000) setTimeout(finish, 300); else setTimeout(poll, 100);\n  }",
                     "if (ready || Date.now() - t0 > 20000) setTimeout(views, 300); else setTimeout(poll, 100);\n  }" + VIEWS))
+T.PROBE = with_lim(T.PROBE)
 assert "tab-news" not in T.PROBE and "__five" in T.PROBE, "探針替換失敗（test_news_tab.py 的探針改過了？）"
 _judge = T.judge
 
@@ -137,9 +141,9 @@ def make_judge(P, E):
                     bad.append(f"主卡 {t}、在收合區之前 {x.get('beforeFold')}、收合區關著 {x.get('foldClosed')}")
                 pe = e["premise"]
                 if not x["premise"] or x.get("preNp") != pe["nport"] or x.get("preDen") != pe["den"] or x.get("nsrc") != len(e["srcs"]):
-                    bad.append(f"限制沒有常駐或句子不對（N-PORT {x.get('preNp')}／應 {pe['nport']}、分母不同 {x.get('preDen')}／應 {pe['den']}、來源列 {x.get('nsrc')} 條／JSON {len(e['srcs'])} 個）")
+                    bad.append(f"限制沒有收在預設關閉的「讀這些數字要知道」點開處、點開看不到或句子不對（N-PORT {x.get('preNp')}／應 {pe['nport']}、分母不同 {x.get('preDen')}／應 {pe['den']}、來源列 {x.get('nsrc')} 條／JSON {len(e['srcs'])} 個）")
                 # 規格 T2：改前 gapInDetails（每個類別段裡常駐一段「13F 只看得到 ETF 形式…」，不能藏在點開裡；規格 T 之後那段已不存在，斷言空轉）。
-                # 改後：那句限制收成限制框裡的一句（「…真正的債券、期貨、外匯遠期與交換沒有公開資料（Form PF 不公開）」）；13F 有股市以外的類別看得到的機構，限制框（常駐，x["premise"] 已檢查不在 <details> 裡）要有它
+                # 改後：那句限制收成限制框裡的一句（「…真正的債券、期貨、外匯遠期與交換沒有公開資料（Form PF 不公開）」）；13F 有股市以外的類別看得到的機構，限制框（2026-12-05 起收在預設關閉的 lim-fold，x["premise"] 已檢查點開看得到）要有它
                 if x.get("preEtf") != (pe["f13"] and pe["etf"]):
                     bad.append(f"限制框的「Form PF 不公開」那句 {x.get('preEtf')}（13F 有股市以外的類別看得到：{pe['etf']}）")
                 mks = [r["mk"] for r in x["rows"]]
