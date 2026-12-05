@@ -78,7 +78,9 @@ STAGE = r"""
       o.seen = Array.prototype.filter.call(root.querySelectorAll(".it-seen"), vis).map(function (e) { return e.textContent.length; });
       o.post = vis(root.querySelector(".it-post"));
       o.cases = root.querySelectorAll(".it-case").length;
-      o.effect = vis(root.querySelector(".it-effect")) ? root.querySelector(".it-effect").textContent : "";
+      // 2026-12-05 第二輪：效果大小（.it-effect）是橘色框，也收進預設關閉的 details.lim-fold（摘要＝框文字前 14 字加「…」）、點開看得到；改前 vis(effect)＝常駐
+      var eff = root.querySelector(".it-effect");
+      o.effect = eff && limShown(eff) ? eff.textContent : "";
       o.v1 = Array.prototype.filter.call(root.querySelectorAll(".it-v1"), vis).length;
       var bx = root.querySelector("table.it-tab-bx");
       o.extRows = bx ? bx.querySelectorAll("tbody tr").length : 0;

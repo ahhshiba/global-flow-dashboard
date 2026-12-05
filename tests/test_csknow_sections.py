@@ -24,7 +24,7 @@ OPEN = (
     '    var persistInDetails = tab ? Array.prototype.filter.call(tab.querySelectorAll(".ck-persist"), function (e) { return e.classList.contains("cs-warn") ? !limShown(e) : (!!e.closest("details") || !e.getClientRects().length); }).length : 0;\n'
     '    var out')
 EXTRA = ("hidden: sc ? sc.hidden : null, steps: q('.ck-chain > .ck-step'), insts: q('.ck-go-prof'), moved: q('.ck-moved'), "
-         "xr: q('.ck-xi'), mis: q('.ck-mis'), persist: q('.ck-persist'), persistInDetails: persistInDetails, quality: q('.ck-q'), "
+         "xr: q('.ck-xi'), mis: q('.ck-mis'), misLim: tab ? Array.prototype.filter.call(tab.querySelectorAll('.ck-mis'), limShown).length : 0, persist: q('.ck-persist'), persistInDetails: persistInDetails, quality: q('.ck-q'), "
          "hyp: q('.ck-hyp li'), chart: q('.ck-chart svg path'), mkt: q('.ck-mkt tbody tr'), "
          "title: (function () { var x = document.querySelector('#tab-scenario .ces-body > .card h3'); return x ? x.textContent : null; })()")
 T.PROBE = (T.PROBE.replace('"#news"', '"#casestudy"')
@@ -52,6 +52,9 @@ def judge(res):
         f.append(f"超額報酬拆解清單應有 6 項（{res.get('xr')}）")
     if res.get("mis") != 1:
         f.append("沒有「常見誤解」小框")
+    # 2026-12-05 第二輪：「常見誤解」是橘色框（.ck-mis），也收進預設關閉的 details.lim-fold（摘要＝框文字前 14 字加「…」，小標太長不當摘要）、點開看得到
+    if res.get("mis") and res.get("misLim") != res.get("mis"):
+        f.append(f"「常見誤解」小框沒有收在預設關閉、摘要正確的 lim-fold 裡，或點開後看不到（{res.get('misLim')}／{res.get('mis')}）")
     if res.get("persist", 0) < 3 or res.get("persistInDetails"):     # 2026-11-23：策略檔案那一則常駐說明搬到機構檔案分頁（.prof-limits），這裡剩 3 則
         f.append(f"限制說明要收在預設關閉的限制點開處、點開看得到（共 {res.get('persist')} 則、不合的 {res.get('persistInDetails')} 則）")
     if res.get("quality", 0) < 50:

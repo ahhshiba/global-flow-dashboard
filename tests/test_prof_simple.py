@@ -10,7 +10,7 @@ docs/data/profiles.json、holdings_<機構>.json、nport.json 算，不從頁面
     最新值文字和 JSON 原值經 fivePct 後完全相等（不是子字串）。總覽的數字同樣比對。13F 格序列最後一點就是最新一期時，圖上最後一點的標籤＝最新值。
   - 「看不到」清單雙向比對（期望集合 == 頁面集合，整類看不到與部分來源看不到分開比）。
   - 選擇權：持股明細檔逐期 PUT／CALL 全為 0 → 沒有這一段；最新一期為 0 → 只有一行、沒有圖；其餘有圖也有「看到什麼」（文字由這支程式重算）。
-  - 讀圖說明、.pf5-late 常駐（不在任何 <details> 裡）；限制框（橘色）2026-12-05 起收在預設關閉的「讀這些數字要知道」點開處，點開後逐句照查；有資產負債表的機構主卡有「帳面成本」那句；N-PORT ≤ 2 檔的機構主卡寫出基金名稱；
+  - 讀圖說明常駐（不在任何 <details> 裡）；.pf5-late（橘色）2026-12-05 第二輪起收在預設關閉的 lim-fold、點開看得到；限制框（橘色）2026-12-05 起收在預設關閉的「讀這些數字要知道」點開處，點開後逐句照查；有資產負債表的機構主卡有「帳面成本」那句；N-PORT ≤ 2 檔的機構主卡寫出基金名稱；
     N-PORT 資料檔 limits 的「子顧問…」那句提到這家才出現（延後載入，載到才補）；13F 有股市以外類別的機構有「Form PF 不公開」。
   - N-PORT 折線的淨與多方 stroke 不同；序列最後一季晚於最新值的機構（Man）每個 N-PORT 格有 .pf5-late，而且最後一點不連線。
   - 主卡沒有「$0K」「。；」「〈完整日期〉 年底）」「每一期都是 0%」。
@@ -74,8 +74,9 @@ VIEWS = r"""
     X.inst = card.dataset.inst;
     X.chipsTop = chips ? Math.round(chips.getBoundingClientRect().top - tr.top) : -1;
     X.chipsFirst = !!(chips && (chips.compareDocumentPosition(card) & 4));
-    var aud = tab.querySelector(":scope > .aud-bar");
-    X.aud = aud ? { lines: aud.querySelectorAll("p").length, inDet: !!aud.closest("details"), fail: /不符 \d/.test(aud.textContent), afterChips: !!(chips && aud.previousElementSibling === chips), text: aud.textContent } : null;
+    // 2026-12-05 第二輪：有不符時一行版是橘色（.aud-warn），收進預設關閉的 details.lim-fold（摘要寫出筆數）；那時改查「收在 lim-fold、點開看得到」，位置以那個收合計
+    var aud = tab.querySelector(":scope > .aud-bar, :scope > details.lim-fold > .aud-bar"), audBox = aud ? (limFold(aud) || aud) : null;
+    X.aud = aud ? { lines: aud.querySelectorAll("p").length, inDet: aud.classList.contains("aud-warn") ? !limShown(aud) : !!aud.closest("details"), fail: /不符 \d/.test(aud.textContent), afterChips: !!(chips && audBox.previousElementSibling === chips), text: aud.textContent } : null;
     X.fold = fold ? { open: fold.open, cards: fold.querySelectorAll(".card").length, sum: fold.querySelector("summary").textContent } : null;
     X.cardsClosed = tab.querySelectorAll(".card").length;
     X.title = card.querySelector(".card-h h3").textContent;
@@ -102,7 +103,8 @@ VIEWS = r"""
           dash: Array.prototype.map.call(ps, function (p) { return getComputedStyle(p).strokeDasharray; }),
           lastM: Array.prototype.every.call(ps, function (p) { return /M[^LM]*$/.test(p.getAttribute("d") || ""); }),
           labs: each(c, "svg.five-svg circle title", function (t) { return t.textContent; }).slice(-1)[0] || "",
-          late: late ? { text: late.textContent, shown: shown(late) } : null }; }),
+          // 2026-12-05 第二輪：.pf5-late 是橘色，收進預設關閉的 details.lim-fold（摘要＝前 14 字加「…」）、點開看得到；改前 shown(late)＝常駐
+          late: late ? { text: late.textContent, shown: limShown(late) } : null }; }),
       minis: each(s, ".pf5-minis > .pf5-mini", function (p) { return { kind: p.dataset.kind, why: p.dataset.why, val: txt(p.querySelector(".pf5-lv")), text: txt(p), svg: p.querySelectorAll("svg").length }; }) }; });
     var miss = card.querySelector(".pf5-miss");
     X.miss = miss ? { sum: miss.querySelector("summary").textContent, full: each(miss, 'li[data-miss="full"]', function (l) { return l.dataset.mk; }),

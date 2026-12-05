@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """網頁測試（2026-11-26，規格 K）：數字稽核橫條（web/js/76-audit.js）。
-機構檔案（#profiles）與熱錢部位（#cot）兩個分頁，在 file／http、390／1280、亮／暗下：沒有 JS 錯誤、橫條常駐在分頁最上面（不在點開裡）、
+機構檔案（#profiles）與熱錢部位（#cot）兩個分頁，在 file／http、390／1280、亮／暗下：沒有 JS 錯誤、橫條在分頁最上面（沒有不符時常駐；有不符時是橘色，2026-12-05 起收在預設關閉的 lim-fold、摘要寫出筆數、點開看得到）、
 橫條上的筆數（N、通過、不符、無法驗證）＝ data/audit/site.json 的 by_tab、不符 > 0 時用警示色、明細點得開而且有列、有 CSV 連結、
 機構檔案每家有「數字稽核（這家機構）」一段且筆數＝by_inst、沒有橫向捲動、文字對比足夠。探針與判讀沿用 tests/test_news_tab.py。
 
@@ -15,6 +15,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_news_tab as T     # noqa: E402
+from limfold_js import with_lim     # noqa: E402
 
 TABS = ("profiles", "cot", "infer")
 _ORIG_JUDGE = T.judge
@@ -29,11 +30,15 @@ EXTRA = r"""
     var m = t.match(/這一頁 (\d+) 個數字.*?通過 (\d+)、不符 (\d+)、待人工核對 (\d+)、無法驗證 (\d+)/);
     out.nums = m ? [+m[1], +m[2], +m[3], +m[4], +m[5]] : null;
     out.warn = b.classList.contains("aud-warn");
-    out.inDetails = !!b.closest("details");
+    // 2026-12-05 第二輪（擁有者「橘色的東西都先隱藏」）：有不符時橫條是橘色，收進預設關閉的 details.lim-fold，摘要直接寫出筆數；
+    // 那時改查「收在 lim-fold、預設關閉、外面沒有別的收合、點開看得到」，位置以那個收合計。沒有不符時照舊常駐、不在任何 <details> 裡
+    var fold = limFold(b);
+    out.label = fold ? fold.firstElementChild.textContent : null;
+    out.inDetails = out.warn ? !limShown(b) : !!b.closest("details");
     out.visible = !!b.getClientRects().length;
-    var first = tab.firstElementChild, idx = Array.prototype.indexOf.call(tab.children, b);
+    var box = fold || b, idx = Array.prototype.indexOf.call(tab.children, box);
     // 規格 T：機構檔案的稽核一行緊接在機構選擇列（.prof-inst）後面＝第 3 個子元素。改前：idx ≤ 1
-    out.top = idx >= 0 && (idx <= 1 || (idx === 2 && !!b.previousElementSibling && b.previousElementSibling.classList.contains("prof-inst")));
+    out.top = idx >= 0 && (idx <= 1 || (idx === 2 && !!box.previousElementSibling && box.previousElementSibling.classList.contains("prof-inst")));
     var full = tab.querySelector(".aud-bar.aud-full") || b;     // 規格 T：明細、CSV、看到什麼在收合區裡的完整橫條；其他分頁就是頂端那條
     out.rows = full.querySelectorAll("table.aud-tbl tbody tr").length;
     out.csv = !!full.querySelector('a[href$="audit_checks.csv"], a[href$="audit_checks_public.csv"]');
@@ -64,7 +69,7 @@ def make_probe(tab):
     p = p.replace("tables: tab ? tab.querySelectorAll(\"table\").length : 0,", "tables: tab ? tab.querySelectorAll(\"table\").length : 0, aud: audInfo(tab),")
     if "aud: audInfo(tab)" not in p or "audOpen(tab);" not in p:
         raise SystemExit("探針替換失敗（finish）")
-    return p
+    return with_lim(p)
 
 
 def make_judge(tab, A):
@@ -84,7 +89,10 @@ def make_judge(tab, A):
         if a.get("warn") != (want["fail"] > 0):
             f.append(f"警示色 {a.get('warn')}（不符 {want['fail']}）")
         if a.get("inDetails") or not a.get("visible") or not a.get("top"):
-            f.append("橫條不是常駐在分頁最上面")
+            f.append("橫條不在分頁最上面，或有不符時沒有收在預設關閉、摘要正確的 lim-fold 裡、點開看不到" if want["fail"] > 0 else "橫條不是常駐在分頁最上面")
+        want_label = f"數字稽核：{want['n']:,} 個數字裡有 {want['fail']:,} 個不符" if want["fail"] > 0 else None
+        if a.get("label") != want_label:
+            f.append(f"收合摘要「{a.get('label')}」≠「{want_label}」")
         if (want["fail"] + want.get("review", 0) + want["unverifiable"]) and not a.get("rows"):
             f.append("明細點開後沒有列")
         if not a.get("csv"):

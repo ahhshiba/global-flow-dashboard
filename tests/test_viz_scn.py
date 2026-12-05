@@ -3,7 +3,7 @@
 每張新圖（用 data-viz 屬性定位）在 file／http × 390／1280 × 亮／暗下檢查：
   存在、SVG 標記數量有下限、≥ 2 個系列有圖例、有「怎麼讀」「看到什麼」與「看數字」（點開前後原表列數一樣、等於資料裡的筆數）、
   滑過（pointermove）與鍵盤聚焦都會出現含數字的提示框、沒有 JS 錯誤、390px 整頁不橫捲、圖裡圖外的文字對比 ≥ 4.5、
-  原本常駐的限制／可信度／說明不在 <details> 裡。
+  原本常駐的說明不在 <details> 裡；橘色的範圍說明（.rg-note）與「先看這個」（.fc-banner）2026-12-05 起收在預設關閉的 lim-fold 裡、點開後看得到。
 探針沿用 tests/test_news_tab.py 的做法（注入 <head>、--dump-dom、讀 <pre id="__probe">）。圖的數字與表對得上由 JSON 逐筆比對（見 expected_points）。
 
 用法：python3 tests/test_viz_scn.py [--root 專案根目錄]（先 python3 gfd.py build && python3 gfd.py build --public）
@@ -22,6 +22,7 @@ import threading
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_news_tab as T     # noqa: E402
+from limfold_js import with_lim     # noqa: E402
 
 WIDTHS = (390, 1280)
 THEMES = ("light", "dark")
@@ -42,6 +43,9 @@ KEEP = {
     "fc-cred": [".fc-banner", ".card-sub"], "fc-live": [".card-sub"], "fc-fill": [".card-sub", "p.note"], "fc-recent": [".card-sub"],
     "pb-fdr": ["p.note", ".card-sub"],
 }
+# 2026-12-05 擁有者「橘色的東西都先隱藏」：KEEP 裡這幾個是橘色框（.sc-banner.t-meh），改成要收在預設關閉的 details.lim-fold 裡、
+# 摘要正確、外面沒有別的 <details>、點開後看得到（web/js/89-limfold.js；規則見 tests/limfold_js.py）
+LIMKEEP = [".rg-note", ".fc-banner"]
 
 PROBE = r"""<script>
 (function () {
@@ -54,7 +58,7 @@ PROBE = r"""<script>
   try { localStorage.clear(); } catch (e) {}
   try { history.replaceState(null, "", "#__VIEW__"); } catch (e) { location.hash = "#__VIEW__"; }
   document.addEventListener("DOMContentLoaded", function () { document.documentElement.classList.remove("gfd-locked"); });
-  var IDS = __IDS__, ROWSEL = __ROWSEL__, KEEP = __KEEP__;
+  var IDS = __IDS__, ROWSEL = __ROWSEL__, KEEP = __KEEP__, LIMKEEP = __LIMKEEP__;
   function lum(c) {
     var m = c.match(/rgba?\(([^)]+)\)/); if (!m) return null;
     var p = m[1].split(",").map(function (x) { return parseFloat(x); });
@@ -100,7 +104,10 @@ PROBE = r"""<script>
     (KEEP[id] || []).forEach(function (s) {
       var els = card ? card.querySelectorAll(s) : [];
       if (!els.length) { o.keepBad.push(s + "（找不到）"); return; }
-      Array.prototype.forEach.call(els, function (e) { if (e.closest("details")) o.keepBad.push(s + "（在 <details> 裡）"); });
+      Array.prototype.forEach.call(els, function (e) {
+        if (LIMKEEP.indexOf(s) >= 0) { if (!limShown(e)) o.keepBad.push(s + "（橘色框沒有收在預設關閉、摘要正確的 lim-fold 裡，或點開後看不到）"); }
+        else if (e.closest("details")) o.keepBad.push(s + "（在 <details> 裡）");
+      });
     });
     // 滑過與聚焦都要出現含數字的提示框
     var tip = document.getElementById("tip");
@@ -168,7 +175,7 @@ PROBE = r"""<script>
 
 
 def build_probe(view):
-    return (PROBE.replace("__VIEW__", view).replace("__IDS__", json.dumps(VIEWS[view])).replace("__ROWSEL__", json.dumps(ROWSEL))
+    return (with_lim(PROBE).replace("__VIEW__", view).replace("__LIMKEEP__", json.dumps(LIMKEEP)).replace("__IDS__", json.dumps(VIEWS[view])).replace("__ROWSEL__", json.dumps(ROWSEL))
             .replace("__KEEP__", json.dumps(KEEP)).replace("__MIN__", str(MIN_TEXT)))
 
 

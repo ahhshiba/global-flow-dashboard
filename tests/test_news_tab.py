@@ -26,6 +26,9 @@ import sys
 import tempfile
 import threading
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from limfold_js import with_lim     # noqa: E402
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WIDTHS = (390, 1280)
 THEMES = ("light", "dark")
@@ -130,12 +133,21 @@ NEWS_HISTORY_PATCH = (
 )
 
 
+# 2026-12-05：最上面的限制說明（.ne-notes，橘色）收在預設關閉的 details.lim-fold 裡（web/js/89-limfold.js）：
+# 收合、預設關閉、摘要對、外面沒有別的 <details>、點開後看得到（規則見 tests/limfold_js.py）。只有這支自己的探針檢查（別的測試借用探針時不加）
+NOTES_LIM_PATCH = (
+    '      cards: tab ? tab.querySelectorAll(".ne-event").length : 0, notes: tab ? !!tab.querySelector(".ne-notes") : false,',
+    '      cards: tab ? tab.querySelectorAll(".ne-event").length : 0, notes: tab ? !!tab.querySelector(".ne-notes") : false,\n'
+    '      notesLim: (function () { var n = tab && tab.querySelector(".ne-notes"); return n ? limShown(n) : null; })(),',
+)
+
+
 def news_probe(probe):
-    for a, b in NEWS_HISTORY_PATCH:
+    for a, b in NEWS_HISTORY_PATCH + (NOTES_LIM_PATCH,):
         if probe.count(a) != 1:
-            raise SystemExit("探針加「過去的時事」那段失敗（PROBE 改過了？）")
+            raise SystemExit("探針加「過去的時事」與限制收合那段失敗（PROBE 改過了？）")
         probe = probe.replace(a, b)
-    return probe
+    return with_lim(probe)
 
 
 def find_chrome():
@@ -187,6 +199,8 @@ def judge(res, want_days=0):
         fails.append("時事分頁沒有顯示（#news 沒有打開）")
     if not res["notes"] or res["text"] < 200:
         fails.append(f"時事分頁內容沒有畫出來（限制說明 {res['notes']}、文字 {res['text']} 字）")
+    if "notesLim" in res and res["notesLim"] is not True:
+        fails.append(f"最上面的限制說明（.ne-notes）沒有收在預設關閉、摘要正確的 lim-fold 裡，或點開後看不到（{res['notesLim']}）")
     if res["sw"] > res["cw"] + 1:
         fails.append(f"整頁有橫向捲動（scrollWidth {res['sw']} > {res['cw']}）")
     if res["wide"]:
