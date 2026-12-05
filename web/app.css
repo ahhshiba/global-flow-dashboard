@@ -2423,3 +2423,10 @@ table.lng-win td, table.lng-win th { padding-left: 6px; padding-right: 6px; }
   .lng-detail { padding: 12px 8px 4px 10px; }
   .lng-ann-r { grid-template-columns: 2.8em minmax(0, 1fr) 7.6em; gap: 2px 6px; }
 }
+/* 橘色限制框先收起來（web/js/89-limfold.js，2026-12-05） */
+details.lim-fold { margin: 0 0 12px; font-size: 13px; }
+details.lim-fold > summary { cursor: pointer; width: fit-content; color: var(--muted); padding: 2px 0; }
+details.lim-fold > summary:hover { color: var(--ink-2); }
+details.lim-fold[open] > summary { margin-bottom: 6px; }
+details.lim-fold > .cs-warn, details.lim-fold > .ces-warn, details.lim-fold > .ne-notes, details.lim-fold > .lng-limits { margin-top: 0; }
+@media (max-width: 720px) { details.lim-fold > summary { padding: 6px 0; } }
