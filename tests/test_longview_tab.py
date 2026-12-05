@@ -83,11 +83,13 @@ PROBE = r"""<script>
     return lum(getComputedStyle(document.body).backgroundColor).L;
   }
   function ratio(a, b) { var x = Math.max(a, b), y = Math.min(a, b); return (x + 0.05) / (y + 0.05); }
-  function waitFor(name, cond, cb) {
+  function waitFor(name, cond, cb0) {
     var t1 = Date.now(), nudged = false;
+    var cb = function () { try { cb0(); } catch (e) { errs.push("probe（" + name + " 之後）: " + e.message); finish(); } };   // 探針自己出錯也要交出結果
     (function w() {
       var ok = false; try { ok = !!cond(); } catch (e) { ok = false; }
       if (ok) return setTimeout(cb, 30);
+      if (Date.now() - T0 > 25500) { out.timeouts.push(name + "（總時間用完）"); out.cut = out.cut || name; return finish(); }   // 虛擬時間預算 30 秒：用完前把量到的交出來
       var el = Date.now() - t1;
       if (el > 6000) { out.timeouts.push(name); return cb(); }
       if (el > 1200 && !nudged) {
@@ -296,7 +298,8 @@ PROBE = r"""<script>
       ptr(h, "pointermove", clientXOf(pn, monthX(pn, i)));
       waitFor("hover", function () { return heads("tw")[0].m === CFG.months[i]; }, function () {
         out.hover = { markets: heads("markets"), tw: heads("tw"), xm: xpos("markets"), xt: xpos("tw") };
-        ptr(h, "pointerleave", clientXOf(pn, monthX(pn, i)));
+        var pn2 = panels("markets")[0];      // 等待中可能補畫過（舊的元素已經不在頁面上）：重新找
+        ptr(hitOf(pn2), "pointerleave", clientXOf(pn2, monthX(pn2, i)));
         waitFor("hover-off", function () { return /^最新/.test(heads("tw")[0].m); }, function () {
           out.hoverOff = { markets: heads("markets"), tw: heads("tw"), xm: xpos("markets"), xt: xpos("tw") };
           // ③ 外資那張圖：年度估計那幾年與年度估計之後沒有資料的月份
@@ -450,7 +453,10 @@ PROBE = r"""<script>
     next();
   }];
   if (CFG.sched) steps = [steps[0]];
+  var finished = false;
   function finish() {
+    if (finished) return;
+    finished = true;
     out.errs = errs;
     var pre = document.createElement("pre"); pre.id = "__probe"; pre.textContent = JSON.stringify(out);
     document.body.appendChild(pre);
@@ -1368,7 +1374,7 @@ def sched_case(weeks, done_id, week, offset):
 
 
 def make_decoupled_site(site):
-    """事件的「60 日內」一組數字全改成和「到谷底」不同，欄位互換、取錯欄才看得出來。"""
+    """事件的「60 日內」一組數字全改成和「到谷底」不同，欄位互換、取錯欄才看得出來；另外讓一條主線早一個月結束。"""
     s_ = copy.deepcopy(site)
     for e in s_["events"]["list"]:
         for src in (e, e.get("tw") or {}):
@@ -1381,6 +1387,15 @@ def make_decoupled_site(site):
                     w[k] = round(w[k] * 0.5 + 0.1, 2)
             if w.get("low_date"):
                 w["low_date"], w["day"] = e["date"], 1
+    # 主線最後一個月不同：把商品的主線（布蘭特）最後一個月拿掉，標題列「最新 YYYY-MM」要用它自己最後有值的月份
+    for m in s_["markets"]:
+        if m["id"] == "commodity":
+            s0 = m["series"][0]
+            s0["values"][-1] = None
+            if s0.get("index"):
+                s0["index"][-1] = None
+            s0["last"] = s_["months"][-2]
+            s0["n"] -= 1
     return s_
 
 
