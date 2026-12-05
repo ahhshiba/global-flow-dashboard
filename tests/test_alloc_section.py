@@ -107,7 +107,7 @@ def judge(res):
     if M.get("cross") != N_INST:
         f.append(f"跨機構總表 {M.get('cross')} 列（應 {N_INST}）")
     if not M.get("premise"):
-        f.append("跨機構總表的事實前提沒有常駐（或缺 Form PF）")
+        f.append("跨機構總表的事實前提沒有收在預設關閉的「事實前提」點開處、點開看不到（或缺 Form PF）")
     if not M.get("crossAfterCrash"):
         f.append("跨機構總表沒有在科技股大跌卡之後")
     I = M.get("insts") or []
