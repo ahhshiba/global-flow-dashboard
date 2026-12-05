@@ -57,7 +57,8 @@ EVENTS_TOML = KNOW / "long_events.toml"
 SCHEDULE_TOML = KNOW / "long_schedule.toml"
 ANNUAL_TOML = KNOW / "tw_foreign_annual.toml"
 UA = "Mozilla/5.0 (X11; Linux x86_64)"      # 一般瀏覽器短字串：不帶專案名稱或任何人的聯絡資訊
-OFFLINE_ENV = "GFD_LONGVIEW_OFFLINE"
+OFFLINE_ENV = "GFD_LONGVIEW_OFFLINE"       # 設成 1 就完全不連網（空字串或 0＝沒有設）
+SEAL_ENV = "GFD_SELFTEST_SEALED"           # 自我測試封閉中（別的模組的自我測試會設；子行程也繼承）：一律不連網
 TPE = dt.timezone(dt.timedelta(hours=8))
 
 # ───────────────────────── 規則常數（規則文字由這些常數產生，不另外手打） ─────────────────────────
@@ -164,7 +165,7 @@ SRC = dict(
               name="世界銀行 Pink Sheet 商品月均價（CMO-Historical-Data-Monthly.xlsx）"),
     mof_all=dict(file="mof_jgbcme_all.csv", kind="mof", url=MOF_ALL, max_age_h=24 * 5, stale_h=24 * 45, min_rows=5000,
                  name="日本財務省 國債金利情報（歷史檔，10 年期）"),
-    mof_cur=dict(file="mof_jgbcme.csv", kind="mof", url=MOF_CUR, max_age_h=24 * 5, stale_h=None, min_rows=1, optional=True,
+    mof_cur=dict(file="mof_jgbcme.csv", kind="mof", url=MOF_CUR, max_age_h=24 * 5, stale_h=None, min_rows=1, optional=True, rolling=True,
                  name="日本財務省 國債金利情報（當月檔，10 年期）"),
 )
 RETRY_H = 20                  # 某個來源抓失敗後，幾小時內不再試（同一天重跑 analyze 不重複打）
@@ -173,6 +174,10 @@ STALE_DAYS_ACWI = 10          # MSCI ACWI 日線最後一筆距今超過幾天 �
 STALE_DAYS_CASCADE = 16       # 系統既有日線（每週更新一次）最後一筆距今超過幾天 → 寫進 quality.warnings
 FETCH_TIMEOUT = 30            # 單次請求逾時（秒）
 FETCH_BUDGET = 150            # 一次更新最多花幾秒；超過就停，剩下的來源下次再更新（排程不會被拖住）
+SHRINK_MAX = 0.02             # 央行／世界銀行／Pink Sheet／日本財務省：新回應的筆數最多可以比舊快取少這個比例，再少就不取代舊快取
+YH_OVERLAP_MAX = 0.05         # Yahoo：新舊回應都有的日期，收盤差超過這個比例 → 不取代舊快取（來源一個錯的收盤就會造出假的一段）
+YH_DONE_HOUR = 20             # Yahoo：最新報價時間已經是交易所當地（紐約）這個鐘點以後，那一天的日線列才當成已經收盤（美股 16:00 收盤後 4 小時）
+PINK_HOST = "worldbank.org"   # Pink Sheet 的檔案網址只認這個網域（含子網域）
 
 
 class FormatError(RuntimeError):
@@ -181,6 +186,10 @@ class FormatError(RuntimeError):
 
 class MissingCache(RuntimeError):
     """需要的原始快取不在（還沒連網抓過）。"""
+
+
+class Rejected(FormatError):
+    """新回應解析得出來，但比舊快取短、或數值可疑：不取代舊快取，而且要回報（build 會把它記進 SOFT_FAILS）。"""
 
 
 def r(v, nd=2):
@@ -490,7 +499,11 @@ def assign_weeks(ranked_ids, start, done):
 def parse_yahoo(body):
     """Yahoo chart（interval=1d）的原始回應 → (日期[], 收盤[], info)。日期＝交易所當地（紐約）日期；沒有收盤的列丟掉；
     日期在「回應裡最新報價時間 meta.regularMarketTime 那一天」（含）以後的列丟掉——那一天可能還沒收盤
-    （MSCI 指數在亞洲開盤後就有隔天的即時值，最後一列是即時報價不是收盤）；同一天多列留第一列。"""
+    （MSCI 指數在亞洲開盤後就有隔天的即時值，最後一列是即時報價不是收盤）；同一天多列留第一列。
+    例外（只丟還沒收盤的那一列，不多丟）：最新報價那一天的日線列（時間戳比最新報價早，不是即時報價那一列），如果那天是平日、
+    而且最新報價時間已經是當地 YH_DONE_HOUR 點以後，它就是那一天已經收完的收盤，留下。實例：台灣時間 12-04 中午抓（紐約 12-03 23:48），
+    回應最後兩列是 12-03 00:00 的 1091.75（12-03 的收盤，隔天再抓還是這個值）與 12-03 23:48 的 1089.35（亞洲開盤後的即時值）。
+    當地時間還早的時候分不出那一列是不是已經收盤（Yahoo 盤中也可能同時給日線列與即時列），照舊整天不用。"""
     try:
         d = json.loads(body.decode("utf-8"))
         res = (d.get("chart") or {}).get("result")
@@ -506,13 +519,19 @@ def parse_yahoo(body):
     except Exception as e:  # noqa: BLE001
         raise FormatError(f"Yahoo 回應的時區認不得：{e!r}") from None
     day = lambda t: dt.datetime.fromtimestamp(int(t), tz).date().isoformat()  # noqa: E731
-    cut = day(meta["regularMarketTime"]) if meta.get("regularMarketTime") else None
+    rmt = meta.get("regularMarketTime")
+    cut = day(rmt) if rmt else None
+    done = bool(rmt) and dt.datetime.fromtimestamp(int(rmt), tz).hour >= YH_DONE_HOUR and dt.date.fromisoformat(cut).weekday() < 5
     dates, closes = [], []
     for t, c in zip(ts, close):
         if c is None or not math.isfinite(float(c)) or float(c) <= 0:
             continue
         dd = day(t)
-        if (cut and dd >= cut) or (dates and dd <= dates[-1]):
+        if cut and dd == cut and done and int(t) < int(rmt):
+            pass                       # 最新報價那一天已經收完的日線列：留下（見上面的例外）
+        elif (cut and dd >= cut) or (dates and dd <= dates[-1]):
+            continue
+        if dates and dd <= dates[-1]:
             continue
         dates.append(dd)
         closes.append(float(c))
@@ -619,53 +638,127 @@ def _load_meta(cache):
 
 
 def _write_atomic(path, data):
+    """先寫暫存檔、落到磁碟（fsync）再改名。暫存檔名帶行程代號：排程和手動 --build 同時跑也不會寫到同一個暫存檔。"""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    if isinstance(data, bytes):
-        tmp.write_bytes(data)
-    else:
-        tmp.write_text(data, encoding="utf-8")
-    tmp.replace(path)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    try:
+        with open(tmp, "wb") as f:
+            f.write(data if isinstance(data, bytes) else data.encode("utf-8"))
+            f.flush()
+            os.fsync(f.fileno())
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)      # 改名成功後暫存檔已經不在；中途失敗就把它收掉
 
 
 def _save_meta(cache, meta):
     _write_atomic(pathlib.Path(cache) / "meta.json", json.dumps(meta, ensure_ascii=False, indent=1, sort_keys=True))
 
 
-def _validate(key, body, old=None):
-    """抓回來的內容要先解析得出來、而且不比舊快取短，才取代舊快取。不合格拋 FormatError。"""
+PINK_COLS = ("Crude oil, Brent", "Gold", "Copper")
+
+
+def _coverage(key, body):
+    """一份回應（或快取檔）→ {欄: (第一期, 最後一期, 筆數)}，給新舊比對用（期＝日期、月份或年份）。解析不了拋 FormatError。"""
+    spec = SRC[key]
+    span = lambda v: (min(v), max(v), len(v)) if v else None  # noqa: E731
+    if spec["kind"] == "yahoo":
+        return {"收盤": span(parse_yahoo(body)[0])}
+    if spec["kind"] == "wb":
+        return {spec["ind"]: span(parse_wb(body))}
+    if spec["kind"] == "cbc":
+        return {spec["col"]: span(cbc_col(parse_cbc(body)[0], spec["col"]))}
+    if spec["kind"] == "pink":
+        cols = parse_pink(body)
+        return {name: span(cols.get(name) or {}) for name in PINK_COLS}
+    return {"10 年期": span([d for d, _v in parse_mof(body)])}
+
+
+def _validate(key, body, old=None, floors=True):
+    """抓回來的內容要先解析得出來、筆數夠（floors；自我測試的合成資料比較短，會關掉這一項）、而且不比舊快取短，才取代舊快取。
+    不合格拋 FormatError；其中「解析得出來，但比舊快取短或數值可疑」拋 Rejected（要回報）。
+    舊快取自己解析不了（寫到一半、被截斷）就當成沒有舊快取——不可以因為舊檔壞了，把完好的新回應擋在外面。
+    和舊快取比（每一種來源都比）：起始期不能變晚、最後一期不能倒退、筆數不能變少（Yahoo 容許少 5 筆；其他容許少 SHRINK_MAX）。
+    當月檔（rolling）每個月換一份，只比最後一期。Yahoo 另外比數值：新舊都有的日期收盤差超過 YH_OVERLAP_MAX，
+    或舊快取最後一天之後新增的收盤裡有單日漲跌超過 EP_JUMP_WARN 的，都不取代（來源一個錯的收盤就會造出假的一段）。"""
     spec = SRC[key]
     if spec["kind"] == "yahoo":
-        dates, _c, _i = parse_yahoo(body)
-        if len(dates) < 1000:
+        dates, closes, _i = parse_yahoo(body)
+        if floors and len(dates) < 1000:
             raise FormatError(f"Yahoo {spec['sym']} 只有 {len(dates)} 筆")
-        if old is not None:
-            od, _oc, _oi = parse_yahoo(old)
-            if od and (dates[-1] < od[-1] or len(dates) < len(od) - 5 or dates[0] > od[0]):
-                raise FormatError(f"Yahoo {spec['sym']} 新回應比舊快取短（{dates[0]}～{dates[-1]} {len(dates)} 筆；舊 {od[0]}～{od[-1]} {len(od)} 筆）")
-    elif spec["kind"] == "wb":
-        v = parse_wb(body)
-        if len(v) < 40 or max(v) < 2020:
-            raise FormatError(f"世界銀行 {spec['ind']} 只有 {len(v)} 年")
+        if not dates:
+            raise FormatError(f"Yahoo {spec['sym']} 沒有任何收盤")
+        try:
+            od, oc, _oi = parse_yahoo(old) if old is not None else ([], [], None)
+        except FormatError:
+            od, oc = [], []
+        if od and (dates[-1] < od[-1] or len(dates) < len(od) - 5 or dates[0] > od[0]):
+            raise Rejected(f"Yahoo {spec['sym']} 新回應比舊快取短（{dates[0]}～{dates[-1]} {len(dates)} 筆；舊 {od[0]}～{od[-1]} {len(od)} 筆）")
+        if od:
+            omap = dict(zip(od, oc))
+            far = [(d, omap[d], c) for d, c in zip(dates, closes) if d in omap and abs(c / omap[d] - 1) > YH_OVERLAP_MAX]
+            if far:
+                raise Rejected(f"Yahoo {spec['sym']} 有 {len(far)} 天的收盤和舊快取差超過 {YH_OVERLAP_MAX * 100:g}%"
+                               f"（例 {far[0][0]}：舊 {far[0][1]:.2f}、新 {far[0][2]:.2f}），可能是來源資料有錯")
+            k0 = bisect.bisect_right(dates, od[-1])
+            jump = [k for k in range(max(k0, 1), len(dates)) if abs(closes[k] / closes[k - 1] - 1) > EP_JUMP_WARN]
+            if jump:
+                k = jump[0]
+                raise Rejected(f"Yahoo {spec['sym']} 新增的收盤裡有單日漲跌超過 {EP_JUMP_WARN * 100:g}% 的"
+                               f"（{dates[k]} {100 * (closes[k] / closes[k - 1] - 1):+.1f}%），可能是來源資料有錯")
+        return
+    new = _coverage(key, body)
+    if spec["kind"] == "wb":
+        v = new[spec["ind"]]
+        if floors and (v is None or v[2] < 40 or v[1] < 2020):
+            raise FormatError(f"世界銀行 {spec['ind']} 只有 {v[2] if v else 0} 年")
     elif spec["kind"] == "cbc":
-        v = cbc_col(parse_cbc(body)[0], spec["col"])
-        if len(v) < 300:
-            raise FormatError(f"央行 {spec['table']}「{spec['col']}」只有 {len(v)} 個月")
+        v = new[spec["col"]]
+        if floors and (v is None or v[2] < 300):
+            raise FormatError(f"央行 {spec['table']}「{spec['col']}」只有 {v[2] if v else 0} 個月")
     elif spec["kind"] == "pink":
-        cols = parse_pink(body)
-        for name in ("Crude oil, Brent", "Gold", "Copper"):
-            if len(cols.get(name) or {}) < 600:
+        for name in PINK_COLS:
+            if new[name] is None or (floors and new[name][2] < 600):
                 raise FormatError(f"Pink Sheet 缺「{name}」或筆數太少")
     elif spec["kind"] == "mof":
-        if len(parse_mof(body)) < spec.get("min_rows", 1):
+        if (new["10 年期"] or (0, 0, 0))[2] < (spec.get("min_rows", 1) if floors else 1):
             raise FormatError("日本財務省 CSV 的 10 年期筆數太少")
+    if any(v is None for v in new.values()):
+        raise FormatError(f"{spec['name']} 的回應沒有資料")
+    try:
+        prev = _coverage(key, old) if old is not None else {}
+    except FormatError:
+        prev = {}
+    for col, o in prev.items():
+        n = new.get(col)
+        if o is None or n is None:
+            continue
+        if n[1] < o[1] or (not spec.get("rolling") and (n[0] > o[0] or n[2] < (1 - SHRINK_MAX) * o[2])):
+            raise Rejected(f"{spec['name']} 新回應比舊快取短（{col}：{n[0]}～{n[1]} {n[2]} 筆；舊 {o[0]}～{o[1]} {o[2]} 筆）")
+
+
+def _cache_ok(key, path, row, floors=True):
+    """快取檔是不是完好：和 meta.json 當初記下的雜湊相同就是；不同或沒有記錄可比時，看它現在還過不過得了 _validate（解析得出來、筆數夠）。"""
+    try:
+        body = path.read_bytes()
+    except OSError:
+        return False
+    if row.get("sha256") and hashlib.sha256(body).hexdigest() == row["sha256"]:
+        return True
+    try:
+        _validate(key, body, None, floors)
+        return True
+    except FormatError:
+        return False
 
 
 def _pink_url(raw):
-    """Pink Sheet 的檔案網址：先用每日更新記在 data/raw/series.json 的 pink_url（它每天會重新找最新連結），沒有才用已知連結。"""
+    """Pink Sheet 的檔案網址：先用每日更新記在 data/raw/series.json 的 pink_url（它每天會重新找最新連結），沒有才用已知連結。
+    只認 https、.xlsx 結尾、世界銀行網域（PINK_HOST）的網址；其他一律不用。"""
     try:
         u = json.loads((pathlib.Path(raw) / "series.json").read_text(encoding="utf-8")).get("pink_url")
-        if isinstance(u, str) and u.startswith("https://") and u.endswith(".xlsx"):
+        host = (urllib.parse.urlparse(u).hostname or "") if isinstance(u, str) else ""
+        if isinstance(u, str) and u.startswith("https://") and u.endswith(".xlsx") and (host == PINK_HOST or host.endswith("." + PINK_HOST)):
             return u
     except (OSError, ValueError, AttributeError):
         pass
@@ -693,9 +786,12 @@ def _age_h(meta_row, path, now):
     return (now - at).total_seconds() / 3600
 
 
-def refresh(cache=CACHE, raw=RAW, getter=None, now=None, log=print, only=None, force=False, sleep=time.sleep, clock=time.monotonic, budget=FETCH_BUDGET):
+def refresh(cache=CACHE, raw=RAW, getter=None, now=None, log=print, only=None, force=False, sleep=time.sleep, clock=time.monotonic, budget=FETCH_BUDGET,
+            floors=True, rejected=None):
     """更新過期的原始快取。每個來源最多一次請求（不重試）；抓回來的內容通過 _validate 才取代舊檔（原子寫入）。
-    失敗只記在 meta.json（tried_at、error），RETRY_H 小時內不再試；整體超過 budget 秒就停，剩下的下次再更新。回傳 [(鍵, 錯誤訊息)]。"""
+    快取還沒過期、但檔案已經壞了（_cache_ok：和當初存下來的不一樣，而且解析不了或筆數不夠）也重抓——不然壞檔要等到過期才有機會換掉。
+    失敗只記在 meta.json（tried_at、error），RETRY_H 小時內不再試；整體超過 budget 秒就停，剩下的下次再更新。回傳 [(鍵, 錯誤訊息)]。
+    rejected（清單）：新回應被 _validate 判定「比舊快取短或數值可疑」而沒有採用的來源，會另外加進這個清單 [(鍵, 訊息)]。"""
     cache = pathlib.Path(cache)
     getter = getter or _real_get
     now = now or dt.datetime.now(TPE)
@@ -710,7 +806,7 @@ def refresh(cache=CACHE, raw=RAW, getter=None, now=None, log=print, only=None, f
         p = cache / spec["file"]
         row = meta.get(key) or {}
         if p.exists() and not force:
-            if spec["max_age_h"] is None or _age_h(row, p, now) <= spec["max_age_h"]:
+            if (spec["max_age_h"] is None or _age_h(row, p, now) <= spec["max_age_h"]) and _cache_ok(key, p, row, floors):
                 continue
         if not force and row.get("tried_at") and row.get("error"):
             try:
@@ -724,12 +820,14 @@ def refresh(cache=CACHE, raw=RAW, getter=None, now=None, log=print, only=None, f
         n += 1
         try:
             body = getter(url)
-            _validate(key, body, p.read_bytes() if p.exists() else None)
+            _validate(key, body, p.read_bytes() if p.exists() else None, floors)
         except Exception as e:  # noqa: BLE001 - 單一來源失敗不擋其他來源
             msg = f"{type(e).__name__}: {e}"[:300]
             meta[key] = dict(row, tried_at=now.isoformat(timespec="seconds"), error=msg)
             if not spec.get("optional"):
                 errs.append((key, msg))
+                if isinstance(e, Rejected) and rejected is not None:
+                    rejected.append((key, str(e)[:300]))
             log(f"[longview] 警告：{spec['name']} 更新失敗，沿用快取：{msg}")
             _save_meta(cache, meta)
             continue
@@ -2100,20 +2198,30 @@ def _dump(obj):
     return json.dumps(obj, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
 
+def env_offline():
+    """環境變數要不要連網：GFD_LONGVIEW_OFFLINE 設了（空字串與 "0" 不算）或自我測試封閉中（GFD_SELFTEST_SEALED）→ 不連。"""
+    return os.environ.get(OFFLINE_ENV, "").strip() not in ("", "0") or bool(os.environ.get(SEAL_ENV))
+
+
 def build(log=print, out_dir=None, offline=None, today=None, cache=CACHE, raw=RAW, root=ROOT, getter=None, **kw):
     """analysis.run 呼叫：更新過期的原始快取（不連網模式跳過）→ 寫 data/longview/site.json（內容沒變不重寫）。
-    回傳要記進 SOFT_FAILS 的錯誤（None＝沒事）：只有快取太久沒更新成功才回報，單次抓不到只記警告。整理本身失敗會拋例外，由呼叫端記警告。"""
+    回傳要記進 SOFT_FAILS 的錯誤（None＝沒事）：快取太久沒更新成功、或新回應比舊快取短／數值可疑而沒有採用才回報，
+    單次抓不到只記警告。整理本身失敗會拋例外，由呼叫端記警告。"""
     out_dir = pathlib.Path(out_dir or OUT_DIR)
-    offline = bool(os.environ.get(OFFLINE_ENV)) if offline is None else offline
+    offline = env_offline() if offline is None else offline
     err = None
     if not offline:
+        rejected = []
         try:
-            refresh(cache=cache, raw=raw, getter=getter, log=log)
+            refresh(cache=cache, raw=raw, getter=getter, log=log, rejected=rejected)
         except Exception as exc:  # noqa: BLE001 - 更新失敗不擋整理（用快取）
             log(f"[longview] 警告：更新原始快取時出錯，這次用快取：{exc!r}")
         stale = stale_problems(cache)
-        if stale:
-            err = RuntimeError("時間軸的來源太久沒更新：" + "；".join(stale))
+        parts = ((["時間軸有來源的新回應沒有採用、沿用舊快取（確認是來源自己修正了資料，就刪掉那個快取檔再跑一次）："
+                   + "；".join(m for _k, m in rejected)] if rejected else [])
+                 + (["時間軸的來源太久沒更新：" + "；".join(stale)] if stale else []))
+        if parts:
+            err = RuntimeError("；".join(parts))
             log(f"[longview] 警告：{err}")
     site, _dbg = make_site(load_inputs(cache=cache, raw=raw, root=root, today=today, **kw))
     text = _dump(site)
@@ -2555,8 +2663,23 @@ def selftest():
         timestamp=[ts("2026-11-30"), ts("2026-12-01"), ts("2026-12-01", 9), ts("2026-12-02"), ts("2026-12-03"), ts("2026-12-03", 23)],
         indicators=dict(quote=[dict(close=[10.0, None, 11.0, 12.0, 13.0, 12.5])]))]))).encode()
     yd, yc, yi = parse_yahoo(ybody)
-    chk(yd == ["2026-11-30", "2026-12-01", "2026-12-02"] and yc == [10.0, 11.0, 12.0] and yi["cut"] == "2026-12-03",
-        f"Yahoo：丟掉沒有收盤的列、最新報價那一天（含）以後的列（{yd}）")
+    chk(yd == ["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03"] and yc == [10.0, 11.0, 12.0, 13.0] and yi["cut"] == "2026-12-03",
+        f"Yahoo：丟掉沒有收盤的列與最新報價那一列；最新報價已經是當地 {YH_DONE_HOUR} 點以後 → 那一天已經收完的日線列留下（{yd}）")
+
+    def ycase(rmt, stamps, closes):
+        return parse_yahoo(json.dumps(dict(chart=dict(result=[dict(meta=dict(symbol="^T", exchangeTimezoneName="America/New_York", regularMarketTime=rmt),
+                                                                   timestamp=stamps, indicators=dict(quote=[dict(close=closes)]))]))).encode())[:2]
+    base = [ts("2026-11-30"), ts("2026-12-01", 9), ts("2026-12-02")]
+    chk(ycase(ts("2026-12-03", YH_DONE_HOUR - 1), base + [ts("2026-12-03"), ts("2026-12-03", YH_DONE_HOUR - 1)], [10.0, 11.0, 12.0, 13.0, 12.5])
+        == (["2026-11-30", "2026-12-01", "2026-12-02"], [10.0, 11.0, 12.0]), f"Yahoo：最新報價還沒到當地 {YH_DONE_HOUR} 點 → 那一天整天不用（可能還沒收盤）")
+    chk(ycase(ts("2026-12-03", YH_DONE_HOUR), base + [ts("2026-12-03"), ts("2026-12-03", YH_DONE_HOUR)], [10.0, 11.0, 12.0, 13.0, 12.5])
+        == (["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03"], [10.0, 11.0, 12.0, 13.0]), f"Yahoo：剛好當地 {YH_DONE_HOUR} 點 → 留日線列、丟即時列")
+    chk(ycase(ts("2026-12-03", 23), base + [ts("2026-12-03", 23)], [10.0, 11.0, 12.0, 12.5])
+        == (["2026-11-30", "2026-12-01", "2026-12-02"], [10.0, 11.0, 12.0]), "Yahoo：最新報價那一天只有即時報價那一列 → 不當成收盤")
+    chk(ycase(ts("2026-12-06", 23), base + [ts("2026-12-06"), ts("2026-12-06", 23)], [10.0, 11.0, 12.0, 13.0, 12.5])
+        == (["2026-11-30", "2026-12-01", "2026-12-02"], [10.0, 11.0, 12.0]), "Yahoo：最新報價那一天是週末 → 那一天不用")
+    chk(ycase(ts("2026-12-03", 23), base + [ts("2026-12-03"), ts("2026-12-03", 9), ts("2026-12-03", 23), ts("2026-12-04")], [10.0, 11.0, 12.0, 13.0, 13.5, 12.5, 14.0])
+        == (["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03"], [10.0, 11.0, 12.0, 13.0]), "Yahoo：留下的那一天同樣只留第一列；更晚的列照樣丟")
     try:
         parse_yahoo(b"Too Many Requests")
         chk(False, "Yahoo 非 JSON 要拋 FormatError")
@@ -2816,69 +2939,114 @@ def _selftest_files(tmp, chk):
                 return bodies[key]
         raise RuntimeError("不認得的網址 " + url)
     logs = []
-    # 合成資料比真實的短：暫時放寬 _validate 的筆數門檻（只在這個測試裡）
-    real_validate = globals()["_validate"]
+    # 合成資料比真實的短：關掉 _validate 的筆數下限（floors=False）；其餘檢查（解析、和舊快取比）都是真的
+    rf = lambda **k: refresh(**dict(dict(cache=cache, raw=raw, getter=fake_get, log=logs.append, sleep=lambda s: None, floors=False), **k))  # noqa: E731
+    errs = rf(now=now)
+    chk(errs == [] and len(calls) == len(SRC) and all((cache / s["file"]).exists() for s in SRC.values()), f"第一次更新：每個來源各一次請求、都存下來（{errs}）")
+    chk(all("GlobalFlow" not in u and "simon" not in u for u in calls), "請求網址不帶專案或個人資訊")
+    calls.clear()
+    errs = rf(now=now + dt.timedelta(hours=1))
+    chk(errs == [] and calls == [], "快取還新：不連網")
+    tick = iter(range(0, 100000, 100))
+    errs = rf(cache=tmp / "budget", now=now, clock=lambda: next(tick), budget=150)
+    chk(len(calls) == 1 and any("超過 150 秒" in x for x in logs), f"更新超過時間預算就停，剩下的下次再抓（{len(calls)} 次）")
+    calls.clear()
+    errs = rf(now=now + dt.timedelta(hours=21))
+    chk(len(calls) == 1 and "892400" in calls[0], f"超過 20 小時：只重抓 MSCI ACWI（MSCI World 不重抓；{len(calls)} 次）")
+    calls.clear()
+    before = (cache / "yahoo_acwi.json").read_bytes()
 
-    def loose_validate(key, body, old=None):
-        spec = SRC[key]
-        if spec["kind"] == "yahoo":
-            d, _c, _i = parse_yahoo(body)
-            if old is not None:
-                od = parse_yahoo(old)[0]
-                if od and (d[-1] < od[-1] or len(d) < len(od) - 5 or d[0] > od[0]):
-                    raise FormatError("新回應比舊快取短")
-        elif spec["kind"] == "wb":
-            parse_wb(body)
-        elif spec["kind"] == "cbc":
-            cbc_col(parse_cbc(body)[0], spec["col"])
-        elif spec["kind"] == "pink":
-            if "Gold" not in parse_pink(body):
-                raise FormatError("缺 Gold")
-        else:
-            if not parse_mof(body):
-                raise FormatError("沒有資料")
-    globals()["_validate"] = loose_validate
-    try:
-        errs = refresh(cache=cache, raw=raw, getter=fake_get, now=now, log=logs.append, sleep=lambda s: None)
-        chk(errs == [] and len(calls) == len(SRC) and all((cache / s["file"]).exists() for s in SRC.values()), f"第一次更新：每個來源各一次請求、都存下來（{errs}）")
-        chk(all("GlobalFlow" not in u and "simon" not in u for u in calls), "請求網址不帶專案或個人資訊")
-        calls.clear()
-        errs = refresh(cache=cache, raw=raw, getter=fake_get, now=now + dt.timedelta(hours=1), log=logs.append, sleep=lambda s: None)
-        chk(errs == [] and calls == [], "快取還新：不連網")
-        tick = iter(range(0, 100000, 100))
-        errs = refresh(cache=tmp / "budget", raw=raw, getter=fake_get, now=now, log=logs.append, sleep=lambda s: None, clock=lambda: next(tick), budget=150)
-        chk(len(calls) == 1 and any("超過 150 秒" in x for x in logs), f"更新超過時間預算就停，剩下的下次再抓（{len(calls)} 次）")
-        calls.clear()
-        errs = refresh(cache=cache, raw=raw, getter=fake_get, now=now + dt.timedelta(hours=21), log=logs.append, sleep=lambda s: None)
-        chk(len(calls) == 1 and "892400" in calls[0], f"超過 20 小時：只重抓 MSCI ACWI（MSCI World 不重抓；{len(calls)} 次）")
-        calls.clear()
-        before = (cache / "yahoo_acwi.json").read_bytes()
+    def bad_get(url):
+        calls.append(url)
+        raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, None)
+    t2 = now + dt.timedelta(hours=50)
+    errs = rf(getter=bad_get, now=t2)
+    chk(len(errs) == 1 and errs[0][0] == "acwi" and len(calls) == 1 and (cache / "yahoo_acwi.json").read_bytes() == before,
+        "抓失敗（429）：只試一次、舊快取原封不動、回傳錯誤")
+    calls.clear()
+    errs = rf(getter=bad_get, now=t2 + dt.timedelta(hours=2))
+    chk(calls == [] and errs == [], "失敗後 20 小時內不再試")
+    short = ybody(acwi[:-50], "^A")
+    rej = []
+    errs = rf(getter=lambda u: short, now=t2 + dt.timedelta(hours=30), only=("acwi",), rejected=rej)
+    chk(len(errs) == 1 and (cache / "yahoo_acwi.json").read_bytes() == before and [k for k, _m in rej] == ["acwi"] and "比舊快取短" in rej[0][1],
+        "Yahoo 抓回來的內容比舊快取短：不取代舊快取，而且列進「沒有採用」的清單")
+    chk(stale_problems(cache, now=t2 + dt.timedelta(hours=30)) == [] and len(stale_problems(cache, now=now + dt.timedelta(days=8))) == 1,
+        "太久沒更新成功才回報（MSCI ACWI 超過 6 天）")
+    chk(len(stale_problems(cache, now=now + dt.timedelta(days=50))) >= 5, "50 天沒更新：月資料來源也回報")
 
-        def bad_get(url):
-            calls.append(url)
-            raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, None)
-        t2 = now + dt.timedelta(hours=50)
-        errs = refresh(cache=cache, raw=raw, getter=bad_get, now=t2, log=logs.append, sleep=lambda s: None)
-        chk(len(errs) == 1 and errs[0][0] == "acwi" and len(calls) == 1 and (cache / "yahoo_acwi.json").read_bytes() == before,
-            "抓失敗（429）：只試一次、舊快取原封不動、回傳錯誤")
-        calls.clear()
-        errs = refresh(cache=cache, raw=raw, getter=bad_get, now=t2 + dt.timedelta(hours=2), log=logs.append, sleep=lambda s: None)
-        chk(calls == [] and errs == [], "失敗後 20 小時內不再試")
-        short = ybody(acwi[:-50], "^A")
-        errs = refresh(cache=cache, raw=raw, getter=lambda u: short, now=t2 + dt.timedelta(hours=30), log=logs.append, sleep=lambda s: None, only=("acwi",))
-        chk(len(errs) == 1 and (cache / "yahoo_acwi.json").read_bytes() == before, "抓回來的內容比舊快取短：不取代舊快取")
-        chk(stale_problems(cache, now=t2 + dt.timedelta(hours=30)) == [] and len(stale_problems(cache, now=now + dt.timedelta(days=8))) == 1,
-            "太久沒更新成功才回報（MSCI ACWI 超過 6 天）")
-        chk(len(stale_problems(cache, now=now + dt.timedelta(days=50))) >= 5, "50 天沒更新：月資料來源也回報")
-    finally:
-        globals()["_validate"] = real_validate
+    def verdict(key, body, old=None, floors=False):
+        try:
+            _validate(key, body, old, floors)
+            return "ok"
+        except Rejected as e:
+            return "rejected:" + str(e)
+        except FormatError:
+            return "format"
     for key, body, what in (("wb_cap", b"[{}]", "世界銀行回應太短"), ("acwi", ybody(acwi[:500], "^A"), "Yahoo 筆數太少"), ("cbc_fx", b"<html>", "央行回非 JSON"),
                             ("pink", b"PK", "Pink Sheet 不是 xlsx"), ("mof_all", b"Date,10Y\n", "日本財務省沒有資料")):
-        try:
-            real_validate(key, body)
-            chk(False, f"_validate 應該擋下：{what}")
-        except FormatError:
-            pass
+        chk(verdict(key, body, None, True) == "format", f"_validate 應該擋下：{what}")
+    chk(all(verdict(k, bodies[k], bodies[k]) == "ok" for k in SRC), "新回應和舊快取一樣：每一種來源都通過")
+    # 壞掉的快取能自己好（舊檔被截斷）
+    chk(all(verdict(k, bodies[k], bodies[k][:len(bodies[k]) // 2]) == "ok" for k in SRC if k != "mof_cur"),
+        "舊快取被截斷（解析不了或變短）：當成沒有舊快取，完好的新回應照樣通過")
+    wpath = cache / "yahoo_msciworld.json"
+    wpath.write_bytes(bodies["world"][:len(bodies["world"]) // 2])
+    calls.clear()
+    errs = rf(now=now + dt.timedelta(hours=2), only=("world",))
+    chk(errs == [] and len(calls) == 1 and "990100" in calls[0] and wpath.read_bytes() == bodies["world"],
+        f"快取還沒過期、但檔案被截斷：同一次更新就重抓，完好的新回應取代壞檔（{len(calls)} 次；{errs}）")
+    calls.clear()
+    wpath.write_bytes(b"{")
+    errs = rf(getter=bad_get, now=now + dt.timedelta(hours=3), only=("world",))
+    chk(len(errs) == 1 and len(calls) == 1 and wpath.read_bytes() == b"{", "壞檔重抓失敗：回報錯誤、不動檔案（之後整理會因為讀不了而報錯，不會默默用壞檔）")
+    wpath.write_bytes(bodies["world"])
+    _save_meta(cache, dict(_load_meta(cache), world=dict(fetched_at=now.isoformat(timespec="seconds"), sha256=hashlib.sha256(bodies["world"]).hexdigest())))
+    # 非 Yahoo 來源也和舊快取比
+    ms = lambda rows: cbc(["融資 / 餘額-金額 / 原始值"], [(m, [100000 + 100 * i]) for i, m in rows])  # noqa: E731
+    allm = list(enumerate(months))
+    old_m = bodies["cbc_margin"]
+    chk(verdict("cbc_margin", ms(allm[:-3]), old_m).startswith("rejected") and verdict("cbc_margin", ms(allm[2:]), old_m).startswith("rejected")
+        and verdict("cbc_margin", ms(allm[:40] + allm[50:]), old_m).startswith("rejected"),
+        "央行：最後一期倒退、起始期變晚、中間少掉 5% 的月份 → 都不取代舊快取")
+    chk(verdict("cbc_margin", ms(allm[:40] + allm[42:]), old_m) == "ok" and verdict("cbc_margin", ms(allm + [(999, "2003-03")]), old_m) == "ok",
+        f"央行：少的筆數在 {SHRINK_MAX * 100:g}% 以內、或多了新的一期 → 通過")
+    wbb = lambda y0, y1: json.dumps([{}, [dict(countryiso3code="WLD", date=str(y), value=1.0 * y) for y in range(y0, y1)]]).encode()  # noqa: E731
+    chk(verdict("wb_gdp", wbb(1960, 2002), bodies["wb_gdp"]).startswith("rejected") and verdict("wb_gdp", wbb(1961, 2003), bodies["wb_gdp"]).startswith("rejected")
+        and verdict("wb_gdp", wbb(1960, 2004), bodies["wb_gdp"]) == "ok", "世界銀行：少了最新一年、少了最早一年 → 不取代；多一年 → 通過")
+    pk = lambda rows: xlsx(["Crude oil, Brent", "Gold", "Copper"], [(m, [20 + i * 0.1, 400 + i, 2000 + i]) for i, m in rows])  # noqa: E731
+    chk(verdict("pink", pk(allm[:-1]), bodies["pink"]).startswith("rejected") and verdict("pink", pk(allm), bodies["pink"]) == "ok", "Pink Sheet：少了最新一個月 → 不取代")
+    mofb = lambda ds: ("Date,1Y,10Y\n" + "".join(f"{int(d[:4])}/{int(d[5:7])}/{int(d[8:])},1.0,2.000\n" for d in ds)).encode()  # noqa: E731
+    chk(verdict("mof_all", mofb(days[:-1]), bodies["mof_all"]).startswith("rejected") and verdict("mof_all", mofb(days[200:]), bodies["mof_all"]).startswith("rejected")
+        and verdict("mof_all", mofb(days), bodies["mof_all"]) == "ok", "日本財務省：最後一天倒退、起始日變晚 → 不取代")
+    chk(verdict("mof_cur", mofb(["2003-04-01"]), mofb(["2003-03-03", "2003-03-04", "2003-03-13"])) == "ok"
+        and verdict("mof_cur", mofb(["2003-03-03", "2003-03-04"]), mofb(["2003-03-03", "2003-03-04", "2003-03-13"])).startswith("rejected"),
+        "日本財務省當月檔：換月後筆數變少是正常的（通過）；最後一天倒退才不取代")
+    before_m = (cache / "cbc_EG25M01.json").read_bytes()
+    rej = []
+    errs = rf(getter=lambda u: ms(allm[:-3]), now=now + dt.timedelta(days=6), only=("cbc_margin",), rejected=rej)
+    chk(len(errs) == 1 and [k for k, _m in rej] == ["cbc_margin"] and (cache / "cbc_EG25M01.json").read_bytes() == before_m and "比舊快取短" in rej[0][1],
+        "非 Yahoo 來源抓回來比舊快取短：不取代舊快取，而且列進「沒有採用」的清單")
+    rej = []
+    errs = rf(getter=bad_get, now=now + dt.timedelta(days=8), only=("cbc_margin",), rejected=rej)
+    chk(len(errs) == 1 and rej == [], "單純抓不到（429）不算「沒有採用」")
+    # Yahoo：新回應的數值可疑就不取代
+    more = _bdays("2003-03-13", 3)
+
+    def ybody2(vals, extra):
+        t = lambda s, h=0: int(dt.datetime.fromisoformat(s).replace(tzinfo=ny, hour=h).timestamp())  # noqa: E731
+        return json.dumps(dict(chart=dict(result=[dict(meta=dict(symbol="^A", exchangeTimezoneName="America/New_York", regularMarketTime=t("2003-03-20", 12)),
+                                                       timestamp=[t(d) for d in days + more[:len(extra)]], indicators=dict(quote=[dict(close=vals + extra)]))]))).encode()
+    last = acwi[-1]
+    chk(verdict("acwi", ybody2(acwi, [last * 1.01, last * 1.02, last * 0.9]), before) == "ok", "Yahoo：多了三天、單日最多 −12% → 通過（舊資料裡本來就有的 +35% 那一天不算）")
+    v_a = verdict("acwi", ybody2(acwi, [last * 1.01, last * 1.01 * (1 - EP_JUMP_WARN - 0.01), last]), before)
+    chk(v_a.startswith("rejected") and more[1] in v_a, f"Yahoo：新增的收盤裡有單日漲跌超過 {EP_JUMP_WARN * 100:g}% → 不取代（{v_a[:60]}）")
+    k_mid = len(acwi) // 2
+    v_b = verdict("acwi", ybody2(acwi[:k_mid] + [acwi[k_mid] * (1 + YH_OVERLAP_MAX + 0.01)] + acwi[k_mid + 1:], [last]), before)
+    chk(v_b.startswith("rejected") and days[k_mid] in v_b, f"Yahoo：新舊都有的日期收盤差超過 {YH_OVERLAP_MAX * 100:g}% → 不取代（{v_b[:60]}）")
+    chk(verdict("acwi", ybody2(acwi[:k_mid] + [acwi[k_mid] * (1 + YH_OVERLAP_MAX - 0.01)] + acwi[k_mid + 1:], [last]), before) == "ok",
+        "Yahoo：新舊差在門檻以內（來源小幅修正）→ 通過")
+    chk(issubclass(Rejected, FormatError), "「沒有採用」也是 FormatError 的一種（呼叫端照舊當成更新失敗）")
 
     # ── 8. 證交所回補（假證交所；限速與封鎖沿用 twmarket.Fetcher） ──
     tw_days = [d for d in days if d >= "1990-01-04"] + _bdays("2003-03-13", 3400)       # 假的加權指數交易日：到 2016 年以後
@@ -3200,6 +3368,74 @@ def _selftest_files(tmp, chk):
     calls.clear()
     build(log=logs.append, out_dir=out, offline=True, getter=fake_get, **kw)
     chk(calls == [], "不連網模式：完全不送請求")
+    saved = {k: os.environ.get(k) for k in (OFFLINE_ENV, SEAL_ENV)}
+    got = []
+    try:
+        for v_off, v_seal in ((None, None), ("", None), ("0", None), (" 0 ", None), ("1", None), ("true", None), (None, "1"), ("0", "1")):
+            for k, v in ((OFFLINE_ENV, v_off), (SEAL_ENV, v_seal)):
+                os.environ.pop(k, None)
+                if v is not None:
+                    os.environ[k] = v
+            got.append(env_offline())
+    finally:
+        for k, v in saved.items():
+            os.environ.pop(k, None)
+            if v is not None:
+                os.environ[k] = v
+    chk(got == [False, False, False, False, True, True, True, True], f"環境變數：沒設、空字串、0 都不算不連網；設了其他值或自我測試封閉中才算（{got}）")
+    # 連網模式（假的來源）：新回應沒有被採用要回報；單純抓不到不算
+    gap0 = globals()["FETCH_GAP"]
+    globals()["FETCH_GAP"] = 0
+    try:
+        acwi_file = (cache / "yahoo_acwi.json").read_bytes()
+        out2 = tmp / "out_online"                       # 另外寫一份：來源表會帶新的抓取時間，不要動到上面那份
+        err = build(log=logs.append, out_dir=out2, offline=False, getter=lambda u: short if "892400" in u else fake_get(u), **kw)
+        chk(err is not None and "沒有採用" in str(err) and "比舊快取短" in str(err) and SRC["acwi"]["sym"] in str(err)
+            and (cache / "yahoo_acwi.json").read_bytes() == acwi_file and (out2 / "site.json").exists(),
+            "build：新回應比舊快取短 → 沿用舊快取照常整理，並回報「沒有採用」（呼叫端記進 SOFT_FAILS）")
+        _save_meta(cache, {k: {x: y for x, y in v.items() if x not in ("tried_at", "error")} for k, v in _load_meta(cache).items()})
+        err = build(log=logs.append, out_dir=out2, offline=False, getter=bad_get, **kw)
+        chk("沒有採用" not in str(err), "build：單純抓不到不回報「沒有採用」")
+    finally:
+        globals()["FETCH_GAP"] = gap0
+    # 寫檔：暫存檔名帶行程代號、寫完不留暫存檔；Pink Sheet 網址只認世界銀行網域
+    wdir = tmp / "atomic"
+    _write_atomic(wdir / "a.json", "中文\n")
+    _write_atomic(wdir / "b.bin", b"\x00\x01")
+    chk((wdir / "a.json").read_bytes() == "中文\n".encode("utf-8") and (wdir / "b.bin").read_bytes() == b"\x00\x01"
+        and sorted(x.name for x in wdir.iterdir()) == ["a.json", "b.bin"], "原子寫入：文字與位元組都寫得對、不留暫存檔")
+    (wdir / "d").mkdir()
+    (wdir / "d" / "keep").write_text("x", encoding="utf-8")
+    try:
+        _write_atomic(wdir / "d", "y")
+        chk(False, "寫不進去（目的地是有東西的資料夾）要拋例外")
+    except OSError:
+        chk(sorted(x.name for x in wdir.iterdir()) == ["a.json", "b.bin", "d"], "原子寫入失敗：暫存檔收掉")
+    seen = []
+    real_fsync, real_pid = os.fsync, os.getpid
+    try:
+        os.fsync = lambda fd: seen.append("fsync")
+        os.getpid = lambda: 4242
+        real_replace = pathlib.Path.replace
+        pathlib.Path.replace = lambda self, target: (seen.append(self.name), real_replace(self, target))[1]
+        try:
+            _write_atomic(wdir / "c.json", "z")
+        finally:
+            pathlib.Path.replace = real_replace
+    finally:
+        os.fsync, os.getpid = real_fsync, real_pid
+    chk(seen == ["fsync", "c.json.4242.tmp"], f"原子寫入：先 fsync 再改名、暫存檔名帶行程代號（{seen}）")
+    pdir = tmp / "pk"
+    pdir.mkdir()
+
+    def pink_of(u):
+        (pdir / "series.json").write_text(json.dumps(dict(pink_url=u)), encoding="utf-8")
+        return _pink_url(pdir)
+    good = ["https://thedocs.worldbank.org/en/doc/x/CMO-Historical-Data-Monthly.xlsx", "https://worldbank.org/x.xlsx"]
+    bad = ["https://example.org/x.xlsx", "https://worldbank.org.example.org/x.xlsx", "https://notworldbank.org/x.xlsx", "http://thedocs.worldbank.org/x.xlsx",
+           "https://thedocs.worldbank.org@example.org/x.xlsx", "https://thedocs.worldbank.org/x.xls", 5, None]
+    chk(all(pink_of(u) == u for u in good) and all(pink_of(u) == PINK_FALLBACK for u in bad) and pink_of(PINK_FALLBACK) == PINK_FALLBACK
+        and (urllib.parse.urlparse(PINK_FALLBACK).hostname or "").endswith("." + PINK_HOST), "Pink Sheet 網址：只認 https、.xlsx、世界銀行網域（含子網域）；其他用已知連結")
     (cache / "wb_NY.GDP.MKTP.CD.json").unlink()
     try:
         build(log=logs.append, out_dir=out, offline=True, **kw)
