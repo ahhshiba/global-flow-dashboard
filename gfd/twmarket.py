@@ -318,6 +318,26 @@ def _ymd(iso):
     return iso.replace("-", "")
 
 
+def margin_table_date(obj):
+    """融資表自己寫的日期（ISO）：先看含「融資」那張表的標題（例「115年12月01日 信用交易統計」），沒有才看回應的 date 欄；都認不出來回傳 None。
+    用來擋「請求日是休市日、證交所卻回了別天的表」：那種表不能當成請求日的表（margin_points 會把有表的請求日當成交易日）。"""
+    for t in obj.get("tables") or []:
+        if isinstance(t, dict) and t.get("fields"):
+            m = re.search(r"(\d{2,3})年(\d{1,2})月(\d{1,2})日", str(t.get("title") or ""))
+            if m:
+                try:
+                    return dt.date(int(m.group(1)) + 1911, int(m.group(2)), int(m.group(3))).isoformat()
+                except ValueError:
+                    return None
+    d = str(obj.get("date") or "")
+    if re.fullmatch(r"\d{8}", d):
+        try:
+            return dt.date(int(d[:4]), int(d[4:6]), int(d[6:])).isoformat()
+        except ValueError:
+            return None
+    return None
+
+
 def _iso(ymd):
     return f"{ymd[:4]}-{ymd[4:6]}-{ymd[6:]}"
 
@@ -453,6 +473,10 @@ def load_cached(fx, days):
             continue
         c = fx.cached("margin", ymd)
         if c and c[0] == "ok":
+            got = margin_table_date(c[1])
+            if got is not None and got != _iso(ymd):
+                bad.append(f"融資 {_iso(ymd)}：表上的日期是 {got}，不是請求的這一天，這份表不用")
+                continue
             try:
                 mg[_iso(ymd)] = parse_margin(c[1])
             except FormatError as e:
@@ -1277,6 +1301,29 @@ def selftest():
         twii = dict(dates=days_all, c=[float(c) for c in fake_daily["^TWII"]["closes"]])
         fxr = dict(dates=days_all, c=[30 + (i % 17) * 0.05 for i in range(len(days_all))])
         bfi, mg, badl = load_cached(lim, days)
+        # 請求日和表上的日期不同（休市日拿到別天的表）→ 那份表不用、記進品質紀錄；日期相同或表上沒寫日期的照用
+        stale_day = next(x for x in sorted(mg) if x in days and days.index(x) > 0 and "tables" in json.loads(lim.path("margin", _ymd(x)).read_bytes()))
+        stale_p = lim.path("margin", _ymd(stale_day))
+        stale_keep = stale_p.read_bytes()
+        so = json.loads(stale_keep)
+        prev_day = days[days.index(stale_day) - 1]
+        so["tables"][0]["title"] = f"{int(prev_day[:4]) - 1911}年{prev_day[5:7]}月{prev_day[8:]}日 信用交易統計"
+        stale_p.write_bytes(json.dumps(so, ensure_ascii=False).encode("utf-8"))
+        _, mg_s, bad_s = load_cached(lim, days)
+        ok(stale_day not in mg_s and len(mg_s) == len(mg) - 1 and any(stale_day in b and prev_day in b and "不用" in b for b in bad_s), "融資表上的日期不是請求日（標題）→ 不用那份表並記下來")
+        so = json.loads(stale_keep)
+        so["date"] = _ymd(prev_day)
+        stale_p.write_bytes(json.dumps(so, ensure_ascii=False).encode("utf-8"))
+        _, mg_s, bad_s = load_cached(lim, days)
+        ok(stale_day not in mg_s and any(stale_day in b and "不用" in b for b in bad_s), "融資表上的日期不是請求日（date 欄）→ 不用那份表並記下來")
+        so = json.loads(stale_keep)
+        so["tables"][0]["title"] = f"{int(stale_day[:4]) - 1911}年{stale_day[5:7]}月{stale_day[8:]}日 信用交易統計"
+        stale_p.write_bytes(json.dumps(so, ensure_ascii=False).encode("utf-8"))
+        _, mg_s, bad_s = load_cached(lim, days)
+        ok(mg_s == mg and bad_s == badl, "融資表標題的日期等於請求日 → 照用，結果不變")
+        stale_p.write_bytes(stale_keep)
+        ok(margin_table_date(dict(tables=[dict(title="115年12月01日 信用交易統計", fields=["x"])])) == "2026-12-01" and margin_table_date(dict(date="20261201")) == "2026-12-01"
+           and margin_table_date(dict(creditFields=["x"])) is None and margin_table_date(dict(tables=[dict(title="115年13月40日", fields=["x"])])) is None, "融資表日期的解析（民國標題、date 欄、舊格式沒有日期、不存在的日期）")
         ctx = prepare(days_all, twii, fxr, bfi, mg, today=today)
         site = build_site(ctx, [dict(date=days[40], src="lib", name="測試事件", cat="測試", note="")], {days[60]: [dict(title="測試新聞", url="")]}, badl)
         q = site["quality"]
