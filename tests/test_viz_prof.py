@@ -4,7 +4,7 @@
   - 每張新圖都畫出來（用 data-viz 屬性定位；機構專屬的圖每家都要有，N-PORT 圖只有有公開基金的 3 家有），列數、標記數量達到下限、列數和 JSON 對得上；
   - 每張圖上面有「怎麼讀」、系列 ≥ 2 的有圖例（≥ 系列數個項目）、下面有「看數字」（點開後原表還在、列數不變）；
   - 滑過會出現提示框且有數字；每張圖只有一列在 Tab 順序、方向鍵能在列之間移動（以前 20 大為例）；點產業長條會篩持股明細、再點取消；
-  - 沒有 JS 錯誤、390 寬整頁不橫捲、圖裡的文字對比 ≥ 4.5、原本常駐的限制（.prof-persist）仍不在 <details> 裡。
+  - 沒有 JS 錯誤、390 寬整頁不橫捲、圖裡的文字對比 ≥ 4.5、限制框（.prof-persist，橘色）2026-12-05 起收在預設關閉的 details.lim-fold、摘要＝框開頭的粗體字、外面只能有收合區 pf5-fold。
 探針沿用 tests/test_news_tab.py 的做法（注入一段腳本、--dump-dom 讀回結果）；為了切 11 家，這支用自己的探針與較長的虛擬時間。
 
 用法：python3 tests/test_viz_prof.py [--root 專案根目錄]（先 python3 gfd.py build && python3 gfd.py build --public）
@@ -26,6 +26,7 @@ import threading
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_news_tab as T     # noqa: E402
+from limfold_js import with_lim     # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WIDTHS = (390, 1280)
@@ -105,7 +106,14 @@ PROBE = r"""<script>
   function snap(lab) {
     var t = tab(), out = { lab: lab, charts: [], persistBad: [], persistN: 0 };
     // 規格 T：常駐限制所在的卡整張收進收合區（details.pf5-fold）；收合區以外的 <details> 仍算「藏起來」。改前：任何 <details> 都算
-    $$(".prof-persist", t).forEach(function (e) { out.persistN++; if (e.closest("details:not(.pf5-fold)")) out.persistBad.push((e.textContent || "").trim().slice(0, 24)); });
+    // 2026-12-05 擁有者「橘色的東西都先隱藏」：.prof-persist 都是橘色框（.cs-warn），改收在預設關閉的 details.lim-fold（摘要＝框開頭的粗體字），
+    // lim-fold 外面只能有收合區 pf5-fold；這裡只查結構、不打開（收合區可能關著）。改前：!e.closest("details:not(.pf5-fold)")＝常駐
+    $$(".prof-persist", t).forEach(function (e) {
+      out.persistN++;
+      var d = limFold(e);
+      var ok = e.classList.contains("cs-warn") ? !!(d && limClosed(e) && limLabelOk(e) && !d.parentElement.closest("details:not(.pf5-fold)")) : !e.closest("details:not(.pf5-fold)");
+      if (!ok) out.persistBad.push((e.textContent || "").trim().slice(0, 24));
+    });
     $$("details[data-viz-numbers]", t).forEach(function (d) { d.open = true; });
     $$("[data-viz]", t).forEach(function (root) {
       var id = root.getAttribute("data-viz"), rows = $$(".viz-row:not(.viz-head)", root);
@@ -268,7 +276,7 @@ def judge(res, exp, width):
         if not e["np"] and "np-mk" in by:
             f.append(f"{v['lab']}：沒有公開基金卻畫了 np-mk")
         if v["persistBad"]:
-            f.append(f"{v['lab']}：常駐限制被收進點開：{v['persistBad']}")
+            f.append(f"{v['lab']}：限制框沒有收在預設關閉的限制點開處（摘要不對，或被別的點開藏住）：{v['persistBad']}")
         if not v["persistN"]:
             f.append(f"{v['lab']}：找不到任何常駐限制（.prof-persist）")
         for cid, cs in by.items():
@@ -347,7 +355,7 @@ def main():
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         port = srv.server_address[1]
         src_local, src_pub = local.read_text(encoding="utf-8"), pub.read_text(encoding="utf-8")
-        probe = PROBE.replace("__MIN_CONTRAST__", str(MIN_CONTRAST))
+        probe = with_lim(PROBE).replace("__MIN_CONTRAST__", str(MIN_CONTRAST))
         jobs = []
         for mode in ("file", "http"):
             for theme in THEMES:

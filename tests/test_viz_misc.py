@@ -5,7 +5,8 @@
   2. 有「怎麼讀這張圖」、「看到什麼」、「看數字」（<details>，原表在裡面；點開前後列數一樣，且等於 JSON 裡的筆數）；
   3. 滑過圖會出現提示框（#tip 有數字）；
   4. SVG 文字與一般文字的對比 ≥ 4.5；整頁沒有橫向捲動；沒有 JS 錯誤；
-  5. 原本常駐的限制（匯率警語、可信度說明、樣本內說明…）仍然可見、不在 <details> 裡；台股的匯率警語仍在圖後面（位置沒變）；
+  5. 原本常駐的限制：不是橘色的（可信度說明、樣本內說明…）仍然可見、不在 <details> 裡；橘色框（匯率警語、時事「先看這裡」、事件研究的警語）
+     2026-12-05 起收在預設關閉的限制點開處、點開看得到；台股的匯率警語仍在圖後面（位置沒變）；
   6. 事件研究：點「前 10 大危機段」的橫條會換事件（可點選沒壞）。
 只用標準庫＋一個無頭 Chromium；沿用 tests/test_news_tab.py 的找瀏覽器與探針注入方式。
 
@@ -28,6 +29,7 @@ import threading
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_news_tab as T     # noqa: E402
+from limfold_js import with_lim     # noqa: E402
 
 ROOT = T.ROOT
 MIN_TEXT = 4.5
@@ -222,7 +224,9 @@ PROBE = r"""<script>
     });
     (CFG.persist || []).forEach(function (p) {
       var els = Array.prototype.filter.call(document.querySelectorAll(p[0]), function (e) { return e.textContent.indexOf(p[1]) >= 0; });
-      var good = els.filter(function (e) { return !e.closest("details") && e.getClientRects().length > 0; });
+      // 2026-12-05 擁有者「橘色的東西都先隱藏」：橘色框（.cs-warn／.ces-warn／.ne-notes／.lng-limits）改收在預設關閉的 details.lim-fold，
+      // 摘要＝框開頭的粗體字、外面沒有別的收合、點開看得到（limShown）；不是橘色的（.note、.ces-base…）照舊常駐、不在 <details> 裡
+      var good = els.filter(function (e) { return e.matches(".cs-warn, .ces-warn, .ne-notes, .lng-limits") ? limShown(e) : (!e.closest("details") && e.getClientRects().length > 0); });
       out.persist.push([p[0] + " 含「" + p[1] + "」", els.length, good.length]);
     });
     (CFG.order || []).forEach(function (o) {   // 例：匯率警語要在圖的後面
@@ -287,7 +291,7 @@ PROBE = r"""<script>
 def build_probe(spec, theme):
     cfg = dict(hash=spec["hash"], ready=spec["ready"], tab=spec["tab"], figs=spec["figs"], persist=spec.get("persist", []),
                order=spec.get("order", []), extra_ready=spec.get("extra_ready"), click=any(f.get("click") for f in spec["figs"]))
-    return (PROBE.replace("__CFG__", json.dumps(cfg, ensure_ascii=False)).replace("__THEME__", theme).replace("__MIN__", str(MIN_TEXT)))
+    return (with_lim(PROBE).replace("__CFG__", json.dumps(cfg, ensure_ascii=False)).replace("__THEME__", theme).replace("__MIN__", str(MIN_TEXT)))
 
 
 def judge(spec, res, width):
@@ -303,7 +307,7 @@ def judge(spec, res, width):
         if n_all == 0:
             fails.append(f"常駐的限制不見了：{sel}")
         elif n_ok == 0:
-            fails.append(f"常駐的限制被收進 <details> 或看不見：{sel}")
+            fails.append(f"限制看不見：橘色框要收在預設關閉的限制點開處（點開看得到），其餘要常駐、不在 <details> 裡：{sel}")
     for name, after, has in res["order"]:
         if not after or not has:
             fails.append(f"匯率警語的位置／內容變了（要在圖後面、含「匯率資料注意」）：{name}")
