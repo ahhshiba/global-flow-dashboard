@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """網頁測試（2026-11-23）：「機構檔案」分頁（web/js/24-profiles.js）在 file／http、390／1280、亮／暗下
 沒有 JS 錯誤、分頁鈕在「熱錢部位」後面、11 家都能切（2026-11-26：focus 清單的機構是按鈕、其餘在「其他機構」下拉；最上面是科技股大跌卡片；每家有產業比重折線、ETF 折線、主動 vs 漲跌表）（每家都有一句話、習性描述與小折線、常客標的、最新一季前 20、公開大事）、
-常駐限制看得到（不在點開裡、含「看不到」與 CUSIP 換號）、有選擇權的機構有 PUT／CALL 表與「PUT 不一定是看空」、
+限制（2026-12-05 起收在預設關閉的「先看限制（會改變結論）」點開處，點開看得到、含「看不到」與 CUSIP 換號）、有選擇權的機構有 PUT／CALL 表與「PUT 不一定是看空」、
 掛點 window.PROF_EXTRA_SECTIONS 的段落畫在「最新一季持股」與「公開大事」之間、事件研究的連結卡有 10 顆鈕、沒有橫向捲動、對比足夠。
 量對比與橫捲時停在 Citadel（表最多），所有「點開」打開。探針沿用 tests/test_news_tab.py。
 
@@ -13,6 +13,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_news_tab as T     # noqa: E402
+from limfold_js import with_lim     # noqa: E402
 
 HOOK = ('  window.PROF_EXTRA_SECTIONS = [{ id: "probe-x", title: "探針掛件", order: 5, render: function (host, ctx) {'
         ' var p = document.createElement("p"); p.className = "probe-x"; p.textContent = "掛件 " + ctx.key + " " + ctx.label; return p; } }];\n')
@@ -62,7 +63,7 @@ VIEWS = r"""
     var cit = tab.querySelector(".prof-inst select.prof-other");
     if (cit) { var o = Array.prototype.find.call(cit.options, function (x) { return /Citadel/.test(x.textContent); }); if (o) { cit.value = o.value; cit.dispatchEvent(new Event("change")); } }
     setTimeout(function () {
-      Array.prototype.forEach.call(tab.querySelectorAll("details"), function (d) { d.open = true; });
+      limOpenAll(tab);      // 2026-12-05：lim-fold 打開前先記下「原本是關的」
       setTimeout(finish, 400);
     }, 400);
   }"""
@@ -75,13 +76,16 @@ T.PROBE = (T.PROBE.replace('"#news"', '"#profiles"')
                     '    var out')
            .replace("hidden: tab ? tab.hidden : null",
                     "hidden: tab ? tab.hidden : null, views: window.__profViews || [], focus: window.__profFocus || {}, toggle: window.__profToggle || {}, "
-                    "limits: !!(lim && !lim.closest('details:not(.pf5-fold)') && lim.textContent.indexOf('看不到') >= 0 && lim.textContent.indexOf('CUSIP') >= 0 && lim.getClientRects().length), "
+                    # 2026-12-05 擁有者「橘色的東西都先隱藏」：限制框收在預設關閉的 details.lim-fold（摘要「先看限制（會改變結論）」）、外面只能有收合區 pf5-fold、點開看得到；
+                    # 改前：!lim.closest('details:not(.pf5-fold)') && 看得到（常駐）
+                    "limits: !!(lim && limShownIn(lim, '.pf5-fold') && limFold(lim).firstElementChild.textContent === '先看限制（會改變結論）' && lim.textContent.indexOf('看不到') >= 0 && lim.textContent.indexOf('CUSIP') >= 0), "
                     "order: btns.indexOf('profiles') === btns.indexOf('cot') + 1, svgs: tab ? tab.querySelectorAll('svg.prof-mini path').length : 0")
            .replace('tab.querySelectorAll(".ne-event").length', 'tab.querySelectorAll(".prof-page > .card").length')
            .replace('!!tab.querySelector(".ne-notes")', '!!tab.querySelector(".prof-limits")')
            .replace('var tab = document.getElementById("tab-news");\n    var ready = tab && !tab.hidden && (tab.querySelector(".ne-event") || tab.querySelector(".ne-notes") || tab.querySelector(".empty:not(.loading)"));', READY)
            .replace("if (ready || Date.now() - t0 > 15000) setTimeout(finish, 300); else setTimeout(poll, 100);\n  }",
                     "if (ready || Date.now() - t0 > 20000) setTimeout(views, 300); else setTimeout(poll, 100);\n  }" + VIEWS))
+T.PROBE = with_lim(T.PROBE)
 assert "tab-news" not in T.PROBE and "__profViews" in T.PROBE and "probe-x" in T.PROBE, "探針替換失敗（test_news_tab.py 的探針改過了？）"
 _judge = T.judge
 ORDER = ["一句話看懂", "投資習性（13F 美股多頭部位）", "產業比重逐年（13F 股票部位）", "比重變化：主動買賣 vs 股價漲跌", "常客標的", "最新一季持股", "探針掛件", "公開大事時間軸"]
@@ -136,7 +140,7 @@ def judge(res):
     if res.get("svgs", 0) < 5:
         f.append(f"Citadel 的小折線只有 {res.get('svgs')} 條")
     if not res.get("limits"):
-        f.append("常駐限制（看不到…、CUSIP 換號）沒有直接看得到")
+        f.append("限制（看不到…、CUSIP 換號）沒有收在預設關閉的「先看限制（會改變結論）」點開處，或點開看不到")
     if not res.get("order"):
         f.append("「機構檔案」分頁鈕不在「熱錢部位」後面")
     return f

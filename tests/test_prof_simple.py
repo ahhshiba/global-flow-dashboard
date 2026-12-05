@@ -4,13 +4,13 @@ file／http × 390／1280 × 亮／暗，每一組把 11 家機構都切過（fo
 docs/data/profiles.json、holdings_<機構>.json、nport.json 算，不從頁面讀：
   - 機構選擇列在主卡之前，1280 寬時在分頁內容最上面 600px 內；數字稽核只有一行、「不符 N」看得到、不在 <details> 裡。
   - 收合區（details.pf5-fold）存在、預設關、關著時裡面沒有卡片；分頁內（收合區關著）.card ≤ 2。
-  - 主卡順序：公開來源 → 總覽 → 限制框 → 讀圖說明 → 各類別段；來源列的條數、標籤、分母＝JSON；判斷規則、讀圖說明都在（不在 <details> 裡）。
+  - 主卡順序：公開來源 → 總覽 → 限制框（2026-12-05 起是包著它的 details.lim-fold）→ 讀圖說明 → 各類別段；來源列的條數、標籤、分母＝JSON；判斷規則、讀圖說明都在（不在 <details> 裡）。
   - 每個（類別 × 來源）格子屬於 一般／微量（歷年每一期絕對值都 < 1%）／常數（每一期都相同）／看不到（每一期都是 0），由這支程式從 JSON 獨立算出，和頁面逐格比對：
     一般格有 SVG 折線、有「看到什麼」（文字＝JSON 的 see；唯一例外是「其他」的 13F 格）；微量與常數格是一行 .pf5-mini、沒有 svg；看不到的不畫。
     最新值文字和 JSON 原值經 fivePct 後完全相等（不是子字串）。總覽的數字同樣比對。13F 格序列最後一點就是最新一期時，圖上最後一點的標籤＝最新值。
   - 「看不到」清單雙向比對（期望集合 == 頁面集合，整類看不到與部分來源看不到分開比）。
   - 選擇權：持股明細檔逐期 PUT／CALL 全為 0 → 沒有這一段；最新一期為 0 → 只有一行、沒有圖；其餘有圖也有「看到什麼」（文字由這支程式重算）。
-  - 限制常駐：限制框、讀圖說明、.pf5-late 都不在任何 <details> 裡；有資產負債表的機構主卡有「帳面成本」那句；N-PORT ≤ 2 檔的機構主卡寫出基金名稱；
+  - 讀圖說明、.pf5-late 常駐（不在任何 <details> 裡）；限制框（橘色）2026-12-05 起收在預設關閉的「讀這些數字要知道」點開處，點開後逐句照查；有資產負債表的機構主卡有「帳面成本」那句；N-PORT ≤ 2 檔的機構主卡寫出基金名稱；
     N-PORT 資料檔 limits 的「子顧問…」那句提到這家才出現（延後載入，載到才補）；13F 有股市以外類別的機構有「Form PF 不公開」。
   - N-PORT 折線的淨與多方 stroke 不同；序列最後一季晚於最新值的機構（Man）每個 N-PORT 格有 .pf5-late，而且最後一點不連線。
   - 主卡沒有「$0K」「。；」「〈完整日期〉 年底）」「每一期都是 0%」。
@@ -31,6 +31,7 @@ from decimal import Decimal, ROUND_HALF_UP
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_news_tab as T     # noqa: E402
+from limfold_js import with_lim     # noqa: E402
 
 CATS = ["equity", "bond", "fx", "commodity", "cash", "other"]
 ZH = {"equity": "股市", "bond": "債市", "fx": "匯市", "commodity": "商品", "cash": "現金", "other": "其他"}
@@ -81,7 +82,8 @@ VIEWS = r"""
     X.sub = (tab.querySelector(".tab-head") || tab).textContent.indexOf("「看得到」＝公開申報裡至少有一期不是 0") >= 0;
     // 主卡內的順序：公開來源 → 總覽 → 限制框 → 讀圖說明 → 第一個類別段
     var kids = Array.prototype.slice.call(card.querySelector(".pf5-srcline").parentElement.children);
-    var at = function (sel) { var e = card.querySelector(sel); return e ? kids.indexOf(e) : -1; };
+    // 2026-12-05：橘色限制框包進 details.lim-fold 之後，主卡這一層看到的是那個收合（改前直接是 .five-premise）
+    var at = function (sel) { var e = card.querySelector(sel); return e ? kids.indexOf(limFold(e) || e) : -1; };
     X.order = [at(".pf5-srcline"), at(".pf5-ovs"), at(".five-premise"), at(".pf5-how"), at(".pf5-row[data-mk]")];
     X.srcs = each(card, ".pf5-srcs > li", function (l) { return { kind: l.dataset.kind, text: l.textContent, funds: !!l.querySelector("details.pf5-funds") }; });
     X.ovH = (card.querySelector(".pf5-h") || {}).textContent || "";
@@ -109,7 +111,8 @@ VIEWS = r"""
     X.opt = opt ? { state: opt.dataset.opt, hidden: opt.hidden, svg: opt.querySelectorAll("svg.five-svg path.five-line").length, see: (opt.querySelector(".five-see") || {}).textContent || null,
       line: txt(opt.querySelector(".pf5-optline")), val: txt(opt.querySelector(".five-val .pf5-lv")), head: (opt.querySelector(".five-rh") || {}).textContent || null } : null;
     var pre = card.querySelector(".five-premise");
-    X.premise = pre ? { shown: shown(pre), head: (pre.querySelector(":scope > b") || {}).textContent || "", items: each(pre, "li", function (l) { return l.textContent; }) } : null;
+    // 2026-12-05 擁有者「橘色的東西都先隱藏」：限制框收在預設關閉的 details.lim-fold（摘要「讀這些數字要知道」）、外面沒有別的收合、點開看得到；改前 shown(pre)（常駐）
+    X.premise = pre ? { shown: limShown(pre) && limFold(pre).firstElementChild.textContent === "讀這些數字要知道", head: (pre.querySelector(":scope > b") || {}).textContent || "", items: each(pre, "li", function (l) { return l.textContent; }) } : null;
     var how = card.querySelector(".pf5-how"), rule = card.querySelector(".pf5-rule");
     X.how = how ? { text: how.textContent, shown: shown(how) } : null;
     X.rule = rule ? { text: rule.textContent, shown: shown(rule) } : null;
@@ -410,7 +413,7 @@ def check_inst(k, x, e, w):
     # 限制框
     p, pe = x.get("premise"), e["premise"]
     if not p or not p["shown"] or p["head"] != "讀這些數字要知道：" or not (1 <= len(p["items"]) <= 4):
-        bad.append(f"限制框不見、藏在 <details> 裡、標題不對或條數不在 1～4（{p}）")
+        bad.append(f"限制框不見、沒有收在預設關閉的「讀這些數字要知道」點開處（或點開看不到）、標題不對或條數不在 1～4（{p}）")
     else:
         t = "\n".join(p["items"])
         for name, has, want in [("不同來源分母不同", "分母不同、不能相加（各自的分母見上面「公開來源」）" in t, pe["den"]), ("13F 只有美國上市的多頭", "13F 只有美國上市的多頭" in t, pe["f13"]),
@@ -617,7 +620,7 @@ def main():
     if not any(v.get("b5") and v["how"] == "normal" for e in E.values() for c in CATS for v in e["cats"][c]["cells"].values()):
         print("  注意：目前沒有任何一個有圖的 13F 格，序列最後一點（6 位小數）和最新值原值經 fivePct 後顯示不同；「圖上最後一點＝最新值」照樣逐格比對，"
               "但這份資料分不出圖點用的是哪一個值（規格 T2 B5 這條路徑這次沒有測到）")
-    T.PROBE = (T.PROBE.replace('"#news"', '"#profiles"')
+    T.PROBE = (with_lim(T.PROBE).replace('"#news"', '"#profiles"')
                .replace('var tab = document.getElementById("tab-news");\n    var out', 'var tab = document.getElementById("tab-profiles");\n    var out')
                .replace("hidden: tab ? tab.hidden : null", "hidden: tab ? tab.hidden : null, ps: window.__ps || {}")
                .replace('tab.querySelectorAll(".ne-event").length', 'tab.querySelectorAll(".card").length')
