@@ -115,12 +115,15 @@ function lngStack(host, cfg) {
       if (hi / lo < 1.05) { lo /= 1.05; hi *= 1.05; }
       let ticks = logTicks(lo, hi);
       const lead = (v) => Math.round(v / 10 ** Math.floor(Math.log10(v) + 1e-9));
-      if (ticks.length > 4) ticks = ticks.filter((v) => lead(v) !== 2);
-      if (ticks.length > 4) ticks = ticks.filter((v) => lead(v) === 1);
+      const thin = (keep) => { const t2 = ticks.filter(keep); if (t2.length >= 2) ticks = t2; };     // 刻度太多就拿掉 2 開頭、再只留 1 開頭（至少留 2 個）
+      if (ticks.length > 4) thin((v) => lead(v) !== 2);
+      if (ticks.length > 4) thin((v) => lead(v) === 1);
+      if (ticks.length > 4) thin((v, j) => j % 2 === 0);
       const pad = (Math.log(hi) - Math.log(lo)) * 0.06;
       p.fy = Math.log; p.y0 = Math.log(lo) - pad; p.y1 = Math.log(hi) + pad; p.ticks = ticks;
     } else {
-      const t = linTicks(lo, hi, 3);
+      let t = linTicks(lo, hi, 3);
+      if (t.ticks.length > 5) t = linTicks(lo, hi, 2);          // 小圖只要 3～5 個刻度
       p.fy = (v) => v; p.y0 = t.min; p.y1 = t.max; p.ticks = t.ticks;
     }
     p.fa = lngAxisFmt(p.ticks);
