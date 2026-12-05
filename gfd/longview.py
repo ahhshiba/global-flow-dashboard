@@ -15,7 +15,7 @@ GFD_LONGVIEW_OFFLINE=1 時完全不連網，只用快取。
   ② 重大事件（1980 起）：排名的單位是「段」——全球股市（MSCI World 與 MSCI ACWI 接起來的一條線）收盤從高點跌 10% 以上的一段，
      由規則算出（常數在下面，規則文字由常數產生）：高點、谷底、收回日、回升途中再跌的巢狀段；
      蒸發市值＝高點全球市值（世界銀行全球上市公司總市值前一年年底 × 指數比例）× 跌幅，依蒸發市值排名、每週討論一段。
-     事件庫 settings/knowledge/events.toml（唯讀）＋補充檔 settings/knowledge/long_events.toml 的事件掛進所在的那一段（高點前 30 天～谷底）；
+     事件庫 settings/knowledge/events.toml（唯讀）＋補充檔 settings/knowledge/long_events.toml 的事件歸入所在的那一段（高點前 30 天～谷底）；
      不在任何一段裡的事件另外列表、不排名。段名是人工命名（補充檔的 [[episode]]），數字都由規則算。
      每個事件自己「從事件日起算」的兩個窗（60 日內、到谷底）照舊保留在事件明細裡。
   ③ 台股（1990-01 起，月資料）：加權指數月底、外資買賣超月合計（證交所 BFI82U：2004-04～2015-12 用月報表，2016 起用逐日加總）、
@@ -70,7 +70,7 @@ SPLICE_YEAR = 1988            # 接起來的一條線：這一年最後一個收
 ACWI_FROM = f"{SPLICE_YEAR + 1}-01-01"   # 事件自己的兩個窗：事件日在這一天以後用 MSCI ACWI，之前用 MSCI World
 EP_MIN = 0.10                 # 一段：收盤從高點跌這麼多（含剛好）才算；用未進位的跌幅比
 EP_EPS = 1e-12                # 比門檻時容許的浮點誤差（不是放寬門檻：電腦算 1 − 90 ÷ 100 會得到 0.09999999999999998）
-EP_LEAD_DAYS = 30             # 高點前幾個日曆天內的事件也掛進這一段
+EP_LEAD_DAYS = 30             # 高點前幾個日曆天內的事件也歸入這一段
 EP_STALE_DAYS = 15            # 台股與四大市場取「那天或之前最後一個收盤」：那個收盤最多可以早幾個日曆天，再早就當成沒有資料
 EP_JUMP_WARN = 0.15           # 接起來那條線單日漲跌超過這麼多（1980 年以來真實資料最大約 10%）→ 寫進 quality.warnings，提醒核對來源（不擋整理）
 EP_ID = r"ep\d{4}-\d{2}[b-z]?"    # 段的代碼：ep＋谷底月份（同一個月有兩個谷底時，較晚的加 b、c…）
@@ -134,9 +134,11 @@ MARKETS = (
 )
 SERIES_UNIT = dict(acwi="點", spx="點", n225="點", twii="點", ndx="點", hsi="點", us10y="%", us3m="%", jp10y="%", dxy="點",
                    usdjpy="日圓／美元", usdtwd="新台幣／美元", usdeur="歐元／美元", brent="美元／桶", gold="美元／盎司", copper="美元／公噸")
-RECON_NOTES = dict(
-    eq_twii="series.json 的台灣加權在 1997-06 以前是央行月平均 × 1.0537（不是月底收盤），所以那一段差很多；這裡用證交所每日收盤取月底。",
-    fx_dxy="兩邊都是 Yahoo 的月底值，抓取時間不同會有小差異。")
+TW_SAT_UNTIL = "2000-12"      # 台股到這個月為止週六有交易（2001 年起週休二日）；日線缺週六的期間最晚算到這裡
+TWII_OTHER_BASIS = "月平均 × 1.0537"     # 對帳的另一邊（系統原有的月資料）在加權指數日線來源換手以前的算法（查證過的事實，寫在說明裡）
+RECON_NOTES = dict(                     # 對帳差異的原因（給人看；{max} 會換成最大差）。台灣加權的說明由 twii_recon_note() 依資料分類產生
+    fx_dxy="兩邊用的是同一個來源的美元指數；這邊的每日收盤少了幾個美國假日那幾天，月底剛好落在那幾天時取到的是前一個交易日的收盤，所以有幾個月略有出入（最多差 {max}%）。")
+TW_COVER_MIN = 0.9            # 證交所回補檔（外資月報表、融資月底值）的份數少於應有的這個比例 → 寫進 quality.warnings
 
 # 原始快取的來源表。max_age_h＝快取超過幾小時就重抓（None＝只有沒有檔案時才抓）；stale_h＝超過幾小時還更新不了就回報（記進 SOFT_FAILS）
 YAHOO_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{sym}?period1=0&period2={p2}&interval=1d"
@@ -983,7 +985,7 @@ def load_long_events(path, lib_ids, cats, today):
     """讀補充檔。檔案不存在 → ([], [], {}, 警告)；格式錯 → 拋 FormatError。"""
     path = pathlib.Path(path)
     if not path.exists():
-        return [], [], {}, f"找不到 {path.name}：這次沒有補充事件、2005 年以前的外部估計與人工段名"
+        return [], [], {}, "補充事件的資料檔這次讀不到：沒有補充事件、2005 年以前的外部估計與人工段名"
     ev, im, names = check_long_events(_toml(path), lib_ids, cats, today, path.name)
     return ev, im, names, None
 
@@ -1026,7 +1028,7 @@ def check_schedule(d, name="long_schedule.toml"):
 def load_schedule(path):
     path = pathlib.Path(path)
     if not path.exists():
-        return dict(start="", done=[]), f"找不到 {path.name}：每週討論的開始日與已討論清單當成未設定"
+        return dict(start="", done=[]), "每週討論的設定檔這次讀不到：開始日與已討論的段都當成沒有設定"
     return check_schedule(_toml(path), path.name), None
 
 
@@ -1118,7 +1120,7 @@ def load_tw_annual(path):
     """讀外資年度估計檔。檔案不存在 → ([], "", 警告)；格式錯 → 拋 FormatError。"""
     path = pathlib.Path(path)
     if not path.exists():
-        return [], "", f"找不到 {path.name}：這次沒有 {ANNUAL_FROM}～{ANNUAL_TO} 年的外資年度估計"
+        return [], "", f"外資年度估計的資料檔這次讀不到：沒有 {ANNUAL_FROM}～{ANNUAL_TO} 年的外資年度估計"
     rows, check = check_tw_annual(_toml(path), path.name)
     return rows, check, None
 
@@ -1444,7 +1446,7 @@ def build_events(events, ctx, impacts, cs_impacts, has_table, schedule, names):
             warns.append(f"全球股市的一段下跌（{e['peak_date']} → {e['trough_date']}，跌 {f_pct(e['dd_pct'])}{'，進行中' if e['open'] else ''}）沒有人工命名，"
                          f"用自動產生的名字「{e['name']}」")
     for m in sorted(set(names) - used):
-        warns.append(f"{EVENTS_TOML.name} 的 [[episode]] trough = \"{m}\"（{names[m]}）對不上任何一段，這個名字這次沒有用到（谷底月份會隨資料改變）")
+        warns.append(f"人工段名「{names[m]}」（寫的谷底月份是 {m}）對不上現在的任何一段，這個名字這次沒有用到（進行中那一段的谷底月份會隨資料改變）")
     for e in erows:
         if e["parent"]:
             par = by_ep[e["parent"]]
@@ -1484,8 +1486,14 @@ def build_events(events, ctx, impacts, cs_impacts, has_table, schedule, names):
                   date=[x["id"] for x in sorted(erows, key=lambda x: (x["peak_date"], x["id"]))])
     unknown = [i for i in schedule["done"] if i not in by_ep]
     if unknown:
-        warns.append(f"{SCHEDULE_TOML.name} 的 done 裡有對不上任何一段的代碼 {unknown}，這次略過（進行中那一段的代碼會隨谷底月份改變）")
-    done = [i for i in schedule["done"] if i in by_ep]
+        warns.append(f"每週討論的設定裡，標成「已討論」的段有 {len(unknown)} 個對不上現在的任何一段（寫的谷底月份是 "
+                     + "、".join(i[2:] for i in unknown) + "），這次略過。進行中那一段的谷底換了月份以後，原本的寫法就會對不上。")
+    # 「已討論」只給開始日以前就討論過的段；進行中的段名次與谷底還會變，填了也不算（只提醒）
+    for i in schedule["done"]:
+        if i in by_ep and by_ep[i]["open"]:
+            warns.append(f"每週討論的設定把還在進行中的一段（高點 {by_ep[i]['peak_date']}、目前谷底 {by_ep[i]['trough_date']}）標成「已討論」："
+                         "進行中的段，名次與谷底之後都還會變，這次不當成已討論、照名次排進每週。")
+    done = [i for i in schedule["done"] if i in by_ep and not by_ep[i]["open"]]
     weeks = assign_weeks(orders["loss"], schedule["start"], set(done))
     for n, i in enumerate(orders["loss"], 1):
         by_ep[i]["rank"] = n
@@ -1510,8 +1518,9 @@ def rules_text():
     pct = f"{EP_MIN * 100:g}%"
     return [
         f"全球指數（接起來的一條線）：{SPLICE_YEAR} 年最後一個收盤（含）以前用 MSCI World（只含已開發市場），之後用 MSCI ACWI（含新興市場；{SPLICE_YEAR} 年才有）。"
-        f"MSCI World 整條乘上一個常數，讓兩條線在 {SPLICE_YEAR} 年最後一個收盤相等。只用 {EVENT_SINCE[:4]} 年第一個收盤以後的部分。"
-        "這條線只用來定日期與跌幅；每一段都標出高點那天用的是哪個指數。",
+        f"MSCI World 整條乘上一個固定的倍數（叫「接軌常數」），讓兩條線在 {SPLICE_YEAR} 年最後一個收盤相等。只用 {EVENT_SINCE[:4]} 年第一個收盤以後的部分。"
+        "這條線只用來定日期與跌幅；每一段都標出高點那天用的是哪個指數。"
+        "日線來源缺少部分美國假日的收盤，高點或谷底剛好落在那幾天時日期會差一天、跌幅略有出入。",
         f"一段＝收盤從高點跌 {pct} 以上（剛好 {pct} 也算；用沒有四捨五入的跌幅來比）。"
         f"高點＝從 {EVENT_SINCE[:4]} 年第一個收盤累計到那天為止的最高收盤（同樣高的取比較晚的那天）。",
         "谷底＝高點之後、第一次收盤回到高點（收盤 ≥ 高點收盤）之前的最低收盤（同樣低的取最早那天）。收回日＝第一次收盤 ≥ 高點收盤的那天；"
@@ -1520,21 +1529,26 @@ def rules_text():
         "並標出它在哪一段的回升途中、是第幾層。一層一層做到沒有為止；高點 → 谷底的下跌期間內不再細分。"
         "這種段的收回日是回到它自己的反彈高點那天，最晚就是外層那一段的收回日。各段的「高點 → 谷底」互不重疊。",
         "高點全球市值＝世界銀行「全球上市公司總市值」高點那一年的前一年年底值 × 指數（高點收盤 ÷ 前一年最後一個收盤，用同一條接起來的線）；"
-        f"前一年沒有值時最多往前找 {BASE_BACK} 年，並標出實際用的年份。蒸發市值＝高點全球市值 × 跌幅；占全球 GDP＝蒸發市值 ÷ 前一年全球 GDP（世界銀行）。",
+        f"前一年沒有值時最多往前找 {BASE_BACK} 年，並標出實際用的年份。蒸發市值＝高點全球市值 × 跌幅；占全球 GDP＝蒸發市值 ÷ 前一年全球 GDP（世界銀行）。"
+        "占 GDP 用的是高點前一年的 GDP：高點落在年底或年初、前後只差幾週，分母就會差一年。",
         "台股同期＝全球高點日 → 全球谷底日，台灣加權指數的漲跌 %（各取那天或之前最後一個收盤；可以是正的）。"
         "台股市值變動＝高點那天的台股市值（央行統計的上市股票總市值，高點前一個月月底值 × 指數比例）× 這個漲跌 %，單位是新台幣。"
+        f"前一個月沒有值時最多往前找 {TW_BASE_BACK} 個月，並標出實際用的月份。"
         "1990 年以前沒有加權指數日線，會標出原因。",
         "四大市場同期＝全球高點日的收盤 → 全球谷底日的收盤（各取那天或之前最後一個收盤）：S&P 500、美元指數、原油（WTI）、黃金是漲跌 %，"
         f"美國 10 年殖利率是變動幾個基點。台股與四大市場取到的收盤如果比那天早超過 {EP_STALE_DAYS} 天，當成沒有資料。",
-        f"段內事件：事件日落在「高點前 {EP_LEAD_DAYS} 個日曆天 ～ 谷底日」的事件掛進這一段，每個事件列兩個數——"
+        f"段內事件：事件日落在「高點前 {EP_LEAD_DAYS} 個日曆天 ～ 谷底日」的事件歸入這一段，每個事件列兩個數——"
         "「事件前已跌」＝高點收盤 → 事件前收盤跌了多少（事件在高點之前或當天就不算，標成「高點之前」）；"
         "「事件後到谷底再跌」＝事件前收盤 → 這一段谷底收盤再跌多少（負數＝事件前收盤比谷底還低）。"
         "一個事件最多屬於一段：事件日落在哪一段的高點～谷底就歸哪一段；都不在，才看是不是某一段高點前 "
         f"{EP_LEAD_DAYS} 天內（同時符合兩段時歸高點比較早的那一段）。",
         "段名是人工命名（用谷底月份對上規則算出的段），不影響任何數字。"
         "沒有人工命名的段自動叫「高點月份～谷底月份 全球股市下跌 x%」，進行中的加「（進行中）」。",
-        "排名＝各段依蒸發市值（美元）由大到小；也可以改依占全球 GDP、跌幅、日期排。每週討論一段，週次＝名次（標成已討論的段不佔後面的週次）。"
+        "排名＝各段依蒸發市值（美元）由大到小；也可以改依占全球 GDP、跌幅、日期排。每週討論一段，週次＝名次；"
+        "設了開始日（第 1 週的星期一）就列出每一週的日期，並依今天的日期標出「本週」。"
+        "「已討論」只標開始日以前就已經討論過的段，它們不佔週次。進行中的段，名次與週次之後還會變。"
         "不在任何一段裡的事件不排名、不給週次，另外列表。",
+        "每一步都用沒有四捨五入的數字算，用畫面上的數字重算，末位可能差 0.01～0.02。",
     ]
 
 
@@ -1546,10 +1560,12 @@ def rules_event_text():
         "事件前全球市值＝世界銀行「全球上市公司總市值」前一年年底的值 × 指數（事件前收盤 ÷ 前一年最後一個收盤）。",
         f"{WIN} 日內＝事件日起 {WIN} 個交易日內的最低收盤，相對事件前收盤跌多少；沒有低於事件前收盤就是 0。",
         f"到谷底＝從 {WIN} 日內的低點繼續往後找，直到第一次收盤回到事件前收盤以上、或滿 {CAP} 個交易日（約 3 年）為止的最低收盤。"
-        "同時列出谷底日、是第幾個交易日、有沒有收回、是不是被 3 年上限截斷。",
+        "同時列出谷底日、是第幾個交易日、有沒有收回、是不是被 3 年上限截斷。"
+        f"{WIN} 日內沒有低於事件前收盤就不往後找，到谷底也是 0。",
         "影響市值＝事件前全球市值 × 跌幅（兩個窗各算一個）；占全球 GDP＝影響市值 ÷ 前一年全球 GDP（世界銀行）。",
         "台股：同樣兩個窗，用台灣加權指數日線與央行統計的上市股票總市值（事件前一個月月底值 × 指數比例），單位是新台幣。",
-        f"四大市場同期變動＝事件後第 {WIN} 個交易日的收盤相對事件前收盤：S&P 500、美元指數、原油（WTI）、黃金是漲跌 %，美國 10 年殖利率是變動幾個基點。",
+        f"四大市場同期變動＝事件日起第 {WIN} 個交易日（事件日算第 1 個；各市場用自己的交易日）的收盤相對事件前收盤："
+        "S&P 500、美元指數、原油（WTI）、黃金是漲跌 %，美國 10 年殖利率是變動幾個基點。",
         "這些數字都從事件日起算，事件發生前已經跌掉的部分不算在內；排名不用它們，只放在事件明細裡參考。",
         f"當時離高點＝事件前收盤比「{EVENT_SINCE[:4]} 年第一個收盤起、到事件前收盤那天為止的最高收盤」低多少（用接起來的那條全球指數；事件前收盤剛好就是最高收盤時是 0）。"
         "每個事件都有這個數字；它只說明事件發生時全球股市離先前的高點多遠，不用來排名。",
@@ -1580,7 +1596,7 @@ def _series_map(spec, inp, last_month):
     if s[0] == "cascade":
         d, c = inp["cascade"].get(s[1]) or ([], [])
         return ({m: v for m, (v, _d) in month_end(d, c, last_month).items()}, "月底",
-                f"系統既有日線 data/raw/daily_cascade.json 的 {s[1]}，取每月最後一個收盤")
+                f"系統原有的每日收盤（Yahoo Finance，代碼 {s[1]}），取每月最後一個收盤")
     if s[0] == "mof":
         d = [x[0] for x in inp["jgb"]]
         c = [x[1] for x in inp["jgb"]]
@@ -1609,11 +1625,50 @@ def _series_out(sid, name, vals, months, dp, basis, source, unit, on=None, with_
     return out
 
 
-def recon_one(spec, vals, sj, last_month):
-    """和 series.json 同月的值對帳（RECON_FROM 起、到 last_month 為止的重疊月份）。差＝100 ×（這裡 ÷ series.json − 1）。"""
+def sat_gap(dates):
+    """加權指數日線缺週六交易日的期間 → (起月, 迄月)；沒有這種期間回 None。台股到 TW_SAT_UNTIL 為止週六有交易，
+    日線卻從某個月起就沒有週六的列（來源換手）：那段期間月底如果是週六，取到的其實是前一天週五的收盤。"""
+    early = [d for d in dates if d[:7] <= TW_SAT_UNTIL]
+    if not early:
+        return None
+    sats = [d for d in early if dt.date.fromisoformat(d).weekday() == 5]
+    a = month_add(sats[-1][:7], 1) if sats else early[0][:7]
+    return (a, TW_SAT_UNTIL) if a <= TW_SAT_UNTIL else None
+
+
+def twii_recon_note(over, ends, dates, max_abs):
+    """台灣加權對帳差超過門檻的月份 → 一句白話原因。月份由資料分類（不寫死）：
+    甲＝日線還有週六交易日的那一段（另一邊在那段期間是 TWII_OTHER_BASIS，算法不同）；
+    乙＝日線缺週六的期間（sat_gap）裡、這邊的月底日是週五而且隔天週六還在同一個月；其餘＝沒有歸類。
+    over＝[月]；ends＝{月: 這邊取到的月底日}；dates＝加權指數日線的日期。"""
+    if not over:
+        return None
+    gap = sat_gap(dates)
+    a = sorted(m for m in over if gap and m < gap[0])
+
+    def fri_not_last(m):
+        d = dt.date.fromisoformat(ends[m]) if ends.get(m) else None
+        return d is not None and d.weekday() == 4 and (d + dt.timedelta(days=1)).isoformat()[:7] == m
+    b = sorted(m for m in over if gap and gap[0] <= m <= gap[1] and fri_not_last(m))
+    c = sorted(set(over) - set(a) - set(b))
+    parts = []
+    if a:
+        parts.append(f"{len(a)} 個月（{a[0]}～{a[-1]}）是兩邊的算法不同：另一邊（系統原有的月資料）在 {month_add(gap[0], -1)} 以前是{TWII_OTHER_BASIS}，"
+                     "這邊是每日收盤的月底值")
+    if b:
+        parts.append(f"{len(b)} 個月（{'、'.join(b)}）是這邊的日線在 {gap[0]}～{gap[1][:4]} 年沒有週六的交易日，那個月最後一個交易日其實是週六，"
+                     "這邊的月底值是前一天週五的收盤")
+    if c:
+        parts.append(f"{len(c)} 個月（{'、'.join(c[:6])}{'…' if len(c) > 6 else ''}）還沒有查出原因")
+    return (f"差超過 {RECON_THR:g}% 的 {len(over)} 個月裡，" + "；".join(parts) + f"。最多差 {max_abs:g}%。")
+
+
+def recon_one(spec, vals, sj, last_month, ends=None, dates=()):
+    """和 series.json 同月的值對帳（RECON_FROM 起、到 last_month 為止的重疊月份）。差＝100 ×（這裡 ÷ series.json − 1）。
+    ends＝{月: 這邊取到的月底日}、dates＝這條線的日線日期（只有台灣加權用，拿來分類差異的原因）。"""
     theirs = (sj or {}).get(spec["recon"])
     if not theirs:
-        return dict(id=spec["id"], vs=spec["recon"], n=0, max_abs=None, n_over=0, over=[], note="series.json 沒有這條序列")
+        return dict(id=spec["id"], name=spec["name"], vs=spec["recon"], n=0, max_abs=None, n_over=0, over=[], note="系統原有的月資料裡沒有這條序列，沒有對帳")
     rows = []
     for m in sorted(vals):
         if m < RECON_FROM or m > last_month or theirs.get(m) is None or not theirs[m]:
@@ -1621,9 +1676,14 @@ def recon_one(spec, vals, sj, last_month):
         ours = 1 / vals[m] if spec.get("recon_inv") else vals[m]
         rows.append((m, ours, theirs[m], 100 * (ours / theirs[m] - 1)))
     over = sorted((x for x in rows if abs(x[3]) > RECON_THR), key=lambda x: -abs(x[3]))
-    return dict(id=spec["id"], vs=spec["recon"], n=len(rows), max_abs=r(max((abs(x[3]) for x in rows), default=None), 3), n_over=len(over),
+    max_abs = r(max((abs(x[3]) for x in rows), default=None), 3)
+    if spec["recon"] == "eq_twii":
+        note = twii_recon_note([x[0] for x in over], ends or {}, dates, r(max_abs, 2))
+    else:
+        note = RECON_NOTES[spec["recon"]].format(max=f"{max_abs:.2f}") if spec["recon"] in RECON_NOTES and max_abs else None
+    return dict(id=spec["id"], name=spec["name"], vs=spec["recon"], n=len(rows), max_abs=max_abs, n_over=len(over),
                 over=[dict(m=m, ours=r(a, 4), theirs=r(b, 4), diff_pct=r(d, 2)) for m, a, b, d in over[:RECON_LIST]],
-                note=RECON_NOTES.get(spec["recon"]))
+                note=note)
 
 
 def build_markets(inp, months, last_month):
@@ -1636,7 +1696,9 @@ def build_markets(inp, months, last_month):
             ser.append(_series_out(spec["id"], spec["name"], vals, months, spec["dp"], basis, source, SERIES_UNIT[spec["id"]], on=spec["on"],
                                    with_index=mk["mode"] == "index"))
             if spec.get("recon"):
-                recon.append(recon_one(spec, vals, inp.get("series_json"), last_month))
+                dd, dc = (inp["cascade"].get(spec["src"][1]) or ([], [])) if spec["recon"] == "eq_twii" else ([], [])
+                recon.append(recon_one(spec, vals, inp.get("series_json"), last_month,
+                                       ends={m: d for m, (_v, d) in month_end(dd, dc, last_month).items()}, dates=dd))
         bases = sorted({s["base_month"] for s in ser if s.get("on") and s.get("base_month")})
         if mk["mode"] == "index":
             head = f"{bases[0]}＝100" if len(bases) == 1 else "各自第一個有值的月＝100"
@@ -1943,16 +2005,17 @@ def tw_annual_rows(rows):
 
 
 def tw_annual_text(annual, check):
-    """年度估計的常駐說明（一句）與算法細節（幾句）。沒有年度估計 → (說明, [])。"""
+    """年度估計的常駐說明（白話）、推估方法（一句，前端收進點開處）與算法細節（幾句）。沒有年度估計 → (說明, "", [])。"""
     if not annual:
-        return f"{ANNUAL_FROM}～{ANNUAL_TO} 年的外資年度估計這次沒有（找不到 {ANNUAL_TOML.name}）。", []
+        return f"{ANNUAL_FROM}～{ANNUAL_TO} 年的外資年度估計這次沒有（資料檔讀不到）。", "", []
     a, b = annual[0]["y"], annual[-1]["y"]
     unsure = [str(x["y"]) for x in annual if x["sign_uncertain"]]
     m0 = int(BFI_MONTH_FROM[5:7])
-    note = (f"{a}～{b} 年的外資買賣超是年度估計，不是月資料，也不是官方直接公布的金額：用證交所年報的投資人類別交易比重 × 全市場成交金額換算，"
-            "每年附誤差上限（±）"
-            + (f"；{'、'.join(unsure)} 年的正負號不能確定" if unsure else "") + "。"
+    note = (f"{a}～{b} 年的外資買賣超只有每年一個數字，是推估值，不是月資料"
+            + (f"；標了正負號不確定的 {len(unsure)} 年（{'、'.join(unsure)}）方向可能相反" if unsure else "") + "。"
             + (f"{BFI_MONTH_FROM[:4]} 年的月資料從 {m0} 月才開始，不是全年。" if m0 > 1 else ""))
+    detail = ("推估方法：用證交所年報的「投資人類別交易比重」× 全市場成交金額換算，不是官方直接公布的金額；每一年附誤差上限（±）。"
+              "買賣超不大於誤差上限、或不同年版的年報方向不一致的年份，標成正負號不確定。")
     method = [
         "算法：年報「投資人類別交易比重統計表」列出僑外法人、僑外自然人各自的買進比重與賣出比重（%），分母是全體投資人的買進加賣出；"
         "所以買進金額＝（僑外法人買進比重＋僑外自然人買進比重）÷ 100 × 2 × 當年成交金額，賣出同理，買賣超＝買進 − 賣出。",
@@ -1963,7 +2026,7 @@ def tw_annual_text(annual, check):
         "範圍和 2004 年以後的月資料相同：只算上市（集中市場），僑外法人加僑外自然人。年報會回頭修改舊年份的數字，這裡每一年用的是哪一年版寫在該年的出處。",
         check,
     ]
-    return note, method
+    return note, detail, method
 
 
 def build_tw(inp, months, last_month):
@@ -1985,17 +2048,18 @@ def build_tw(inp, months, last_month):
                         f"證交所三大法人買賣金額統計表 BFI82U 的月報表（{BFI_MONTH_FROM} 起）"
                         + (f"；{fdaily[0]}～{fdaily[-1]} 有 {len(fdaily)} 個月還沒有月報表，用逐日加總" if fdaily else ""), "新台幣億元", with_index=False)
     annual = tw_annual_rows(inp.get("tw_annual") or [])
-    annual_note, annual_method = tw_annual_text(annual, inp.get("tw_annual_check") or "")
+    annual_note, annual_detail, annual_method = tw_annual_text(annual, inp.get("tw_annual_check") or "")
     why_pre04 = fgn_why_pre04([x["y"] for x in annual])
     why = lambda m: (FGN_WHY_1990 if m < "1991-01" else why_pre04 if m < BFI_MONTH_FROM  # noqa: E731
                      else FGN_WHY_WAIT if m in frec["waiting"] else FGN_WHY_MISS)
     rows = [
         dict(id="twii", name="加權指數", kind="line", unit="點", scale="log",
              series=[_series_out("twii", "台灣加權指數（月底）", twii, months, 2, "月底",
-                                 "系統既有日線 data/raw/daily_cascade.json 的 ^TWII（1997-06 以前是證交所每日加權指數），取每月最後一個收盤", "點", with_index=False)],
+                                 "系統原有的每日收盤（Yahoo Finance，代碼 ^TWII；1997-06 以前是證交所每日加權指數），取每月最後一個收盤", "點", with_index=False)],
              gaps=[]),
         dict(id="foreign", name="外資買賣超", kind="bar", unit="新台幣億元", scale="linear", series=[s_fgn],
-             gaps=_gaps(s_fgn["values"], months, why), annual=annual, annual_unit="新台幣億元", annual_note=annual_note, annual_method=annual_method),
+             gaps=_gaps(s_fgn["values"], months, why), annual=annual, annual_unit="新台幣億元", annual_note=annual_note, annual_detail=annual_detail,
+             annual_method=annual_method),
         dict(id="fx", name="美元兌新台幣", kind="line", unit="新台幣／美元", scale="linear",
              series=[_series_out("usdtwd", "美元兌新台幣（月平均）", fx, months, 3, "月均", "台灣央行 BP01M01「新台幣NTD/USD」月平均", "新台幣／美元", with_index=False)],
              gaps=[]),
@@ -2007,17 +2071,21 @@ def build_tw(inp, months, last_month):
     ]
     rr = [x["ratio"] for x in ratio]
     r16 = [x["ratio"] for x in ratio if x["y"] >= 2016]
+    gap = sat_gap([d for d in td if d[:7] >= START_MONTH])
     notes = [
         "外資買賣超＝證交所「三大法人買賣金額統計表」月報表裡外資那一列的買賣差額（買進 − 賣出），只算上市股票，正＝買超。"
         + ("那一列的名稱：" + "、".join(f"{c['m']} 起「{c['row']}」" for c in change) + "；" if change else "")
         + "2017-12-18 起證交所另外列出的「外資自營商」已經加回去。2004-04 的資料從 04-07 開始，不是整個月。"
-        + (f"有 {len(frec['diff'])} 個月和「台股」分頁的月合計不同（那邊是逐日加總，少了不在系統交易日曆裡的交易日，例如週六的補行交易日），這裡以證交所月報表為準。"
+        + (f"有 {len(frec['diff'])} 個月和「台股」分頁的月合計不同：那邊是逐日加總，多數是少了不在系統交易日曆裡的交易日（例如週六的補行交易日），"
+           "個別月份可能是證交所事後修正了數字。這裡以證交所月報表為準。"
            if frec["diff"] else ""),
         *([annual_note] if annual else []),
         "融資餘額有兩條線，不拼接：央行統計（1990 年起）與證交所上市（" + (min(m_twse)[:4] if m_twse else "2001") + " 年起）。"
         + (f"重疊期每年年底央行那條是證交所那條的 {min(rr):.2f}～{max(rr):.2f} 倍" + (f"（2016 年以後 {min(r16):.2f}～{max(r16):.2f} 倍）" if r16 else "")
            + "，推測央行那條含上櫃股票（央行的表名寫「上市股票」，這是由數字對照推測的）。" if rr else "央行那條比證交所那條大，推測含上櫃股票。"),
-        "加權指數是每月最後一個交易日的收盤；美元兌新台幣是央行的月平均，數字變大＝新台幣貶值。",
+        "加權指數是每月最後一個交易日的收盤"
+        + (f"（{gap[0]}～{gap[1][:4]} 年的月底值可能是那個月最後一個週五的收盤：這段期間的每日收盤沒有週六的交易日）" if gap else "")
+        + "；美元兌新台幣是央行的月平均，數字變大＝新台幣貶值。",
     ]
     vs = None
     if tw.get("site_months") is not None:
@@ -2043,6 +2111,20 @@ def build_tw(inp, months, last_month):
              annual=dict(n=len(annual), first=annual[0]["y"] if annual else None, last=annual[-1]["y"] if annual else None,
                          sign_uncertain=[x["y"] for x in annual if x["sign_uncertain"]]))
     return dict(rows=rows, notes=notes), q
+
+
+def tw_coverage_warnings(q, last_month):
+    """證交所回補檔明顯不齊（常見原因：上線或搬機器時沒有把歷史資料的回補檔一起帶過去）→ 白話提醒 []。q＝build_tw 回傳的品質資訊。"""
+    out = []
+    tail = "通常是歷史資料的回補檔沒有跟著帶過來；補齊之後重新整理就會恢復。"
+    exp = q["bfi_month_expected"]
+    if exp and q["bfi_month_cached"] < TW_COVER_MIN * exp:
+        out.append(f"外資買賣超的證交所月報表只有 {q['bfi_month_cached']} 份（{BFI_MONTH_FROM}～{last_month} 應該有 {exp} 份）："
+                   f"缺的月份只能用逐日加總或留空，圖上會少一大段。{tail}")
+    mexp = len(month_range(month_add(MARGIN_FROM, -1), last_month))
+    if mexp and q["margin_months"] < TW_COVER_MIN * mexp:
+        out.append(f"證交所上市的融資餘額只有 {q['margin_months']} 個月（{month_add(MARGIN_FROM, -1)}～{last_month} 應該有 {mexp} 個月左右）：缺的月份留空。{tail}")
+    return out
 
 
 # ───────────────────────── 讀輸入、組 site.json ─────────────────────────
@@ -2081,7 +2163,7 @@ def load_inputs(cache=CACHE, raw=RAW, root=ROOT, today=None, events_toml=EVENTS_
         try:
             jgb.update(dict(parse_mof(cur)))
         except Exception as e:  # noqa: BLE001 - 當月檔壞了不影響歷史檔
-            warnings.append(f"日本財務省當月檔解析失敗（{e!r}），只用歷史檔")
+            warnings.append(f"日本財務省當月的殖利率檔這次讀不了（{type(e).__name__}），只用歷史檔")
     p = raw / "daily_cascade.json"
     if not p.exists():
         raise MissingCache(f"{p} 不在（系統既有的日線快取）")
@@ -2093,7 +2175,7 @@ def load_inputs(cache=CACHE, raw=RAW, root=ROOT, today=None, events_toml=EVENTS_
         sd = json.loads((raw / "series.json").read_text(encoding="utf-8"))
         sj, sj_at = sd.get("values"), sd.get("fetched_at")
     except (OSError, ValueError, AttributeError):
-        warnings.append("data/raw/series.json 讀不到：這次沒有做和既有月資料的對帳")
+        warnings.append("系統原有的月資料這次讀不到：沒有做對帳")
     if lib is None:
         from . import settings as ST
         st = ST.cur()
@@ -2118,7 +2200,7 @@ def load_inputs(cache=CACHE, raw=RAW, root=ROOT, today=None, events_toml=EVENTS_
         cs = json.loads((root / "data" / "casestudy" / "site.json").read_text(encoding="utf-8"))
         has_table = set((cs.get("tables") or {}).keys()) | {e["id"] for e in cs.get("events") or [] if isinstance(e, dict) and e.get("id")}
     except (OSError, ValueError, AttributeError, TypeError):
-        warnings.append("data/casestudy/site.json 讀不到：「有沒有事件研究表」這次都當成沒有")
+        warnings.append("事件研究表的資料這次讀不到：「有沒有事件研究表」都當成沒有")
     td = (cascade.get("^TWII") or ([], []))[0]
     return dict(
         today=today, idx=idx, wb_cap=parse_wb(rawb("wb_cap")), wb_gdp=parse_wb(rawb("wb_gdp")),
@@ -2134,7 +2216,8 @@ def sources_table(inp):
     meta = inp.get("meta") or {}
     out = []
     used = dict(acwi=f"① 全球股市月底；② {SPLICE_YEAR + 1} 年起各段與事件的日期、跌幅、市值",
-                world=f"② {SPLICE_YEAR} 年底以前各段與事件的日期、跌幅、市值（各段用的是乘上接軌常數後的值）",
+                world=f"② {SPLICE_YEAR} 年底以前各段與事件的日期、跌幅、市值（為了和 MSCI ACWI 接成一條線，整條乘上一個固定的倍數，"
+                      f"讓兩條線在 {SPLICE_YEAR} 年最後一個收盤相等；這個倍數叫「接軌常數」）",
                 wb_cap="② 高點全球市值、事件前全球市值的年底基準", wb_gdp="② 占全球 GDP 的分母", cbc_fx="①③ 美元兌日圓、新台幣、歐元（月平均）",
                 cbc_margin="③ 融資餘額（央行統計）", cbc_cap="② 台股市值的月底基準", pink="① 布蘭特原油、黃金、銅（月均價）",
                 mof_all="① 日本 10 年公債殖利率", mof_cur="① 日本 10 年公債殖利率（當月）")
@@ -2145,18 +2228,17 @@ def sources_table(inp):
         at = str(row.get("fetched_at") or "")[:10] or None
         out.append(dict(id=key, name=spec["name"], used=used[key], url=row.get("url") and re.sub(r"[?&]period2=\d+", "", row["url"]), fetched=at,
                         note=row.get("note")))
-    out.append(dict(id="cascade", name="系統既有日線 data/raw/daily_cascade.json（Yahoo Finance；台灣加權 1997-06 以前是證交所每日加權指數）",
+    out.append(dict(id="cascade", name="系統原有的每日收盤（Yahoo Finance；台灣加權 1997-06 以前是證交所每日加權指數）",
                     used="① S&P 500、日經、台灣加權、那斯達克 100、恆生、美國 10 年與 3 個月殖利率、美元指數的月底值；② 台股同期與四大市場同期；③ 加權指數",
                     url=None, fetched=str(inp.get("cascade_fetched") or "")[:10] or None, note=None))
     out.append(dict(id="twse", name="證交所 三大法人買賣金額統計表 BFI82U、信用交易統計 MI_MARGN", used="③ 外資買賣超、融資餘額（證交所上市）",
                     url="https://www.twse.com.tw/zh/trading/foreign/bfi82u.html", fetched=None, note=None))
     if inp.get("tw_annual"):
-        out.append(dict(id="twse_annual", name="證交所 證券統計資料年報：投資人類別交易比重統計表（C07031）、歷年證券交易量值總表（C07002）、歷年股票市場概況表（C07001）；"
-                                              "整理在 settings/knowledge/tw_foreign_annual.toml",
+        out.append(dict(id="twse_annual", name="證交所 證券統計資料年報：投資人類別交易比重統計表（C07031）、歷年證券交易量值總表（C07002）、歷年股票市場概況表（C07001）",
                         used=f"③ 外資買賣超 {ANNUAL_FROM}～{ANNUAL_TO} 年的年度估計（比重 × 成交金額換算，不是官方直接公布的金額）",
-                        url=None, fetched=None, note="每一年用的檔案網址在 tw.rows[1].annual[].url／url_turnover"))
-    out.append(dict(id="events", name="事件庫 settings/knowledge/events.toml＋補充檔 settings/knowledge/long_events.toml；外部估計另讀 data/casestudy/impacts.json 的市值蒸發類",
-                    used="② 事件清單、外部估計與人工段名（段的日期與數字不靠這些檔，由全球指數算出）", url=None, fetched=None, note=None))
+                        url=None, fetched=None, note="每一年用的是哪一年版的年報、檔案的網址，跟著那一年的數字一起列出"))
+    out.append(dict(id="events", name="系統的事件庫＋這個分頁另外補充的事件；外部估計另外取自事件研究整理的「市值蒸發」估計",
+                    used="② 事件清單、外部估計與人工段名（段的日期與數字不靠這些，由全球指數算出）", url=None, fetched=None, note=None))
     return out
 
 
@@ -2182,7 +2264,7 @@ def make_site(inp):
         for row in tw["rows"]:
             row["gaps"] = [g for g in ({**g, "to": min(g["to"], months[-1])} for g in row["gaps"] if months and g["from"] <= months[-1])]
     idxq = {k: dict(first=d[0] if d else None, last=d[-1] if d else None, n=len(d)) for k, (d, _c) in inp["idx"].items()}
-    warnings = list(inp.get("warnings") or []) + ep_warns
+    warnings = list(inp.get("warnings") or []) + ep_warns + tw_coverage_warnings(twq, last_month)
     for label, d, limit in (("MSCI ACWI", inp["idx"]["acwi"][0], STALE_DAYS_ACWI), ("系統既有日線（S&P 500）", (inp["cascade"].get("^GSPC") or ([], []))[0], STALE_DAYS_CASCADE)):
         if d and (inp["today"] - dt.date.fromisoformat(d[-1])).days > limit:      # 抓得到檔但內容沒有往前走（來源停更）也要看得到
             warnings.append(f"{label} 的日線只到 {d[-1]}，已超過 {limit} 天沒有新的收盤")
@@ -2775,6 +2857,7 @@ def selftest():
             pass
 
     _selftest_tw(chk)
+    _selftest_notes(chk)
 
     # ── 7～10 要用到暫存目錄 ──
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="gfd_longview_"))
@@ -2842,6 +2925,40 @@ def _selftest_tw(chk):
     b = parse_bfi_month(dict(title="105年03月01日至105年03月15日 三大法人買賣金額統計表", fields=["單位名稱", "買進金額", "賣出金額", "買賣差額"],
                              data=[["自營商", "0", "0", "0"], ["投信", "0", "0", "0"], ["外資及陸資", "9", "4", "5"], ["合計", "0", "0", "5"]]), "2016-03")
     chk(b["end"] == "2016-03-15" and b["foreign"] == 5, f"月報表：讀出標題寫的結束日（{b.get('end')}）")
+
+
+def _selftest_notes(chk):
+    """對帳說明的分類、日線缺週六的期間、回補檔不齊的提醒（都是純函式，直接餵資料）。"""
+    day = dt.date(1990, 1, 1)
+    dates = []
+    while day.isoformat() <= "2003-12-31":                # 1997-06 以前週一到週六、之後週一到週五
+        if day.weekday() < (6 if day.isoformat() <= "1997-06-30" else 5):
+            dates.append(day.isoformat())
+        day += dt.timedelta(days=1)
+    chk(sat_gap(dates) == ("1997-07", "2000-12") and sat_gap([d for d in dates if d >= "1998-01-01"]) == ("1998-01", "2000-12")
+        and sat_gap([d for d in dates if d >= "2001-01-01"]) is None and sat_gap([]) is None
+        and sat_gap([d for d in dates if d <= "1997-06-30"] + ["2000-12-30", "2003-05-31"]) is None,
+        "日線缺週六交易日的期間：最後一個有週六的月份的下一個月～2000-12；整段都有週六、或資料從 2001 年以後才開始 → 沒有")
+    ends = {m: d for m, (_v, d) in month_end(dates, [1.0] * len(dates), "2003-12").items()}
+    over = ["1995-01", "1997-05", "1998-10", "1999-07", "1999-04", "1998-09", "2003-05"]
+    note = twii_recon_note(over, ends, dates, 11.01)
+    chk(ends["1998-10"] == "1998-10-30" and ends["1999-04"] == "1999-04-30" and ends["1998-09"] == "1998-09-30"
+        and "差超過 0.5% 的 7 個月裡" in note and "2 個月（1995-01～1997-05）是兩邊的算法不同" in note and "在 1997-06 以前是月平均 × 1.0537" in note
+        and "2 個月（1998-10、1999-07）是這邊的日線在 1997-07～2000 年沒有週六的交易日" in note and "3 個月（1998-09、1999-04、2003-05）還沒有查出原因" in note
+        and "最多差 11.01%" in note, f"台灣加權對帳說明：算法不同／月底其實是週五／其他，三類由資料分（{note}）")
+    chk(twii_recon_note([], ends, dates, 0.1) is None and "1 個月（1998-10）還沒有查出原因" in twii_recon_note(["1998-10"], {}, dates, 1.0)
+        and "還沒有查出原因" in twii_recon_note(["1995-01"], ends, [], 1.0), "台灣加權對帳說明：沒有超標 → 沒有說明；缺月底日或日線 → 歸到「還沒有查出原因」，不亂猜")
+    rd_ = recon_one(dict(id="dxy", name="美元指數", recon="fx_dxy"), {"1995-01": 100.2, "1995-02": 100.0}, dict(fx_dxy={"1995-01": 100.0, "1995-02": 100.0}), "1995-02")
+    r0 = recon_one(dict(id="dxy", name="美元指數", recon="fx_dxy"), {"1995-01": 100.0}, dict(fx_dxy={"1995-01": 100.0}), "1995-02")
+    chk(rd_["name"] == "美元指數" and rd_["n_over"] == 0 and rd_["max_abs"] == 0.2 and "美國假日" in rd_["note"] and "最多差 0.20%" in rd_["note"] and r0["note"] is None,
+        "美元指數對帳說明：寫實際原因（少了美國假日）與最大差；完全相同就不寫")
+    q = lambda b, m: dict(bfi_month_expected=272, bfi_month_cached=b, margin_months=m)  # noqa: E731
+    w = tw_coverage_warnings(q(4, 132), "2026-11")
+    chk(len(w) == 2 and "只有 4 份" in w[0] and "272 份" in w[0] and "只有 132 個月" in w[1] and "312 個月" in w[1] and not any(re.search(r"[/\\]|twse|\.json", x) for x in w),
+        f"回補檔明顯不齊：外資月報表與融資各寫一則白話提醒，不帶路徑（{w}）")
+    chk(tw_coverage_warnings(q(245, 281), "2026-11") == [] and len(tw_coverage_warnings(q(244, 281), "2026-11")) == 1
+        and len(tw_coverage_warnings(q(245, 280), "2026-11")) == 1 and tw_coverage_warnings(dict(bfi_month_expected=0, bfi_month_cached=0, margin_months=0), "2000-11") == [],
+        "回補檔：份數不少於應有的 90% 不提醒；月報表還沒開始的年代不提醒")
 
 
 def _selftest_files(tmp, chk):
@@ -3219,14 +3336,14 @@ def _selftest_files(tmp, chk):
         and by["kuwait90"]["episode"] == by["second90"]["episode"] == id90, "段內事件：事件前已跌（高點隔天的事件＝0）、事件後到谷底再跌；事件記下所在的段")
     chk(e90["named"] and e90["name"] == "波灣危機" and not e94["named"] and e94["name"] == f"1994-01～1994-01 全球股市下跌 {e94['dd_pct']:.1f}%"
         and any("→ 1994-01-" in w and "沒有人工命名" in w for w in site["quality"]["warnings"])
-        and any('"1999-01"' in w and "對不上" in w for w in site["quality"]["warnings"]) and ev["names_note"],
-        "段名：谷底月份對得上就用人工名字；沒有名字的段自動命名並寫進提醒；對不上的 [[episode]] 寫進提醒（不報錯）")
+        and any("「對不上的名字」" in w and "1999-01" in w and "對不上" in w for w in site["quality"]["warnings"]) and ev["names_note"],
+        "段名：谷底月份對得上就用人工名字；沒有名字的段自動命名並寫進提醒；對不上任何一段的人工段名寫進提醒（不報錯）")
     chk(e94["depth"] == 1 and e94["parent"] == id90 and (e94["peak_date"], e94["trough_date"]) == ("1994-01-07", "1994-01-13") and e94["events"] == []
         and "波灣危機" in e94["calc"]["nest"] and e90["parent"] is None and "nest" not in e90["calc"] and e90["trough_date"] < e94["peak_date"] < e90["recover_date"],
         "巢狀段：在外層那一段的回升途中、記 parent 與層數")
     chk([m["id"] for m in e01["events"]] == ["lead01", "sep11"] and e01["events"][0]["lead_in"] and e01["events"][0]["before_pct"] is None
         and e01["events"][0]["after_pct"] > 11 and not e01["events"][1]["lead_in"] and e01["recover_date"] == "2002-01-02",
-        "高點前 30 天內的事件掛進這一段：標 lead_in、「事件前已跌」是 null")
+        "高點前 30 天內的事件歸入這一段：標 lead_in、「事件前已跌」是 null")
     chk(ev["others"] == ["after87", "calm95"] and by["after87"]["episode"] is None and by["calm95"]["episode"] is None, f"不在任何一段裡的事件另外列（谷底後一個交易日的事件不算；{ev['others']}）")
     chk(e03["open"] and not e03["recovered"] and e03["recover_date"] is None and e03["recover_days"] is None and e03["trough_date"] == ad[-1] and e03["name"].endswith("（進行中）")
         and [m["id"] for m in e03["events"]] == ["fresh03"] and e03["events"][0]["before_pct"] == 3.0 and "進行中" in e03["calc"]["recover"],
@@ -3245,7 +3362,15 @@ def _selftest_files(tmp, chk):
         and [E[i]["dd_pct"] for i in ev["orders"]["dd"]] == sorted((x["dd_pct"] for x in ev["episodes"]), reverse=True), "四種排序都只含段；名次＝依蒸發市值的順序")
     chk(e01["done"] and e01["week"] is None and ev["schedule"] == dict(start="2026-12-07", done=["ep2001-09"], weeks=4)
         and sorted(x["week"] for x in ev["episodes"] if x["week"]) == [1, 2, 3, 4] and E[ev["orders"]["loss"][0]]["week_start"] in ("2026-12-07", None)
-        and any("ep1999-01" in w and "done" in w for w in site["quality"]["warnings"]), "週次：已討論的段不佔週次；done 裡對不上的段代碼寫進提醒並略過")
+        and any("已討論" in w and "1999-01" in w and "對不上" in w for w in site["quality"]["warnings"]), "週次：已討論的段不佔週次；對不上任何一段的寫進提醒並略過")
+    inp_open = dict(inp, schedule=dict(start="2026-12-07", done=["ep2001-09", "ep2003-03"]))
+    site_o, _d = make_site(inp_open)
+    eo = {x["id"]: x for x in site_o["events"]["episodes"]}
+    chk(eo["ep2003-03"]["open"] and not eo["ep2003-03"]["done"] and eo["ep2003-03"]["week"] is not None and eo["ep2001-09"]["done"]
+        and site_o["events"]["schedule"]["done"] == ["ep2001-09"] and site_o["events"]["schedule"]["weeks"] == 4
+        and sum("進行中" in w and "已討論" in w and eo["ep2003-03"]["peak_date"] in w for w in site_o["quality"]["warnings"]) == 1
+        and {k: (v["rank"], v["week"]) for k, v in eo.items()} == {x["id"]: (x["rank"], x["week"]) for x in ev["episodes"]},
+        "週次：進行中的段填進「已討論」→ 不算、照名次排進每週，並寫一則白話提醒（帶那一段的日期）")
     chk(e01["ext_n"] == 1 and e01["ext"][0]["event"] == "sep11" and e01["ext_max"]["event"] == "sep11" and e87["ext"][0]["event"] == "crash87" and e87["ext_max"]["usd_bn"] == 1000.0
         and e94["ext"] == [] and e94["ext_max"] is None, "段的外部估計＝段內事件外部估計的聯集，每筆帶事件代碼")
     chk(any("單日漲跌超過 15%" in w and "1988-06-01 +35.0%" in w and "2002-01-02" not in w for w in site["quality"]["warnings"]),
@@ -3271,8 +3396,11 @@ def _selftest_files(tmp, chk):
     n225 = next(s for s in mk["equity"]["series"] if s["id"] == "n225")
     chk(n225["n"] == len(site["months"]), "①：日線裡的空值不影響月底值")
     rc = {x["id"]: x for x in site["quality"]["recon"]}
-    chk(rc["spx"]["n_over"] == 1 and rc["spx"]["over"][0]["m"] == "1996-05" and abs(rc["spx"]["over"][0]["diff_pct"] + 1.96) < 0.01 and rc["n225"]["n"] == 0,
-        "對帳：差超過 0.5% 的月份列出來；series.json 沒有的序列標出來")
+    chk(rc["spx"]["n_over"] == 1 and rc["spx"]["over"][0]["m"] == "1996-05" and abs(rc["spx"]["over"][0]["diff_pct"] + 1.96) < 0.01 and rc["n225"]["n"] == 0
+        and "沒有這條序列" in rc["n225"]["note"] and rc["spx"]["name"] == "S&P 500" and rc["twii"]["name"] == "台灣加權"
+        and all(x["name"] for x in site["quality"]["recon"]), "對帳：差超過 0.5% 的月份列出來；另一邊沒有的序列標出來；每一筆帶序列的中文名")
+    chk("1990-01～2000 年的月底值可能是那個月最後一個週五的收盤" in site["tw"]["notes"][-1] and not any("回補檔" in w for w in site["quality"]["warnings"]),
+        "③：常駐說明寫出日線缺週六交易日的期間（由資料算）；回補檔齊全時沒有缺檔提醒")
     tw = {x["id"]: x for x in site["tw"]["rows"]}
     fg = tw["foreign"]["series"][0]
     chk(fg["first"] is None and [g["from"] for g in tw["foreign"]["gaps"]] == ["1990-01", "1991-01"] and tw["foreign"]["gaps"][0]["to"] == "1990-12"
@@ -3282,13 +3410,29 @@ def _selftest_files(tmp, chk):
     chk(mt["first"] == "2000-12" and mt["values"][i] == round(20010201 / 1e5, 2) and tw["margin"]["series"][0]["first"] == "1990-01"
         and tw["margin"]["ratio"][0]["y"] == 2000, f"③：證交所融資月底＝下個月第一個交易日那份表的前日餘額（{mt['values'][i]}）；兩條線並列、有年底比值")
     chk(not any("沒有新的收盤" in w for w in site["quality"]["warnings"]), "日線還新：沒有停更警告")
-    chk(len(ev["rules"]) == 10 and "10%" in ev["rules"][1] and f"{EP_LEAD_DAYS} 個日曆天" in ev["rules"][7] and str(SPLICE_YEAR) in ev["rules"][0]
+    chk(len(ev["rules"]) == 11 and "10%" in ev["rules"][1] and f"{EP_LEAD_DAYS} 個日曆天" in ev["rules"][7] and str(SPLICE_YEAR) in ev["rules"][0]
         and len(ev["rules_event"]) == 10 and str(WIN) in ev["rules_event"][3] and str(CAP) in ev["rules_event"][4] and "當時離高點" in ev["rules_event"][9],
-        "規則文字由常數產生：段的規則 10 句、事件明細的算法 10 句（最後一句說明「當時離高點」）")
+        "規則文字由常數產生：段的規則 11 句、事件明細的算法 10 句（最後一句說明「當時離高點」）")
+    chk("美國假日" in ev["rules"][0] and "接軌常數" in ev["rules"][0] and "前一年的 GDP" in ev["rules"][4] and f"往前找 {TW_BASE_BACK} 個月" in ev["rules"][5]
+        and "歸入這一段" in ev["rules"][7] and "名次與週次之後還會變" in ev["rules"][9] and "開始日以前就已經討論過" in ev["rules"][9] and "0.01～0.02" in ev["rules"][10]
+        and "到谷底也是 0" in ev["rules_event"][4] and "事件日算第 1 個" in ev["rules_event"][7] and "各市場用自己的交易日" in ev["rules_event"][7]
+        and f"第 {WIN} 個交易日" in ev["rules_event"][7], "規則文字：假日缺值、占 GDP 的年份、台股市值往前找、進行中的段會變、末位誤差、第 60 個交易日怎麼數")
+
+    def texts(st):
+        """site.json 裡給人看的說明文字（規則、限制、說明、空白原因、來源、對帳說明、提醒）。"""
+        e, t = st["events"], st["tw"]
+        out = list(e["rules"]) + list(e["rules_event"]) + list(e["limits"]) + [e["names_note"], st["basis_note"]] + list(t["notes"]) + list(st["quality"]["warnings"])
+        out += [x.get(k) for mk_ in st["markets"] for x in mk_["series"] for k in ("name", "source")] + [mk_[k] for mk_ in st["markets"] for k in ("title", "caption")]
+        out += [x.get(k) for row in t["rows"] for x in row["series"] for k in ("name", "source")] + [g["why"] for row in t["rows"] for g in row["gaps"]]
+        out += [row.get(k) for row in t["rows"] for k in ("annual_note", "annual_detail")] + [m for row in t["rows"] for m in row.get("annual_method") or []]
+        out += [x.get(k) for x in st["sources"] for k in ("name", "used", "note")] + [x.get(k) for x in st["quality"]["recon"] for k in ("name", "note")]
+        return [x for x in out if x]
+    odd = lambda st: [x[:50] for x in texts(st) if re.search(r"掛進|\.toml|\.json|\.py\b|\[\[|\bdone\b|\bstart\b|ep\d{4}|data/|settings/|\w+\[\]|\w+\.\w+\[|python3|--\w", x)]  # noqa: E731
+    chk(odd(site) == [] and odd(site_o) == [] and len(texts(site)) > 80, f"給人看的文字不帶檔名、欄位路徑、段代碼、指令，也不用「掛進」（{odd(site) + odd(site_o)}）")
     chk(len(ev["limits"]) == 7 and "一段行情通常不只一個原因" in ev["limits"][4] and "跌 10% 以上才算一段" in ev["limits"][5] and "另外列表" in ev["limits"][5]
         and not any("從事件日起算" in x or "事件後的窗內" in x for x in ev["limits"]), "限制 7 句：換成「一段行情通常不只一個原因」「跌 10% 以上才算一段」兩句")
     chk(tw["foreign"]["annual"] == [] and tw["foreign"]["annual_method"] == [] and "沒有可用程式取得" in tw["foreign"]["gaps"][1]["why"]
-        and any("tw_foreign_annual.toml" in w for w in site["quality"]["warnings"]) and site["quality"]["tw"]["annual"]["n"] == 0
+        and tw["foreign"]["annual_detail"] == "" and any("外資年度估計的資料檔" in w for w in site["quality"]["warnings"]) and site["quality"]["tw"]["annual"]["n"] == 0
         and not any(s["id"] == "twse_annual" for s in site["sources"]), "③：沒有外資年度估計檔 → annual 是空的、寫進 warnings、空白原因用原本的說法")
     chk(any(s["id"] == "world" and s["fetched"] == "2003-03-14" for s in site["sources"]) and all(s["fetched"] for s in site["sources"] if s["id"] in SRC),
         "來源表有抓取日")
@@ -3322,12 +3466,13 @@ def _selftest_files(tmp, chk):
         == [(1992, 0, 154, 154, 24, True, True, True), (1999, 2399, 8334, 5935, 0, False, False, True)]
         and "不大於誤差上限" in an["annual"][0]["sign_why"] and "加起來是 0" in an["annual"][0]["sign_why"] and an["annual"][1]["sign_why"] is None
         and an["annual"][0]["turnover_yi"] == 59171 and "2001 年版" in an["annual"][0]["source"], f"③：外資年度估計由比重 × 成交金額換算、正負號不能確定的年份有旗標（{an['annual'][0]['net']}±{an['annual'][0]['err']}）")
-    chk("不是官方直接公布的金額" in an["annual_note"] and "1992 年的正負號不能確定" in an["annual_note"] and "從 4 月才開始" in an["annual_note"]
+    chk("只有每年一個數字，是推估值" in an["annual_note"] and "正負號不確定的 1 年（1992）方向可能相反" in an["annual_note"] and "從 4 月才開始" in an["annual_note"]
+        and "比重" not in an["annual_note"] and "不是官方直接公布的金額" in an["annual_detail"] and "誤差上限" in an["annual_detail"]
         and an["annual_note"] in site2["tw"]["notes"] and an["annual_method"][-1] == "對過" and an["annual_unit"] == "新台幣億元"
         and "年度估計" in an["gaps"][1]["why"] and "2004 年 1～3 月沒有資料" in an["gaps"][1]["why"] and (an["gaps"][1]["from"], an["gaps"][1]["to"]) == ("1991-01", "2004-03")
         and site2["quality"]["tw"]["annual"] == dict(n=2, first=1992, last=1999, sign_uncertain=[1992])
-        and any(s["id"] == "twse_annual" for s in site2["sources"]) and not any("tw_foreign_annual" in w for w in site2["quality"]["warnings"]),
-        "③：年度估計的常駐說明（是估計、誤差、正負號、2004 年只有 4 月起）、空白原因跟著改、來源表多一列")
+        and any(s["id"] == "twse_annual" for s in site2["sources"]) and not any("外資年度估計的資料檔" in w for w in site2["quality"]["warnings"]) and odd(site2) == [],
+        f"③：年度估計的常駐說明用白話（推估值、方向可能相反、2004 年只有 4 月起），推估方法另外放、空白原因跟著改、來源表多一列（{odd(site2)}）")
     tw2 = {x["id"]: x for x in site2["tw"]["rows"]}
     fg2 = tw2["foreign"]["series"][0]
     M = site2["months"]
