@@ -117,7 +117,7 @@ function infBlocks(host, { question, facts, infer, grade, n, limits, figs, numbe
   host.append(h("p", { class: "inf-q" }, h("b", {}, "問題："), question), ...(figs || []).filter(Boolean),
     h("div", { class: "inf-facts" }, h("h4", {}, "資料顯示（只有事實）"), infList(facts)),
     h("div", { class: "inf-infer" }, h("h4", {}, "推論與等級 ", infGrade(grade), h("span", { class: "inf-n" }, `樣本：${n}`)), infList(infer)),
-    h("div", { class: "inf-limits ces-warn" }, h("h4", {}, "反例與限制（常駐）"), infList(limits)),
+    h("div", { class: "inf-limits ces-warn" }, h("h4", {}, "反例與限制"), infList(limits)),
     ...(numbers && numbers.length ? [moreBox("看數字（原本的表格與折線）", ...numbers.filter(Boolean))] : []));
 }
 const infSegName = (s) => `${s.name}（−${infRound(s.dd, 1)}%）`;
@@ -329,7 +329,7 @@ function infDraw(root) {
   const g = h("div", { class: "grid" });
   root.append(g);
   if (D) {
-    g.append(h("div", { class: "span-12 inf-top ces-warn" }, h("b", {}, "先看限制（常駐）："), infList(D.limits),
+    g.append(h("div", { class: "span-12 inf-top ces-warn" }, h("b", {}, "先看限制："), infList(D.limits),
       h("p", {}, h("b", {}, "等級規則："), D.grade_rules.map((x) => `「${x.grade}」＝${x.rule}`).join(" ")),
       infPostReg(D),
       D.viz && D.viz.changes ? h("div", { class: "inf-postreg inf-vizreg" }, h("p", {}, h("b", {}, "圖用的資料（只為呈現，不改任何判準、等級、檢定）：")),
