@@ -3,7 +3,7 @@
 「機構檔案」分頁還沒合併時，用最小假頁面掛載——在建好的頁面上另外放 10 個容器，每家呼叫一次 render(host, {key})：
   第一輪＝真的 data/nport/site.json（走 needData 延後載入；還沒抓時 AQR／Bridgewater／Man 要列基金清單，其他 7 家一行「沒有」）；
   第二輪＝假申報做的 site（python3 -m gfd.nport --fake-site）：要畫出堆疊圖、最大多空表、幣別淨曝險，切換基金會換圖。
-兩輪都檢查：沒有 JS 錯誤、限制常駐（不在點開裡、看得到「不是整家機構／名目本金不是風險／晚 60 天」）、沒有橫向捲動、對比足夠。
+兩輪都檢查：沒有 JS 錯誤、限制（2026-12-05 起收在預設關閉的「先看這裡」點開處，點開後看得到「不是整家機構／名目本金不是風險／晚 60 天」）、沒有橫向捲動、對比足夠。
 探針的對比與橫捲量法沿用 tests/test_news_tab.py。
 
 用法：python3 tests/test_nport_section.py [--root 專案根目錄]（先 python3 gfd.py build && python3 gfd.py build --public）
@@ -22,11 +22,12 @@ import threading
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_news_tab as T     # noqa: E402
+from limfold_js import with_lim     # noqa: E402
 
 KEYS = ["bridgewater", "millennium", "citadel", "renaissance", "twosigma", "deshaw", "aqr", "elliott", "man", "point72"]
 WITH_FUNDS = {"aqr", "bridgewater", "man"}
 
-PROBE = r"""<script>
+PROBE_RAW = r"""<script>
 (function () {
   var errs = window.__errs = [];
   window.addEventListener("error", function (e) { errs.push("error: " + (e.message || e.type) + " @" + (e.filename || "") + ":" + (e.lineno || "")); }, true);
@@ -87,7 +88,8 @@ PROBE = r"""<script>
     KEYS.forEach(function (k) {
       var host = m.hosts[k], lim = host.querySelector(".np-limits");
       o[k] = { none: !!host.querySelector(".np-none"), funds: host.querySelectorAll(".np-funds tbody tr").length,
-        limits: !!(lim && !lim.closest("details") && lim.getClientRects().length && /不是整家機構/.test(lim.textContent) && /名目本金不是風險/.test(lim.textContent) && /晚 60 天/.test(lim.textContent)),
+        // 2026-12-05 擁有者「橘色的東西都先隱藏」：限制欄收在預設關閉的 details.lim-fold（摘要「先看這裡」）、點開看得到；改前 !lim.closest("details") && 看得到（常駐）
+        limits: !!(lim && limShown(lim) && limFold(lim).firstElementChild.textContent === "先看這裡" && /不是整家機構/.test(lim.textContent) && /名目本金不是風險/.test(lim.textContent) && /晚 60 天/.test(lim.textContent)),
         rects: host.querySelectorAll(".np-chart rect").length, topRows: host.querySelectorAll("table.np-tbl tbody tr").length,
         curBars: host.querySelectorAll(".np-bar").length, chips: host.querySelectorAll(".np-chips .chip").length,
         loading: !!host.querySelector(".loading"), text: host.textContent.length,
@@ -124,6 +126,7 @@ PROBE = r"""<script>
 })();
 </script>
 """
+PROBE = with_lim(PROBE_RAW)      # 2026-12-05：加入限制框收合的檢查函式（tests/limfold_js.py）
 
 
 EXCH = __import__("re").compile(r"^\s*N/?A\s*$|Exchange|Board of Trade|Eurex Deutschland|Clearing|Commodities Exchange Center", __import__("re").I)
@@ -150,7 +153,7 @@ def judge(res):
             if o["loading"]:
                 f.append(f"{rnd} {k}：還在載入（needData 沒回來）")
             if k in WITH_FUNDS and rnd == "real" and not (o["limits"] and (o["funds"] >= 1 or o["rects"] > 0)):
-                f.append(f"{rnd} {k}：限制沒有常駐或基金清單沒列出（{o}）")
+                f.append(f"{rnd} {k}：限制沒有收在預設關閉的「先看這裡」點開處（點開看得到）或基金清單沒列出（{o}）")
             if k not in WITH_FUNDS and not o["none"]:
                 f.append(f"{rnd} {k}：沒有基金的機構應顯示一行「沒有」（{o}）")
         if not res.get(rnd):
@@ -159,7 +162,7 @@ def judge(res):
     for k in ("aqr", "bridgewater"):
         o = fk.get(k) or {}
         if not (o.get("limits") and o.get("rects", 0) >= 10 and o.get("topRows", 0) >= 10 and o.get("curBars", 0) >= 2):
-            f.append(f"fake {k}：堆疊圖／最大多空表／幣別淨曝險沒有畫出來或限制不常駐（{o}）")
+            f.append(f"fake {k}：堆疊圖／最大多空表／幣別淨曝險沒有畫出來或限制不在預設關閉的「先看這裡」點開處（{o}）")
     v = res.get("views") or []
     if len(v) < 2 or len(set(v)) < 2:
         f.append(f"切換基金沒有換圖：{v}")
