@@ -460,15 +460,31 @@ def load_cached(fx, days):
     return bfi, mg, bad
 
 
+def _no_day_between(p, d, mg):
+    """p、d（p < d，都是交易日）之間確定沒有別的交易日：兩天是連續的日曆日；或 p 那份表的「今日餘額」和 d 那份表的「前日餘額」
+    一仟元不差（中間要是還有交易日，餘額會變）。只隔一個週末不算數：補行交易的週六不在日線裡，日常更新也不抓週末的表。
+    證交所事後修正過的日子兩個數字會差一點（2026-12 實測：33 對相鄰的表有 15 對不同，差 5～100,000 仟元），這時只認連續的日曆日。"""
+    if (dt.date.fromisoformat(d) - dt.date.fromisoformat(p)).days == 1:
+        return True
+    return p in mg and mg[p]["today"] == mg[d]["prev"]
+
+
 def margin_points(mg, all_days):
     """請求日 D 的表：前日餘額 → D 的前一個交易日的最終餘額；今日餘額 → D 的輔助數字（之後有下一份表就被取代）。
-    all_days：所有交易日（含 2016 以前，找前一個交易日用）。回傳 {日: (億元, 'final'|'provisional')}。"""
+    all_days：所有交易日（含 2016 以前，找前一個交易日用）。回傳 {日: (億元, 'final'|'provisional')}。
+    all_days 來自每週才更新的日線，常比融資表落後幾天，中間也可能缺日。有表的請求日一定是交易日（休市日證交所回「沒有資料」，
+    不會變成一份表），所以找前一個交易日時把請求日併進來；D 和找到的前一天都在 all_days 裡時照日曆（和原本相同），
+    其中一個不在時，要確定兩天之間沒有別的交易日才放（_no_day_between）。不確定就不放：那一天暫時只有輔助數字或沒有值，
+    等日線補齊就會有，不把前日餘額放到錯的日子（2026-12-05 修正：日曆只到 11-30 時，12 月初每一份表的前日餘額都被放到 11-30，
+    後面的蓋掉前面的，11 月底的融資餘額變成 12 月某一天的數字）。"""
     out = {}
+    known = set(all_days)
+    cal = sorted(known | set(mg))
     for d in sorted(mg):
         m = mg[d]
-        j = bisect.bisect_left(all_days, d) - 1
-        if j >= 0:
-            out[all_days[j]] = (m["prev"] / YI_K, "final")
+        j = bisect.bisect_left(cal, d) - 1
+        if j >= 0 and ((d in known and cal[j] in known) or _no_day_between(cal[j], d, mg)):
+            out[cal[j]] = (m["prev"] / YI_K, "final")
         if d not in out:
             out[d] = (m["today"] / YI_K, "provisional")
     return out
@@ -1275,6 +1291,64 @@ def selftest():
         nxt = days[days.index(last_of) + 1]
         ok(abs(m2["margin"] - round(mg[nxt]["prev"] / YI_K, 2)) < 1e-9, "融資月底值＝下個月第一個交易日那份表的「前日餘額」")
         ok(not q["margin_check_bad"] and not q["bfi_check_bad"], "合成資料對帳全部相符")
+        # (5b) 融資：交易日曆落後融資表、或中間缺日時，前日餘額不放錯日（2026-12-05）
+        def old_points(mg_, cal_):               # 修正前的算法（對照用）：只在日曆裡找前一個交易日
+            o = {}
+            for x in sorted(mg_):
+                j = bisect.bisect_left(cal_, x) - 1
+                if j >= 0:
+                    o[cal_[j]] = (mg_[x]["prev"] / YI_K, "final")
+                if x not in o:
+                    o[x] = (mg_[x]["today"] / YI_K, "provisional")
+            return o
+        ok(len(mg) > 30 and margin_points(mg, days_all) == old_points(mg, days_all), f"融資：日曆完整時和修正前的算法逐項相同（{len(mg)} 份表）")
+        T = ["2026-11-25", "2026-11-26", "2026-11-27", "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04",
+             "2026-12-05", "2026-12-07", "2026-12-08"]      # 真正的交易日；12-05 是補行交易的週六（日常更新不抓週末 → 沒有表）
+        SAT, REV = "2026-12-05", {"2026-12-02": 24}       # REV：證交所事後修正，那天表上的今日餘額和隔天那份表的前日餘額差 24 仟元
+        bal = {x: 430_000_000 + 2_345_678 * i + 9_001 * i * i for i, x in enumerate(T)}      # 每天真正的最終餘額（仟元）
+        tm = {x: dict(prev=bal[T[i - 1]], today=bal[x] + REV.get(x, 0)) for i, x in enumerate(T) if i and x != SAT}
+
+        def want(final, prov):
+            return {**{x: (bal[x] / YI_K, "final") for x in final}, **{x: (tm[x]["today"] / YI_K, "provisional") for x in prov}}
+
+        def lagged(cal_to, tab_to, drop=(), hole=()):      # 日曆只到 cal_to、融資表到 tab_to；drop＝沒抓到的表，hole＝日曆中間缺的日子
+            return margin_points({x: v for x, v in tm.items() if x <= tab_to and x not in drop}, [x for x in T if x <= cal_to and x not in hole])
+        ok(margin_points(tm, T) == old_points(tm, T) == want(T[:7] + [SAT, "2026-12-07"], ["2026-12-04", "2026-12-08"]),
+           "融資：日曆完整（含補行交易的週六）時和修正前相同；週六沒有表 → 週五只有輔助數字")
+        ok(lagged("2026-12-02", "2026-12-03") == want(T[:6], ["2026-12-03"]),
+           "融資：日曆落後 1 天 → 每一天都是自己的最終餘額（隔天的表修正過 24 仟元也照放，兩天是連續的日曆日）")
+        b3 = lagged("2026-11-30", "2026-12-03")
+        ok(b3 == want(T[:6], ["2026-12-03"]) and b3["2026-11-30"][0] == bal["2026-11-30"] / YI_K,
+           "融資：日曆落後 3 天、跨月 → 11 月底＝12-01 那份表的前日餘額，不是更晚的表")
+        ok(old_points({x: v for x, v in tm.items() if x <= "2026-12-03"}, T[:4])["2026-11-30"][0] == bal["2026-12-02"] / YI_K,
+           "（對照）修正前同一組資料會把 12-02 的餘額放到 11-30")
+        c3 = prepare(T[:4], dict(dates=T[:4], c=[27000.0 + i for i in range(4)]), dict(dates=T[:4], c=[31.0] * 4), {},
+                     {x: v for x, v in tm.items() if x <= "2026-12-03"}, today=dt.date(2026, 12, 5))
+        ok(c3["months"][-1]["m"] == "2026-11" and c3["months"][-1]["margin"] == round(bal["2026-11-30"] / YI_K, 2)
+           and c3["months"][-1]["margin_flag"] == "final" and c3["daily"]["margin"][-1] == round(bal["2026-11-30"] / YI_K, 2),
+           "融資：日曆落後跨月時，月彙總的 11 月底值與日線最後一天都是 11-30 的最終餘額")
+        ok(lagged("2026-11-26", "2026-11-30") == want(T[:3], ["2026-11-30"]),
+           "融資：日曆停在週四、表到下週一 → 週五的今日餘額＝週一的前日餘額（一仟元不差），週五拿到最終餘額")
+        tr = {x: (dict(v, today=v["today"] + 24) if x == "2026-11-27" else v) for x, v in tm.items() if x <= "2026-11-30"}
+        ok(margin_points(tr, T[:2]) == {**want(T[:2], ["2026-11-30"]), "2026-11-27": (tr["2026-11-27"]["today"] / YI_K, "provisional")}
+           and margin_points(tr, T[:4])["2026-11-27"] == (bal["2026-11-27"] / YI_K, "final"),
+           "融資：同上但週五的今日餘額事後被修正 24 仟元 → 分不出是修正還是週六有交易，週五只留輔助數字；日曆補齊後換成最終餘額")
+        ok(lagged("2026-12-03", "2026-12-08") == want(T[:7] + ["2026-12-07"], ["2026-12-04", "2026-12-08"]),
+           "融資：中間有補行交易的週六（沒有表、日曆也還沒有）→ 週一那份表的前日餘額不放到週五，週五留輔助數字")
+        ok(lagged("2026-11-30", "2026-12-03", drop=["2026-12-02"]) == want(T[:4], ["2026-12-01", "2026-12-03"]),
+           "融資：兩份表之間缺一天（12-02 沒抓到）而日曆落後 → 12-03 的前日餘額不放，12-01 留輔助數字、12-02 沒有值")
+        ok(lagged("2026-12-03", "2026-12-03", drop=["2026-12-02"]) == want(T[:4] + ["2026-12-02"], ["2026-12-01", "2026-12-03"]),
+           "融資：同樣缺 12-02 的表但日曆完整 → 12-03 的前日餘額放在 12-02（和修正前相同）")
+        ok(lagged("2026-12-03", "2026-12-03", hole=["2026-12-01"]) == want(T[:6], ["2026-12-03"]),
+           "融資：日曆中間缺一天（那天有表）→ 隔天那份表的前日餘額放在缺的那一天，不放到更早的日子")
+        rnd, wrong, n_final = random.Random(20261205), 0, 0
+        for _ in range(300):                     # 任意缺表 × 日曆截在任何一天 × 日曆中間缺日（只缺有表的日子）
+            sub = {x: v for x, v in tm.items() if rnd.random() < 0.8}
+            for k in range(len(T) + 1):
+                got = margin_points(sub, [x for x in T[:k] if x not in sub or rnd.random() < 0.85])
+                n_final += sum(1 for v in got.values() if v[1] == "final")
+                wrong += sum(1 for x, v in got.items() if v != ((bal[x] / YI_K, "final") if v[1] == "final" else (sub[x]["today"] / YI_K, "provisional")))
+        ok(wrong == 0 and n_final > 5000, f"融資：300 組缺表 × 各種落後與缺日的日曆，放進去的 {n_final} 個最終餘額沒有一個放錯日")
         ok(any(a["news"] for a in site["anomalies"]) or days[60] not in [a["date"] for a in site["anomalies"]], "異常日附上當天新聞（有的話）")
         ok(site["marks"] and any(m["src"] == "lib" for m in site["marks"]), "事件標註進得去")
         # (6) 偷看檢查
