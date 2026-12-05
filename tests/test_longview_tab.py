@@ -104,7 +104,7 @@ PROBE = r"""<script>
   function order() { return rkRows().map(function (r) { return r.getAttribute("data-id"); }); }
   function rank() {
     var l = $("#tab-long .lng-rank");
-    return { sort: l ? l.getAttribute("data-sort") : null, hd: l ? $$(".lng-rk-hd > span", l).map(txt) : null,
+    return { sort: l ? l.getAttribute("data-sort") : null, hd: l ? $$(".lng-rk-hd > span", l).map(txt) : null, cap: l ? $$(".lng-rk-cap", l).map(txt) : null,
       rows: rkRows().map(function (r) {
         var b = $(".lng-rk-b", r), i = $(".lng-rk-bar i", r), v = $(".lng-rk-v", r);
         return { id: r.getAttribute("data-id"), n: txt($(".lng-rk-n", b)), y: txt($(".lng-rk-y", b)), nm: txt($(".lng-rk-nm", b)), v: txt(v), vk: v ? v.getAttribute("data-f") : null,
@@ -124,7 +124,7 @@ PROBE = r"""<script>
   function parseBars(d) { var o = [], re = /M([-\d.]+),([-\d.]+)V([-\d.]+)h([-\d.]+)V/g, m; while ((m = re.exec(d))) o.push([Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])]); return o; }
   function head(pn) {
     var t = $(".lng-p-t", pn);
-    return { mk: txt($(".lng-p-mk", t)), nm: txt($(".lng-p-nm", t)), m: txt($(".lng-p-m", t)), n: txt($(".lng-p-n", t)), note: txt($(".lng-p-note", t)), vk: ($(".lng-p-v", t) || { getAttribute: function () { return null; } }).getAttribute("data-k"),
+    return { mk: txt($(".lng-p-mk", t)), nm: txt($(".lng-p-nm", t)), m: txt($(".lng-p-m", t)), n: txt($(".lng-p-n", t)), note: txt($(".lng-p-note", t)), hint: txt($(".lng-p-hint", t)), vk: ($(".lng-p-v", t) || { getAttribute: function () { return null; } }).getAttribute("data-k"),
       add: (function () { var b = $(".lng-add", pn); return b ? { t: b.textContent, exp: b.getAttribute("aria-expanded") } : null; })(),
       xs: $$(".lng-p-xi", pn).map(function (x) { return { k: x.getAttribute("data-k"), t: x.textContent }; }) };
   }
@@ -389,9 +389,28 @@ PROBE = r"""<script>
       var pn = panels("tw")[0], b = $('rect.lng-band[data-id="' + CFG.band.id + '"]', pn);
       if (!b) { out.bandPick = { missing: true }; return next(); }
       var x = Number(b.getAttribute("x")) + Number(b.getAttribute("width")) / 2;
+      // 無頭瀏覽器的虛擬時間裡平滑捲動不一定會走完：這一步假裝使用者設定了 prefers-reduced-motion（頁面這時要直接跳過去，不滑動），走完再還原
+      var mm0 = window.matchMedia;
+      window.matchMedia = function (q) { return /prefers-reduced-motion:\s*reduce/.test(q) ? { matches: true, media: q, addEventListener: function () {}, removeEventListener: function () {}, addListener: function () {}, removeListener: function () {} } : mm0.call(window, q); };
+      var next0 = next; next = function () { window.matchMedia = mm0; next0(); };
+      window.scrollTo(0, 0);
+      var tabsB = function () { var tb = $(".tabs"); return tb ? tb.getBoundingClientRect().bottom : 0; };
+      // 那一列（含展開的小卡）有一段在分頁列底下、視窗底往上 80px 之間（捲完之後上面的內容偶爾還會長高幾十 px，所以不要求列的開頭剛好在分頁列下）
+      var rowIn = function (id) { var r = $('#tab-long .lng-rk-r[data-id="' + id + '"]'); if (!r) return false; var b = r.getBoundingClientRect(); return b.bottom > tabsB() + 40 && b.top < window.innerHeight - 80; };
+      var before = rowIn(CFG.band.id);
       clickAt(hitOf(pn), clientXOf(pn, x));
-      waitFor("band-pick", function () { var d = epc(); return d && d.id === CFG.band.id; }, function () {
-        out.bandPick = { card: epc().id, st: stateOf() };
+      // 點 ③ 的直帶：② 的小卡（那一列的開頭）不在畫面內就要捲過去
+      waitFor("band-pick", function () { var d = epc(); return d && d.id === CFG.band.id && rowIn(CFG.band.id); }, function () {
+        out.bandPick = { card: epc().id, st: stateOf(), before: before, inView: rowIn(CFG.band.id),
+          pos: (function () { var r = $('#tab-long .lng-rk-r[data-id="' + CFG.band.id + '"]'); return [Math.round(window.scrollY), r ? Math.round(r.getBoundingClientRect().top) : null, Math.round(tabsB()), window.innerHeight]; })(),
+          see: $$("#tab-long .lng-selnote .lng-see").map(function (b) { return [b.closest(".lng-card").id, b.textContent]; }) };
+        // 「看這一段的數字 ↓」（① 的提示列）：捲到那一列、焦點移到那一列的按鈕
+        window.scrollTo(0, 0);
+        clickSel("#lng-markets .lng-selnote .lng-see");
+        var fb = document.activeElement, row = fb && fb.closest(".lng-rk-r");
+        out.seeBtn = { focusRow: row ? row.getAttribute("data-id") : null, focusBtn: !!(fb && fb.classList.contains("lng-rk-b")) };
+        waitFor("see-scroll", function () { return rowIn(CFG.band.id); }, function () {
+        out.seeBtn.inView = rowIn(CFG.band.id);
         var lab = $('.lng-lab[data-id="' + CFG.lab.id + '"]', plot("markets"));
         if (!lab) { out.labPick = { missing: true }; return next(); }
         lab.dispatchEvent(new MouseEvent("click", { bubbles: true }));
@@ -403,6 +422,7 @@ PROBE = r"""<script>
             out.labUnpick = { st: stateOf(), focus: document.activeElement && document.activeElement.getAttribute("data-id") };
             next();
           });
+        });
         });
       });
     },
@@ -571,7 +591,9 @@ def ep_years(p):
 
 
 def ep_short(p):
-    t = re.sub(r"^\d{4}(?:～\d{4})?(?:\s*年)?\s+", "", p["name"] or "")
+    """排行上的段名：開頭的「2007～2009 」「2012 年 」「2026-08～2026-11 」與結尾的「（進行中）」拿掉（年份與「進行中」另外標）。"""
+    t = re.sub(r"^\d{4}(?:-\d{2})?(?:～\d{4}(?:-\d{2})?)?(?:\s*年)?\s+", "", p["name"] or "")
+    t = re.sub(r"\s*（進行中）$", "", t)
     return t or p["name"]
 
 
@@ -622,7 +644,7 @@ def build_panels(site):
                 return fix(v, 1) if idx else f"{fix(v, 2)}{'%' if s['unit'] == '%' else ' ' + s['unit']}"
             ser.append(dict(key=f"{m['id']}.{s['id']}", main=s is main, values=s["index"] if idx else s["values"], fmt=fmt,
                             last=mi(s["last"]) if s.get("last") else len(months) - 1, name=s["name"]))
-        out["markets"].append(dict(id=m["id"], label=m["name"], nm=main["name"], note=re.sub(r"^[^：]*：", "", m["title"] or ""), scale=m["scale"], kind="line", zero=False,
+        out["markets"].append(dict(id=m["id"], label=m["name"], nm=main["name"], note=re.sub(r"^[^：]*：", "", m["title"] or ""), scale=m["scale"], kind="line", zero=False, hint=None,
                                    up=up.group(1) if up else None, down=None, series=ser, annual=[], gaps=[], lead=None))
     for row in site["tw"]["rows"]:
         main = next((s for s in row["series"] if s["id"] == "margin_twse"), row["series"][0]) if row["id"] == "margin" else row["series"][0]
@@ -630,6 +652,8 @@ def build_panels(site):
         note = "・".join(x for x in [main.get("basis"), row["unit"], "對數軸" if row["scale"] == "log" else None, "紅＝買超、綠＝賣超" if bar else None] if x)
         ann = row.get("annual") or []
         annual = []
+        # 外資 1991～2003 年度估計在全期圖上幾乎是平的：標題列另有一句短提示（年份取資料，不另算數字）
+        hint = f"{ann[0]['y']}～{ann[-1]['y']} 只有年度推估、金額小，滑過（手機：點）看數字" if ann else None
         if ann:
             for a in ann:
                 annual.append(dict(y=a["y"], a=mi(f"{a['y']}-01"), b=mi(f"{a['y']}-12"), v=a["net"] / 12, e=a["err"] / 12, q=bool(a["sign_uncertain"]),
@@ -656,7 +680,7 @@ def build_panels(site):
             more = any(s is not main and s.get("first") and s["first"] < main["first"] for s in row["series"])
             short = re.sub(r"（[^）]*）$", "", main["name"])
             lead = dict(a=0, b=f0 - 1, tip=f"{short}從 {main['first']} 起", labels=[f"{short}從 {main['first']} 起" + ("；更早的在「加線」" if more else ""), f"{main['first']} 起"])
-        out["tw"].append(dict(id=f"tw-{row['id']}", label=row["name"], nm=None if row["name"] in main["name"] else main["name"], note=note, scale=row["scale"], kind=row["kind"],
+        out["tw"].append(dict(id=f"tw-{row['id']}", label=row["name"], nm=None if row["name"] in main["name"] else main["name"], note=note, hint=hint, scale=row["scale"], kind=row["kind"],
                               zero=bar, up="新台幣貶值" if row["id"] == "fx" else None, down="新台幣升值" if row["id"] == "fx" else None,
                               series=ser, annual=annual, gaps=gaps, lead=lead))
     return out
@@ -810,7 +834,7 @@ def check_chart(f, tag, ch, exp, group, sel_id=None, add=None):
         on_keys = [main["key"]] + ([add] if add and any(s["key"] == add for s in wp["series"]) else [])
         # 標題列：只有在沒有十字線（最新值）時才逐字比
         if i0 == 0 and i1 == exp["n"] - 1:
-            want_h = dict(mk=wp["label"], nm=wp["nm"], m=f"最新 {months[main['last']]}", n=panel_val(wp, main, main["last"]), note=wp["note"], vk=main["key"])
+            want_h = dict(mk=wp["label"], nm=wp["nm"], m=f"最新 {months[main['last']]}", n=panel_val(wp, main, main["last"]), note=wp["note"], hint=wp["hint"], vk=main["key"])
             got_h = {x: hd.get(x) for x in want_h}
             if got_h != want_h:
                 f.append(f"{pid}：標題列不對：{got_h} ≠ {want_h}")
@@ -931,6 +955,15 @@ def check_rank(f, tag, rk, exp, key="loss", sel_id=None):
         return
     if rk.get("sort") != key:
         f.append(f"{tag}：排行標的排序是 {rk.get('sort')}，應 {key}")
+    # 占全球 GDP 排時最左欄仍是蒸發市值名次（不連號）：表頭寫「市值名次」、列表上方一句說明；蒸發市值排時表頭「名次」、沒有說明
+    want_hd = ["市值名次" if key == "gdp" else "名次", "這一段", "占全球 GDP" if key == "gdp" else "蒸發市值", "跌幅"]
+    want_cap = ["依占全球 GDP 由大到小排。最左欄仍是蒸發市值名次（和圖上直帶的編號相同），所以不連號。"] if key == "gdp" else []
+    if rk.get("hd") != want_hd or rk.get("cap") != want_cap:
+        f.append(f"{tag}：排行表頭／說明 {rk.get('hd')} {rk.get('cap')} ≠ {want_hd} {want_cap}")
+    for r in rows:
+        if re.match(r"^\d{4}", r.get("nm") or "") or (r.get("nm") or "").endswith("（進行中）"):
+            f.append(f"{tag}：段名不該再帶開頭的年份或結尾的「（進行中）」：{r['nm']}")
+            break
     val = (lambda p: p["loss_bn"]) if key == "loss" else (lambda p: p["gdp_pct"])
     mx = max(val(eps[i]) or 0 for i in order)
     bad, bars = [], []
@@ -1210,9 +1243,16 @@ def judge(res, exp, cfg, width):
                 f.append("點開段內事件時「更多」要開著")
     bp = res.get("bandPick") or {}
     if bp.get("card") != cfg["band"]["id"]:
-        f.append(f"點 ③ 圖上的直帶要選那一段：{bp}")
+        f.append(f"點 ③ 圖上的直帶要選那一段：{ {k: v for k, v in bp.items() if k != 'st'} }")
     elif bp.get("st"):
         check_sel_state(f, "點直帶", bp["st"], exp, cfg["band"]["id"])
+    if bp.get("card") and not bp.get("inView"):
+        f.append(f"點 ③ 的直帶後，② 的小卡不在畫面內時要捲過去（點之前在畫面內 {bp.get('before')}；捲動位置、那一列離視窗頂、分頁列底、視窗高 {bp.get('pos')}）")
+    if bp.get("card") and bp.get("see") != [["lng-markets", "看這一段的數字 ↓"], ["lng-tw", "看這一段的數字 ↑"]]:
+        f.append(f"選了一段後，①③ 的提示列要有「看這一段的數字 ↓／↑」：{bp.get('see')}")
+    sb = res.get("seeBtn") or {}
+    if bp.get("card") and (sb.get("focusRow") != cfg["band"]["id"] or not sb.get("focusBtn") or not sb.get("inView")):
+        f.append(f"按「看這一段的數字」要捲到那一列、焦點移到那一列的按鈕：{sb}")
     lp = res.get("labPick") or {}
     if lp.get("card") != cfg["lab"]["id"]:
         f.append(f"點名次圓圈要選那一段：{lp}")

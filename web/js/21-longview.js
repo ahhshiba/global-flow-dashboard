@@ -76,8 +76,12 @@ function lngDur(days) {
 const LNG_EP = {
   /* 年份區間：高點那年–谷底那年（同一年只寫一次） */
   years: (p) => (p.peak_date.slice(0, 4) === p.trough_date.slice(0, 4) ? p.peak_date.slice(0, 4) : `${p.peak_date.slice(0, 4)}–${p.trough_date.slice(0, 4)}`),
-  /* 排行榜上的段名：年份已經另外寫了，段名開頭的「2007～2009 」「2012 年 」拿掉（完整段名在小卡標題） */
-  short: (p) => { const t = String(p.name || "").replace(/^\d{4}(?:～\d{4})?(?:\s*年)?\s+/, ""); return t || p.name; },
+  /* 排行榜上的段名：年份已經另外寫了，段名開頭的「2007～2009 」「2012 年 」「2026-08～2026-11 」拿掉；
+     進行中的段旁邊另有「進行中」標記，段名結尾的「（進行中）」也拿掉（完整段名在小卡標題） */
+  short: (p) => {
+    const t = String(p.name || "").replace(/^\d{4}(?:-\d{2})?(?:～\d{4}(?:-\d{2})?)?(?:\s*年)?\s+/, "").replace(/\s*（進行中）$/, "");
+    return t || p.name;
+  },
   loss: (p) => (fin(p.loss_bn) ? `${lngFix(p.loss_bn / 1000, 1)} 兆美元` : "—"),
   gdp: (p) => (fin(p.gdp_pct) ? `${lngFix(p.gdp_pct, 1)}%` : "—"),
   dd: (p) => (fin(p.dd_pct) ? `−${lngFix(p.dd_pct, 1)}%` : "—"),
@@ -183,13 +187,13 @@ function lngStack(host, cfg) {
         lab.append(sv("title", {}, `第 ${b.rank} 名　${b.name}（${b.peak} → ${b.trough}）`));
         lab.append(sv("circle", { cx: b.xc, cy, r: LR }));
         lab.append(sv("text", { x: b.xc, y: cy + 3.6, "text-anchor": "middle", class: b.on ? "lng-on-fill" : null }, String(b.rank)));
-        const pick = () => {
-          cfg.onPick(b.id);                           // 選一段會讓圖整個重畫：鍵盤選的，焦點回到同一個名次
+        const pick = (kbd) => {
+          cfg.onPick(b.id, kbd);                      // 選一段會讓圖整個重畫：焦點回到同一個名次（不捲動，滑鼠點的會捲到 ② 的小卡）
           const x = host.querySelector(`.lng-lab[data-id="${b.id}"]`);
-          if (x) x.focus();
+          if (x) x.focus({ preventScroll: true });
         };
-        lab.addEventListener("click", pick);
-        lab.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } });
+        lab.addEventListener("click", () => pick(false));
+        lab.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(true); } });
         svg.append(lab);
       }
     }
@@ -278,7 +282,7 @@ function lngStack(host, cfg) {
     hit.addEventListener("pointerleave", (e) => { if (e.pointerType !== "touch") cfg.cross.clear(); });
     hit.addEventListener("click", (e) => {
       const px = pxOf(e.clientX), b = pickAt(px);
-      if (b) { cfg.onPick(b.id); return; }
+      if (b) { cfg.onPick(b.id, false); return; }
       cfg.cross.at(idxAt(px));                       // 手機：點一下＝把直線放在那個月
     });
     // 這張圖的標題列（HTML，放在圖上面）：市場名＋主線名＋數字；右上「加線」
@@ -324,7 +328,7 @@ function lngPanelHead(p, cfg, host) {
   const vbox = h("span", { class: "lng-p-v", "data-k": main.key }, mon, " ", val);
   const t = h("div", { class: "lng-p-t" },
     h("span", { class: "lng-p-mk" }, p.label), p.nm ? h("span", { class: "lng-p-nm" }, p.nm) : null, vbox,
-    p.note ? h("span", { class: "lng-p-note" }, p.note) : null);
+    p.note ? h("span", { class: "lng-p-note" }, p.note) : null, p.hint ? h("span", { class: "lng-p-hint" }, p.hint) : null);
   const on = extras.filter((s) => s.on);
   const open = !!LNG_ST.addOpen[p.id];
   let addBtn = null, list = null;
@@ -407,6 +411,7 @@ function lngTwPanels(S) {
       p.annual = ann.map((a) => ({ y: a.y, a: lngMi(S, `${a.y}-01`), b: lngMi(S, `${a.y}-12`), v: a.net / 12, e: a.err / 12, uncertain: !!a.sign_uncertain,
         text: `${a.y} 年推估：平均每月 ${lngSg(a.net / 12, 0)}（全年 ${lngSg(a.net, 0)}，誤差上限 ±${lngFix(a.err, 0)}${a.sign_uncertain ? "；正負號不確定" : ""}）` }));
       p.note += `・${ann[0].y}～${ann[ann.length - 1].y} 淡色寬條＝年度推估換成每月平均${ann.some((a) => a.sign_uncertain) ? "（「？」＝正負號不確定）" : ""}`;
+      p.hint = `${ann[0].y}～${ann[ann.length - 1].y} 只有年度推估、金額小，滑過（手機：點）看數字`;     // 全期圖上那幾年幾乎是平的
     }
     p.gaps = (row.gaps || []).map((g) => {
       const a = lngMi(S, g.from), b = lngMi(S, g.to);
@@ -720,6 +725,8 @@ TABS.long = lazyTab("long", (root) => {
         const t = lngT(S, p.peak_date), t2 = lngT(S, p.trough_date);
         const where = t < 0 ? `高點早於 ${S.start}，時間軸上標不出來` : t2 < i0 || t >= i1 + 1 ? out : "藍色直帶＝這一段";
         kids.push(h("span", { class: "lng-sn" }, h("i", { class: "lng-selsw", "aria-hidden": "true" }), h("b", {}, `已選：第 ${p.rank} 名　${p.name}（${p.peak_date.slice(0, 7)} → ${p.trough_date.slice(0, 7)}）`), `　${where}`));
+        // 這一段的數字在 ② 的小卡裡：① 在 ② 上面（往下）、③ 在 ② 下面（往上）
+        kids.push(h("button", { class: "tool lng-see", type: "button", "data-id": p.id, onclick: () => seeCard(p.id, true) }, `看這一段的數字 ${id === "markets" ? "↓" : "↑"}`));
       }
       if (e) {
         const t = lngT(S, e.date);
@@ -732,7 +739,7 @@ TABS.long = lazyTab("long", (root) => {
     const render = () => {
       const e = openEv(), [i0, i1] = lngRange(S, focus());
       const keep = plot._cur ? plot._cur() : null;
-      lngStack(plot, { S, i0, i1, panels: panelsOf(), bands: lngBands(S, LNG_ST.sel), lane, label, onPick: (pid) => select(pid), onAdd, cross,
+      lngStack(plot, { S, i0, i1, panels: panelsOf(), bands: lngBands(S, LNG_ST.sel), lane, label, onPick: (pid, kbd) => pickFromChart(pid, kbd), onAdd, cross,
         evline: e ? { id: e.id, t: lngT(S, e.date), name: e.name, date: e.date } : null });
       if (keep != null) plot._show(keep);
     };
@@ -775,6 +782,23 @@ TABS.long = lazyTab("long", (root) => {
     if (LNG_ST.ev && byEv[LNG_ST.ev].episode) LNG_ST.ev = null;      // 原本點開的段內事件跟著收起
     if (LNG_ST.sel) LNG_ST.focus = "ep";
     redraw();
+  }
+  /* 捲到 ② 裡那一段的小卡（尊重 prefers-reduced-motion：jumpTo 會改成直接跳）；focus＝把焦點移到那一列（按鈕用） */
+  function seeCard(id, focus) {
+    const row = c2.el.querySelector(`.lng-rk-r[data-id="${id}"]`);
+    if (!row) return;
+    jumpTo(row, false);
+    if (focus) { const b = row.querySelector(".lng-rk-b"); if (b) b.focus({ preventScroll: true }); }
+  }
+  /* 在 ①③ 點直帶或名次選段：小卡在 ② 裡，那一列的開頭不在畫面內就捲過去（鍵盤在名次上按 Enter 不捲，焦點留在原處；提示列有「看這一段的數字」鈕） */
+  function pickFromChart(id, kbd) {
+    select(id);
+    if (kbd || LNG_ST.sel !== id) return;
+    const row = c2.el.querySelector(`.lng-rk-r[data-id="${id}"]`);
+    if (!row) return;
+    const r = row.getBoundingClientRect(), bar = document.querySelector(".tabs");
+    const top = bar ? bar.getBoundingClientRect().bottom : 0;
+    if (r.top < top || r.top >= window.innerHeight - 80) seeCard(id, false);       // 那一列的開頭（名次與段名）不在畫面內就捲
   }
   function openEvent(id) {              // 點開一個事件（段內的，或「其他事件」表裡的）；再點一次＝收起
     LNG_ST.ev = id && id !== LNG_ST.ev ? id : null;
@@ -830,7 +854,9 @@ TABS.long = lazyTab("long", (root) => {
     const val = { loss: (p) => p.loss_bn, gdp: (p) => p.gdp_pct };
     const max = Math.max(1e-9, ...order.map((id) => val[key](byEp[id]) || 0));
     const list = h("div", { class: `lng-rank${hasWk ? " lng-has-wk" : ""}`, "data-sort": key, role: "list" });
-    list.append(h("div", { class: "lng-rk-hd", "aria-hidden": "true" }, h("span", {}, "名次"), h("span", {}, "這一段"),
+    /* 依占全球 GDP 排時，最左欄仍是蒸發市值名次（和圖上直帶的編號、每週討論順序一致），所以不連號：表頭寫明，上面加一句說明 */
+    if (key === "gdp") list.append(h("p", { class: "lng-rk-cap" }, "依占全球 GDP 由大到小排。最左欄仍是蒸發市值名次（和圖上直帶的編號相同），所以不連號。"));
+    list.append(h("div", { class: "lng-rk-hd", "aria-hidden": "true" }, h("span", { class: "lng-rk-hn" }, key === "gdp" ? "市值名次" : "名次"), h("span", {}, "這一段"),
       h("span", { class: "lng-rk-hv" }, key === "gdp" ? "占全球 GDP" : "蒸發市值"), h("span", { class: "lng-rk-hd-dd" }, "跌幅")));
     for (const id of order) {
       const p = byEp[id], on = id === LNG_ST.sel;
