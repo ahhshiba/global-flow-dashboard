@@ -1358,12 +1358,19 @@ def build_events(events, ctx, impacts, cs_impacts, has_table, schedule, names):
     for e in erows:
         e["events"] = []
         dbg[e["id"]]["events"] = {}
+    top, m = [None] * len(closes), None                  # top[k]＝這條線從 EVENT_SINCE 第一個收盤累計到第 k 天為止的最高收盤
+    for k in range(start, len(closes)):
+        m = closes[k] if m is None or closes[k] > m else m
+        top[k] = m
     for x in rows:
+        pre = idx_before(dates, x["date"])
+        # 當時離高點：事件前收盤比「到那天為止的最高收盤」低多少 %（剛好就是最高收盤＝0）。每個事件都有，不管在不在某一段裡
+        x["gap_pct"] = rd(100 * (1 - closes[pre] / top[pre]), "pct") if pre >= start else None
+        dbg[x["id"]]["gap"] = dict(pre=pre, top=top[pre]) if pre >= start else None
         x["episode"] = where.get(x["id"])
         if x["episode"] is None:
             continue
         ep = pos[x["episode"]]
-        pre = idx_before(dates, x["date"])
         lead_in = x["date"] <= dates[ep["p"]]
         before = None if lead_in or pre < 0 else 100 * (1 - closes[pre] / closes[ep["p"]])
         after = 100 * (1 - closes[ep["t"]] / closes[pre]) if pre >= 0 else None
@@ -1446,6 +1453,8 @@ def rules_event_text():
         "台股：同樣兩個窗，用台灣加權指數日線與央行統計的上市股票總市值（事件前一個月月底值 × 指數比例），單位是新台幣。",
         f"四大市場同期變動＝事件後第 {WIN} 個交易日的收盤相對事件前收盤：S&P 500、美元指數、原油（WTI）、黃金是漲跌 %，美國 10 年殖利率是變動幾個基點。",
         "這些數字都從事件日起算，事件發生前已經跌掉的部分不算在內；排名不用它們，只放在事件明細裡參考。",
+        f"當時離高點＝事件前收盤比「{EVENT_SINCE[:4]} 年第一個收盤起、到事件前收盤那天為止的最高收盤」低多少（用接起來的那條全球指數；事件前收盤剛好就是最高收盤時是 0）。"
+        "每個事件都有這個數字；它只說明事件發生時全球股市離先前的高點多遠，不用來排名。",
     ]
 
 
@@ -2215,6 +2224,11 @@ def check_episode_text(x, site, d):
     return "\n".join(L) + "\n"
 
 
+def site_line(dbg):
+    """接起來的那條線（從任何一段的原始數字裡拿；沒有任何段 → None）。"""
+    return next((v["line"] for v in dbg.values() if isinstance(v, dict) and v.get("kind") == "episode"), None)
+
+
 def check_text(eid, site, dbg):
     """--check：這一段或這個事件每一步的原始數字（未四捨五入）與 site.json 的值，給人手算核對。"""
     ep = next((e for e in site["events"]["episodes"] if e["id"] == eid), None)
@@ -2226,6 +2240,10 @@ def check_text(eid, site, dbg):
     d = dbg[eid]
     L = [f"事件 {x['id']}｜{x['date']}｜{x['name']}｜{x['cat_name']}｜來源 {x['src']}", f"用的全球指數：{x['index_name']}（事件日 {'≥' if x['index'] == 'acwi' else '<'} {ACWI_FROM}）",
          f"所在的段：{x['episode'] or '不在任何一段裡（不排名）'}" + ("（這一段的數字用 --check " + x["episode"] + " 看）" if x["episode"] else "")]
+    if d.get("gap") and site_line(dbg):
+        ln, g = site_line(dbg), d["gap"]
+        L.append(f"當時離高點（接起來的那條線）：事件前收盤 {ln['dates'][g['pre']]} {ln['closes'][g['pre']]!r}；{EVENT_SINCE[:4]} 年第一個收盤到那天為止的最高收盤 {g['top']!r}"
+                 f" → 低 {100 * (1 - ln['closes'][g['pre']] / g['top'])!r}%  → site.json gap_pct＝{x['gap_pct']}")
     if not x["ok"]:
         L.append(f"算不出來：{x['why']}")
     else:
@@ -2991,6 +3009,16 @@ def _selftest_files(tmp, chk):
     chk(by["calm95"]["w60"]["dd_pct"] == 0 and by["calm95"]["trough"]["date"] is None and by["calm95"]["trough"]["loss_bn"] == 0 and by["calm95"]["approx"] is True,
         "沒跌的事件：兩個窗都是 0")
     chk(by["fresh03"]["w60"]["partial"] and by["fresh03"]["moves"]["spx"] is None and "不滿" in by["fresh03"]["moves"]["why"]["spx"], "剛發生的事件：60 日窗標 partial、同期變動 null 並寫原因")
+    ln0 = splice_line(inp["idx"]["world"], inp["idx"]["acwi"])
+    s0 = bisect.bisect_left(ln0["dates"], EVENT_SINCE)
+
+    def gap(day):                                        # 當時離高點：另一種寫法（每次重新取 max），不用被測的累計陣列
+        pre = bisect.bisect_left(ln0["dates"], day) - 1
+        return round(100 * (1 - ln0["closes"][pre] / max(ln0["closes"][s0:pre + 1])), 2)
+    chk(all(x["gap_pct"] == gap(x["date"]) for x in ev["list"]) and len([x for x in ev["list"] if x["gap_pct"] is not None]) == len(ev["list"]) == 8,
+        f"當時離高點：每個事件都有，等於事件前收盤比到那天為止的最高收盤低多少（{[(x['id'], x['gap_pct']) for x in ev['list']]}）")
+    chk(by["crash87"]["gap_pct"] == 0.0 and by["after87"]["gap_pct"] == round(100 * (1 - 0.95 ** 5), 2) and by["calm95"]["gap_pct"] > 0 and by["calm95"]["episode"] is None
+        and by["fresh03"]["gap_pct"] == 3.0, "當時離高點：事件前收盤就是最高收盤 → 0；谷底隔天的事件（不在任何一段裡）→ 等於那一段的跌幅；不在任何一段裡的事件也可以離高點很遠")
     # 段：由接起來的那條線算（合成資料：1987 跌 5 天、1990 兩波、1994 回升途中再跌、2001 跌 4 天、資料最後 4 天還在跌）
     E = {x["id"]: x for x in ev["episodes"]}
     tr90 = after("1990-08-02", 42)
@@ -3087,7 +3115,8 @@ def _selftest_files(tmp, chk):
         and tw["margin"]["ratio"][0]["y"] == 2000, f"③：證交所融資月底＝下個月第一個交易日那份表的前日餘額（{mt['values'][i]}）；兩條線並列、有年底比值")
     chk(not any("沒有新的收盤" in w for w in site["quality"]["warnings"]), "日線還新：沒有停更警告")
     chk(len(ev["rules"]) == 10 and "10%" in ev["rules"][1] and f"{EP_LEAD_DAYS} 個日曆天" in ev["rules"][7] and str(SPLICE_YEAR) in ev["rules"][0]
-        and len(ev["rules_event"]) == 9 and str(WIN) in ev["rules_event"][3] and str(CAP) in ev["rules_event"][4], "規則文字由常數產生：段的規則 10 句、事件明細的算法 9 句")
+        and len(ev["rules_event"]) == 10 and str(WIN) in ev["rules_event"][3] and str(CAP) in ev["rules_event"][4] and "當時離高點" in ev["rules_event"][9],
+        "規則文字由常數產生：段的規則 10 句、事件明細的算法 10 句（最後一句說明「當時離高點」）")
     chk(len(ev["limits"]) == 7 and "一段行情通常不只一個原因" in ev["limits"][4] and "跌 10% 以上才算一段" in ev["limits"][5] and "另外列表" in ev["limits"][5]
         and not any("從事件日起算" in x or "事件後的窗內" in x for x in ev["limits"]), "限制 7 句：換成「一段行情通常不只一個原因」「跌 10% 以上才算一段」兩句")
     chk(tw["foreign"]["annual"] == [] and tw["foreign"]["annual_method"] == [] and "沒有可用程式取得" in tw["foreign"]["gaps"][1]["why"]
