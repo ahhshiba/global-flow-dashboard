@@ -160,7 +160,7 @@ def judge(res, data):
         f.append(f"section 沒有 ready()：{X.get('hasReady')}")
     ca, cb = (X.get("cards") or {}).get("a") or {}, (X.get("cards") or {}).get("b") or {}
     if "r²" not in (ca.get("effect") or "") or "%" not in (ca.get("effect") or ""):
-        f.append("卡 A 推論句旁沒有常駐效果大小（r²）")
+        f.append("卡 A 推論句旁沒有效果大小（r²），或沒有收在預設關閉、摘要正確的限制點開處、點開看不到")
     if not ca.get("v1") or not cb.get("v1"):
         f.append("沒有常駐原規則的等級（登記後的更動 1 並列）")
     if data["B"].get("ext") and cb.get("extRows") != len(data["B"]["ext"]["tests"]) + 1:
