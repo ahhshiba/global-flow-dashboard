@@ -54,6 +54,12 @@
     return "看到什麼：" + parts.join("；") + "。";
   }
 
+  // 有不符時橫條是橘色，會被 89-limfold.js 收進預設關閉的點開處（2026-12-05）；收起後的摘要直接寫出筆數，不必點開就知道有幾個不符
+  function limLabel(el, c) {
+    if (c.fail > 0) el.dataset.limLabel = `數字稽核：${num(c.n)} 個數字裡有 ${num(c.fail)} 個不符`;
+    else delete el.dataset.limLabel;
+  }
+
   function bar(tab) {
     const A = GFD.audit;
     const el = h("section", { class: "aud-bar", "data-tab": tab, role: "region", "aria-label": "數字稽核" });
@@ -63,6 +69,7 @@
     }
     const c = A.by_tab[tab] || { n: 0, pass_: 0, fail: 0, review: 0, unverifiable: 0, disclosed: 0 };
     el.classList.toggle("aud-warn", c.fail > 0);
+    limLabel(el, c);
     const rows = rowsOf(A, (r, ix) => r[ix.tab] === tab);
     const cats = Object.entries(A.by_cat).filter(([k]) => (A.cat_tab ? (A.cat_tab[k] || "profiles") === tab : (k === "cot") === (tab === "cot")));
     el.append(h("p", { class: "aud-line" }, h("b", {}, "數字稽核："),
@@ -88,6 +95,7 @@
     if (!A || !A.by_tab) { el.append(h("p", { class: "aud-line" }, h("b", {}, "數字稽核："), " 還沒有稽核結果（python3 -m gfd.audit）。")); return el; }
     const c = A.by_tab[tab] || { n: 0, pass_: 0, fail: 0, review: 0, unverifiable: 0, disclosed: 0 };
     el.classList.toggle("aud-warn", c.fail > 0);
+    limLabel(el, c);
     el.append(h("p", { class: "aud-line" }, h("b", {}, "數字稽核："),
       ` 這一頁 ${num(c.n)} 個數字由獨立程式從原始申報重算：通過 ${num(c.pass_)}、`, h("b", { class: c.fail ? "aud-bad" : "" }, `不符 ${num(c.fail)}`),
       `、待人工核對 ${num(c.review || 0)}、無法驗證 ${num(c.unverifiable)}（稽核日期 ${A.built}）。` + (c.disclosed ? `通過裡有 ${c.disclosed} 筆是已揭露的差異（封面總值對帳超過 ±0.5%，網站已註明）。` : ""),
@@ -104,7 +112,7 @@
 
   // 分頁自己還在「載入中」（推論分頁自己載入資料、畫完才換掉整個內容）時先等一下再插，不然橫條會被換掉
   function place(root, id, tries) {
-    if (root.querySelector(":scope > .aud-bar")) return;
+    if (root.querySelector(":scope > .aud-bar, :scope > details.lim-fold > .aud-bar")) return;   // 有不符時橫條被收進 lim-fold
     if (root.querySelector(".loading") && tries < 300) { setTimeout(() => place(root, id, tries + 1), 100); return; }
     const head = id === "profiles" ? (root.querySelector(":scope > .prof-inst") || root.firstElementChild) : root.firstElementChild;   // 機構檔案：插在機構選擇列後面
     const b = id === "profiles" ? oneLine(id) : bar(id);

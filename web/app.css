@@ -2410,5 +2410,9 @@ details.lim-fold { margin: 0 0 12px; font-size: 13px; }
 details.lim-fold > summary { cursor: pointer; width: fit-content; color: var(--muted); padding: 2px 0; }
 details.lim-fold > summary:hover { color: var(--ink-2); }
 details.lim-fold[open] > summary { margin-bottom: 6px; }
-details.lim-fold > .cs-warn, details.lim-fold > .ces-warn, details.lim-fold > .ne-notes, details.lim-fold > .lng-limits { margin-top: 0; }
+details.lim-fold > .cs-warn, details.lim-fold > .ces-warn, details.lim-fold > .ne-notes, details.lim-fold > .lng-limits,
+details.lim-fold > .aud-bar, details.lim-fold > .sc-banner, details.lim-fold > .it-effect, details.lim-fold > .ck-mis, details.lim-fold > .pf5-late { margin-top: 0; }
+details.lim-fold > .aud-bar, details.lim-fold > .sc-banner, details.lim-fold > .ck-mis { margin-bottom: 0; }
+/* 摘要取自框開頭的粗體字時，框裡那個粗體字只藏畫面（89-limfold.js 加 .lim-fold-dup），文字還在 */
+details.lim-fold .lim-fold-dup { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (max-width: 720px) { details.lim-fold > summary { padding: 6px 0; } }
