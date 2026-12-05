@@ -3,7 +3,7 @@
   13 張圖（data-viz＝0、1a、1b、1c、2a、2b、2c、3a、3b、4a、5a、5b、5c）都在、SVG 標記數量有下限、≥ 2 個系列的圖有圖例（≥ 2 項）、
   每張圖有常駐的「怎麼讀這張圖」、有表格替代（「看數字」點開後看得到表格）、有「看到什麼」；
   滑過會出現數值（熱圖格子、長條、折線各測一次：#tip 出現而且有數字）；沒有 JS 錯誤；整頁不橫捲；文字對比足夠（沿用 tests/test_news_tab.py 的探針）；
-  限制仍常駐（分頁最上面的限制、推論 1／3／4 的「反例與限制」、檢定 A／B 的限制都不在點開裡）。
+  限制（分頁最上面的限制、推論 1／3／4 的「反例與限制」是橘色框，2026-12-05 起收在預設關閉的點開處、點開看得到；檢定 A／B 的 .it-lim 不是橘色，照舊常駐）。
 另外檢查圖用的資料（docs/data/infer.json 的 viz 鍵）和既有結果對得上：散布圖的 r 等於 tests.json 檢定 A 那一組的 r；
 檢定 B 分組的年份與相對報酬等於 tests.json 主要檢定的明細；三個案例窗口終點的值等於 tests.json 案例的 rel。
 
@@ -21,6 +21,7 @@ import threading
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_news_tab as T     # noqa: E402
+from limfold_js import with_lim     # noqa: E402
 
 BASE = T._BASE_PROBE
 READY_OLD = ('var ready = tab && !tab.hidden && (tab.querySelector(".ne-event") || tab.querySelector(".ne-notes") || tab.querySelector(".empty:not(.loading)"));')
@@ -60,16 +61,19 @@ STAGE = r"""
       X.hover[k] = tip.hidden ? "提示沒有出現" : tip.textContent;
       el.dispatchEvent(new PointerEvent("pointerleave", { bubbles: true }));
     });
+    // 2026-12-05 擁有者「橘色的東西都先隱藏」：分頁最上面的限制與各卡的「反例與限制」是橘色框（.ces-warn），改收在預設關閉的 details.lim-fold、
+    // 摘要＝框開頭的粗體字／小標、點開看得到；改前 vis()＝常駐。.it-lim（不是橘色）照舊常駐
     var top = tab.querySelector(".inf-top");
-    X.limits.top = vis(top);
-    ["moves", "lead", "now"].forEach(function (id) { var c = document.getElementById("inf-" + id); X.limits[id] = !!(c && vis(c.querySelector(".inf-limits"))); });
+    X.limits.top = limShown(top) && limFold(top).firstElementChild.textContent === "先看限制";
+    ["moves", "lead", "now"].forEach(function (id) { var c = document.getElementById("inf-" + id); var l = c && c.querySelector(".inf-limits"); X.limits[id] = !!(l && limShown(l) && limFold(l).firstElementChild.textContent === "反例與限制"); });
     var lims = tab.querySelectorAll(".it-lim");
     X.limits.itA = lims.length > 0 && vis(lims[0]);
     X.limits.itB = lims.length > 1 && vis(lims[1]);
-    X.vizreg = vis(tab.querySelector(".inf-vizreg"));
+    var vr = tab.querySelector(".inf-vizreg");      // 在分頁最上面的限制框裡：框要合新規則、點開後看得到
+    X.vizreg = !!(vr && top && top.contains(vr) && limShown(top) && vr.getClientRects().length);
     // 2026-11-30：檢定 B「反方向不檢定，只是描述。」後面緊接的常駐說明（每個含這句話的 li 各一個）
     X.rev = Array.prototype.filter.call(tab.querySelectorAll(".it-revnote"), vis).map(function (e) { return e.parentNode.textContent; });
-    Array.prototype.forEach.call(tab.querySelectorAll("details"), function (d) { d.open = true; });
+    limOpenAll(tab);
     setTimeout(function () {
       FIGS.forEach(function (id) {
         var f = tab.querySelector('figure.ivz[data-viz="' + id + '"]');
@@ -88,7 +92,7 @@ def make_probe():
     p = BASE.replace('"#news"', '"#infer"').replace('document.getElementById("tab-news")', 'document.getElementById("tab-infer")')
     p = p.replace(READY_OLD, 'var ready = tab && !tab.hidden && (tab.querySelectorAll("figure.ivz").length >= 13 && tab.querySelectorAll("figure.ivz svg").length >= 40 || tab.querySelector(".empty:not(.loading)"));')
     p = p.replace("hidden: tab ? tab.hidden : null", "hidden: tab ? tab.hidden : null, viz: window.__viz || {}")
-    return p.replace(POLL_OLD, "if (ready || Date.now() - t0 > 25000) setTimeout(stage, 600); else setTimeout(poll, 100);\n  }" + st)
+    return with_lim(p).replace(POLL_OLD, "if (ready || Date.now() - t0 > 25000) setTimeout(stage, 600); else setTimeout(poll, 100);\n  }" + st)
 
 
 PROBE = make_probe()
@@ -134,9 +138,9 @@ def judge(res):
     L = X.get("limits") or {}
     for k in ("top", "moves", "lead", "now", "itA", "itB"):
         if not L.get(k):
-            f.append(f"限制沒有常駐：{k}")
+            f.append(f"限制沒有收在預設關閉的限制點開處或點開看不到（橘色框）／沒有常駐（.it-lim）：{k}")
     if not X.get("vizreg"):
-        f.append("圖用資料（只為呈現）的說明沒有常駐在分頁最上面")
+        f.append("圖用資料（只為呈現）的說明沒有在分頁最上面的「先看限制」點開處")
     got = X.get("rev") or []
     if not REV_WANT or len(got) != len(REV_WANT):
         f.append(f"檢定 B「反方向不檢定」後面的常駐說明有 {len(got)} 個（tests.json 裡有 {len(REV_WANT)} 句）")

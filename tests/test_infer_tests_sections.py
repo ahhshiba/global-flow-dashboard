@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """網頁測試（2026-11-27，規格 Q）：推論分頁的兩個事前登記檢定（web/js/29-infer-tests.js，window.INFER_SECTIONS 的 leadlag／rotation）
 在 file／http、390／1280、亮／暗下：
-  兩張卡各有圖（SVG 長條）、結果表（A：16 組 × 3 列；B：15 個檢定＋反向檢查）、等級標籤、樣本數欄、常駐限制（不在點開裡）、常駐「一共比了幾個檢定」、
+  兩張卡各有圖（SVG 長條）、結果表（A：16 組 × 3 列；B：15 個檢定＋反向檢查）、等級標籤、樣本數欄、常駐限制（不在點開裡）、「一共比了幾個檢定」（2026-12-05 起是橘色框，收在預設關閉的限制點開處）、
   summary() 在 load() 之後回傳 {question, answer, grade, n}；沒有 JS 錯誤、沒有橫向捲動（點開全部打開之後也是）、文字對比足夠。
 分頁骨架（#tab-infer、28-infer.js）由另一份規格做：頁面上找不到 #tab-infer 時，這支測試在頁面上建一個臨時容器（id 同名，只在測試裡），
 用 card() 包起來、自己呼叫 render／summary；有 #tab-infer 時就直接打開 #infer、找分頁畫出來的兩段。探針與瀏覽器沿用 tests/test_news_tab.py。
@@ -20,6 +20,7 @@ import threading
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_news_tab as T     # noqa: E402
+from limfold_js import with_lim     # noqa: E402
 
 BASE = T._BASE_PROBE
 assert BASE.count('document.getElementById("tab-news")') == 2 and BASE.count('"#news"') == 2, "test_news_tab.py 的探針改過了？"
@@ -72,7 +73,8 @@ STAGE = r"""
       var lim = root.querySelector(".it-lim");
       o.lim = vis(lim) ? lim.textContent : "";
       var cnt = root.querySelector(".it-count");
-      o.count = vis(cnt) ? cnt.textContent : "";
+      // 2026-12-05 擁有者「橘色的東西都先隱藏」：「一共比了幾個檢定」是橘色框（.ces-warn），改收在預設關閉的 details.lim-fold（摘要「限制與注意事項」）、點開看得到；改前 vis(cnt)＝常駐
+      o.count = limShown(cnt) ? cnt.textContent : "";
       o.seen = Array.prototype.filter.call(root.querySelectorAll(".it-seen"), vis).map(function (e) { return e.textContent.length; });
       o.post = vis(root.querySelector(".it-post"));
       o.cases = root.querySelectorAll(".it-case").length;
@@ -88,7 +90,7 @@ STAGE = r"""
     Promise.all(secs.map(function (s) { return s.ready ? s.ready() : null; })).then(function () {
       X.sum = secs.map(function (s) { return s.summary ? s.summary({}) : null; });
     }, function (e) { X.sumErr = String(e); }).then(function () {
-      if (tab) Array.prototype.forEach.call(tab.querySelectorAll("details"), function (d) { d.open = true; });
+      if (tab) limOpenAll(tab);
       X.barsAfter = tab ? tab.querySelectorAll("svg.it-chart rect.it-bar").length : 0;
       setTimeout(finish, 500);
     });
@@ -100,7 +102,7 @@ def make_probe():
     p = p.replace(READY_OLD, 'var ready = tab && !tab.hidden && ((tab.querySelector("table.it-tab-a") && tab.querySelector("table.it-tab-b") && tab.querySelectorAll("svg.it-chart").length >= 2) || tab.querySelectorAll(".it-na").length >= 2);')   # 圖在 requestAnimationFrame 才畫
     p = p.replace("hidden: tab ? tab.hidden : null", "hidden: tab ? tab.hidden : null, itx: window.__itx || {}")
     p = p.replace(LOAD_OLD, 'window.addEventListener("load", function () { setTimeout(function () { setup(); poll(); }, 50); });')
-    return p.replace(POLL_OLD, "if (ready || Date.now() - t0 > 20000) setTimeout(stage, 300); else setTimeout(poll, 100);\n  }" + SETUP + STAGE)
+    return with_lim(p).replace(POLL_OLD, "if (ready || Date.now() - t0 > 20000) setTimeout(stage, 300); else setTimeout(poll, 100);\n  }" + SETUP + STAGE)
 
 
 PROBE = make_probe()
@@ -141,7 +143,7 @@ def judge(res, data):
             if w not in (o.get("lim") or ""):
                 f.append(f"卡 {k.upper()} 常駐限制少了「{w}」")
         if "一共" not in (o.get("count") or "") or "檢定" not in (o.get("count") or ""):
-            f.append(f"卡 {k.upper()} 沒有常駐「一共比了幾個檢定」")
+            f.append(f"卡 {k.upper()} 沒有「一共比了幾個檢定」（要收在預設關閉的限制點開處、點開看得到）")
         if not o.get("seen") or min(o["seen"]) < 30:
             f.append(f"卡 {k.upper()} 圖旁邊沒有「看到什麼」")
     if ((X.get("cards") or {}).get("b") or {}).get("cases") != 3:
