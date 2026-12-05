@@ -704,7 +704,7 @@ TABS.long = lazyTab("long", (root) => {
   const onToggle = (key, on) => { LNG_ST.on[key] = on; store.set("lng:on", LNG_ST.on); };
 
   root.replaceChildren(tabHead(title,
-    `${S.start}～${S.end} 的月資料放在同一條時間軸上。重大事件從 ${E.params.since.slice(0, 4)} 年起：先由全球股市本身定出每一段下跌（收盤從高點跌 ${pctMin}% 以上，共 ${E.n_ep} 段），依蒸發市值排序，再把 ${E.n} 個事件掛進所在的那一段。選了一段之後，兩張時間軸都會標出它。`));
+    `${S.start}～${S.end} 的月資料放在同一條時間軸上。重大事件從 ${E.params.since.slice(0, 4)} 年起：先由全球股市本身定出每一段下跌（收盤從高點跌 ${pctMin}% 以上，共 ${E.n_ep} 段），依蒸發市值排序，再把 ${E.n} 個事件依日期對到所在的那一段（${E.n - E.others.length} 個在某一段裡，其餘 ${E.others.length} 個另外列表）。選了一段之後，兩張時間軸都會標出它。`));
   const g = h("div", { class: "grid" });
   root.append(g);
 

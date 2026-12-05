@@ -810,7 +810,7 @@ def refresh(cache=CACHE, raw=RAW, getter=None, now=None, log=print, only=None, f
         if p.exists() and not force:
             if (spec["max_age_h"] is None or _age_h(row, p, now) <= spec["max_age_h"]) and _cache_ok(key, p, row, floors):
                 continue
-        if not force and row.get("tried_at") and row.get("error"):
+        if not force and p.exists() and row.get("tried_at") and row.get("error"):  # 快取檔不在就一定要抓（照說明刪檔後要能馬上重抓）
             try:
                 if (now - dt.datetime.fromisoformat(row["tried_at"])).total_seconds() < RETRY_H * 3600:
                     continue
@@ -3148,7 +3148,7 @@ def _selftest_files(tmp, chk):
     rf = lambda **k: refresh(**dict(dict(cache=cache, raw=raw, getter=fake_get, log=logs.append, sleep=lambda s: None, floors=False), **k))  # noqa: E731
     errs = rf(now=now)
     chk(lambda: errs == [] and len(calls) == len(SRC) and all((cache / s["file"]).exists() for s in SRC.values()), f"第一次更新：每個來源各一次請求、都存下來（{errs}）")
-    chk(lambda: all("GlobalFlow" not in u and "simon" not in u for u in calls), "請求網址不帶專案或個人資訊")
+    chk(lambda: all("GlobalFlow" not in u and not (os.environ.get("USER") and os.environ["USER"] in u) for u in calls), "請求網址不帶專案或個人資訊")
     calls.clear()
     errs = rf(now=now + dt.timedelta(hours=1))
     chk(lambda: errs == [] and calls == [], "快取還新：不連網")

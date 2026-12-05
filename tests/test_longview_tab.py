@@ -1731,7 +1731,7 @@ def check_text(f, res, exp, cfg, width):
     hd = res.get("heads") or {}
     pmin = fix(E["params"]["ep_min"] * 100, 0)
     want_desc = (f"{S['start']}～{S['end']} 的月資料放在同一條時間軸上。重大事件從 {E['params']['since'][:4]} 年起：先由全球股市本身定出每一段下跌（收盤從高點跌 {pmin}% 以上，共 {E['n_ep']} 段），"
-                 f"依蒸發市值排序，再把 {E['n']} 個事件掛進所在的那一段。選了一段之後，兩張時間軸都會標出它。")
+                 f"依蒸發市值排序，再把 {E['n']} 個事件依日期對到所在的那一段（{E['n'] - len(E['others'])} 個在某一段裡，其餘 {len(E['others'])} 個另外列表）。選了一段之後，兩張時間軸都會標出它。")
     if hd.get("h2") != "時間軸：四大市場、重大事件、台股" or hd.get("desc") != want_desc:
         f.append(f"分頁標題下的說明不對（段數與事件數要和 JSON 一致）：{hd.get('desc')!r}，應為 {want_desc!r}")
     fr = exp["foreign"]
