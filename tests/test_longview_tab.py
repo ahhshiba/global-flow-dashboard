@@ -16,7 +16,7 @@
      30 與 10 取自 params）、依日期新到舊、六欄（多一欄「當時離高點」，每列對 JSON 的 gap_pct，寫成 −x.xx%、剛好在高點寫 0.00%）而且沒有美元金額欄、兩個 % 欄等於 JSON；
      點開一個事件會展開明細（開頭一句逐字比，離高點 0 與離高點最遠的各看一個）、圖上出現虛線、「在時間軸上看」切到事件前 1 年～後 2 年；
   7. 進行中的段、1990 年以前的段、沒有段內事件的段點開後各自的說明；收起後圖上的標示全部消失；
-  8. 常駐文字（限制逐句、「段名是人工命名…」與規則摘要）不在任何 <details> 裡；滑過圖有數字（桌機＝提示框、手機＝圖下方固定那一塊）；鍵盤左右鍵會動；
+  8. 常駐文字（「段名是人工命名…」與規則摘要）不在任何 <details> 裡；限制逐句等於 JSON，但 2026-12-05 起收在預設關閉的「先看限制（這些數字要這樣讀）」點開處（橘色框先收起）；滑過圖有數字（桌機＝提示框、手機＝圖下方固定那一塊）；鍵盤左右鍵會動；
   9. ③ 外資那一列：月資料是長條、空白區塊有原因文字、年度估計與正負號不確定的標示；
  10. 沒有 JS 錯誤、畫面與 SVG 屬性沒有字面 null／undefined／NaN、整頁沒有橫向捲動、表格容器本身也不用橫捲（390 寬時主表與事件表是小卡）、文字對比 ≥ 4.5；
  11. 第一輪驗收後的前端修正（2026-12-05，規格 W2）：每週那一句沒有開始日時不提設定檔；進行中的警告寫「名次與名稱」；段內事件表下面有「兩個百分比基準不同」一行；
@@ -59,6 +59,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_news_tab as T     # noqa: E402
+from limfold_js import with_lim     # noqa: E402
 
 ROOT = T.ROOT
 MIN_TEXT = 4.5
@@ -238,6 +239,11 @@ PROBE = r"""<script>
     o.annSummaries = $$("#lng-tw .lng-ann-box > details.more > summary").map(txt);
     o.link = !!$("#lng-tw .lng-link button");
     return o;
+  }
+  /* 2026-12-05 擁有者「橘色的東西都先隱藏」：橘色限制框（.lng-limits）收在預設關閉的 details.lim-fold（web/js/89-limfold.js）。
+     folded(sel, box)：每個元素所在的框要合 limShown（關著、摘要對、外面沒有別的收合），點開後元素看得到；改前用 always()＝常駐 */
+  function folded(sel, box) {
+    return $$(sel).map(function (el) { var b = el.closest(box); return { t: el.textContent, ok: !!b && limShown(b) && vis(el), sum: b && limFold(b) ? limFold(b).firstElementChild.textContent : null }; });
   }
   function always(sel) {   // 常駐文字：畫面上看得到、不在任何 <details> 裡
     return $$(sel).map(function (el) { return { t: el.textContent, ok: !el.closest("details") && vis(el) }; });
@@ -441,7 +447,8 @@ PROBE = r"""<script>
   function epDetail() {    // 一段的明細（不含裡面點開的事件明細）
     var d = epd(); if (!d) return null;
     return { id: d.getAttribute("data-id"), p: fields(d, "data-p"), inDetails: !!d.closest("details"), head: txt($(".lng-d-h", d)),
-      go: !!$(":scope > .lng-d-act .lng-go", d), na: txt($(":scope > .lng-d-act .lng-d-na", d)), openWarn: !!$(":scope > .lng-open-warn", d), warnText: txt($(":scope > .lng-open-warn", d)),
+      go: !!$(":scope > .lng-d-act .lng-go", d), na: txt($(":scope > .lng-d-act .lng-d-na", d)), openWarn: !!$(":scope > details.lim-fold > .lng-open-warn", d) && limClosed($(":scope > details.lim-fold > .lng-open-warn", d)) && limLabelOk($(":scope > details.lim-fold > .lng-open-warn", d)),   /* 2026-12-05：橘色的「進行中」警告收在預設關閉的 lim-fold 裡（改前 :scope > .lng-open-warn 常駐） */
+      warnText: txt($(":scope > details.lim-fold > .lng-open-warn", d)),
       pct: txt($(":scope > .lng-pctnote", d)), nestNote: txt($(":scope > .lng-nest-note", d)),
       moves: (function () { var o = {}; $$(":scope > .lng-two .lng-move", d).forEach(function (m) { o[m.getAttribute("data-m")] = txt($("b", m)); }); return o; })(),
       moveCls: (function () { var o = {}; $$(":scope > .lng-two .lng-move", d).forEach(function (m) { o[m.getAttribute("data-m")] = $("b", m).className; }); return o; })(),
@@ -472,7 +479,7 @@ PROBE = r"""<script>
       out.legend0 = rowsOf("markets").map(function (r) { return r.querySelectorAll(".lng-lg .lg").length; });
       out.geo = { markets: geometry("markets"), tw: geometry("tw") };
       out.sel0 = selState();
-      out.limits = always("#lng-events .lng-limits li");
+      out.limits = folded("#lng-events .lng-limits li", ".lng-limits");   // 2026-12-05：改前 always()（常駐）
       out.rule = always("#lng-events .lng-rule");
       out.sched = always("#lng-events .lng-sched");
       out.basis = (function () { var b = $("#lng-markets .lng-basis"); return b ? { t: b.textContent, ok: !b.closest("details") && b.getClientRects().length > 0 } : null; })();
@@ -1055,7 +1062,7 @@ def check_detail(f, tag, d, p, exp):
     if d.get("calc") != len(p["calc"]):
         f.append(f"{tag}：計算說明應有 {len(p['calc'])} 條：{d.get('calc')}")
     if bool(d.get("openWarn")) != p["open"]:
-        f.append(f"{tag}：「進行中」的警告 {d.get('openWarn')}，JSON open={p['open']}")
+        f.append(f"{tag}：「進行中」的警告（要收在預設關閉的限制點開處）{d.get('openWarn')}，JSON open={p['open']}")
     if p["open"] and d.get("openWarn") and ("名次與名稱之後都還會變" not in d["warnText"] or "代碼" in d["warnText"]):
         f.append(f"{tag}：進行中的警告要寫「名次與名稱之後都還會變」、不提畫面上看不到的代碼：{d['warnText']!r}")
     want_pct = "兩個百分比的基準不同（一個從高點算、一個從事件前收盤算），不能相加。"
@@ -1881,8 +1888,10 @@ def judge(res, exp, cfg, width):
     check_sel(f, "一開始", res.get("sel0"), None, exp)
     # 常駐文字
     lim = res["limits"]
-    if [x["t"] for x in lim] != ev["limits"] or not all(x["ok"] for x in lim):
-        f.append(f"常駐限制要逐句等於 JSON、而且不在 <details> 裡：畫面 {len(lim)} 句（JSON {len(ev['limits'])} 句）")
+    # 2026-12-05 擁有者「橘色的東西都先隱藏」：限制框收在預設關閉的 details.lim-fold（摘要「先看限制（這些數字要這樣讀）」）、點開後逐句等於 JSON（改前：常駐、不在 <details> 裡）
+    if [x["t"] for x in lim] != ev["limits"] or not all(x["ok"] for x in lim) or any(x.get("sum") != "先看限制（這些數字要這樣讀）" for x in lim):
+        f.append(f"限制要收在預設關閉的「先看限制（這些數字要這樣讀）」點開處、點開後逐句等於 JSON：畫面 {len(lim)} 句（JSON {len(ev['limits'])} 句）、"
+                 f"摘要 {sorted(set(str(x.get('sum')) for x in lim))}、點開看得到 {sum(1 for x in lim if x['ok'])} 句")
     rule = res.get("rule") or []
     pmin = fix(ev["params"]["ep_min"] * 100, 0)
     if len(rule) != 1 or not rule[0]["ok"] or ev["names_note"] not in rule[0]["t"] or f"一段＝全球股市收盤從高點跌 {pmin}% 以上，算到最低點為止" not in rule[0]["t"]:
@@ -2345,7 +2354,7 @@ def main():
           f"③ 空白 {len(exp['gaps'])} 塊、年度估計 {exp['ann']} 年（正負號不確定 {exp['ann_q']}）")
 
     def mkprobe(c, seed=None, freeze=""):
-        return (PROBE.replace("__CFG__", json.dumps(c, ensure_ascii=False)).replace("__MIN__", str(MIN_TEXT)).replace("__SEED__", json.dumps(seed or {}, ensure_ascii=False))
+        return (with_lim(PROBE).replace("__CFG__", json.dumps(c, ensure_ascii=False)).replace("__MIN__", str(MIN_TEXT)).replace("__SEED__", json.dumps(seed or {}, ensure_ascii=False))
                 .replace("__FREEZE__", freeze))
 
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="gfd_long_"))

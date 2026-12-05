@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """網頁測試（2026-11-26）：「機構檔案」分頁的兩段（web/js/75-instscale.js）——「規模、策略與整體輪廓」（order 1）與「四次股市大跌的公開紀錄」（order 2）
-在 file／http、390／1280、亮／暗沒有 JS 錯誤、限制常駐（不在點開裡、含「口徑」與「媒體」）、11 家（含 berkshire）都畫得出來、
+在 file／http、390／1280、亮／暗沒有 JS 錯誤、限制（2026-12-05 起收在預設關閉的「先看限制」點開處、點開看得到，含「口徑」與「媒體」）、11 家（含 berkshire）都畫得出來、
 每家的排名表剛好 11 列且只標出自己那一列、橋水有整理者判斷與 All Weather、波克夏有逐年與年底現金、大跌段每家 4 段、沒有橫向捲動、文字對比足夠。
 
 探針自己在 <main> 最前面放一個 .tab＋.grid 容器，對 11 家各呼叫 window.PROF_EXTRA_SECTIONS 裡 id＝scale／crash 的 render(卡片內容區, {key})，
@@ -15,6 +15,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_news_tab as T     # noqa: E402
+from limfold_js import with_lim     # noqa: E402
 
 KEYS = ["bridgewater", "millennium", "citadel", "renaissance", "twosigma", "deshaw", "aqr", "elliott", "man", "point72", "berkshire"]
 
@@ -39,7 +40,7 @@ HOST_JS = r"""
     });
     return h;
   };
-  function openAll() { var d = document.querySelectorAll("#is-host details"); for (var i = 0; i < d.length; i++) d[i].open = true; }
+  function openAll() { limOpenAll(document.getElementById("is-host")); }   // lim-fold 打開前先記下「原本是關的」
   function isCheck() {
     var host = document.getElementById("is-host"), bad = [];
     if (!host) return ["沒有探針容器"];
@@ -51,7 +52,9 @@ HOST_JS = r"""
       if (sel.length !== 1) bad.push(k + " 排名表標出 " + sel.length + " 列（要 1）");
       [s, c].forEach(function (x) {
         var lim = x.querySelector(".is-limits");
-        if (!lim || lim.closest("details") || !lim.getClientRects().length) bad.push(k + " " + x.dataset.sec + " 限制不是常駐");
+        // 2026-12-05 擁有者「橘色的東西都先隱藏」：限制框改收在預設關閉的 details.lim-fold（摘要「先看限制」）、外面沒有別的收合、點開看得到；
+        // 改前：!lim.closest("details") && lim.getClientRects().length（常駐）
+        if (!lim || !limShown(lim) || limFold(lim).firstElementChild.textContent !== "先看限制") bad.push(k + " " + x.dataset.sec + " 限制沒有收在預設關閉的「先看限制」點開處或點開看不到");
       });
       var sl = s.querySelector(".is-limits");
       if (sl && (sl.textContent.indexOf("口徑") < 0 || sl.textContent.indexOf("媒體") < 0)) bad.push(k + " 規模限制沒寫口徑／媒體");
@@ -85,14 +88,14 @@ def make_probe():
     for must in ("__ishost();\n    var ready", "openAll();", "table.is-rank tbody tr", ".is-limits\").length ===", "isbad: isCheck()"):
         if must not in p:
             raise SystemExit(f"探針替換失敗（test_news_tab.py 的探針改過了？）：{must}")
-    return p.replace("document.getElementById(\"tab-news\")", "window.__ishost()")
+    return with_lim(p.replace("document.getElementById(\"tab-news\")", "window.__ishost()"))
 
 
 _ORIG_JUDGE = T.judge
 
 
 def judge(res):
-    f = [x.replace("時事分頁沒有顯示（#news 沒有打開）", "規模段落沒有畫出來").replace("時事分頁", "規模段落").replace("限制說明", "常駐限制（22 段每段都要有）")
+    f = [x.replace("時事分頁沒有顯示（#news 沒有打開）", "規模段落沒有畫出來").replace("時事分頁", "規模段落").replace("限制說明", "限制框（22 段每段都要有）")
          for x in _ORIG_JUDGE(dict(res, hidden=False if res.get("hidden") is None else res["hidden"]))]
     if res.get("cards", 0) != 11 * len(KEYS):
         f.append(f"排名表列數合計 {res.get('cards')}（要 {11 * len(KEYS)}）")
