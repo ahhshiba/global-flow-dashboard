@@ -1576,10 +1576,12 @@ def hist_fetcher(lv_cache=CACHE, tw_cache=None, **kw):
 
 def parse_bfi_month(obj, month):
     """BFI82U type=month 的回應 → twmarket.parse_bfi 的結果，另加 row（外資那一列當時的名稱）。
-    標題的民國年月要和要的月份相同；2004～2009 年外資那一列叫「外資」，先改成現在的名稱再交給 parse_bfi（口徑相同，只是列名）。"""
+    標題的民國年月要和要的月份相同；2004～2009 年外資那一列叫「外資」，先改成現在的名稱再交給 parse_bfi（口徑相同，只是列名）。
+    end＝標題寫的結束日（"YYYY-MM-DD"）：證交所寫的是這份表實際算到哪一天。月中抓的月報表只算到那天為止，
+    tw_foreign() 會拿它和交易日曆比，沒有涵蓋整個月的不用。"""
     from . import twmarket as TW
     title = str(obj.get("title") or "")
-    m = re.match(r"\s*(\d{2,3})年(\d{2})月\d{2}日至(\d{2,3})年(\d{2})月\d{2}日", title)
+    m = re.match(r"\s*(\d{2,3})年(\d{2})月\d{2}日至(\d{2,3})年(\d{2})月(\d{2})日", title)
     want = (int(month[:4]), int(month[5:7]))
     if not m or (int(m.group(1)) + 1911, int(m.group(2))) != want or (int(m.group(3)) + 1911, int(m.group(4))) != want:
         raise TW.FormatError(f"BFI82U 月報表的標題不是 {month}：{title[:40]!r}")
@@ -1592,6 +1594,7 @@ def parse_bfi_month(obj, month):
     data = [[("外資及陸資" if str(c).strip() == "外資" else c) if j == i else c for j, c in enumerate(row)] for row in obj.get("data") or []]
     out = TW.parse_bfi(dict(obj, data=data))
     out["row"] = fname
+    out["end"] = f"{month}-{m.group(5)}"
     return out
 
 
@@ -1686,33 +1689,58 @@ def load_tw(lv_cache=CACHE, raw=RAW, root=ROOT, days_all=(), today=None, tw_cach
 def tw_foreign(tw, days_all, last_month):
     """外資買賣超月合計（億元）。有證交所月報表（BFI82U type=month，對帳相符）的月份用月報表；沒有月報表的月份（還沒回補的近月）
     用逐日加總——那個月每個交易日都有資料才算（和 twmarket 的月彙總同一個算法）。
-    兩種都有的月份逐元對帳：不同的列出來（逐日那邊少了交易日，例如週六的補行交易日不在系統的交易日曆裡），以月報表為準。
+    逐日加總另外要「交易日曆已經走完那個月」才輸出（_cal_done；日曆來自每週才更新的日線，月初時上個月的後幾天可能還不在裡面，
+    加出來的只是月初到日曆最後一天的合計，不是月合計）；還沒走完的月份留空，列在對帳結果的 waiting。
+    月報表要涵蓋整個月才用：標題的結束日早於日曆裡那個月最後一個交易日（月中抓到的月報表）就不用，列在 table_short，那個月退回逐日加總。
+    兩種都有的月份逐元對帳：不同的列出來（多數是逐日那邊少了交易日，例如週六的補行交易日不在系統的交易日曆裡），以月報表為準。
     回傳 ({月: 億元}, 對帳結果, 外資那一列的名稱變化, 用逐日加總的月份)。"""
     from . import twmarket as TW
-    by_m = {}
+    by_m, lasts = {}, {}
     for d in days_all:
+        lasts[d[:7]] = d
         if d >= TW.START and d[:7] <= last_month:
             by_m.setdefault(d[:7], []).append(d)
-    sums = {m: sum(tw["bfi"][d]["foreign"] for d in ds) for m, ds in by_m.items() if all(d in tw["bfi"] for d in ds)}     # 逐元加總
+    waiting = sorted(m for m in by_m if not _cal_done(lasts, m))
+    sums = {m: sum(tw["bfi"][d]["foreign"] for d in ds) for m, ds in by_m.items()
+            if m not in waiting and all(d in tw["bfi"] for d in ds)}                                                   # 逐元加總
+    cal_last = max(lasts) if lasts else None
+
+    def covers(m, b):
+        """這份月報表是不是涵蓋整個月。沒有交易日曆時無從比對，照用。"""
+        if not b.get("end") or cal_last is None:
+            return True
+        if m in lasts and b["end"] < lasts[m]:
+            return False
+        # 日曆還沒走完那個月（不知道真正的最後一個交易日）：只認寫到那個月最後一個平日的月報表，其餘等日曆補齊再說
+        return not (m >= cal_last and not _cal_done(lasts, m) and b["end"] < last_weekday(m))
+    short = sorted(m for m, b in tw["bfm"].items() if not covers(m, b))
+    bfm = {m: b for m, b in tw["bfm"].items() if m not in short}
     vals, names, daily_used = {}, {}, []
     for m in month_range(BFI_MONTH_FROM, last_month):
-        b = tw["bfm"].get(m)
+        b = bfm.get(m)
         if b is not None and b["check"] == 0:
             vals[m] = b["foreign"] / TW.YI
             names[m] = b.get("row")
         elif m in sums:
             vals[m] = sums[m] / TW.YI
             daily_used.append(m)
-    both = [m for m in sorted(sums) if m in tw["bfm"] and tw["bfm"][m]["check"] == 0]
-    diff = [dict(m=m, month_table=tw["bfm"][m]["foreign"], daily_sum=sums[m], diff=tw["bfm"][m]["foreign"] - sums[m])
-            for m in both if tw["bfm"][m]["foreign"] != sums[m]]
+    both = [m for m in sorted(sums) if m in bfm and bfm[m]["check"] == 0]
+    diff = [dict(m=m, month_table=bfm[m]["foreign"], daily_sum=sums[m], diff=bfm[m]["foreign"] - sums[m])
+            for m in both if bfm[m]["foreign"] != sums[m]]
     no_daily = [m for m in sorted(by_m) if m not in sums and m in vals]
-    recon = dict(n=len(both), n_same=len(both) - len(diff), diff=diff, daily_incomplete=no_daily)
+    recon = dict(n=len(both), n_same=len(both) - len(diff), diff=diff, daily_incomplete=no_daily,
+                 waiting=[m for m in waiting if m not in vals], table_short=[m for m in short if BFI_MONTH_FROM <= m <= last_month])
     change = []
     for m in sorted(names):
         if names[m] and (not change or change[-1]["row"] != names[m]):
             change.append(dict(m=m, row=names[m]))
     return vals, recon, change, daily_used
+
+
+def _cal_done(lasts, month):
+    """交易日曆是不是已經走完那個月。lasts＝{月: 日曆裡那個月最後一個交易日}。走完＝日曆裡已經有更晚月份的交易日，
+    或那個月最後一個交易日已經在那個月最後一個平日（含）之後（和 month_end()、tw_margin() 同一個判斷）。"""
+    return month in lasts and (max(lasts) > month or lasts[month] >= last_weekday(month))
 
 
 def _next_weekdays(day, n):
@@ -1776,6 +1804,7 @@ def _gaps(arr, months, why):
 FGN_WHY_1990 = "制度上還沒有開放：1991-01-02 才開放外國專業投資機構直接投資台股（出處：證期局「我國開放外資投資國內證券簡史」）。"
 FGN_WHY_PRE04 = "沒有可用程式取得的官方月買賣超：證交所的三大法人買賣金額統計表從 2004-04 才開始。"
 FGN_WHY_MISS = "這幾個月的證交所資料還沒有取得（回補未完成，或當月有交易日缺資料）。"
+FGN_WHY_WAIT = "這個月的交易日資料還沒有更新到月底，月合計等補齊之後才列出（通常在一週內）。"
 
 
 def fgn_why_pre04(years):
@@ -1851,7 +1880,8 @@ def build_tw(inp, months, last_month):
     annual = tw_annual_rows(inp.get("tw_annual") or [])
     annual_note, annual_method = tw_annual_text(annual, inp.get("tw_annual_check") or "")
     why_pre04 = fgn_why_pre04([x["y"] for x in annual])
-    why = lambda m: FGN_WHY_1990 if m < "1991-01" else why_pre04 if m < BFI_MONTH_FROM else FGN_WHY_MISS  # noqa: E731
+    why = lambda m: (FGN_WHY_1990 if m < "1991-01" else why_pre04 if m < BFI_MONTH_FROM  # noqa: E731
+                     else FGN_WHY_WAIT if m in frec["waiting"] else FGN_WHY_MISS)
     rows = [
         dict(id="twii", name="加權指數", kind="line", unit="點", scale="log",
              series=[_series_out("twii", "台灣加權指數（月底）", twii, months, 2, "月底",
@@ -2603,6 +2633,8 @@ def selftest():
         except FormatError:
             pass
 
+    _selftest_tw(chk)
+
     # ── 7～10 要用到暫存目錄 ──
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="gfd_longview_"))
     try:
@@ -2616,6 +2648,59 @@ def selftest():
         return 1
     print("LONGVIEW SELFTEST PASSED")
     return 0
+
+
+def _selftest_tw(chk):
+    """自我測試：外資月合計與證交所融資月底值的取法（直接餵假資料，不讀檔）。每一組假資料都讓「取對」與「取錯」的數字不一樣。"""
+    mar = _bdays("2016-03-01", 23)                      # 2016-03 的 23 個平日：03-01～03-31（03-31 是最後一個平日）
+    apr1 = "2016-04-01"
+    bfi = {d: dict(foreign=100_000_000) for d in mar + [apr1]}                        # 逐日：每天買超 1 億元
+    tbl = dict(foreign=5_000_000_000, check=0, row="外資及陸資", end="2016-03-31")     # 月報表：50 億元（故意和逐日加總的 23 億不同）
+
+    def fgn(days, **bfm):
+        return tw_foreign(dict(bfi=bfi, bfm=bfm), days, "2016-03")
+    v, rec, _c, used = fgn(mar[:11])
+    chk(mar[10] == "2016-03-15" and "2016-03" not in v and used == [] and rec["waiting"] == ["2016-03"],
+        f"外資逐日加總：交易日曆只到月中（03-15）→ 那個月留空、列在 waiting（不可以把加到一半的數字當月合計；{v}）")
+    v, rec, _c, used = fgn(mar[:-1])
+    chk(mar[-2] == "2016-03-30" and "2016-03" not in v and rec["waiting"] == ["2016-03"], f"外資逐日加總：交易日曆到月底前一個平日（03-30）→ 還是留空（{v}）")
+    v, rec, _c, used = fgn(mar)
+    chk(v == {"2016-03": 23.0} and used == ["2016-03"] and rec["waiting"] == [] and rec["table_short"] == [], f"外資逐日加總：交易日曆走到那個月最後一個平日 → 輸出 23 天的合計（{v}）")
+    v, rec, _c, used = fgn(mar[:-1] + [apr1])
+    chk(v == {"2016-03": 22.0} and rec["waiting"] == [], f"外資逐日加總：月底那天沒開市，但日曆已經有下個月的交易日 → 那個月確定走完，輸出（{v}）")
+    v, rec, _c, used = fgn(mar, **{"2016-03": tbl})
+    chk(v == {"2016-03": 50.0} and used == [] and rec["n"] == 1 and rec["diff"] == [dict(m="2016-03", month_table=5_000_000_000, daily_sum=2_300_000_000, diff=2_700_000_000)],
+        f"外資：月報表和逐日加總都有時用月報表（50 億，不是逐日加總的 23 億），差額列進對帳（{v}）")
+    v, rec, _c, used = fgn(mar[:11], **{"2016-03": tbl})
+    chk(v == {"2016-03": 50.0} and rec["waiting"] == [] and rec["table_short"] == [], f"外資：日曆還沒走完，但月報表寫到那個月最後一個平日 → 用月報表（{v}）")
+    v, rec, _c, used = fgn(mar, **{"2016-03": dict(tbl, end="2016-03-15")})
+    chk(v == {"2016-03": 23.0} and used == ["2016-03"] and rec["table_short"] == ["2016-03"] and rec["n"] == 0,
+        f"外資：月報表只算到月中（標題的結束日 03-15 早於日曆裡那個月最後一個交易日）→ 不用它，退回逐日加總（{v}）")
+    v, rec, _c, used = fgn(mar[:11], **{"2016-03": dict(tbl, end="2016-03-15")})
+    chk("2016-03" not in v and rec["table_short"] == ["2016-03"] and rec["waiting"] == ["2016-03"],
+        f"外資：月報表只算到月中、日曆也只到月中 → 兩種都不能用，那個月留空（{v}）")
+    v, rec, _c, used = fgn(mar[:-1], **{"2016-03": dict(tbl, end="2016-03-30")})
+    chk("2016-03" not in v and rec["table_short"] == ["2016-03"], f"外資：日曆還沒走完、月報表也沒寫到最後一個平日 → 無法確認涵蓋整個月，先留空（{v}）")
+    v, rec, _c, used = fgn(mar[:-1] + [apr1], **{"2016-03": dict(tbl, end="2016-03-30")})
+    chk(v == {"2016-03": 50.0} and rec["table_short"] == [], f"外資：日曆走完後確認 03-30 就是最後一個交易日 → 用月報表（{v}）")
+    # 證交所融資月底值：下個月第一個交易日那份表的「前日餘額」（3,000 億）；同一份表的「今日餘額」（3,050 億）與月底當天那份表的「今日餘額」（2,990 億）都不是
+    mg = {apr1: dict(prev=300_000_000, today=305_000_000, check=0), "2016-03-31": dict(prev=298_000_000, today=299_000_000, check=0)}
+
+    def mgn(days, tables):
+        return tw_margin(dict(mg=tables, nodata=set()), days, "2016-03")
+    v, prov, shifted, _bad = mgn(mar + [apr1], mg)
+    chk(v.get("2016-03") == 3000.0 and prov == [] and shifted == [], f"融資月底值＝下個月第一個交易日那份表的前日餘額（3,000 億；今日餘額是 3,050 億；{v}）")
+    v, prov, shifted, _bad = mgn(mar, mg)
+    chk(v.get("2016-03") == 3000.0 and prov == [], f"融資：日曆還沒有下個月、但已走到月底最後一個平日 → 用月底之後第一個平日那份表的前日餘額（{v}）")
+    v, prov, shifted, _bad = mgn(mar, {"2016-03-31": mg["2016-03-31"]})
+    chk(v.get("2016-03") == 2990.0 and prov == ["2016-03"], f"融資：下個月的表還沒有、月底那天的表在 → 暫時用它的今日餘額並記成暫時值（{v}、{prov}）")
+    v, prov, shifted, _bad = mgn(mar[:11], {"2016-03-15": dict(prev=280_000_000, today=281_000_000, check=0)})
+    chk("2016-03" not in v and prov == [], f"融資：日曆只到月中 → 不可以把月中那天的今日餘額當成月底值（{v}）")
+    v, prov, shifted, _bad = mgn(mar[:-1], {"2016-03-30": dict(prev=280_000_000, today=281_000_000, check=0)})
+    chk("2016-03" not in v and prov == [], f"融資：日曆到月底前一個平日 → 還不能當月底值（{v}）")
+    b = parse_bfi_month(dict(title="105年03月01日至105年03月15日 三大法人買賣金額統計表", fields=["單位名稱", "買進金額", "賣出金額", "買賣差額"],
+                             data=[["自營商", "0", "0", "0"], ["投信", "0", "0", "0"], ["外資及陸資", "9", "4", "5"], ["合計", "0", "0", "5"]]), "2016-03")
+    chk(b["end"] == "2016-03-15" and b["foreign"] == 5, f"月報表：讀出標題寫的結束日（{b.get('end')}）")
 
 
 def _selftest_files(tmp, chk):
@@ -2793,7 +2878,8 @@ def _selftest_files(tmp, chk):
             n = int(ymd[:6])
             name = "外資" if ymd < "20100101" else "外資及陸資"
             data = [["自營商", "10", "4", "6"], ["投信", "5", "8", "-3"], [name, f"{n * 1000:,}", "1,000", f"{n * 1000 - 1000:,}"], ["合計", "0", "0", f"{n * 1000 - 1000 + 3:,}"]]
-            return 200, json.dumps(dict(stat="OK", title=f"{roc(ymd)}至{roc(ymd[:6] + '28')} 三大法人買賣金額統計表", fields=["單位名稱", "買進金額", "賣出金額", "買賣差額"], data=data)).encode()
+            eom = (dt.date(int(ymd[:4]) + (ymd[4:6] == "12"), int(ymd[4:6]) % 12 + 1, 1) - dt.timedelta(days=1)).strftime("%Y%m%d")      # 標題寫到月底那天
+            return 200, json.dumps(dict(stat="OK", title=f"{roc(ymd)}至{roc(eom)} 三大法人買賣金額統計表", fields=["單位名稱", "買進金額", "賣出金額", "買賣差額"], data=data)).encode()
         ymd = q["date"][0]
         if ymd == "20050103":
             return 200, json.dumps(dict(stat="很抱歉，沒有符合條件的資料!")).encode()
@@ -2801,7 +2887,7 @@ def _selftest_files(tmp, chk):
             return 200, json.dumps(dict(stat="查詢日期小於90年1月1日，請重新查詢!")).encode()
         n = int(ymd)
         return 200, json.dumps(dict(stat="OK", tables=[dict(fields=["項目", "買進", "賣出", "現金(券)償還", "前日餘額", "今日餘額"],
-                                                             data=[["融資金額(仟元)", "100", "40", "10", f"{n:,}", f"{n + 50:,}"]])])).encode()
+                                                             data=[["融資金額(仟元)", "5,000,100", "40", "10", f"{n:,}", f"{n + 5000050:,}"]])])).encode()
     clock = [0.0]
     slept = []
     sl = lambda s: (slept.append(s), clock.__setitem__(0, clock[0] + s))  # noqa: E731
@@ -3053,7 +3139,8 @@ def _selftest_files(tmp, chk):
         f"③：外資用月報表（2004-04 起）；沒有月報表、逐日又缺一天的月份沒有值（{fg2['first']}）")
     q2 = site2["quality"]["tw"]
     chk(q2["bfi_month_cached"] == 142 and q2["bfi_month_expected"] == 143
-        and q2["bfi_month_vs_daily"] == dict(n=1, n_same=0, diff=[dict(m="2016-01", month_table=200000000 * n1 + 5, daily_sum=200000000 * n1, diff=5)], daily_incomplete=[]),
+        and q2["bfi_month_vs_daily"] == dict(n=1, n_same=0, diff=[dict(m="2016-01", month_table=200000000 * n1 + 5, daily_sum=200000000 * n1, diff=5)], daily_incomplete=[],
+                                              waiting=[], table_short=[]),
         f"③：同一個月的月報表與逐日加總逐元對帳（差 5 元要列出來）（{q2['bfi_month_vs_daily']}）")
     chk(q2["vs_twmarket"]["n"] == 2 and q2["vs_twmarket"]["n_bad"] == 1 and q2["vs_twmarket"]["bad"][0]["m"] == "2016-02", f"③：和 data/twmarket/site.json 的月彙總對帳（{q2['vs_twmarket']}）")
     chk(sum("沒有新的收盤" in w for w in site2["quality"]["warnings"]) == 2, "日線停在很久以前：寫進 quality.warnings（MSCI ACWI 與系統既有日線）")
