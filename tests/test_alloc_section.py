@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """網頁測試（2026-11-26，規格 J）：機構檔案分頁的「總資產配置（公開看得到的部分）」、13F 持股明細、N-PORT 基金明細、波克夏資產負債表、跨機構總表
 （web/js/25-alloc.js）在 file／http、390／1280、亮／暗下：沒有 JS 錯誤、沒有橫向捲動、對比足夠；
-跨機構總表 11 列、事實前提常駐（不在點開裡）；11 家都有配置卡，而且在「一句話看懂」之後、「投資習性」之前；
+跨機構總表 11 列、事實前提收在預設關閉的限制收合裡（2026-12-05 起；點開後看得到、含 Form PF）；11 家都有配置卡，而且在「一句話看懂」之後、「投資習性」之前；
 持股明細的年份下拉、產業籤、搜尋框都會改表；點配置卡 13F 欄的產業列會跳到明細並套用那個產業；N-PORT 三家有基金明細表；
 波克夏有資產負債表卡；數字可以點開看來源。量對比與橫捲時停在 AQR（表最多），所有「點開」打開。探針沿用 tests/test_news_tab.py。
 
@@ -13,6 +13,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_news_tab as T     # noqa: E402
+from limfold_js import with_lim     # noqa: E402
 
 # 2026-12-03 規格 T：這些卡片收進分頁最下面的收合區（details.pf5-fold，預設關、點開才畫）：探針先把它打開；開著時換機構會重畫
 OPEN_FOLD = 'var __pf = tab && tab.querySelector("details.pf5-fold"); if (__pf && !__pf.open) { __pf.open = true; if (__pf._draw) __pf._draw(); }\n'
@@ -33,7 +34,9 @@ VIEWS = r"""
     var xt = tab.querySelector(".mix-cross");
     R.cross = xt ? xt.querySelectorAll("table.mix-xt tbody tr").length : 0;
     var pre = xt && xt.querySelector(".mix-premise");
-    R.premise = !!(pre && !pre.closest("details:not(.pf5-fold)") && pre.textContent.indexOf("Form PF") >= 0 && pre.getClientRects().length);   // 規格 T：跨機構總表收進收合區；改前 closest("details")，改後只排除收合區本身，其他 <details> 仍算藏起來
+    // 2026-12-05 擁有者：橘色限制框預設收起（web/js/89-limfold.js）→ 事實前提要在預設關閉的 details.lim-fold 裡、摘要「事實前提」、點開後看得到；
+    // 改前：!pre.closest("details:not(.pf5-fold)") && pre.getClientRects().length（常駐）
+    R.premise = !!(pre && limShownIn(pre, ".pf5-fold") && limFold(pre).firstElementChild.textContent === "事實前提" && pre.textContent.indexOf("Form PF") >= 0);   // 規格 T：跨機構總表收進收合區；改前 closest("details")，改後只排除收合區本身，其他 <details> 仍算藏起來
     R.crossAfterCrash = !!(xt && tab.querySelector(".prof-crash") && (tab.querySelector(".prof-crash").compareDocumentPosition(xt) & 4));
     var picks = Array.prototype.map.call(tab.querySelectorAll(".prof-inst .chip"), function (c) { return c.textContent; });
     var sel = tab.querySelector(".prof-inst select.prof-other");
@@ -45,7 +48,7 @@ VIEWS = r"""
       R.insts.push({ lab: lab, titles: titles, items: pg.querySelectorAll(".mix-card table.mix-see tbody tr").length, cls: pg.querySelectorAll(".mix-card table.mix-cls tbody tr").length,
         see: pg.querySelectorAll(".mix-card .prof-see-line").length, prov: pg.querySelectorAll(".mix-card .mix-prov").length, np: !!pg.querySelector(".mix-np"), bs: !!pg.querySelector(".mix-bs"),
         bsRows: pg.querySelectorAll(".mix-bs table.mix-bst tbody tr").length, bsNone: !!pg.querySelector(".mix-bs .mix-bs-none"), bsLines: pg.querySelectorAll(".mix-bs svg.prof-lines").length,
-        premise: !!(pg.querySelector(".mix-card .mix-premise") && !pg.querySelector(".mix-card .mix-premise").closest("details:not(.pf5-fold)")) });   // 規格 T：同上（改前 closest("details")）
+        premise: limShownIn(pg.querySelector(".mix-card .mix-premise"), ".pf5-fold") });   // 2026-12-05：改成收在預設關閉的 lim-fold 裡、點開看得到（改前：不在 pf5-fold 以外的 details 裡）   // 規格 T：同上（改前 closest("details")）
     });
     pickInst(tab, /^AQR$/);
     wait(function () { return tab.querySelector(".mix-hold table.mix-tbl tbody tr") && tab.querySelector(".mix-np table.mix-npt"); }, function () {
@@ -78,7 +81,7 @@ VIEWS = r"""
       H.npRows2 = tab.querySelectorAll(".mix-np table.mix-npt tbody tr").length;
       H.npRecon = (tab.querySelector(".mix-np .mix-recon") || {}).textContent || "";
       setTimeout(function () {
-        Array.prototype.forEach.call(tab.querySelectorAll("details"), function (d) { d.open = true; });
+        limOpenAll(tab);
         setTimeout(finish, 400);
       }, 300);
     });
@@ -91,6 +94,7 @@ T.PROBE = (T.PROBE.replace('"#news"', '"#profiles"')
            .replace('var tab = document.getElementById("tab-news");\n    var ready = tab && !tab.hidden && (tab.querySelector(".ne-event") || tab.querySelector(".ne-notes") || tab.querySelector(".empty:not(.loading)"));', READY)
            .replace("if (ready || Date.now() - t0 > 15000) setTimeout(finish, 300); else setTimeout(poll, 100);\n  }",
                     "if (ready || Date.now() - t0 > 20000) setTimeout(views, 300); else setTimeout(poll, 100);\n  }" + VIEWS))
+T.PROBE = with_lim(T.PROBE)
 assert "tab-news" not in T.PROBE and "__mix" in T.PROBE, "探針替換失敗（test_news_tab.py 的探針改過了？）"
 _judge = T.judge
 N_INST = 11

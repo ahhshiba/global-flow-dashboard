@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """網頁測試（2026-11-21）：「熱錢部位」分頁（web/js/23-cot.js）在 file／http、390／1280、亮／暗下
-沒有 JS 錯誤、合成線畫出四條線、事件與危機標記點得開、熱度表／危機段表／檢定表有列、常駐限制與檢定結論看得到（不在點開裡）、
+沒有 JS 錯誤、合成線畫出四條線、事件與危機標記點得開、熱度表／危機段表／檢定表有列、限制與檢定結論收在預設關閉的「先看限制」點開處、點開後看得到（2026-12-05 起，擁有者要求橘色框先收起）、
 分頁鈕在分頁列裡（2026-11-28 起常駐、不再緊接「台股」）、z／淨部位與期間切換都會改圖、沒有橫向捲動、對比足夠。
-2026-11-26（規格 G）：危機／修正分開（1995 起 16 段：危機 3、修正 13）、表格常駐「不是價格漲跌」、每格「起點 → 終點」＋標籤、同窗價格、
+2026-11-26（規格 G）：危機／修正分開（1995 起 16 段：危機 3、修正 13）、表格上方「不是價格漲跌」（2026-12-05 起收在限制點開處）、每格「起點 → 終點」＋標籤、同窗價格、
 危機三段並排、2008 段內分期（雷曼／QE1 事件線）、口徑切換（對沖基金 2006 起／大型投機客 1995 起）與重疊期相關、平時走向卡（逐年圖 4 條線＋「看到什麼」、逐年表、6 組環境、輪動表）。
 2026-11-25（規格 F）：危機段 10 段都有折線圖（四市場＋S&P 500 副圖、三條直線）、4～6 句常駐敘述、跨危機總結點狀圖、滑過有值、淨部位／z 切換。探針沿用 tests/test_news_tab.py。
 
@@ -15,6 +15,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_news_tab as T     # noqa: E402
+from limfold_js import with_lim     # noqa: E402
 
 READY = ('var tab = document.getElementById("tab-cot");\n'
          '    var ready = tab && !tab.hidden && (tab.querySelector(".cot-chart") || tab.querySelector(".empty:not(.loading)"));')
@@ -32,7 +33,7 @@ T.PROBE = (T.PROBE.replace('"#news"', '"#cot"')
                     "heatRows: tab ? tab.querySelectorAll('table.cot-heat tbody tr:not(.cot-grp)').length : 0, "
                     "crisisRows: tab ? tab.querySelectorAll('table.cot-crisis-t tbody tr.cot-cr-main').length : 0, "
                     "testRows: tab ? tab.querySelectorAll('table.cot-test tbody tr').length : 0, "
-                    "limits: !!(lim && !lim.closest('details') && lim.textContent.indexOf('基差') >= 0 && lim.textContent.indexOf('檢定結論') >= 0 && lim.getClientRects().length), "
+                    "limits: !!(lim && limShown(lim) && limFold(lim).firstElementChild.textContent === '先看限制' && lim.textContent.indexOf('基差') >= 0 && lim.textContent.indexOf('檢定結論') >= 0), "   # 2026-12-05：收在預設關閉的 lim-fold、點開看得到（改前常駐：!lim.closest('details')）
                     "order: btns.indexOf('cot') >= 0, views: window.__cotViews || [], "
                     "segs: tab ? tab.querySelectorAll('.cot-seg').length : 0, "
                     "segCharts: tab ? Array.prototype.filter.call(tab.querySelectorAll('.cot-seg'), function (s) { return s.querySelector('svg.cot-seg-chart path.cot-seg-spx') && s.querySelectorAll('svg.cot-seg-chart path.cot-seg-line').length >= 3; }).length : 0, "
@@ -43,7 +44,7 @@ T.PROBE = (T.PROBE.replace('"#news"', '"#cot"')
                     "sumText: tab ? Array.prototype.filter.call(tab.querySelectorAll('.cot-cr-sum li'), function (l) { return !l.closest('details') && l.getClientRects().length; }).length : 0, "
                     "sumSample: !!(tab && tab.querySelector('.cot-cr-sum') && tab.querySelector('.cot-cr-sum').textContent.indexOf('樣本只有') >= 0), "
                     "hover: window.__cotHover || '', crViews: window.__cotCrViews || [], basisViews: window.__cotBasis || [], "
-                    "tableNote: !!(tab && Array.prototype.some.call(tab.querySelectorAll('.ces-warn'), function (e) { return e.textContent.indexOf('不是價格漲跌') >= 0 && !e.closest('details') && e.getClientRects().length; })), "
+                    "tableNote: !!(tab && Array.prototype.some.call(tab.querySelectorAll('.ces-warn'), function (e) { return e.textContent.indexOf('不是價格漲跌') >= 0 && limShown(e); })), "   # 2026-12-05：同上
                     "crGroups: tab ? Array.prototype.map.call(tab.querySelectorAll('table.cot-crisis-t'), function (t) { return t.querySelectorAll('tbody tr.cot-cr-main').length; }) : [], "
                     "abCells: tab ? Array.prototype.filter.call(tab.querySelectorAll('table.cot-crisis-t td .cot-ab'), function (e) { return e.textContent.indexOf('→') > 0 && e.nextElementSibling && /空單回補|多單減碼|加碼做多|加碼放空|由淨空轉淨多|由淨多轉淨空|幾乎不變/.test(e.nextElementSibling.textContent); }).length : 0, "
                     "pxLines: tab ? Array.prototype.filter.call(tab.querySelectorAll('table.cot-crisis-t tr.cot-cr-text'), function (r) { return r.textContent.indexOf('同一窗的價格') >= 0 && r.textContent.indexOf('黃金') >= 0; }).length : 0, "
@@ -83,6 +84,7 @@ T.PROBE = (T.PROBE.replace('"#news"', '"#cot"')
                     "      var tip = document.getElementById('tip'); window.__cotHover = tip && !tip.hidden ? tip.textContent : ''; hit.dispatchEvent(new PointerEvent('pointerleave')); }\n"
                     "    setTimeout(finish, 300);\n"
                     "  }"))
+T.PROBE = with_lim(T.PROBE)
 assert "tab-news" not in T.PROBE and "__cotViews" in T.PROBE, "探針替換失敗（test_news_tab.py 的探針改過了？）"
 _judge = T.judge
 
@@ -104,7 +106,7 @@ def judge(res):
     if res.get("testRows", 0) < 20:
         f.append(f"檢定表只有 {res.get('testRows')} 列")
     if not res.get("limits"):
-        f.append("常駐限制（含基差交易）與檢定結論沒有直接看得到")
+        f.append("限制（含基差交易）與檢定結論沒有收在預設關閉的「先看限制」點開處，或點開後看不到")
     if not res.get("order"):
         f.append("找不到「熱錢部位」分頁鈕（常駐或在「更多」裡都算；2026-11-28 分頁列收斂後它不再緊接「台股」）")
     if res.get("segs") != 16 or res.get("segCharts") != 16:
@@ -125,7 +127,7 @@ def judge(res):
     if len(cv) != 4 or len(set(x.split(":", 2)[2] for x in cv)) != 2 or any(x.split(":")[1] != "16" for x in cv):
         f.append(f"危機段圖「淨部位／3 年 z」切換沒有改圖：{cv}")
     if not res.get("tableNote"):
-        f.append("危機表上方沒有常駐「不是價格漲跌」那一句")
+        f.append("危機表上方「不是價格漲跌」那一句沒有收在預設關閉的限制點開處，或點開後看不到")
     if res.get("crGroups") != [3, 13]:
         f.append(f"危機／修正兩張表的段數 {res.get('crGroups')}（應 3 與 13）")
     if res.get("abCells", 0) < 16 * 4 - 4:
