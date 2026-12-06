@@ -1438,6 +1438,7 @@ table.data.tw-anom td.tw-news { padding-top: 0; font-size: 12.5px; line-height: 
 .chart svg text.cot-yname, .chart svg text.cot-xname { font: 500 11px var(--f-body); fill: var(--ink-2); }
 .chart svg text.cot-gap { font: 10.5px var(--f-body); fill: var(--ink-2); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }
 .cot-cell-big { color: var(--ink-2); white-space: nowrap; }
+.cot-cell-xbig { display: inline-block; white-space: nowrap; }   /* 「（約 1.31 兆美元）」整段不斷行：放不下就整段換到下一行 */
 .cot-cell-x, .cot-cell-gap { flex-basis: 100%; font-size: 12px; line-height: 1.5; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .cot-axis-x, .cot-gap-all { color: var(--ink-2); }
 .card p.cot-money-note { margin: 6px 0 2px; max-width: none; font-size: 12.5px; line-height: 1.6; color: var(--ink-2); }   /* 通則 .card p 限 44em；這一行是整行的說明 */
@@ -1448,36 +1449,46 @@ table.data.tw-anom td.tw-news { padding-top: 0; font-size: 12.5px; line-height: 
 .cot-how .cot-usd-sizes { min-width: 640px; }
 .cot-how .cot-usd-sizes td { vertical-align: top; line-height: 1.55; }
 .cot-how .cot-usd-sizes td:nth-child(-n+2) { white-space: nowrap; }
-/* 亮色主題債券線的綠（--s3）對底色只有 2.8:1：不改全站代幣，只在這張圖把它加粗到和其他線視覺份量相當；暗色主題照舊 */
-.cot-mp .cot-line[data-m="bond"] { stroke-width: 2.2; }
-.cot-mp.cot-many .cot-line[data-m="bond"] { stroke-width: 1.9; opacity: 1; }
-.cot-mp.cot-one .cot-line[data-m="bond"] { stroke-width: 2.6; }
+/* 亮色主題債券線的綠（全站代幣 --s3）對卡片底色只有 2.8:1：不改全站代幣，只在合成線這張卡（.cot-c1）裡換成較深的綠 #117555（5.6:1）——
+   線、讀數色塊、市場鈕色塊、說明區色塊都用 --cot-bond；暗色主題照舊用 --s3（5.2:1）。單純把 --s3 加深到 3.5～4.5:1 會在紅色弱視下和股票的橘分不開
+   （調色盤驗證 ΔE 5～6），所以取更深的一階（對橘 ΔE 8.8、藍黃色弱 9.4）。2026-12-07 起不再靠加粗補對比：四條線一樣粗 */
+.cot-c1 { --cot-bond: #117555; }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .cot-mp .cot-line[data-m="bond"] { stroke-width: 1.7; }
-  :root:not([data-theme="light"]) .cot-mp.cot-many .cot-line[data-m="bond"] { stroke-width: 1.4; opacity: .9; }
-  :root:not([data-theme="light"]) .cot-mp.cot-one .cot-line[data-m="bond"] { stroke-width: 2.1; }
+  :root:not([data-theme="light"]) .cot-c1 { --cot-bond: var(--s3); }
 }
-:root[data-theme="dark"] .cot-mp .cot-line[data-m="bond"] { stroke-width: 1.7; }
-:root[data-theme="dark"] .cot-mp.cot-many .cot-line[data-m="bond"] { stroke-width: 1.4; opacity: .9; }
-:root[data-theme="dark"] .cot-mp.cot-one .cot-line[data-m="bond"] { stroke-width: 2.1; }
+:root[data-theme="dark"] .cot-c1 { --cot-bond: var(--s3); }
 @media (max-width: 900px) {
   .cot-cells { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 560px) {
   .cot-ctl { gap: 6px 14px; }
-  .cot-ctl .cot-opt { display: none; }
+  .cot-ctl .cot-opt:not(.cot-opt-keep) { display: none; }   /* 手機上括號裡的補充不顯示；只有「金額（億美元）」的單位留著 */
   .cot-cells { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .cot-cells > .cot-cell > .cot-cell-n, .cot-cell-n { flex-basis: auto; order: 2; }
   .cot-cell-up { order: 3; }
   .cot-cell-x, .cot-cell-gap { order: 4; }
   .cot-wrap[data-mode="usd"] .cot-cells:not(.cot-cells-one) > .cot-cell > .cot-cell-up { flex-basis: auto; }
   .cot-cell-nm { font-size: 13.5px; }
+  /* 「這張圖怎麼讀」的 27 列合約表：手機上不用表格（第一欄占一半、列很高），改成每個標的一塊直排——
+     標的名＋市場一行、「一口是多少」一行、「用哪個價格」一行；不需要橫捲。只動這張表（!important 是為了蓋掉全站表格在手機上的第一欄固定與最小寬） */
+  .cot-how table.data.cot-usd-sizes { display: block; min-width: 0; }
+  .cot-how table.data.cot-usd-sizes thead { display: none; }      /* 欄名改寫在每一行前面（td 的 data-th） */
+  .cot-how table.data.cot-usd-sizes tbody { display: block; }
+  .cot-how table.data.cot-usd-sizes tr { display: block; padding: 7px 0 8px; border-bottom: 1px solid var(--line); }
+  .cot-how table.data.cot-usd-sizes tr:last-child { border-bottom: 0; }
+  .cot-how table.data.cot-usd-sizes td { display: block; padding: 0; border: 0; min-width: 0 !important; position: static !important; background: none !important; box-shadow: none !important;
+    white-space: normal; word-break: normal; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.6; color: var(--ink-2); }
+  .cot-how table.data.cot-usd-sizes td.cot-usd-nm { display: inline; font-size: 13.5px; font-weight: 600; color: var(--ink); }
+  .cot-how table.data.cot-usd-sizes td.cot-usd-mk { display: inline; margin-left: 8px; font-size: 12px; color: var(--muted); }
+  .cot-how table.data.cot-usd-sizes td[data-th]::before { content: attr(data-th) "："; color: var(--muted); }
+  .cot-how table.data.cot-usd-sizes td.cot-usd-sz { margin-top: 2px; }
 }
 .cot-limits ul { margin: 4px 0 6px; padding-left: 1.2em; font-weight: 400; }
 .cot-limits li { margin: 2px 0; }
 .cot-verdict { margin: 6px 0 0; }
 .cot-warn { margin-bottom: 12px; }
 table.data.cot-heat, table.data.cot-test, table.data.cot-crisis-t, table.data.cot-list { max-width: 920px; }
+.card p.cot-heat-usd-note { margin: 8px 0 0; max-width: 920px; font-size: 12.5px; line-height: 1.6; color: var(--ink-2); }   /* 標的熱度表下：金額欄怎麼算、正負號是什麼意思 */
 table.data tr.cot-grp th { text-align: left; padding-top: 12px; font-weight: 600; background: none; }
 table.data tr.cot-grp th .sub { display: inline; font-weight: 400; }
 .cot-pct { display: inline-flex; align-items: center; gap: 6px; padding: 1px 5px; border-radius: 6px; border: 1px solid transparent; }
