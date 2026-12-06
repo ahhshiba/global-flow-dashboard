@@ -112,6 +112,7 @@ def parse_legacy_zip(body, codes=None, since=LONG_START):
                     continue
                 rec = {k: C._int(row[ix[v]]) for k, v in LEG_COLS.items()}
                 rec["name"] = row[ix["Market and Exchange Names"]].strip() if "Market and Exchange Names" in ix else ""
+                rec["units"] = " ".join(row[ix["Contract Units"]].split()) if "Contract Units" in ix else ""   # 合約單位欄（換算金額用）
                 out[(c, d)] = rec
     return out
 
@@ -121,7 +122,7 @@ def extract_legacy(cache=C.CACHE, year_now=None):
     cache = pathlib.Path(cache)
     year_now = year_now or dt.datetime.now(C.TPE).year
     rows, files = {}, []
-    key = hashlib.sha1((",".join(LEG_CODES) + LONG_START).encode()).hexdigest()[:8]
+    key = hashlib.sha1((",".join(LEG_CODES) + LONG_START + "|units1").encode()).hexdigest()[:8]     # units1：2026-12-06 起每列多存合約單位欄
     for _, name in legacy_files(year_now):
         p = cache / name
         if not p.exists():
@@ -178,9 +179,9 @@ def prepare_long(rows):
     S = {}
     for x in C.INSTRUMENTS:
         legs = LEGACY.get(x["id"], [])
-        net, npct, oi, code = [], [], [], []
+        net, npct, oi, code, parts = [], [], [], [], []
         for d in dates:
-            nv, ov, used = 0, 0, []
+            nv, ov, used, pp = 0, 0, [], []
             for leg in legs:
                 if not _active(leg, d):
                     continue
@@ -190,12 +191,13 @@ def prepare_long(rows):
                 nv += leg[3] * (rec["l"] - rec["s"])
                 ov += leg[3] * rec["oi"]
                 used.append(leg[0] if leg[3] == 1 else f"{leg[0]}×{leg[3]}")
+                pp.append((leg[0], rec["l"] - rec["s"], rec.get("units") or ""))     # 換算金額用：每個合約自己的淨口數（沒有乘權重）與合約單位欄
             if used and ov > 0:
-                net.append(nv), npct.append(100.0 * nv / ov), oi.append(ov), code.append("+".join(used))
+                net.append(nv), npct.append(100.0 * nv / ov), oi.append(ov), code.append("+".join(used)), parts.append(pp)
             else:
-                net.append(None), npct.append(None), oi.append(None), code.append(None)
+                net.append(None), npct.append(None), oi.append(None), code.append(None), parts.append(None)
         pct, z = C.roll_stats(dates, npct)
-        S[x["id"]] = dict(net=net, npct=npct, oi=oi, code=code, pct=pct, z=z)
+        S[x["id"]] = dict(net=net, npct=npct, oi=oi, code=code, pct=pct, z=z, parts=parts)
     comp, pos, cnt = composite(dates, S)
     return dict(dates=dates, S=S, comp=comp, pos=pos, cnt=cnt)
 

@@ -17,7 +17,11 @@ CFTC 持倉報告是唯一公開、免費、20 年、四大市場都有的「投
   首次回補 2×(1＋2026−2017＋1)＝22 次請求；兩次請求的開始時間至少相隔 MIN_GAP 秒；原始 zip 逐位元組快取在 data/raw/cot/，
   已有的不重抓（當年度檔每週更新，日常最多重抓 2 檔：週五美東公布後、而且快取裡還沒有最新一週才抓）。每次請求記在 requests.jsonl。
 
+2026-12-06（規格 Z）：每週淨部位另外換算成金額（億美元）＝淨口數 × 合約規模 × 部位日的價格，見 gfd/cot_usd.py；
+  site.json 只加鍵（weekly.usd、long.weekly.usd、now[].usd、usd），既有鍵的值不變。價格另有 7 個 Yahoo 代碼的快取 data/raw/cot/usd_px.json。
+
 python3 -m gfd.cot --backfill     首次回補（手動）
+python3 -m gfd.cot --build        離線重算 data/cot/site.json（只讀快取，不連任何網站；價格快取用 python3 -m gfd.cot_usd --fetch 補）
 python3 -m gfd.cot --md           團隊摘要（Markdown）：分類與標的清單、危機段撤退表、檢定結果、現在的熱度
 python3 -m gfd.cot --selftest     封閉自我測試（合成資料，不連網、不寫正式 data/）
 python3 -m gfd.cot --leakcheck    真實資料的偷看檢查（改掉某一週之後的資料，那週以前的百分位、z、合成一位元都不變）
@@ -278,6 +282,7 @@ def parse_zip(body, rep, codes=None):
                 iso = f"20{d[:2]}-{d[2:4]}-{d[4:]}"
                 rec = {k: (_int(row.get(v)) if v else None) for k, v in cols.items()}
                 rec["name"] = (row.get("Market_and_Exchange_Names") or "").strip()
+                rec["units"] = " ".join((row.get("Contract_Units") or "").split())     # 合約單位欄（換算金額用，gfd/cot_usd.py）
                 out[(c, iso)] = rec
     return out
 
@@ -289,7 +294,7 @@ def extract(fetcher=None, cache=CACHE, year_now=None, log=print):
     year_now = year_now or dt.datetime.now(TPE).year
     rows = {"fin": {}, "dis": {}}
     files = []
-    key = hashlib.sha1(",".join(CODES).encode()).hexdigest()[:8]
+    key = hashlib.sha1((",".join(CODES) + "|units1").encode()).hexdigest()[:8]      # units1：2026-12-06 起每列多存合約單位欄
     for rep, name in files_for(year_now):
         p = cache / name
         if not p.exists():
@@ -388,20 +393,21 @@ def prepare(rows):
     S = {}
     for x in INSTRUMENTS:
         lr = per[x["id"]]
-        net, npct, am, oi, code = [], [], [], [], []
+        net, npct, am, oi, code, parts = [], [], [], [], [], []
         for d in dates:
             rec = lr.get(d)
             if not rec or not rec.get("oi") or rec.get("lf_l") is None or rec.get("lf_s") is None:
-                net.append(None), npct.append(None), am.append(None), oi.append(None), code.append(None)
+                net.append(None), npct.append(None), am.append(None), oi.append(None), code.append(None), parts.append(None)
                 continue
             nv = rec["lf_l"] - rec["lf_s"]
+            parts.append([(rec["code"], nv, rec.get("units") or "")])      # 換算金額用：[(合約代碼, 淨口數, 合約單位欄文字)]
             net.append(nv)
             npct.append(100.0 * nv / rec["oi"])
             am.append(100.0 * (rec["am_l"] - rec["am_s"]) / rec["oi"] if rec.get("am_l") is not None and rec.get("am_s") is not None else None)
             oi.append(rec["oi"])
             code.append(rec["code"])
         pct, z = roll_stats(dates, npct)
-        S[x["id"]] = dict(net=net, npct=npct, am=am, oi=oi, code=code, pct=pct, z=z)
+        S[x["id"]] = dict(net=net, npct=npct, am=am, oi=oi, code=code, pct=pct, z=z, parts=parts)
     comp, pos, cnt = {}, {}, {}
     for mk, _ in MARKETS:
         ids = [x["id"] for x in INSTRUMENTS if x["m"] == mk]
@@ -1004,8 +1010,9 @@ POST_REG_CHANGES = ("2026-11-21 第一次跑真資料後改過一處：5 年美�
                     "5 年美債最小 p 0.108，算不算進去都是 0 組成立。")
 
 
-def build_site(P, prices, T, segments, fed_events, files, today=None, long=None):
-    """long＝gfd/cot_long.build_long 的結果（規格 G：1995 起的危機／修正、段內分期、平時走向、舊口徑長序列）；None＝只用 2006 起的前 10 大（自我測試）。"""
+def build_site(P, prices, T, segments, fed_events, files, today=None, long=None, usd=None):
+    """long＝gfd/cot_long.build_long 的結果（規格 G：1995 起的危機／修正、段內分期、平時走向、舊口徑長序列）；None＝只用 2006 起的前 10 大（自我測試）。
+    usd＝gfd/cot_usd.build_usd 的結果（規格 Z：金額，只加鍵）；None＝不加。"""
     dates = P["dates"]
     events = _lib_events(long["long"]["first"] if long and long.get("long") else (dates[0] if dates else "2006-06-13"))
     insts = []
@@ -1042,6 +1049,9 @@ def build_site(P, prices, T, segments, fed_events, files, today=None, long=None)
             if k not in ("crisis", "crisis_summary"):
                 site[k] = v
     site["meeting"] = meeting_check(site)
+    if usd is not None:
+        from . import cot_usd as CU
+        CU.attach(site, usd, P)
     return site
 
 
@@ -1054,8 +1064,14 @@ def make_site(raw=RAW, root=ROOT, cache=CACHE, today=None):
     pol = _load_json(root / "data" / "policyflow" / "site.json") or {}
     fed = next((b.get("events") for b in pol.get("banks", []) if b.get("id") == "fed"), [])
     from . import cot_long as CL
-    long, _Pl = CL.build_long(P, prices, fed, cache=cache, raw=raw)
-    site = build_site(P, prices, T, (case.get("top10") or {}).get("segments") or [], fed, files, today=today, long=long)
+    long, Pl = CL.build_long(P, prices, fed, cache=cache, raw=raw)
+    usd = None
+    try:                                         # 金額（規格 Z）算不出來不擋既有的輸出：少了金額鍵，錯誤記在 P["usd_err"]（build 回報）
+        from . import cot_usd as CU
+        usd = CU.build_usd(P, Pl, raw=raw, cache=cache)
+    except Exception as exc:  # noqa: BLE001
+        P["usd_err"] = exc
+    site = build_site(P, prices, T, (case.get("top10") or {}).get("segments") or [], fed, files, today=today, long=long, usd=usd)
     return site, P, T
 
 
@@ -1128,7 +1144,7 @@ OFFLINE_ENV = "GFD_COT_OFFLINE"
 SEAL_ENV = "GFD_SELFTEST_SEALED"
 
 
-def build(log=print, out_dir=None, fetcher=None, offline=None, raw=RAW, root=ROOT, cache=CACHE):
+def build(log=print, out_dir=None, fetcher=None, offline=None, raw=RAW, root=ROOT, cache=CACHE, px_getter=None):
     """analysis.run 呼叫：先日常更新（失敗不擋），再寫 data/cot/site.json。回傳更新的錯誤（None＝沒事），呼叫端記 SOFT_FAILS。"""
     out_dir = pathlib.Path(out_dir or OUT_DIR)
     err = None
@@ -1140,7 +1156,21 @@ def build(log=print, out_dir=None, fetcher=None, offline=None, raw=RAW, root=ROO
         except Exception as exc:  # noqa: BLE001 - CFTC 失敗不讓分析失敗
             err = exc
             log(f"[cot] 警告：CFTC 日常更新失敗，這次用快取：{exc!r}")
+        try:                                     # 金額用的 7 個 Yahoo 價格（只在快取還沒有最新部位日的收盤時才抓；失敗沿用舊快取）
+            from . import cot_usd as CU
+            n, perrs = CU.update_px(cache=cache, log=log, getter=px_getter)
+            log(f"[cot] 價格快取：送出 {n} 次 Yahoo 請求" + (f"，{len(perrs)} 個代碼沒有更新" if perrs else ""))
+            if perrs and err is None:
+                err = RuntimeError("金額用的價格沒有更新：" + "；".join(perrs))
+        except Exception as exc:  # noqa: BLE001 - 價格更新失敗不讓分析失敗
+            err = err or exc
+            log(f"[cot] 警告：價格快取更新失敗，這次用舊快取：{exc!r}")
     site, P, T = make_site(raw=raw, root=root, cache=cache)
+    if P.get("usd_err") is not None:
+        err = err or P["usd_err"]
+        log(f"[cot] 警告：金額（億美元）算不出來，這次的網站資料沒有金額鍵：{P['usd_err']!r}")
+    for w in (site.get("usd") or {}).get("warnings") or []:
+        log(f"[cot] 警告：{w}")
     if not site["n_weeks"]:
         raise RuntimeError(f"沒有 CFTC 快取（先執行 python3 -m gfd.cot --backfill）：{cache}")
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1152,6 +1182,10 @@ def build(log=print, out_dir=None, fetcher=None, offline=None, raw=RAW, root=ROO
         tmp.replace(dest)
     log(f"[cot] 熱錢部位：{site['first']}～{site['data_until']}（{site['n_weeks']} 週、{len(INSTRUMENTS)} 個標的）、"
         f"檢定 {T['m']} 組（BH 後成立 {T['n_sig']}）→ {dest}（{dest.stat().st_size / 1024:.0f} KB）")
+    if site.get("usd"):
+        W = site["weekly"]["usd"]
+        log("[cot] 金額（億美元，對沖基金口徑最新一週）：" + "、".join(
+            f"{n} {W[m][-1] if W[m][-1] is not None else '留空'}" for m, n in MARKETS))
     return err
 
 
@@ -1227,6 +1261,27 @@ def markdown(site):
         L.append(f"| {INST[x['id']]['name']} | {MARKET_NAME[x['m']]} | {x['date']} | {_f(x['npct'], 1, True, '%')} | {_f(x['pct'], 0)} | "
                  f"{_f(x['chg13'], 1, True)} | {_f(x['am'], 1, True, '%')} |")
     L += ["", "會議提到的「債券可能有布局價值、黃金不宜追高」：這裡只能拿上面的檢定對照——" + site["meeting"], ""]
+    U = site.get("usd")
+    if U:                                              # 規格 Z：金額（億美元）
+        L += ["## 淨部位換算成金額（" + U["unit"] + "）", "", "限制（會改變讀法，請一起看）：", ""] + [f"- {t}" for t in U["caveats"]]
+        L += ["", "| 口徑 | 部位日 | " + " | ".join(n for _, n in MARKETS) + " | 債券裡：聯邦基金 | 債券裡：美債期貨 |", "|---|---|" + "---:|" * (len(MARKETS) + 2)]
+        for tag, nm, W in (("tff", "對沖基金口徑", site["weekly"]), ("long", "大型投機客口徑", (site.get("long") or {}).get("weekly") or {})):
+            if "usd" not in W:
+                continue
+            bs = (U.get("bond_split") or {}).get(tag) or {}
+            for k in range(max(0, len(W["dates"]) - 4), len(W["dates"])):
+                L.append(f"| {nm} | {W['dates'][k]} | " + " | ".join(_f(W["usd"][m][k], 1, True) for m, _ in MARKETS)
+                         + f" | {_f((bs.get('ff') or [None] * (k + 1))[k], 1, True)} | {_f((bs.get('ust') or [None] * (k + 1))[k], 1, True)} |")
+        L += ["", "各市場金額的第一週：" + "；".join(
+            f"{nm} " + "、".join(f"{n} {U['first'][tag].get(m) or '沒有'}" for m, n in MARKETS) for tag, nm in (("tff", "對沖基金口徑"), ("long", "大型投機客口徑"))) + "。", "",
+              "怎麼算：", ""] + [f"- {t}" for t in U["rules"]]
+        L += ["", "| 標的 | 市場 | 一口的規模 | 用哪個價格 | 金額第一週（對沖基金口徑／大型投機客口徑） | 最新一週金額 |", "|---|---|---|---|---|---:|"]
+        nowu = {x["id"]: x.get("usd") for x in site["now"]}
+        for z in U["sizes"]:
+            L.append(f"| {z['name']} | {MARKET_NAME[z['m']]} | {z['size_text']} | {z['price_text']} | {z['first_tff'] or '—'}／{z['first_long'] or '—'} | {_f(nowu.get(z['id']), 1, True)} |")
+        if U.get("warnings"):
+            L += ["", "這次的警告：", ""] + [f"- {t}" for t in U["warnings"]]
+        L.append("")
     return "\n".join(L) + "\n"
 
 
@@ -1334,8 +1389,8 @@ def leakcheck():
 
 # ───────────────────────── 封閉自我測試 ─────────────────────────
 
-def _fake_zip(rep, recs, fmt_old=False):
-    """合成一個 CFTC 年度檔：recs＝[(代碼, ISO 日, oi, 多, 空, am多, am空)]。"""
+def _fake_zip(rep, recs, fmt_old=False, units=None):
+    """合成一個 CFTC 年度檔：recs＝[(代碼, ISO 日, oi, 多, 空, am多, am空)]。units＝{代碼: 合約單位欄文字}（給了才多一欄 Contract_Units）。"""
     if rep == "fin":
         head = ["Market_and_Exchange_Names", "As_of_Date_In_Form_YYMMDD", "Report_Date_as_YYYY-MM-DD", "CFTC_Contract_Market_Code",
                 "Open_Interest_All", "Dealer_Positions_Long_All", "Asset_Mgr_Positions_Long_All", "Asset_Mgr_Positions_Short_All",
@@ -1343,16 +1398,19 @@ def _fake_zip(rep, recs, fmt_old=False):
     else:
         head = ["Market_and_Exchange_Names", "As_of_Date_In_Form_YYMMDD", "Report_Date_as_YYYY-MM-DD", "CFTC_Contract_Market_Code",
                 "Open_Interest_All", "Prod_Merc_Positions_Long_All", "M_Money_Positions_Long_All", "M_Money_Positions_Short_All"]
+    if units is not None:
+        head = head + ["Contract_Units"]
     buf = io.StringIO()
     w = csv.writer(buf, quoting=csv.QUOTE_NONNUMERIC)
     w.writerow(head)
     for c, d, oi, lo, sh, al, as_ in recs:
         yymmdd = d[2:4] + d[5:7] + d[8:10]
         rd = f"{int(d[5:7])}/{int(d[8:10])}/{d[:4]} 0:00:00" if fmt_old else d
+        tail = [units.get(c, "")] if units is not None else []
         if rep == "fin":
-            w.writerow([f"FAKE {c} - EXCH", yymmdd, rd, c, f"{oi:>10}", 1, al, as_, lo, sh])
+            w.writerow([f"FAKE {c} - EXCH", yymmdd, rd, c, f"{oi:>10}", 1, al, as_, lo, sh] + tail)
         else:
-            w.writerow([f"FAKE {c} - EXCH", yymmdd, rd, c, oi, 1, lo, sh])
+            w.writerow([f"FAKE {c} - EXCH", yymmdd, rd, c, oi, 1, lo, sh] + tail)
     b = io.BytesIO()
     with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("f.txt", buf.getvalue())
@@ -1451,6 +1509,9 @@ def selftest():
         lr = leg_rows(INST["rty"], {"fin": R, "dis": {}})
         ok(lr["2008-09-09"]["code"] == "239742" and lr["2008-09-16"]["code"] == "23977A", "羅素 2000 依接點換代碼（2008-09-16 起取 ICE）")
         ok(R[("23977A", "2008-09-16")]["oi"] == 700, "數字欄前後有空白也讀得到")
+        Ru = parse_zip(_fake_zip("fin", recs[:1], units={"239742": "(RUSSEL  2000 INDEX X $100) "}), "fin")
+        ok(Ru[("239742", "2008-09-09")]["units"] == "(RUSSEL 2000 INDEX X $100)" and R[("239742", "2008-09-09")]["units"] == "",
+           "合約單位欄照抄（多的空白併成一個）；原始檔沒有這一欄就是空字串")
         # (4) 百分位與 z：只用當週以前；合成方向（美元指數、VIX 反過來）
         start = dt.date(2006, 6, 13)
         W = 600
@@ -1556,6 +1617,18 @@ def selftest():
            and "樣本只有 2 段" in cs["text"][-1], "跨危機總結：下降段數照數、寫明樣本只有 N 段")
         ok([(c["dir"], c["n"]) for c in site["fed"]] == [("up", 2), ("up", 1), ("down", 1)], "聯準會循環：同方向相隔 < 12 個月接成一段、相隔 12 個月另起一段")
         ok(len(site["now"]) == len(INSTRUMENTS), "現在熱度表每個標的一列")
+        # (7c) 規格 Z：加上金額之後，既有的輸出一個字都不變（只多出金額鍵）
+        from . import cot_usd as CU
+        site_u = build_site(P, prices_rw, T0, segs, fed, [("x.zip", "abc", 1)], usd=CU.build_usd(P, None, px={}, info={}))
+        txt0 = json.dumps(site, ensure_ascii=False, separators=(",", ":"))
+        ok("usd" not in site and "usd" not in site["weekly"] and all("usd" not in x for x in site["now"]), "沒有給金額結果時，網站資料沒有任何金額鍵")
+        ok(set(site_u) - set(site) == {"usd"} and set(site_u["weekly"]) - set(site["weekly"]) == {"usd"} and all("usd" in x for x in site_u["now"])
+           and all(len(site_u["weekly"]["usd"][m]) == len(site_u["weekly"]["dates"]) for m, _ in MARKETS), "加上金額：只多出四個地方的金額鍵，每週金額和日期等長")
+        site_u.pop("usd")
+        site_u["weekly"].pop("usd")
+        for x in site_u["now"]:
+            x.pop("usd")
+        ok(json.dumps(site_u, ensure_ascii=False, separators=(",", ":")) == txt0, "加上金額：把金額鍵拿掉後，和原本的輸出逐字相同（既有數字不變）")
         md = markdown(site)
         ok("基差交易" in md and "限制" in md and "事前登記" in md and "危機段" in md, "--md 有常駐限制、檢定、危機段")
         ok(site["test"]["verdict"].startswith("擁擠不代表") == (T0["n_sig"] == 0), "檢定沒有任何一組成立時，直接寫「擁擠不代表接下來會反轉或延續」")
@@ -1567,9 +1640,72 @@ def selftest():
         build(log=lambda *a: None, out_dir=tmp / "out", fetcher=Fetcher(cache=c9, getter=lambda u: hits.append(u) or (200, b"")),
               raw=tmp, root=tmp, cache=c9)
         ok(not hits and (tmp / "out" / "site.json").exists(), "封閉自我測試：build() 不送任何請求，照樣寫出網站資料")
+        # (8b) 規格 Z 整條路：假原始檔（含合約單位欄）＋假價格快取 → build() → site.json 的金額＝手算
+        c10, r10 = tmp / "c10", tmp / "r10"
+        c10.mkdir(), r10.mkdir()
+        umap = {x["legs"][-1][0]: list(CU.CONTRACTS[x["legs"][-1][0]]["units"])[0] for x in INSTRUMENTS}
+        for rep_ in ("fin", "dis"):
+            (c10 / ("fut_fin_txt_2017.zip" if rep_ == "fin" else "fut_disagg_txt_2017.zip")).write_bytes(_fake_zip(
+                rep_, [(x["legs"][-1][0], d, 20000, 6000, 5000, 1, 1) for x in INSTRUMENTS if x["rep"] == rep_ for d in wd[:10]], units=umap))
+        pdd = [_iso(_day(wd[0]) + dt.timedelta(days=j)) for j in range(-5, 80)]
+        lvl = {"EURUSD=X": 1.1, "GBPUSD=X": 1.3, "AUDUSD=X": 0.65, "CHF=X": 0.9, "CAD=X": 1.4, "MXN=X": 20.0, "^RUT": 2000.0, "JPY=X": 160.0, "DX-Y.NYB": 100.0,
+               "^GSPC": 3000.0, "^NDX": 10000.0, "^N225": 40000.0, "^VIX": 25.0, "CL=F": 80.0, "NG=F": 3.0, "GC=F": 2000.0, "SI=F": 25.0, "HG=F": 4.0,
+               "ZC=F": 450.0, "ZS=F": 1200.0, "KE=F": 600.0}
+        (r10 / "daily_cascade.json").write_text(json.dumps(dict(series={k: dict(dates=pdd, closes=[lvl[k]] * len(pdd)) for k in CU.CASCADE_SYMS})), encoding="utf-8")
+        (c10 / CU.PX_FILE).write_text(json.dumps(dict(series={k: dict(dates=pdd, closes=[lvl[k]] * len(pdd)) for k in CU.YAHOO_SYMS})), encoding="utf-8")
+        yh = []
+        build(log=lambda *a: None, out_dir=tmp / "out10", fetcher=Fetcher(cache=c10, getter=lambda u: hits.append(u) or (200, b"")),
+              raw=r10, root=tmp, cache=c10, px_getter=lambda sym, start: yh.append(sym) or [])
+        s10 = json.loads((tmp / "out10" / "site.json").read_text(encoding="utf-8"))
+        fx10 = 1000 * (125000 * 1.1 + 12500000 / 160 + 62500 * 1.3 + 125000 / 0.9 + 100000 * 0.65 + 100000 / 1.4 + 500000 / 20 - 1000 * 100)
+        eq10 = 1000 * (50 * 3000 + 20 * 10000 + 100 * 2000 + 500 * 40000 / 160 - 1000 * 25)
+        cm10 = 1000 * (1000 * 80 + 10000 * 3 + 100 * 2000 + 5000 * 25 + 25000 * 4 + 5000 * 4.5 + 5000 * 12 + 5000 * 6)
+        W10 = s10["weekly"]["usd"]
+        ok(not hits and not yh, "封閉自我測試：build() 也不抓 Yahoo 價格")
+        ok(W10["bond"] == [56.0] * 10 and W10["fx"] == [round(fx10 / 1e8, 1)] * 10 and W10["equity"] == [round(eq10 / 1e8, 1)] * 10
+           and W10["commodity"] == [round(cm10 / 1e8, 1)] * 10 and round(fx10 / 1e8, 1) == 5.0 and round(eq10 / 1e8, 1) == 6.5 and round(cm10 / 1e8, 1) == 6.5,
+           f"整條路（原始檔合約單位欄 → 淨口數 → 價格 → 市場合計）＝手算：債券 56.0、外匯 5.0、股票 6.5、商品 6.5 億美元（得到 {[W10[m][0] for m, _ in MARKETS]}）")
+        n10 = {x["id"]: x["usd"] for x in s10["now"]}
+        ok(n10["dxy"] == 1.0 and n10["ff"] == 50.0 and n10["corn"] == 0.2 and n10["eur"] == 1.4 and n10["gold"] == 2.0,
+           "標的熱度表的金額（原始方向，不反過來）：美元指數 +1.0、聯邦基金 50.0、玉米 0.2、歐元 1.4、黃金 2.0 億美元")
+        ok(s10["usd"]["first"]["tff"] == {m: wd[0] for m, _ in MARKETS} and s10["usd"]["first"]["long"] == {m: None for m, _ in MARKETS}
+           and "usd" not in ((s10.get("long") or {}).get("weekly") or {}), "各市場金額的第一週；沒有大型投機客口徑的資料就不加那一組")
+        # (8c) 金額那一段出錯：既有的輸出照樣產出（沒有金額鍵、其他一字不差），build 回報錯誤（分析那邊記成部分失敗）
+        real_bu = CU.build_usd
+
+        def boom(*a, **k):
+            raise RuntimeError("金額壞掉")
+        CU.build_usd = boom
+        try:
+            e11 = build(log=lambda *a: None, out_dir=tmp / "out11", fetcher=Fetcher(cache=c10, getter=lambda u: hits.append(u) or (200, b"")),
+                        raw=r10, root=tmp, cache=c10, px_getter=lambda sym, start: yh.append(sym) or [])
+        finally:
+            CU.build_usd = real_bu
+        s11 = json.loads((tmp / "out11" / "site.json").read_text(encoding="utf-8"))
+        s10b = json.loads(json.dumps(s10))
+        s10b.pop("usd")
+        s10b["weekly"].pop("usd")
+        for x in s10b["now"]:
+            x.pop("usd")
+        ok(isinstance(e11, RuntimeError) and "usd" not in s11 and "usd" not in s11["weekly"] and s11 == s10b,
+           "金額那一段出錯：網站資料照樣產出（沒有金額鍵，其他和有金額時一字不差），build 回報錯誤而不是整個當掉")
+        # (8d) 不是離線時：7 個 Yahoo 代碼各問一次（走注入的假 getter）；Yahoo 那邊失敗只回報錯誤，金額照舊快取算；CFTC 與 Yahoo 各走各的
+        gap0, CU.PX_GAP = CU.PX_GAP, 0.0
+        try:
+            cf, yh2 = [], []
+            e12 = build(log=lambda *a: None, out_dir=tmp / "out12", offline=False, fetcher=Fetcher(cache=c10, getter=lambda u: cf.append(u) or (404, b"")),
+                        raw=r10, root=tmp, cache=c10, px_getter=lambda sym, start: yh2.append(sym) or (_ for _ in ()).throw(RuntimeError("連不上")))
+        finally:
+            CU.PX_GAP = gap0
+        s12 = json.loads((tmp / "out12" / "site.json").read_text(encoding="utf-8"))
+        ok(yh2 == list(CU.YAHOO_SYMS) and all(u.startswith(BASE) for u in cf) and e12 is not None and s12["weekly"]["usd"] == s10["weekly"]["usd"]
+           and json.loads((c10 / CU.PX_FILE).read_text(encoding="utf-8"))["series"]["EURUSD=X"]["closes"][0] == 1.1,
+           "連網時：只多問 7 個 Yahoo 代碼各一次；Yahoo 失敗 → 價格快取不動、金額照舊快取算出來、build 回報錯誤")
         # (9) 規格 G（2026-11-26）：舊口徑、口徑並存、分期、標籤、危機／修正門檻、平時週
         from . import cot_long as CL
         CL.selftest(ok)
+        # (10) 規格 Z（2026-12-06）：金額換算的手算例子、缺價格、不偷看、方向、四捨五入、守門、價格快取
+        CU.selftest(ok)
         ok(before == snap(), "自我測試沒有寫正式 data/cot/、data/raw/cot/")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -1580,6 +1716,7 @@ def selftest():
 def main(argv=None):
     ap = argparse.ArgumentParser(description="四大市場熱錢部位（CFTC 持倉報告）")
     ap.add_argument("--backfill", action="store_true", help="首次回補（手動，約 22 次請求）")
+    ap.add_argument("--build", action="store_true", help="離線重算 data/cot/site.json（只讀快取，不連任何網站）")
     ap.add_argument("--md", action="store_true", help="印出給團隊的文字摘要（Markdown）")
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--leakcheck", action="store_true")
@@ -1591,6 +1728,9 @@ def main(argv=None):
         return 0 if leakcheck() else 1
     if a.check:
         return 0 if check(*a.check) else 1
+    if a.build:
+        err = build(offline=True)
+        return 0 if err is None else 3
     if a.md:
         site, _, _ = make_site()
         sys.stdout.write(markdown(site))

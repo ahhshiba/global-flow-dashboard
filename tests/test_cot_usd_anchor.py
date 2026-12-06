@@ -1,0 +1,562 @@
+#!/usr/bin/env python3
+"""「熱錢部位」金額（億美元）的獨立錨點（2026-12-06，規格 Z 第 6 點）。
+
+為什麼要有這支：python3 -m gfd.cot --selftest 用的是合成資料，網頁測試的期望值又是從 data/cot/site.json 算出來的——
+gfd/cot_usd.py 的規模表或換算寫錯、site.json 跟著錯時，兩邊都會一起綠。這支測試不 import gfd（不借用被測的程式），只用標準庫，
+從 data/raw/cot/ 的 CFTC 原始壓縮檔與價格快取（data/raw/daily_cascade.json、data/raw/detail.json、data/raw/cot/usd_px.json）
+自己把每週四個市場、兩個口徑的金額重算一遍，再和 data/cot/site.json 比到小數 1 位。
+
+寫法刻意和 gfd/cot_usd.py 不同，只共用文件（網頁「怎麼算」與 README）上寫明的規則：
+  - 合約規模：這裡是「合約代碼 × 日期區間 → 一口多少」的手寫表（查交易所合約規格寫的），不看原始檔的合約單位欄；
+    被測的程式則是照原始檔每一列的合約單位欄文字查表。兩條路對同一週算出不同數字＝其中一邊錯。
+  - 一口的美元值＝數量 × 部位日當天或之前最近一個收盤（往前最多 7 個日曆日；之後的價格不用；價格還沒更新到部位日就當成沒有）；
+    債券與利率期貨用面額、不乘價格。
+  - 市場合計＝那一週有部位資料的標的金額相加（美元指數、VIX 反向）；有部位資料的標的不到一半不算；有一個算不出金額就整個市場留空；
+    364 天內出現過、這一週卻沒被公布的標的：上一次金額（絕對值）≤ 其他標的金額絕對值合計的 5% 當成 0，否則整個市場留空。
+  - 已知壞價格不用：Yahoo 的歐元與日圓匯率 2008 年每月 8 日（8 月除外）。
+  - 長歷史日線（一週重抓一次）最後一天之後，用每天更新的日線（同一個 Yahoo 代碼）接上：兩份最近 30 個重疊的收盤至少 5 天、
+    都差不到 0.1% 才接；週末的列不收。
+
+比對內容：
+  (a) 最近一週＋抽 5 週（2008-09-16、2011-08-09、2015-08-25、2020-03-17、2023-03-14）× 四個市場 × 兩個口徑，逐一列出；
+      大型投機客口徑另外抽 1998-10-06、2002-07-23（外匯那時還沒有匯率，應該是空的）。
+  (b) 全部的週（對沖基金口徑 2006-06 起、大型投機客口徑 1995 起）逐週比：數字差 ≤ 0.05 億美元、該空的要空。
+  (c) 各市場金額的第一週、標的熱度表每一列的金額、債券拆成聯邦基金／美債期貨兩條。
+  (d) 一份小 golden（不靠被測程式也不靠 site.json）：幾個日子「一口值多少美元」的已知合理值（例：2020-03-17 S&P 500 收 2,529.19 →
+      E-mini 一口 126,459.5 美元），與最近一週每個標的一口的數量級。改了規則或價格快取壞掉時這裡會失敗。
+
+用法：python3 tests/test_cot_usd_anchor.py [--root 專案根目錄] [--require]（只讀檔，不連網，不寫任何檔案）
+結束碼：0 全部相符，或資料不在而跳過（乾淨 checkout 沒有 data/；會印出「跳過」與原因）；1 有不符；加 --require 時資料不在回 2。
+"""
+import argparse
+import bisect
+import csv
+import datetime as dt
+import io
+import json
+import math
+import pathlib
+import sys
+import zipfile
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+YI = 1e8                       # 億美元
+TOL = 0.05 + 1e-9              # 小數 1 位：差不超過半個顯示單位
+STALE_DAYS = 7
+MEMBER_DAYS = 364
+SMALL_SHARE = 0.05
+LEGACY_SINCE = "1995-01-01"
+SAMPLE_WEEKS = ["2008-09-16", "2011-08-09", "2015-08-25", "2020-03-17", "2023-03-14"]
+SAMPLE_LONG_EXTRA = ["1998-10-06", "2002-07-23"]
+
+GROUPS = [
+    ("fx", "外匯", ["eur", "jpy", "gbp", "chf", "aud", "cad", "mxn", "dxy"]),
+    ("bond", "債券", ["ust2", "ust5", "ust10", "tbond", "ultra", "ff"]),
+    ("equity", "股票", ["es", "nq", "rty", "nk", "vix"]),
+    ("commodity", "商品", ["wti", "ng", "gold", "silver", "copper", "corn", "soy", "wheat"]),
+]
+REVERSED = {"dxy", "vix"}      # 算進市場合計時方向反過來
+DISAGG = {"wti", "ng", "gold", "silver", "copper", "corn", "soy", "wheat"}    # 商品在分類報告（管理資金），其他在金融期貨報告（槓桿基金）
+
+# 對沖基金口徑：標的 → [(合約代碼, 起, 迄)]
+HEDGE = {
+    "eur": [("099741", None, None)], "jpy": [("097741", None, None)], "gbp": [("096742", None, None)], "chf": [("092741", None, None)],
+    "aud": [("232741", None, None)], "cad": [("090741", None, None)], "mxn": [("095741", None, None)], "dxy": [("098662", None, None)],
+    "ust2": [("042601", None, None)], "ust5": [("044601", None, None)], "ust10": [("043602", None, None)], "tbond": [("020601", None, None)],
+    "ultra": [("020604", None, None)], "ff": [("045601", None, None)],
+    "es": [("13874A", None, None)], "nq": [("209742", None, None)],
+    "rty": [("239742", None, "2008-09-09"), ("23977A", "2008-09-16", "2017-09-05"), ("239742", "2017-09-12", None)],
+    "nk": [("240743", None, None)], "vix": [("1170E1", None, None)],
+    "wti": [("067651", None, None)], "ng": [("023651", None, None)], "gold": [("088691", None, None)], "silver": [("084691", None, None)],
+    "copper": [("085692", None, None)], "corn": [("002602", None, None)], "soy": [("005602", None, None)], "wheat": [("001612", None, None)],
+}
+# 大型投機客口徑：同一個標的可以同時有大合約與迷你合約（各用各的規模）
+SPEC = dict(HEDGE)
+SPEC.update({
+    "eur": [("094741", None, "1998-12-29"), ("099741", "1999-01-05", None)],
+    "es": [("138741", None, None), ("13874A", None, None)],
+    "nq": [("209741", None, None), ("209742", None, None)],
+    "rty": [("239741", None, "2008-09-09"), ("239742", None, "2008-09-09"), ("23977A", "2008-09-16", "2017-09-05"), ("239742", "2017-09-12", None)],
+    "nk": [("240741", None, "2004-11-23"), ("240743", "2004-11-30", None)],
+    "corn": [("002601", None, "1997-12-30"), ("002602", "1998-01-06", None)],
+    "soy": [("005601", None, "1997-12-30"), ("005602", "1998-01-06", None)],
+    "wheat": [("001611", None, "1997-12-30"), ("001612", "1998-01-06", None)],
+})
+
+BAD_CLOSES = {(s, "2008-%02d-08" % m) for s in ("EURUSD=X", "JPY=X") for m in range(1, 13) if m != 8}
+FROM_SYSTEM = ["JPY=X", "DX-Y.NYB", "^GSPC", "^NDX", "^N225", "^VIX", "CL=F", "NG=F", "GC=F", "SI=F", "HG=F", "ZC=F", "ZS=F", "KE=F"]
+FROM_OWN = ["EURUSD=X", "GBPUSD=X", "AUDUSD=X", "CHF=X", "CAD=X", "MXN=X", "^RUT"]
+DAILY_ITEM = {"JPY=X": "fx_usdjpy", "DX-Y.NYB": "fx_dxy", "^GSPC": "eq_spx", "^NDX": "eq_ndx", "^N225": "eq_n225", "^VIX": "v_vix",
+              "CL=F": "c_wti", "NG=F": "c_natgas", "GC=F": "c_gold", "SI=F": "c_silver", "HG=F": "c_copper", "ZC=F": "c_maize",
+              "ZS=F": "c_soy", "KE=F": "c_wheat"}
+
+
+class NoData(RuntimeError):
+    """沒有辦法測（缺檔、讀不出來）。"""
+
+
+# ───────────────────────── 價格 ─────────────────────────
+
+class Closes:
+    def __init__(self):
+        self.s = {}
+
+    def add(self, sym, days, vals, after=""):
+        dd, vv = [], []
+        for d, v in zip(days, vals):
+            if d <= after or (sym, d) in BAD_CLOSES:
+                continue
+            if not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0:
+                continue
+            dd.append(d), vv.append(float(v))
+        if dd:
+            self.s[sym] = (dd, vv)
+
+    def at(self, sym, day):
+        """部位日當天或之前最近一個收盤；沒有、離部位日超過 7 個日曆日、或這條價格還沒更新到部位日（最後一個收盤比部位日早）＝None。"""
+        got = self.s.get(sym)
+        if not got or got[0][-1] < day:
+            return None
+        k = bisect.bisect_right(got[0], day)
+        if k == 0:
+            return None
+        if (dt.date.fromisoformat(day) - dt.date.fromisoformat(got[0][k - 1])).days > STALE_DAYS:
+            return None
+        return got[1][k - 1]
+
+
+def read_closes(root):
+    px = Closes()
+    try:
+        sysd = json.loads((root / "data" / "raw" / "daily_cascade.json").read_text(encoding="utf-8"))["series"]
+        own = json.loads((root / "data" / "raw" / "cot" / "usd_px.json").read_text(encoding="utf-8"))["series"]
+    except (OSError, ValueError, KeyError) as e:
+        raise NoData(f"價格快取讀不出來：{e!r}") from None
+    try:
+        recent = json.loads((root / "data" / "raw" / "detail.json").read_text(encoding="utf-8")).get("items") or {}
+    except (OSError, ValueError, AttributeError):
+        recent = {}                                   # 沒有每天更新的日線：只用長歷史
+    day0 = dt.date(1970, 1, 1).toordinal()
+    for sym in FROM_SYSTEM:
+        rec = sysd.get(sym)
+        if not rec:
+            continue
+        px.add(sym, rec["dates"], rec["closes"], after=(rec.get("proxy") or {}).get("until") or "")       # 代理價接上的那段不用
+        got = px.s.get(sym)
+        it = recent.get(DAILY_ITEM[sym]) or {}
+        if not got or it.get("src") != "Yahoo Finance " + sym or not it.get("d"):
+            continue
+        near = {}
+        for n, v in zip(it["d"][0], it["d"][1]):
+            if isinstance(v, (int, float)) and math.isfinite(v) and v > 0:
+                near[dt.date.fromordinal(day0 + int(n)).isoformat()] = float(v)
+        both = [(got[1][k], near[got[0][k]]) for k in range(max(0, len(got[0]) - 30), len(got[0])) if got[0][k] in near]
+        if len(both) < 5 or any(abs(b / a - 1) > 0.001 for a, b in both):
+            continue                                  # 對不上：不接
+        end = got[0][-1]
+        for d in sorted(near):
+            if d > end and dt.date.fromisoformat(d).weekday() < 5 and (sym, d) not in BAD_CLOSES:
+                got[0].append(d), got[1].append(near[d])
+    for sym in FROM_OWN:
+        rec = own.get(sym)
+        if rec:
+            px.add(sym, rec["dates"], rec["closes"])
+    return px
+
+
+# ───────────────────────── 一口值多少美元（手寫的合約規格表：代碼 × 日期） ─────────────────────────
+
+def one_lot(code, day, px):
+    """回傳美元，算不出來＝None。"""
+    def times(qty, sym):
+        p = px.at(sym, day)
+        return None if p is None else qty * p
+
+    def over(qty, sym):
+        p = px.at(sym, day)
+        return None if p is None else qty / p
+    # 外匯（CME）
+    if code == "099741":
+        return times(125_000, "EURUSD=X")
+    if code == "094741":
+        return None                                   # 德國馬克：沒有匯率
+    if code == "097741":
+        return over(12_500_000, "JPY=X")
+    if code == "096742":
+        return times(62_500, "GBPUSD=X")
+    if code == "092741":
+        return over(125_000, "CHF=X")
+    if code == "232741":
+        return times(100_000, "AUDUSD=X")
+    if code == "090741":
+        return over(100_000, "CAD=X")
+    if code == "095741":
+        return over(500_000, "MXN=X")
+    if code == "098662":
+        return times(1_000, "DX-Y.NYB")               # ICE 美元指數：指數 × 1,000 美元
+    # 債券／利率（CBOT）：面額
+    if code == "042601":
+        return 200_000.0
+    if code in ("044601", "043602", "020601", "020604"):
+        return 100_000.0
+    if code == "045601":
+        return 5_000_000.0
+    # 股價指數
+    if code == "13874A":
+        return times(50, "^GSPC")
+    if code == "138741":
+        return times(500 if day <= "1997-10-28" else 250, "^GSPC")       # 大合約 1997-11 起乘數由 500 改 250 美元
+    if code == "209742":
+        return times(20, "^NDX")
+    if code == "209741":
+        return times(100, "^NDX")
+    if code == "239742":
+        return times(100 if day <= "2008-09-09" else 50, "^RUT")         # CME E-mini 羅素：2008 以前 100 美元，2017 回到 CME 後 50 美元
+    if code == "23977A":
+        return times(100 if day < "2016-12-06" else 50, "^RUT")          # ICE 羅素 mini：2016-12 起 50 美元
+    if code == "239741":
+        return times(500, "^RUT")
+    if code == "240743":
+        n = px.at("^N225", day)
+        y = px.at("JPY=X", day)
+        return None if n is None or y is None else 500 * n / y           # 日圓計價：指數 × 500 日圓 → 美元
+    if code == "240741":
+        return times(5, "^N225")
+    if code == "1170E1":
+        return times(1_000, "^VIX")
+    # 商品
+    if code == "067651":
+        return times(1_000, "CL=F")
+    if code == "023651":
+        return times(10_000, "NG=F")
+    if code == "088691":
+        return times(100, "GC=F")
+    if code == "084691":
+        return times(5_000, "SI=F")
+    if code == "085692":
+        return times(25_000, "HG=F")
+    if code == "002602":
+        return times(5_000 / 100.0, "ZC=F")           # 美分／蒲式耳
+    if code == "005602":
+        return times(5_000 / 100.0, "ZS=F")
+    if code == "001612":
+        return times(5_000 / 100.0, "KE=F")
+    if code in ("002601", "005601", "001611"):
+        # 1997 年底以前的穀物舊代碼：原始檔的部位單位是千蒲式耳。那時沒有價格快取；真的有價格的話一樣是 1,000 蒲式耳 × 美分 ÷ 100。
+        sym = {"002601": "ZC=F", "005601": "ZS=F", "001611": "KE=F"}[code]
+        return times(1_000 / 100.0, sym)
+    raise KeyError(code)
+
+
+# ───────────────────────── CFTC 原始檔 ─────────────────────────
+
+def _num(s):
+    t = (s or "").strip().replace(",", "")
+    if t in ("", ".", "-"):
+        return None
+    try:
+        return int(float(t))
+    except ValueError:
+        return None
+
+
+def _rows(path, code_col, wanted):
+    """一個 zip 裡清單內合約的列：yield (欄名→位置, 列)。"""
+    try:
+        z = zipfile.ZipFile(io.BytesIO(path.read_bytes()))
+    except (OSError, zipfile.BadZipFile) as e:
+        raise NoData(f"{path.name} 讀不出來：{e!r}") from None
+    for nm in z.namelist():
+        with z.open(nm) as f:
+            rd = csv.reader(io.TextIOWrapper(f, encoding="latin-1", newline=""))
+            head = [h.strip() for h in next(rd, [])]
+            col = {h: k for k, h in enumerate(head)}
+            if code_col not in col:
+                continue
+            kc = col[code_col]
+            for row in rd:
+                if len(row) > kc and row[kc].strip() in wanted:
+                    yield col, row
+
+
+def read_hedge(cot):
+    """對沖基金口徑：{種類: {(代碼, 部位日): 淨口數或 None（那一列沒有未平倉量或多空）}}。"""
+    wanted = {c for legs in HEDGE.values() for c, _, _ in legs}
+    out = {"fin": {}, "dis": {}}
+    names = {"fin": ["fin_fut_txt_2006_2016.zip"] + sorted(p.name for p in cot.glob("fut_fin_txt_*.zip")),
+             "dis": ["fut_disagg_txt_hist_2006_2016.zip"] + sorted(p.name for p in cot.glob("fut_disagg_txt_2*.zip"))}
+    who = {"fin": ("Lev_Money_Positions_Long_All", "Lev_Money_Positions_Short_All"), "dis": ("M_Money_Positions_Long_All", "M_Money_Positions_Short_All")}
+    for kind in ("fin", "dis"):
+        for name in names[kind]:
+            p = cot / name
+            if not p.exists():
+                continue
+            for col, row in _rows(p, "CFTC_Contract_Market_Code", wanted):
+                d = row[col["As_of_Date_In_Form_YYMMDD"]].strip()
+                if len(d) != 6 or not d.isdigit():
+                    continue
+                day = "20%s-%s-%s" % (d[:2], d[2:4], d[4:])
+                oi, lg, sh = (_num(row[col[k]]) for k in ("Open_Interest_All",) + who[kind])
+                out[kind][(row[col["CFTC_Contract_Market_Code"]].strip(), day)] = (lg - sh) if oi and lg is not None and sh is not None else None
+    return out
+
+
+def read_spec(cot):
+    """大型投機客口徑（舊格式的非商業）：{(代碼, 部位日): 淨口數或 None}。"""
+    wanted = {c for legs in SPEC.values() for c, _, _ in legs}
+    out = {}
+    for name in ["deacot1986_2016.zip"] + sorted(p.name for p in cot.glob("deacot2*.zip")):
+        p = cot / name
+        if not p.exists():
+            continue
+        for col, row in _rows(p, "CFTC Contract Market Code", wanted):
+            if len(row) < len(col):
+                continue
+            day = row[col["As of Date in Form YYYY-MM-DD"]].strip()[:10]
+            if len(day) != 10 or day < LEGACY_SINCE:
+                continue
+            oi = _num(row[col["Open Interest (All)"]])
+            lg = _num(row[col["Noncommercial Positions-Long (All)"]])
+            sh = _num(row[col["Noncommercial Positions-Short (All)"]])
+            out[(row[col["CFTC Contract Market Code"]].strip(), day)] = (lg - sh) if oi and lg is not None and sh is not None else None
+    return out
+
+
+def _within(day, a, b):
+    return (a is None or day >= a) and (b is None or day <= b)
+
+
+def positions(legs_of, pick):
+    """{標的: {部位日: [(代碼, 淨口數)]}}＋出現過的所有部位日。pick(標的)→{(代碼, 日): 淨口數或 None}。"""
+    pos, days = {}, set()
+    for iid, legs in legs_of.items():
+        src = pick(iid)
+        by_day = {}
+        for (code, day), net in src.items():
+            for c, a, b in legs:
+                if c == code and _within(day, a, b):
+                    days.add(day)
+                    if net is not None:
+                        by_day.setdefault(day, []).append((code, net))
+        pos[iid] = by_day
+    return pos, days
+
+
+# ───────────────────────── 金額 ─────────────────────────
+
+def amounts(pos, px):
+    """{標的: {部位日: 美元（原始方向）或 None}}。"""
+    out = {}
+    for iid, by_day in pos.items():
+        m = {}
+        for day, lots in by_day.items():
+            tot = 0.0
+            for code, net in lots:
+                v = one_lot(code, day, px)
+                if v is None:
+                    tot = None
+                    break
+                tot += net * v
+            m[day] = tot
+        out[iid] = m
+    return out
+
+
+def market_totals(amt, days):
+    """{市場: {部位日: 美元或 None}}。"""
+    out = {}
+    for mk, _name, ids in GROUPS:
+        need = max(2, math.ceil(len(ids) / 2))
+        last = {}                                    # 標的 → 上一次有部位資料的日子
+        res = {}
+        for day in days:
+            here = [k for k in ids if day in amt[k]]
+            val = None
+            if len(here) >= need and all(amt[k][day] is not None for k in here):
+                gross = sum(abs(amt[k][day]) for k in here)
+                today = dt.date.fromisoformat(day)
+                blocked = False
+                for k in ids:
+                    if k in here or k not in last:
+                        continue
+                    if (today - dt.date.fromisoformat(last[k])).days > MEMBER_DAYS:
+                        continue                     # 一年沒出現＝已退出
+                    prev = amt[k][last[k]]
+                    if prev is None or abs(prev) > SMALL_SHARE * gross:
+                        blocked = True
+                if not blocked:
+                    val = sum((-1 if k in REVERSED else 1) * amt[k][day] for k in here)
+            res[day] = val
+            for k in here:
+                last[k] = day
+        out[mk] = res
+    return out
+
+
+def shown(v):
+    return None if v is None else round(v / YI, 1)
+
+
+# ───────────────────────── 主程式 ─────────────────────────
+
+def main():
+    ap = argparse.ArgumentParser(description="熱錢部位金額的獨立錨點（不 import gfd）")
+    ap.add_argument("--root", default=str(ROOT))
+    ap.add_argument("--require", action="store_true", help="資料不在時回 2（預設：印出跳過、回 0）")
+    a = ap.parse_args()
+    root = pathlib.Path(a.root)
+    cot = root / "data" / "raw" / "cot"
+    site_p = root / "data" / "cot" / "site.json"
+
+    def skip(why):
+        print(f"跳過（沒有測）：{why}")
+        print("  這支測試要 data/cot/site.json、data/raw/cot/ 的 CFTC 原始壓縮檔、data/raw/daily_cascade.json 與 data/raw/cot/usd_px.json；"
+              "乾淨 checkout 沒有 data/ 時跳過是正常的。")
+        return 2 if a.require else 0
+    need = [site_p, cot / "fin_fut_txt_2006_2016.zip", cot / "fut_disagg_txt_hist_2006_2016.zip", cot / "deacot1986_2016.zip",
+            root / "data" / "raw" / "daily_cascade.json", cot / "usd_px.json"]
+    lost = [str(p.relative_to(root)) for p in need if not p.exists()]
+    if lost:
+        return skip("缺少 " + "、".join(lost))
+    try:
+        site = json.loads(site_p.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        return skip(f"data/cot/site.json 讀不出來：{e!r}")
+    if "usd" not in site or "usd" not in (site.get("weekly") or {}):
+        return skip("data/cot/site.json 還沒有金額（舊版產物；先跑 python3 -m gfd.cot --build）")
+    try:
+        px = read_closes(root)
+        hedge_raw = read_hedge(cot)
+        spec_raw = read_spec(cot)
+    except NoData as e:
+        return skip(str(e))
+
+    fails = []
+
+    def ok(cond, msg):
+        print(("  OK   " if cond else "  FAIL ") + msg)
+        if not cond:
+            fails.append(msg)
+
+    # (d) 小 golden：不靠被測程式、不靠 site.json
+    print("(d) 一口值多少美元：已知合理值")
+    gold = [
+        ("13874A", "2008-09-16", 50 * 1213.60, 0.002, "E-mini S&P 500：2008-09-16 S&P 500 收 1,213.60 → 60,680 美元"),
+        ("13874A", "2015-08-25", 50 * 1867.61, 0.002, "E-mini S&P 500：2015-08-25 收 1,867.61 → 93,380.5 美元"),
+        ("13874A", "2020-03-17", 50 * 2529.19, 0.002, "E-mini S&P 500：2020-03-17 收 2,529.19 → 126,459.5 美元"),
+        ("209742", "2020-03-17", 20 * 7473.95, 0.002, "E-mini 那斯達克 100：2020-03-17 收 7,473.95 → 149,479 美元"),
+        ("239742", "2020-03-17", 50 * 1106.51, 0.002, "E-mini 羅素 2000：2020-03-17 收 1,106.51 → 55,325.5 美元"),
+        ("1170E1", "2020-03-17", 1000 * 75.91, 0.002, "VIX 期貨（用現貨指數）：2020-03-17 VIX 收 75.91 → 75,910 美元"),
+        ("240743", "2020-03-17", 500 * 17011.53 / 107.0, 0.03, "日經（日圓計價）：17,011.53 × 500 日圓 ÷ 約 107 → 約 7.9 萬美元"),
+        ("099741", "2015-08-25", 125000 * 1.15, 0.02, "歐元：2015-08-25 約 1.15 美元 → 約 14.4 萬美元"),
+        ("096742", "2008-09-16", 62500 * 1.78, 0.02, "英鎊：2008-09-16 約 1.78 美元 → 約 11.1 萬美元"),
+        ("097741", "2020-03-17", 12500000 / 107.0, 0.03, "日圓：2020-03-17 約 107 日圓 → 約 11.7 萬美元"),
+        ("092741", "2011-08-09", 125000 / 0.75, 0.05, "瑞郎：2011-08-09 1 美元約 0.72～0.76 瑞郎 → 約 16.7 萬美元"),
+        ("232741", "2011-08-09", 100000 * 1.02, 0.03, "澳幣：2011-08-09 約 1.02 美元 → 約 10.2 萬美元"),
+        ("090741", "2015-08-25", 100000 / 1.33, 0.02, "加幣：2015-08-25 1 美元約 1.33 加幣 → 約 7.5 萬美元"),
+        ("095741", "2020-03-17", 500000 / 22.9, 0.05, "披索：2020-03-17 1 美元約 22～23.5 披索 → 約 2.2 萬美元"),
+        ("098662", "2020-03-17", 1000 * 99.58, 0.01, "美元指數：2020-03-17 約 99.6 → 約 9.96 萬美元"),
+        ("067651", "2008-09-16", 1000 * 91.15, 0.002, "WTI 原油：2008-09-16 收 91.15 美元／桶 → 91,150 美元"),
+        ("023651", "2008-09-16", 10000 * 7.28, 0.02, "天然氣：2008-09-16 約 7.28 美元 → 約 7.3 萬美元"),
+        ("088691", "2020-03-17", 100 * 1525.0, 0.01, "黃金：2020-03-17 約 1,525 美元／盎司 → 約 15.25 萬美元"),
+        ("088691", "2011-08-09", 100 * 1740.0, 0.01, "黃金：2011-08-09 約 1,740 美元／盎司 → 約 17.4 萬美元"),
+        ("084691", "2011-08-09", 5000 * 37.9, 0.02, "白銀：2011-08-09 約 37.9 美元／盎司 → 約 19 萬美元"),
+        ("085692", "2015-08-25", 25000 * 2.32, 0.02, "銅：2015-08-25 約 2.32 美元／磅 → 約 5.8 萬美元"),
+        ("002602", "2020-03-17", 5000 * 3.44, 0.02, "玉米：2020-03-17 約 344 美分／蒲式耳 → 約 1.72 萬美元（不是 172 萬）"),
+        ("005602", "2015-08-25", 5000 * 8.94, 0.02, "黃豆：2015-08-25 約 894 美分／蒲式耳 → 約 4.47 萬美元"),
+        ("001612", "2011-08-09", 5000 * 7.63, 0.02, "小麥：2011-08-09 約 763 美分／蒲式耳 → 約 3.8 萬美元"),
+        ("042601", "2020-03-17", 200000.0, 0.0, "2 年美債：面額 20 萬美元"),
+        ("045601", "2020-03-17", 5000000.0, 0.0, "30 天聯邦基金：面額 500 萬美元"),
+    ]
+    for code, day, want, tol, msg in gold:
+        got = one_lot(code, day, px)
+        ok(got is not None and abs(got - want) <= tol * want + 1e-9, f"{msg}（算出 {got:,.1f}）" if got is not None else f"{msg}（算不出來）")
+
+    def compare(tag, name, legs_of, pick, weekly, extra_samples):
+        dates = weekly["dates"]
+        usd = weekly["usd"]
+        pos, days = positions(legs_of, pick)
+        ok(sorted(days) == dates, f"{name}：原始檔裡的部位日和網站資料的日期一致（{len(dates)} 週，{dates[0]}～{dates[-1]}）")
+        amt = amounts(pos, px)
+        tot = market_totals(amt, dates)
+        print(f"(a) {name}：最近一週與抽樣週（億美元；左＝這支重算，右＝網站資料）")
+        at = {d: i for i, d in enumerate(dates)}
+        for day in SAMPLE_WEEKS + extra_samples + [dates[-1]]:
+            if day not in at:
+                ok(False, f"{name} {day}：抽樣週不在資料裡")
+                continue
+            for mk, mn, _ids in GROUPS:
+                mine, theirs = shown(tot[mk][day]), usd[mk][at[day]]
+                same = (mine is None and theirs is None) or (mine is not None and theirs is not None and abs(tot[mk][day] / YI - theirs) <= TOL)
+                ok(same, f"{name} {day} {mn}：{mine} ｜ {theirs}")
+        print(f"(b) {name}：全部 {len(dates)} 週逐週比")
+        for mk, mn, _ids in GROUPS:
+            bad, n_val, n_null = [], 0, 0
+            for i, day in enumerate(dates):
+                mine, theirs = tot[mk][day], usd[mk][i]
+                if mine is None and theirs is None:
+                    n_null += 1
+                elif mine is not None and theirs is not None and abs(mine / YI - theirs) <= TOL:
+                    n_val += 1
+                else:
+                    bad.append((day, shown(mine), theirs))
+            ok(not bad and len(usd[mk]) == len(dates),
+               f"{name} {mn}：{n_val} 週有金額、{n_null} 週留空，全部相符" if not bad else f"{name} {mn}：{len(bad)} 週不符，前幾個（日, 重算, 網站）{bad[:5]}")
+            first = next((d for d in dates if tot[mk][d] is not None), None)
+            ok(site["usd"]["first"][tag][mk] == first, f"{name} {mn}：金額第一週 {first}（網站資料 {site['usd']['first'][tag][mk]}）")
+        # 債券拆兩條
+        bs = (site["usd"].get("bond_split") or {}).get(tag)
+        if bs:
+            bad = []
+            for i, day in enumerate(dates):
+                f = amt["ff"].get(day)
+                t = tot["bond"][day]
+                want_ff = shown(f) if f is not None else None
+                want_ust = shown(t - (f or 0.0)) if t is not None else None
+                for lab, want, got in (("聯邦基金", want_ff, bs["ff"][i]), ("美債期貨", want_ust, bs["ust"][i])):
+                    if (want is None) != (got is None) or (want is not None and abs(want - got) > 0.1 + 1e-9):
+                        bad.append((day, lab, want, got))
+            ok(not bad, f"{name}：債券拆成聯邦基金／美債期貨兩條，逐週相符" if not bad else f"{name}：債券拆兩條有 {len(bad)} 處不符 {bad[:4]}")
+        return pos, amt, tot
+
+    print("對沖基金口徑（金融期貨報告的槓桿基金＋分類報告的管理資金，2006-06 起）")
+    pos_h, amt_h, tot_h = compare("tff", "對沖基金口徑", HEDGE, lambda iid: hedge_raw["dis" if iid in DISAGG else "fin"], site["weekly"], [])
+    lw = (site.get("long") or {}).get("weekly") or {}
+    if "usd" in lw:
+        print("大型投機客口徑（舊格式的非商業，1995 起）")
+        compare("long", "大型投機客口徑", SPEC, lambda iid: spec_raw, lw, SAMPLE_LONG_EXTRA)
+    else:
+        ok(False, "網站資料沒有大型投機客口徑的金額")
+
+    # (c) 標的熱度表：每一列最新一週的金額（原始方向）
+    print("(c) 標的熱度表每一列的金額")
+    bad = []
+    for row in site.get("now") or []:
+        v = amt_h[row["id"]].get(row.get("date"))
+        mine, theirs = shown(v), row.get("usd")
+        if (mine is None) != (theirs is None) or (mine is not None and abs(v / YI - theirs) > TOL):
+            bad.append((row["id"], row.get("date"), mine, theirs))
+    ok(not bad and len(site.get("now") or []) == 27, "標的熱度表 27 列的金額全部相符" if not bad else f"標的熱度表有 {len(bad)} 列不符 {bad[:5]}")
+
+    # (d) 續：最近一週每個標的一口的數量級（寬鬆，只擋單位錯 100 倍這一類）
+    print("(d) 最近一週每個標的一口值多少美元（數量級）")
+    latest = site["weekly"]["dates"][-1]
+    band = {"eur": (6e4, 2.6e5), "jpy": (4e4, 2.5e5), "gbp": (4e4, 1.8e5), "chf": (5e4, 2.6e5), "aud": (3e4, 1.5e5), "cad": (4e4, 1.5e5),
+            "mxn": (8e3, 1.1e5), "dxy": (5e4, 2e5), "es": (5e4, 2e6), "nq": (5e4, 3e6), "rty": (2e4, 6e5), "nk": (3e4, 8e5), "vix": (5e3, 1.5e5),
+            "wti": (1e4, 5e5), "ng": (5e3, 3e5), "gold": (5e4, 2e6), "silver": (3e4, 2e6), "copper": (2e4, 6e5), "corn": (5e3, 8e4),
+            "soy": (1.5e4, 1.5e5), "wheat": (7.5e3, 1.3e5)}
+    for iid, (lo, hi) in band.items():
+        lots = pos_h[iid].get(latest)
+        if not lots:
+            continue                                  # 那一週沒有這個標的（不是這支要抓的事）
+        v = one_lot(lots[0][0], latest, px)
+        ok(v is not None and lo <= v <= hi, f"{iid} {latest}：一口 {v:,.0f} 美元（合理範圍 {lo:,.0f}～{hi:,.0f}）" if v is not None else f"{iid} {latest}：算不出來")
+    eq = tot_h["equity"][latest]
+    ok(eq is not None and abs(eq) < 1e12, "對沖基金口徑最近一週股票金額的絕對值小於 1 兆美元（期貨淨部位是幾百到上千億美元的量級，不是幾兆）")
+
+    print(("全部相符" if not fails else f"有 {len(fails)} 項不符") + f"（{site_p}）")
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -5,6 +5,12 @@
 全部在這裡另寫一次。危機段的起訖日（段開始、低點日）與平時的段（S&P 500 高點→低點）來自事件研究的價格分段，
 不是 CFTC 資料，本稽核照網站給的日期用，只重算部位；同期價格（px）來自系統的 Yahoo 快取，記「無法驗證」。
 事前登記檢定的結果只檢查「和上一版相同」（上一版存在 data/audit/cot_test_prev.json）。
+
+金額（億美元；2026-12-06，規格 Z）：每週四個市場兩個口徑的金額、債券拆成聯邦基金／美債期貨、各市場與各標的的金額第一週、標的熱度表每列的金額，
+在這裡另寫一次重算（usd_closes／usd_lot／usd_amounts／usd_markets），不呼叫 gfd/cot_usd.py 的函式；只 import 它的設定
+（合約規模表 CONTRACTS、人工修正 UNITS_FIX、已知壞價格 PX_BAD、價格合理範圍 PX_RANGE、價格代碼清單與規則常數）。
+口數與合約單位欄自己從 CFTC 原始檔讀；價格是 Yahoo 日收盤的快取，沒有第二個來源可比（所以稽核驗的是「照規則算對了」，不是價格本身）。
+另一支完全不 import gfd 的錨點測試 tests/test_cot_usd_anchor.py 用手寫的合約規格表（代碼 × 日期）再算一遍。
 """
 import bisect
 import csv
@@ -18,6 +24,7 @@ import zipfile
 
 from . import cot as CO            # 只用常數
 from . import cot_long as CL       # 只用常數
+from . import cot_usd as CU        # 只用常數（規模表、規則常數）
 
 CAT = "cot"
 TAB = "cot"
@@ -52,6 +59,7 @@ def read_tff(cache, year_now):
                 rd = csv.reader(io.TextIOWrapper(f, encoding="latin-1", newline=""))
                 head = next(rd, [])
                 ix = {h: k for k, h in enumerate(head)}
+                ku = ix.get("Contract_Units")
                 for row in rd:
                     c = row[ix["CFTC_Contract_Market_Code"]].strip() if len(row) > ix["CFTC_Contract_Market_Code"] else ""
                     if c not in codes:
@@ -60,7 +68,8 @@ def read_tff(cache, year_now):
                     if len(d) != 6 or not d.isdigit():
                         continue
                     g = lambda key: _int(row[ix[cols[key]]]) if cols.get(key) else None   # noqa: E731
-                    out[rep][(c, f"20{d[:2]}-{d[2:4]}-{d[4:]}")] = dict(oi=g("oi"), l=g("lf_l"), s=g("lf_s"), am_l=g("am_l"), am_s=g("am_s"))
+                    out[rep][(c, f"20{d[:2]}-{d[2:4]}-{d[4:]}")] = dict(oi=g("oi"), l=g("lf_l"), s=g("lf_s"), am_l=g("am_l"), am_s=g("am_s"),
+                                                                        u=" ".join(row[ku].split()) if ku is not None and len(row) > ku else "")
                     n += 1
         used.append((name, hashlib.sha1(p.read_bytes()).hexdigest()[:12], n))
     return out, used
@@ -90,6 +99,7 @@ def read_legacy(cache, year_now):
                     d = row[ix[CL.LEG_DATE]].strip()[:10]
                     if c in codes and len(d) == 10 and d >= CL.LONG_START:
                         out[(c, d)] = {k: _int(row[ix[v]]) for k, v in CL.LEG_COLS.items()}
+                        out[(c, d)]["u"] = " ".join(row[ix["Contract Units"]].split()) if "Contract Units" in ix else ""
     return out
 
 
@@ -182,6 +192,200 @@ def composite(dates, S):
             cp.append(sum(ps) / len(ps) if len(ps) >= need else None)
         comp[m], pos[m] = cz, cp
     return comp, pos
+
+
+# ───────────────────────── 金額（億美元）：另寫一次 ─────────────────────────
+
+def usd_closes(raw, cache):
+    """{價格代碼: {日: 收盤}}＋每個代碼排序好的日子。規則（照網站「怎麼算」的文字另寫）：長歷史日線的代理段不用；已知壞價格不用；
+    長歷史最後一天之後用每天更新的日線接上（同一個 Yahoo 代碼、最近 30 個重疊的收盤至少 5 天且都差不到 0.1%、不收週末）。"""
+    def good(v):
+        return isinstance(v, (int, float)) and math.isfinite(v) and v > 0
+
+    def jload(p):
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+    book = {}
+    sysd = (jload(raw / "daily_cascade.json") or {}).get("series") or {}
+    daily = (jload(raw / "detail.json") or {}).get("items") or {}
+    own = (jload(cache / CU.PX_FILE) or {}).get("series") or {}
+    e0 = dt.date(1970, 1, 1)
+    for sym in CU.CASCADE_SYMS:
+        rec = sysd.get(sym) or {}
+        stop = (rec.get("proxy") or {}).get("until") or ""
+        m = {d: float(v) for d, v in zip(rec.get("dates") or [], rec.get("closes") or []) if d > stop and good(v) and (sym, d) not in CU.PX_BAD}
+        if not m:
+            continue
+        it = daily.get(CU.DETAIL_IDS.get(sym, "")) or {}
+        if it.get("src") == f"Yahoo Finance {sym}" and it.get("d"):
+            near = {(e0 + dt.timedelta(days=int(n))).isoformat(): v for n, v in zip(it["d"][0], it["d"][1]) if good(v)}
+            tailend = sorted(m)[-CU.TAIL_LOOK:]
+            both = [d for d in tailend if d in near]
+            if len(both) >= CU.TAIL_MIN and all(abs(near[d] / m[d] - 1) <= CU.TAIL_TOL for d in both):
+                end = tailend[-1]
+                for d, v in near.items():
+                    if d > end and dt.date.fromisoformat(d).weekday() < 5 and (sym, d) not in CU.PX_BAD:
+                        m[d] = float(v)
+        book[sym] = m
+    for sym in CU.YAHOO_SYMS:
+        rec = own.get(sym) or {}
+        m = {d: float(v) for d, v in zip(rec.get("dates") or [], rec.get("closes") or []) if good(v) and (sym, d) not in CU.PX_BAD}
+        if m:
+            book[sym] = m
+    return {sym: (sorted(m), m) for sym, m in book.items()}
+
+
+def usd_close_at(px, sym, day):
+    """部位日當天或之前最近一個收盤：一天一天往回找，最多 MAX_STALE 天；價格還沒更新到部位日、或不在合理範圍內＝None。"""
+    got = px.get(sym)
+    if not got or got[0][-1] < day:
+        return None
+    d0 = dt.date.fromisoformat(day)
+    for back in range(CU.MAX_STALE + 1):
+        v = got[1].get((d0 - dt.timedelta(days=back)).isoformat())
+        if v is not None:
+            lo, hi = CU.PX_RANGE[sym]
+            return v if lo <= v <= hi else None
+    return None
+
+
+def usd_lot(code, units, day, px):
+    """一口值多少美元（算不出來＝None）：規模照原始檔那一列的合約單位欄查 CU.CONTRACTS（人工修正 CU.UNITS_FIX 優先）。"""
+    spec = CU.CONTRACTS.get(code)
+    if spec is None:
+        return None
+    qty = CU.UNITS_FIX[(code, day)][0] if (code, day) in CU.UNITS_FIX else spec["units"].get(" ".join((units or "").split()))
+    if qty is None:
+        return None
+    if spec["face"]:
+        return float(qty)
+    if not spec["mul"] and not spec["div"]:
+        return None
+    up = [usd_close_at(px, s_, day) for s_ in spec["mul"]]
+    dn = [usd_close_at(px, s_, day) for s_ in spec["div"]]
+    if any(v is None for v in up + dn):
+        return None
+    return qty * spec["scale"] * math.prod(up) / math.prod(dn)
+
+
+def usd_parts_tff(rows):
+    """對沖基金口徑：{標的: {日: [(代碼, 淨口數, 合約單位欄)]}}（只有那一列有未平倉與多空才算有部位資料）。"""
+    out = {}
+    for x in CO.INSTRUMENTS:
+        got = {}
+        for code, a, b in x["legs"]:
+            for (c, d), r in rows[x["rep"]].items():
+                if c == code and (a is None or d >= a) and (b is None or d <= b) and r.get("oi") and r.get("l") is not None and r.get("s") is not None:
+                    got[d] = [(code, r["l"] - r["s"], r.get("u") or "")]
+        out[x["id"]] = got
+    return out
+
+
+def usd_parts_long(rows):
+    """大型投機客口徑：同一個標的同時有效的每個合約各自一筆（淨口數不乘權重，各用各的規模）。"""
+    out = {}
+    for x in CO.INSTRUMENTS:
+        got = {}
+        for code, a, b, _w in CL.LEGACY.get(x["id"], []):
+            for (c, d), r in rows.items():
+                if c == code and (a is None or d >= a) and (b is None or d <= b) and r.get("oi") and r.get("l") is not None and r.get("s") is not None:
+                    got.setdefault(d, []).append((code, r["l"] - r["s"], r.get("u") or ""))
+        out[x["id"]] = got
+    return out
+
+
+def usd_amounts(parts, px):
+    """{標的: {日: 美元（原始方向）或 None}}。"""
+    out = {}
+    for iid, by in parts.items():
+        m = {}
+        for d, legs in by.items():
+            lots = [usd_lot(code, u, d, px) for code, _n, u in legs]
+            m[d] = None if any(v is None for v in lots) else sum(n * v for (_c, n, _u), v in zip(legs, lots))
+        out[iid] = m
+    return out
+
+
+def usd_markets(dates, amt):
+    """{市場: [美元或 None]}（和 dates 等長）。有部位資料的標的不到一半不算；有一個算不出金額就留空；
+    ABSENT_DAYS 天內出現過、這一週沒被公布的標的：上一次金額的絕對值 ≤ 其他標的金額絕對值合計 × ABSENT_MAX 當成 0，否則留空。"""
+    out = {}
+    for m, _ in CO.MARKETS:
+        members = [x for x in CO.INSTRUMENTS if x["m"] == m]
+        need = max(2, math.ceil(len(members) / 2))
+        prev = {}
+        col = []
+        for d in dates:
+            here = [x for x in members if d in amt[x["id"]]]
+            v = None
+            if len(here) >= need and all(amt[x["id"]][d] is not None for x in here):
+                gross = sum(abs(amt[x["id"]][d]) for x in here)
+                dd = dt.date.fromisoformat(d)
+                ok_ = True
+                for x in members:
+                    k = x["id"]
+                    if d in amt[k] or k not in prev or (dd - dt.date.fromisoformat(prev[k])).days > CU.ABSENT_DAYS:
+                        continue
+                    last = amt[k][prev[k]]
+                    if last is None or abs(last) > CU.ABSENT_MAX * gross:
+                        ok_ = False
+                if ok_:
+                    v = sum(x["orient"] * amt[x["id"]][d] for x in here)
+            col.append(v)
+            for x in here:
+                prev[x["id"]] = d
+        out[m] = col
+    return out
+
+
+def _yi(v):
+    """美元 → 億美元（保留 6 位小數給比對用；容許誤差是半個顯示單位 0.05）。"""
+    return None if v is None else round(v / CU.UNIT, 6)
+
+
+def audit_usd(book, cache, site, tr, lr, dT, dL):
+    C = book.check
+    U = site.get("usd")
+    W = site.get("weekly") or {}
+    if not U or "usd" not in W:
+        book.unverifiable(CAT, "金額（億美元）", None, "網站資料沒有金額（這一版還沒有，或金額那一段這次算不出來）", subject="金額", tab=TAB)
+        return
+    src = "CFTC 原始壓縮檔的口數與合約單位欄（data/raw/cot/*.zip）× Yahoo 日收盤快取（data/raw/daily_cascade.json、detail.json、data/raw/cot/usd_px.json）"
+    px = usd_closes(cache.parent, cache)
+    LW = (site.get("long") or {}).get("weekly") or {}
+    for tag, basis, dates, parts, P in (("tff", "對沖基金口徑", dT, usd_parts_tff(tr), W), ("long", "大型投機客口徑", dL, usd_parts_long(lr), LW)):
+        if "usd" not in P:
+            book.unverifiable(CAT, f"{basis}：金額（億美元）", None, "網站沒有這個口徑的金額", subject=basis, tab=TAB)
+            continue
+        amt = usd_amounts(parts, px)
+        mk = usd_markets(dates, amt)
+        idx = {d: i for i, d in enumerate(dates)}
+        split = (U.get("bond_split") or {}).get(tag)
+        for j, d in enumerate(P["dates"]):
+            i = idx.get(d)
+            for m, mn in CO.MARKETS:
+                C(CAT, f"{basis}：{mn}金額（億美元）", P["usd"][m][j], _yi(mk[m][i]) if i is not None else None, "num", nd=CU.ND, subject=mn, period=d, tab=TAB, source=src)
+            if split:
+                f = amt["ff"].get(d)
+                t = mk["bond"][i] if i is not None else None
+                C(CAT, f"{basis}：債券裡的 30 天聯邦基金（億美元）", split["ff"][j], _yi(CO.INST["ff"]["orient"] * f) if f is not None else None, "num", nd=CU.ND,
+                  subject="債券", period=d, tab=TAB, source=src)
+                C(CAT, f"{basis}：債券裡的美債期貨（億美元）", split["ust"][j], _yi(t - (CO.INST["ff"]["orient"] * f if f is not None else 0.0)) if t is not None else None,
+                  "num", nd=CU.ND, subject="債券", period=d, tab=TAB, source=src)
+        for m, mn in CO.MARKETS:
+            C(CAT, f"{basis}：{mn}金額第一週", (U.get("first") or {}).get(tag, {}).get(m), next((d for d, v in zip(dates, mk[m]) if v is not None), None),
+              subject=mn, tab=TAB, source=src)
+        for z in U.get("sizes") or []:
+            fd = min((d for d, v in amt[z["id"]].items() if v is not None), default=None)
+            C(CAT, f"{basis}：金額第一週", z.get("first_tff" if tag == "tff" else "first_long"), fd, subject=z["name"], tab=TAB, source=src)
+        if tag == "tff":
+            for x in site.get("now") or []:
+                v = amt[x["id"]].get(x.get("date"))
+                C(CAT, "最新一週：金額（億美元，原始方向）", x.get("usd"), _yi(v), "num", nd=CU.ND, subject=CO.INST[x["id"]]["name"], period=x.get("date"), tab=TAB, source=src)
+    book.unverifiable(CAT, "金額用的價格", json.dumps(U.get("px_until"), ensure_ascii=False),
+                      "價格是 Yahoo 日收盤的快取，沒有第二個來源可比；稽核驗的是口數 × 規模 × 這份價格有沒有照規則算對", subject="金額", tab=TAB)
 
 
 def label(a, b):
@@ -285,6 +489,9 @@ def audit(book, cache, site, prev_path, log=print, year_now=None):
         C(CAT, "最新一週：資產管理淨部位 %", x["am"], _r(S["am"][i], 1), "pct", nd=1, subject=nm, period=dT[i], tab=TAB, source=src)
         C(CAT, "最新一週：近 13 週變化", x["chg13"], _r(S["npct"][i] - S["npct"][j], 1) if j is not None and j >= 0 and S["npct"][j] is not None else None,
           "pct", nd=1, subject=nm, period=dT[i], tab=TAB, source=src)
+
+    # ── 金額（億美元；規格 Z）──
+    audit_usd(book, cache, site, tr, lr, dT, dL)
 
     # ── 危機／修正表、分期 ──
     B = {"tff": (dT, ST, cT, pT), "long": (dL, SL, cL, pL)}
