@@ -1,136 +1,309 @@
 "use strict";
 /* 分頁：熱錢部位（2026-11-21，gfd/cot.py）
-   CFTC 持倉報告 2006 起的週資料：(a) 四大市場合成線（事件、危機段、聯準會循環疊在上面）；(b) 標的熱度表；(c) 危機段撤退表；
+   CFTC 持倉報告 2006 起的週資料：(a) 四大市場合成線（綜整一張圖／分開四張小圖；危機段直帶、聯準會色帶、事件圓點要開才畫）；(b) 標的熱度表；(c) 危機段撤退表；
    (d) 事前登記的檢定結果；(e) 常駐限制。資料＝GFD.cot（延後載入鍵 cot；公開版 docs/data/cot.json）。純 SVG，沒有圖表函式庫。 */
 
 /* 商品由 --s4（琥珀）改 --s7（紫）：2026-11-28 跑調色盤驗證，琥珀和股票的橘在亮色模式「一般視力下的分辨度」ΔE 13.7（門檻 15）不及格；改紫之後亮／暗都過（本檔所有圖、圖例共用這一個常數） */
 const COT_COLOR = { fx: "var(--s1)", bond: "var(--s3)", equity: "var(--s2)", commodity: "var(--s7)" };
 const COT_RANGES = [["all", "全期"], ["10", "10 年"], ["5", "5 年"]];
-const COT_MODES = [["z", "合成 z 分數"], ["pos", "淨部位占未平倉比"]];
+/* 2026-12-06（規格 Y）：切換鈕改白話；看法＝綜整（四條線一張圖，可只看一個市場）／分開（一張圖一個市場） */
+/* 切換鈕：[鍵, 主要的字, 括號裡的補充]——括號那段在手機上不顯示（省兩行；單位另外寫在圖上方「縱軸＝…」那一句） */
+const COT_MODES = [["z", "和自己平常比", "（z 分數）"], ["pos", "淨部位占未平倉", "（%）"]];
+const COT_VIEWS = [["all", "綜整", "（一張圖）"], ["split", "分開", "（四張小圖）"]];
+const COT_BASES = [["tff", "對沖基金口徑", "（2006 起）"], ["long", "大型投機客口徑", "（1995 起）"]];
+/* 標題列用的短句（「往上＝…」）；完整的 S.markets[].dir（含美元指數、VIX 反過來算）在卡片底下「這張圖怎麼讀」 */
+const COT_UP = { fx: "做多外幣（做空美元）", bond: "做多美債（賭殖利率跌）", equity: "做多股票", commodity: "做多商品" };
+const COT_ZERO = { z: "0＝平常", pos: "0＝多空相等" };
+const COT_AXIS = { z: "縱軸＝z 分數：0＝平常（和自己過去 3 年的平均一樣），往上＝比平常偏做多",
+  pos: "縱軸＝淨部位占未平倉量的 %：0＝多單和空單一樣多，往上＝淨多單、往下＝淨空單" };
+const COT_ARROW = { z: ["比平常偏多", "比平常偏空"], pos: ["淨多單", "淨空單"] };
+const COT_HINT = "點圖上方的編號或灰色直帶，看那一段的說明和當週四個市場的數字。";
 const cotDay = (iso) => Date.parse(iso.length === 7 ? iso + "-01T00:00:00Z" : iso + "T00:00:00Z") / 86400000;
 const cotMonthEnd = (m) => { const [y, mo] = m.split("-").map(Number); return Date.UTC(y, mo, 0) / 86400000; };
 const cotSide = { hi: "高檔 ≥90", lo: "低檔 ≤10" };
 
-function cotChart(host, S, mode, years, info, basis) {
-  const W8 = basis === "long" && S.long ? S.long.weekly : S.weekly, dates = W8.dates, n = dates.length;
-  const xs = dates.map(cotDay);
-  const last = xs[n - 1];
+/* 一週的值：z 兩位小數、占比一位小數加 %；沒有值寫「—」 */
+const cotValText = (v, mode) => (fin(v) ? fmtSigned(v, mode === "z" ? 2 : 1, mode === "z" ? "" : "%") : "—");
+/* 值後面的白話：只看正負號（顯示出來是 0 的寫「一樣／相等」），不分級。early＝z 分數還沒開始的那幾年 */
+function cotWord(v, mode, early) {
+  if (!fin(v)) return mode === "z" && early ? "還沒滿 3 年歷史" : "";
+  const zero = Number(Math.abs(v).toFixed(mode === "z" ? 2 : 1)) === 0;
+  if (mode === "z") return zero ? "和平常一樣" : v > 0 ? "比平常偏多" : "比平常偏空";
+  return zero ? "多空相等" : v > 0 ? "淨多單" : "淨空單";
+}
+
+/* Y 軸：範圍＝資料的最小最大（已含 0）上下各留 6%，不撐到整數刻度（小圖才不會空一大截）；刻度是範圍內的整數倍，最多 max 個，0 一定在裡面 */
+function cotTicks(lo, hi, max) {
+  const pad = ((hi - lo) || 1) * 0.06, min = lo - pad, top = hi + pad;
+  let ticks = [0];
+  for (let c = max; c >= 1; c--) {
+    ticks = linTicks(lo, hi, c).ticks.filter((v) => v >= min && v <= top);
+    if (ticks.length <= max) break;
+  }
+  return { min, max: top, ticks };
+}
+
+/* 四大市場熱錢合成線（2026-12-06 規格 Y，做法同時間軸的 lngStack：一張小圖一條線、灰色直帶、十字線同步、數字在圖上方的標題列）
+   st：{ mode（z／pos）, yrs, basis, view（all＝綜整一張圖／split＝四張小圖）, solo（綜整時只看哪個市場；all＝四條都畫）,
+         events（畫不畫事件庫的圓點）, sel（選了哪一段或哪個事件）, set(key, value)（記進 store 並重畫） }
+   兩種看法共用同一個 Y 範圍算法（畫出來的線在目前期間內的最小最大，含 0）、同一排直帶編號、同一條聯準會色帶與同一個說明區 info。
+   測試用的座標：每張 svg 的 data-ml／data-pw（X）、data-oy／data-ph／data-y0／data-y1（Y）、data-d0／data-d1（期間頭尾的日數）。 */
+function cotChart(host, S, st, info) {
+  const W8 = st.basis === "long" && S.long ? S.long.weekly : S.weekly, dates = W8.dates, n = dates.length;
+  const xs = dates.map(cotDay), last = xs[n - 1];
   let i0 = 0;
-  if (years !== "all") { const from = last - Number(years) * 365.25; i0 = Math.max(0, xs.findIndex((x) => x >= from)); }
-  const src = mode === "z" ? W8.comp : W8.pos;
-  const lines = S.markets.map((m) => ({ id: m.id, name: m.name, values: src[m.id], color: COT_COLOR[m.id] }));
+  if (st.yrs !== "all") { const from = last - Number(st.yrs) * 365.25; i0 = Math.max(0, xs.findIndex((x) => x >= from)); }
+  const mode = st.mode === "pos" ? "pos" : "z", src = mode === "z" ? W8.comp : W8.pos;
+  const all = S.markets.map((m) => { const values = src[m.id] || []; return { id: m.id, name: m.name, up: COT_UP[m.id] || m.dir, values, color: COT_COLOR[m.id], first: values.findIndex(fin) }; });
+  const split = st.view === "split";
+  const solo = !split && all.some((l) => l.id === st.solo) ? st.solo : null;
+  const live = solo ? all.filter((l) => l.id === solo) : all;      // 畫出來的線（分開＝四條各一張圖）
   let lo = Infinity, hi = -Infinity;
-  for (const l of lines) for (let i = i0; i < n; i++) { const v = l.values[i]; if (fin(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }
+  for (const l of live) for (let i = i0; i < n; i++) { const v = l.values[i]; if (fin(v)) { if (v < lo) lo = v; if (v > hi) hi = v; } }
   if (!isFinite(lo)) { lo = -1; hi = 1; }
   lo = Math.min(lo, 0); hi = Math.max(hi, 0);
-  const t = linTicks(lo, hi, 5);
-  const W = Math.max(300, host.clientWidth || 640), narrow = W < 560;
-  const LANE = 12, mt = 2 * LANE + 10, PH = narrow ? 220 : 300, mb = 26;
-  const ml = Math.max(...t.ticks.map((v) => fmtAxis(v).length)) * 6.9 + 14, mr = 10, pw = W - ml - mr;
-  const H = mt + PH + 14 + mb;
-  const X = (x) => ml + ((x - xs[i0]) / ((last - xs[i0]) || 1)) * pw;
-  const Y = (v) => mt + (1 - (v - t.min) / ((t.max - t.min) || 1)) * PH;
-  const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", class: "cot-chart",
-    "aria-label": `四大市場熱錢合成（${basis === "long" ? "大型投機客口徑" : "對沖基金口徑"}，${mode === "z" ? "z 分數" : "淨部位占未平倉比"}）：${dates[i0]}～${dates[n - 1]}` });
-  // 危機段（灰底）
-  for (const c of S.crisis || []) {
-    const a = Math.max(X(cotDay(c.pre_rep)), ml), b = Math.min(X(cotDay(c.trough_rep)), ml + pw);
-    if (b <= ml || a >= ml + pw) continue;
-    svg.append(sv("rect", { x: a, y: mt, width: Math.max(1.5, b - a), height: PH, class: "cot-crisis" }));
+  const t = cotTicks(lo, hi, split ? 5 : 8);
+  const W = Math.max(280, host.clientWidth || 640), narrow = W < 560;
+  const PH = split ? (narrow ? 90 : 110) : (narrow ? 220 : 300), PT = 6, AX = 40;
+  const ml = narrow ? 42 : 50, mr = narrow ? 8 : 12, pw = W - ml - mr;          // 左邊界固定：四張小圖的週才會上下對齊
+  const d0 = xs[i0], X = (d) => ml + ((d - d0) / ((last - d0) || 1)) * pw;
+  const yOf = (oy, v) => oy + (1 - (v - t.min) / ((t.max - t.min) || 1)) * PH;
+  const tick = (v) => fmtAxis(v) + (mode === "z" ? "" : "%");
+
+  // 危機／修正段：段前 4 週 → 段內低點，照時間順序編號 1…N（只算碰到目前期間的段；很短的段至少 2.5px）
+  const BMIN = 2.5;
+  const bands = (S.crisis || []).map((c) => ({ c, a: cotDay(c.pre_rep), b: cotDay(c.trough_rep) })).filter((b) => b.b > d0 && b.a < last)
+    .sort((p, q) => p.a - q.a).map((b, k) => {
+      let x0 = Math.max(X(b.a), ml), x1 = Math.min(X(b.b), ml + pw);
+      if (x1 - x0 < BMIN) { x1 = Math.min(x0 + BMIN, ml + pw); x0 = Math.min(x0, x1 - BMIN); }
+      const c = b.c;
+      return { k: k + 1, x0, x1, xc: (x0 + x1) / 2, m: { kind: "seg", id: c.id, date: c.pre_rep, name: c.name, crisis: c,
+        note: `${c.group === "crisis" ? "危機" : c.group === "correction" ? "修正" : "危機段"}・段前 4 週 ${c.pre_rep} → 低點 ${c.trough_rep}` } };
+    });
+  const evs = (S.events || []).map((e) => ({ x: cotDay(e.date), m: { kind: "ev", id: `${e.date}|${e.name}`, date: e.date, name: e.name, note: e.cat } }))
+    .filter((e) => e.x >= d0 && e.x <= last);
+  // 編號放在直帶正上方；靠太近的錯開成最多三排（第 0 排最靠近圖）
+  const LR = narrow ? 7.5 : 8, LD = LR * 2 + 2, EVH = st.events ? 15 : 0;
+  const lanes = [];
+  for (const b of bands) {
+    let ln = lanes.findIndex((x) => b.xc - x >= LD);
+    if (ln < 0 && lanes.length < 3) ln = lanes.length;
+    if (ln < 0) ln = lanes.indexOf(Math.min(...lanes));
+    lanes[ln] = b.xc; b.lane = ln;
   }
-  // 聯準會循環（圖底下一條色帶）
-  const fy = mt + PH + 4;
-  for (const f of S.fed || []) {
-    const a = Math.max(X(cotDay(f.start)), ml), b = Math.min(X(cotMonthEnd(f.end)), ml + pw);
-    if (b <= ml || a >= ml + pw) continue;
-    svg.append(sv("rect", { x: a, y: fy, width: Math.max(2, b - a), height: 7, class: `cot-fed cot-fed-${f.dir}` },));
-  }
-  for (const v of t.ticks) {
-    svg.append(sv("line", { x1: ml, x2: ml + pw, y1: Y(v), y2: Y(v), style: `stroke:${v === 0 ? "var(--line-strong)" : "var(--grid)"};stroke-width:1` }));
-    svg.append(sv("text", { x: ml - 8, y: Y(v) + 3.5, "text-anchor": "end" }, fmtAxis(v)));
-  }
-  for (const l of lines) {
-    let d = "", pen = false;
-    for (let i = i0; i < n; i++) {
-      const v = l.values[i];
-      if (!fin(v)) { pen = false; continue; }
-      d += `${pen ? "L" : "M"}${X(xs[i]).toFixed(1)},${Y(v).toFixed(1)}`; pen = true;
-    }
-    if (d) svg.append(sv("path", { d, style: `fill:none;stroke:${l.color};stroke-width:1.6;stroke-linejoin:round` }));
-  }
-  // x 軸
-  const span = (last - xs[i0]) / 365.25, step = narrow ? (span > 12 ? 4 : span > 6 ? 2 : 1) : (span > 12 ? 2 : 1);
-  for (let y = Number(dates[i0].slice(0, 4)) + 1; y <= Number(dates[n - 1].slice(0, 4)); y++) {
-    if (y % step) continue;
-    const x = X(cotDay(`${y}-01-01`));
-    if (x < ml || x > ml + pw) continue;
-    svg.append(sv("text", { x, y: H - 8, "text-anchor": "middle" }, String(y)));
-  }
-  // 標記列：事件庫、危機段名稱
-  const lab = (j, txt) => svg.append(sv("text", { x: ml - 8, y: 4 + j * LANE + LANE / 2 + 3.5, "text-anchor": "end", class: "cot-lane" }, txt));
-  lab(0, "事件"); lab(1, "段");
-  const marks = [];
-  for (const e of S.events || []) marks.push({ lane: 0, date: e.date, name: e.name, note: e.cat });
-  for (const c of S.crisis || []) marks.push({ lane: 1, date: c.pre_rep, name: c.name,
-    note: `${c.group === "crisis" ? "危機" : c.group === "correction" ? "修正" : "危機段"}・段前 4 週 ${c.pre_rep} → 低點 ${c.trough_rep}`, crisis: c });
-  const cross = sv("line", { y1: mt, y2: mt + PH, style: "stroke:var(--ink-2);stroke-width:1;opacity:.45", visibility: "hidden" });
-  const hit = sv("rect", { x: ml, y: mt, width: pw, height: PH, class: "hit", tabindex: 0, "aria-label": "合成線：左右方向鍵逐週查看" });
-  svg.append(cross, hit);
-  for (const m of marks) {
-    const x = X(cotDay(m.date));
-    if (x < ml - 1 || x > ml + pw + 1) continue;
-    const y = 4 + m.lane * LANE + LANE / 2;
-    const g = sv("g", { class: "cot-mark", tabindex: 0, role: "button", "aria-label": `${m.date} ${m.name}` });
-    g.append(sv("rect", { x: x - 6, y: y - 6, width: 12, height: 12, style: "fill:transparent" }));
-    g.append(m.lane ? sv("rect", { x: x - 3.5, y: y - 3.5, width: 7, height: 7, style: "fill:var(--ink-2)" })
-      : sv("circle", { cx: x, cy: y, r: 3.2, style: "fill:var(--accent)" }));
-    const pick = () => showInfo(m);
-    g.addEventListener("click", pick);
-    g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } });
-    svg.append(g);
-  }
+  const laneH = EVH + (bands.length ? lanes.length * LD + 6 : 0);
+  const pickAt = (px) => {        // 點在哪一條直帶上（左右各放寬 4px，很窄的帶子也點得到）
+    let best = null, bd = Infinity;
+    for (const b of bands) if (px >= b.x0 - 4 && px <= b.x1 + 4) { const d = Math.abs(px - b.xc); if (d < bd) { bd = d; best = b; } }
+    return best;
+  };
+  // 離這一天最近的那一週（說明區用；段前 4 週早於目前期間時照樣顯示那一週）／十字線用的不早於期間起點
+  function idxNear(day) { let a = 0, b = n - 1; while (b - a > 1) { const m = (a + b) >> 1; if (xs[m] < day) a = m; else b = m; } return Math.abs(xs[a] - day) <= Math.abs(xs[b] - day) ? a : b; }
+  const idxOf = (day) => Math.max(i0, idxNear(day));
+
+  // 說明區：點編號、直帶或事件圓點（內容與 2026-11-21 起的版本相同：段名、日期、說明、那一週四個市場的數字）
   const unit = mode === "z" ? "" : " 個百分點";
-  const valHTML = (i) => lines.map((l) => tipRow(l.color, l.name, fin(l.values[i]) ? fmtSigned(l.values[i], mode === "z" ? 2 : 1) + unit : "—")).join("");
-  function idxOf(day) { let a = 0, b = n - 1; while (b - a > 1) { const m = (a + b) >> 1; if (xs[m] < day) a = m; else b = m; } return Math.abs(xs[a] - day) <= Math.abs(xs[b] - day) ? a : b; }
+  const valHTML = (i) => all.map((l) => tipRow(l.color, l.name, fin(l.values[i]) ? fmtSigned(l.values[i], mode === "z" ? 2 : 1) + unit : "—")).join("");
   function showInfo(m) {
-    const i = idxOf(cotDay(m.date));
-    const kids = [h("div", { class: "tw-info-h" }, m.date, h("span", { class: "sub" }, m.lane ? "危機段" : "事件庫")),
+    const i = idxNear(cotDay(m.date));
+    const kids = [h("div", { class: "tw-info-h" }, m.date, h("span", { class: "sub" }, m.kind === "seg" ? "危機段" : "事件庫")),
       h("div", { class: "tw-info-m" }, h("b", {}, m.name), m.note ? h("span", { class: "tag" }, m.note) : null)];
     if (m.crisis && m.crisis.title_dates) kids.push(h("p", { class: "sub" }, m.crisis.title_dates));
     if (m.crisis && m.crisis.text) kids.push(h("p", {}, m.crisis.text));
     kids.push(h("div", { class: "tw-info-v", html: `<div class="sub">${esc(dates[i])} 那週</div>` + valHTML(i) }));
     info.replaceChildren(...kids);
   }
-  let cur = null;
-  function at(i) {
-    i = Math.max(i0, Math.min(n - 1, i)); cur = i;
-    const x = X(xs[i]);
-    cross.setAttribute("x1", x); cross.setAttribute("x2", x); cross.setAttribute("visibility", "visible");
-    return { x, html: `<div class="tip-h">${esc(dates[i])}</div>${valHTML(i)}` };
-  }
-  const nearest = (cx) => {
-    const b = svg.getBoundingClientRect(), px = (cx - b.left) * (W / b.width);
-    return idxOf(xs[i0] + ((px - ml) / pw) * (last - xs[i0]));
+
+  // 讀數：每個市場一格「色塊＋市場名＋往上＝做多什麼＋那一週的值與白話」（綜整：圖上方一排；分開：各圖的標題列）
+  const cells = [];
+  const mkCell = (l, own) => {
+    const d = own ? h("span", { class: "cot-cell-d" }) : null, v = h("b", { class: "cot-cell-v" }), w = h("span", { class: "cot-cell-w" });
+    cells.push({ l, d, v, w });
+    return h("div", { class: "cot-cell", "data-m": l.id },
+      h("span", { class: "cot-cell-k" }, h("i", { class: "cot-sw", style: `background:${l.color}`, "aria-hidden": "true" }), h("b", { class: "cot-cell-nm" }, l.name)),
+      h("span", { class: "cot-cell-up" }, `往上＝${l.up}`),
+      h("span", { class: "cot-cell-n" }, d, v, w));
   };
-  hit.addEventListener("pointermove", (e) => { const r = at(nearest(e.clientX)); showTip(r.html, e.clientX, e.clientY); });
-  hit.addEventListener("pointerleave", () => { cross.setAttribute("visibility", "hidden"); hideTip(); });
-  hit.addEventListener("blur", () => { cross.setAttribute("visibility", "hidden"); hideTip(); });
-  hit.addEventListener("keydown", (e) => {
-    const k = { ArrowLeft: -1, ArrowRight: 1, PageUp: -13, PageDown: 13, Home: -1e9, End: 1e9 };
-    if (!(e.key in k)) return;
-    e.preventDefault();
-    const r = at((cur ?? n - 1) + k[e.key]);
-    const b = svg.getBoundingClientRect();
-    showTip(r.html, b.left + r.x * (b.width / W), b.top + mt + 24);
+
+  const basisName = st.basis === "long" ? "大型投機客口徑" : "對沖基金口徑", modeName = mode === "z" ? "z 分數" : "淨部位占未平倉比";
+  const stack = h("div", { class: "cot-stack", tabindex: "0", role: "group",
+    "aria-label": `四大市場熱錢合成（${basisName}，${modeName}）：${dates[i0]}～${dates[n - 1]}。左右方向鍵逐週查看，圖上方的數字會換成那一週。` });
+  const panels = split ? all.map((l) => ({ id: l.id, lines: [l] })) : [{ id: solo || "all", lines: live }];
+  const views = [];
+  // X 軸：年份刻度（放得下就每年，放不下每 2／5／10 年）
+  const pxY = pw / (((last - d0) / 365.25) || 1), step = [1, 2, 5, 10].find((s) => s * pxY >= (narrow ? 40 : 52)) || 10;
+  const xt = [];
+  for (let y = Number(dates[i0].slice(0, 4)); y <= Number(dates[n - 1].slice(0, 4)); y++) {
+    const d = cotDay(`${y}-01-01`);
+    if (d >= d0 && d <= last && y % step === 0) xt.push({ x: X(d), y });
+  }
+  panels.forEach((p, k) => {
+    const first = k === 0, end = k === panels.length - 1, top = first ? laneH : 0, oy = top + PT;
+    const H = oy + PH + (end ? AX : 4);
+    const Y = (v) => yOf(oy, v);
+    const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: first ? "group" : "img", class: `cot-chart cot-mp${p.lines.length > 1 ? " cot-many" : split ? "" : " cot-one"}`,
+      "data-m": p.id, "data-ml": ml, "data-pw": pw, "data-oy": oy, "data-ph": PH, "data-y0": t.min, "data-y1": t.max, "data-d0": d0, "data-d1": last,
+      "aria-label": `${split ? p.lines[0].name : p.lines.length > 1 ? "四大市場" : p.lines[0].name}熱錢合成（${basisName}，${modeName}）：${dates[i0]}～${dates[n - 1]}` });
+    for (const x of xt) svg.append(sv("line", { x1: x.x, x2: x.x, y1: oy, y2: oy + PH, class: "cot-vgrid" }));
+    for (const v of t.ticks) {
+      svg.append(sv("line", { x1: ml, x2: ml + pw, y1: Y(v), y2: Y(v), class: v === 0 ? "cot-zero" : "cot-grid", "data-v": v }));
+      svg.append(sv("text", { x: ml - 6, y: Y(v) + 3.6, "text-anchor": "end", class: "cot-tk", "data-v": v }, tick(v)));
+    }
+    for (const b of bands) svg.append(sv("rect", { x: b.x0, y: oy, width: b.x1 - b.x0, height: PH, class: "cot-band", "data-id": b.m.id }));
+    for (const l of p.lines) {
+      let d = "", pen = false;
+      for (let i = i0; i < n; i++) {
+        const v = l.values[i];
+        if (!fin(v)) { pen = false; continue; }
+        d += `${pen ? "L" : "M"}${X(xs[i]).toFixed(2)},${Y(v).toFixed(2)}`; pen = true;
+      }
+      if (d) svg.append(sv("path", { d, class: "cot-line", "data-m": l.id, style: `stroke:${l.color}` }));
+      else svg.append(sv("text", { x: ml + pw / 2, y: oy + PH / 2 - 8, "text-anchor": "middle", class: "cot-none", "data-m": l.id },
+        `${p.lines.length > 1 ? l.name + "：" : ""}這段期間沒有資料`));
+    }
+    // 0 那條線是什麼意思直接寫在線上；綜整圖另外標上下方向（小圖的標題列已經寫了「往上＝…」）
+    const zy = Y(0), zUp = zy - oy >= 18;
+    svg.append(sv("text", { x: ml + 6, y: zUp ? zy - 5 : zy + 14, class: "cot-zero-t" }, COT_ZERO[mode]));
+    if (!split) {
+      const zt = zUp ? zy - 5 : zy + 14;
+      if (Math.abs(zt - (oy + 14)) >= 16) svg.append(sv("text", { x: ml + 6, y: oy + 14, class: "cot-dir" }, `↑ ${COT_ARROW[mode][0]}`));
+      if (Math.abs(zt - (oy + PH - 7)) >= 16) svg.append(sv("text", { x: ml + 6, y: oy + PH - 7, class: "cot-dir" }, `↓ ${COT_ARROW[mode][1]}`));
+    }
+    if (end) {
+      // 聯準會循環：圖正下方一條色帶，左邊標「聯準會」；年份在色帶下面
+      const fy = oy + PH + 11;
+      svg.append(sv("line", { x1: ml, x2: ml + pw, y1: oy + PH, y2: oy + PH, class: "cot-axis" }));
+      svg.append(sv("text", { x: ml - 6, y: fy + 7.5, "text-anchor": "end", class: "cot-fed-t" }, "聯準會"));
+      for (const f of S.fed || []) {
+        const fa = cotDay(f.start), fb = cotMonthEnd(f.end);
+        if (fb <= d0 || fa >= last) continue;
+        const a = Math.max(X(fa), ml), b = Math.min(X(fb), ml + pw);
+        svg.append(sv("rect", { x: a, y: fy, width: Math.max(2, b - a), height: 8, class: `cot-fed cot-fed-${f.dir}` }));
+      }
+      for (const x of xt) if (x.x <= ml + pw - 6) svg.append(sv("text", { x: x.x, y: fy + 24, "text-anchor": "middle", class: "cot-yr" }, String(x.y)));
+    }
+    const xl = sv("line", { x1: 0, x2: 0, y1: oy, y2: oy + PH, class: "cot-x", visibility: "hidden" });
+    const dots = p.lines.map((l) => sv("circle", { r: 3.2, class: "cot-dot", style: `fill:${l.color}`, visibility: "hidden" }));
+    const hit = sv("rect", { x: ml, y: oy, width: pw, height: PH, class: "hit" });
+    svg.append(xl, ...dots, hit);
+    const pxOf = (cx) => { const r = svg.getBoundingClientRect(); return (cx - r.left) * (W / (r.width || W)); };
+    const idxAt = (px) => idxOf(d0 + ((px - ml) / pw) * (last - d0));
+    hit.addEventListener("pointermove", (e) => {
+      const px = pxOf(e.clientX);
+      hit.style.cursor = pickAt(px) ? "pointer" : "crosshair";
+      if (e.pointerType !== "touch") show(idxAt(px));
+    });
+    hit.addEventListener("pointerleave", (e) => { if (e.pointerType !== "touch") show(null); });
+    hit.addEventListener("click", (e) => {          // 手機：點一下＝把直線放在那一週；點在直帶上同時換說明區
+      const px = pxOf(e.clientX), b = pickAt(px);
+      show(idxAt(px));
+      if (b) select(b.m);
+    });
+    if (first) {
+      // 圖上方：事件圓點（開了才畫）一排，下面是危機／修正段的編號（細線連到直帶）
+      if (st.events) for (const e of evs) {
+        const x = X(e.x), g = sv("g", { class: "cot-mark", tabindex: 0, role: "button", "data-kind": "ev", "data-id": e.m.id, "aria-pressed": "false", "aria-label": `${e.m.date} ${e.m.name}。按 Enter 看說明` });
+        g.append(sv("title", {}, `${e.m.date}　${e.m.name}`));
+        g.append(sv("rect", { x: x - 6, y: 1, width: 12, height: 12, style: "fill:transparent" }));
+        g.append(sv("circle", { cx: x, cy: 7, r: 3.4 }));
+        const pick = () => select(e.m);
+        g.addEventListener("click", pick);
+        g.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pick(); } });
+        svg.append(g);
+      }
+      for (const b of bands) b.cy = EVH + (lanes.length - 1 - b.lane) * LD + LR + 2;
+      for (const b of bands) svg.append(sv("line", { x1: b.xc, x2: b.xc, y1: b.cy + LR, y2: oy, class: "cot-mark-line" }));
+      for (const b of bands) {
+        const g = sv("g", { class: "cot-segmark", tabindex: 0, role: "button", "data-kind": "seg", "data-id": b.m.id, "data-k": b.k, "aria-pressed": "false",
+          "aria-label": `第 ${b.k} 段：${b.m.name}（${b.m.crisis.pre_rep}～${b.m.crisis.trough_rep}）。按 Enter 看說明` });
+        g.append(sv("title", {}, `${b.k}　${b.m.name}（${b.m.crisis.pre_rep} → ${b.m.crisis.trough_rep}）`));
+        g.append(sv("circle", { cx: b.xc, cy: b.cy, r: LR }));
+        g.append(sv("text", { x: b.xc, y: b.cy + 3.6, "text-anchor": "middle" }, String(b.k)));
+        const pick = () => select(b.m);
+        g.addEventListener("click", pick);
+        g.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pick(); } });
+        svg.append(g);
+      }
+    }
+    stack.append(h("div", { class: "cot-panel", "data-m": p.id }, split ? mkCell(p.lines[0], true) : null, svg));
+    views.push({ p, Y, xl, dots });
   });
-  host.replaceChildren(svg);
+
+  // 十字線：四張圖同一週一條直線，讀數一起換；i＝null 回到最新一週
+  let cur = null;
+  const when = split ? null : h("span", { class: "cot-when" });
+  function show(i) {
+    cur = i;
+    const k = i == null ? n - 1 : i, txt = i == null ? `最新一週 ${dates[k]}` : `${dates[k]} 那週`;
+    if (when) when.textContent = txt;
+    for (const c of cells) {
+      const v = c.l.values[k];
+      if (c.d) c.d.textContent = txt;
+      c.v.textContent = cotValText(v, mode);
+      c.w.textContent = cotWord(v, mode, c.l.first < 0 || k < c.l.first);
+    }
+    for (const v of views) {
+      if (i == null) { v.xl.setAttribute("visibility", "hidden"); v.dots.forEach((c) => c.setAttribute("visibility", "hidden")); continue; }
+      const x = X(xs[i]);
+      v.xl.setAttribute("x1", x); v.xl.setAttribute("x2", x); v.xl.setAttribute("visibility", "visible");
+      v.p.lines.forEach((l, j) => {
+        const c = v.dots[j], val = l.values[i];
+        if (!fin(val)) { c.setAttribute("visibility", "hidden"); return; }
+        c.setAttribute("cx", x); c.setAttribute("cy", v.Y(val)); c.setAttribute("visibility", "visible");
+      });
+    }
+  }
+  function select(m) {
+    st.sel = { kind: m.kind, id: m.id };
+    for (const el of stack.querySelectorAll(".cot-band")) el.classList.toggle("cot-band-on", m.kind === "seg" && el.getAttribute("data-id") === m.id);
+    for (const el of stack.querySelectorAll(".cot-segmark, .cot-mark")) el.setAttribute("aria-pressed", String(el.getAttribute("data-kind") === m.kind && el.getAttribute("data-id") === m.id));
+    showInfo(m);
+  }
+  stack.addEventListener("keydown", (e) => {
+    if (e.target !== stack) return;
+    const keys = { ArrowLeft: -1, ArrowRight: 1, PageUp: -13, PageDown: 13, Home: -1e9, End: 1e9 };
+    if (!(e.key in keys)) return;
+    e.preventDefault();
+    show(Math.max(i0, Math.min(n - 1, (cur ?? n - 1) + keys[e.key])));
+  });
+  stack.addEventListener("blur", (e) => { if (e.target === stack) show(null); });
+
+  // 圖上方的說明與開關
+  const refocus = (sel) => { const b = host.querySelector(sel); if (b) b.focus(); };
+  const kids = [];
+  if (!split) {
+    const btn = (id, label, color) => h("button", { class: "chip", type: "button", "aria-pressed": String((solo || "all") === id), "data-m": id,
+      onclick: () => { st.set("solo", id); refocus(`.cot-solo .chip[data-m="${id}"]`); } },
+    color ? h("i", { class: "cot-sw", style: `background:${color}`, "aria-hidden": "true" }) : null, label);
+    kids.push(h("div", { class: "chips cot-solo", role: "group", "aria-label": "只看一個市場" }, h("span", { class: "lab" }, "只看"),
+      btn("all", "全部"), ...all.map((l) => btn(l.id, l.name, l.color))));
+    kids.push(h("div", { class: "cot-read-h" }, when, h("span", { class: "cot-axis-t" }, COT_AXIS[mode])));
+    kids.push(h("div", { class: `cot-cells${solo ? " cot-cells-one" : ""}` }, live.map((l) => mkCell(l, false))));
+  } else {
+    kids.push(h("div", { class: "cot-read-h" }, h("span", { class: "cot-axis-t" }, `${COT_AXIS[mode]}。四張圖用同一個刻度，可以互相比高低。`)));
+  }
+  kids.push(h("div", { class: "cot-cap" },
+    h("span", { class: "cot-cap-t" }, h("span", { class: "cot-cap-i" }, bands.length ? [h("i", { class: "cot-capn" }, "1"),
+      bands.length > 1 ? "～" : null, bands.length > 1 ? h("i", { class: "cot-capn" }, String(bands.length)) : null, "＝危機／修正段（灰色直帶），點編號或直帶看說明"] : "這段期間沒有危機／修正段"),
+    st.events ? h("span", { class: "cot-cap-i" }, h("i", { class: "cot-capdot", "aria-hidden": "true" }), "＝事件，點圓點看說明") : null),
+    h("button", { class: "chip cot-ev-toggle", type: "button", "aria-pressed": String(!!st.events),
+      onclick: () => { st.set("events", !st.events); refocus(".cot-ev-toggle"); } }, `顯示事件（${evs.length} 個）`)));
+  host.replaceChildren(h("div", { class: "cot-wrap", "data-view": split ? "split" : "all", "data-mode": mode, "data-basis": st.basis === "long" ? "long" : "tff", "data-solo": solo || "all",
+    "data-i0": i0, "data-n": n }, ...kids, stack, cotLegend()));
+  show(null);
+  // 重畫（換模式、口徑、期間、看法、視窗寬度）之後：選的那一段還在畫面上就照新的數字重寫說明區，不在了就回到提示
+  if (st.sel) {
+    const m = [...bands.map((b) => b.m), ...(st.events ? evs.map((e) => e.m) : [])].find((x) => x.kind === st.sel.kind && x.id === st.sel.id);
+    if (m) select(m); else { st.sel = null; info.replaceChildren(h("p", { class: "muted" }, COT_HINT)); }
+  }
 }
 
-function cotLegend(S) {
-  return h("div", { class: "cot-legend" },
-    ...S.markets.map((m) => h("span", {}, h("i", { style: `background:${COT_COLOR[m.id]}` }), m.name, h("span", { class: "sub" }, `：${m.dir}`))),
+/* 圖正下方的圖例：只剩灰色直帶與聯準會色帶（各市場的顏色與方向在圖上方的讀數／各圖標題列） */
+function cotLegend() {
+  return h("div", { class: "cot-legend cot-key" },
     h("span", {}, h("i", { class: "cot-sw-crisis" }), "危機／修正段（段前 4 週 → 低點）"),
-    h("span", {}, h("i", { class: "cot-sw-up" }), "聯準會升息循環"),
+    h("span", {}, "聯準會（圖最下面那條色帶）："),
+    h("span", {}, h("i", { class: "cot-sw-up" }), "升息循環"),
     h("span", {}, h("i", { class: "cot-sw-down" }), "降息循環"));
 }
 
@@ -578,36 +751,41 @@ TABS.cot = lazyTab("cot", (root) => {
     h("b", {}, "先看限制："), h("ul", {}, S.limits.map((t) => h("li", {}, t))),
     h("p", { class: "cot-verdict" }, h("b", {}, "檢定結論："), ...emNums(T.verdict))));
 
-  // (a) 合成線
+  // (a) 合成線（2026-12-06 規格 Y）：綜整一張圖（可只看一個市場）／分開四張小圖；原本副標、註記、圖例裡的定義收進「這張圖怎麼讀」
   const c1 = card({ title: "四大市場熱錢合成線", span: 12,
-    sub: "每條線＝一個市場內各標的的平均；z 分數 0＝和自己過去 3 年平均一樣，+1＝比平常多做多一個標準差。灰底＝危機段（段前 4 週到段內低點），底下色帶＝聯準會升／降息循環，點上排標記看說明。",
-    note: `z 分數要有 3 年歷史才算，所以對沖基金口徑 ${S.z_first} 才開始${S.long ? `、大型投機客口徑 ${S.long.z_first} 才開始` : ""}；各標的加入的時間不同（Ultra Bond 2010 起），平均的組成會變。` });
-  let mode = store.get("cot:mode", "z"), yrs = store.get("cot:range", "all"), basis = store.get("cot:basis", "tff");
-  if (!S.long || !["tff", "long"].includes(basis)) basis = "tff";
-  if (!COT_MODES.some(([k]) => k === mode)) mode = "z";
-  if (!COT_RANGES.some(([k]) => k === yrs)) yrs = "all";
-  const chips = h("div", { class: "chips", role: "group", "aria-label": "顯示" });
+    sub: "一個市場一條線，線往上＝投機資金比較偏做多；灰色直帶＝危機／修正段。" });
+  const COT_KEYS = { mode: "cot:mode", yrs: "cot:range", basis: "cot:basis", view: "cot:view", solo: "cot:solo", events: "cot:events" };
+  const st = { mode: store.get("cot:mode", "z"), yrs: store.get("cot:range", "all"), basis: store.get("cot:basis", "tff"),
+    view: store.get("cot:view", "all"), solo: store.get("cot:solo", "all"), events: store.get("cot:events", false) === true, sel: null };
+  if (!S.long || !["tff", "long"].includes(st.basis)) st.basis = "tff";
+  if (!COT_MODES.some(([k]) => k === st.mode)) st.mode = "z";
+  if (!COT_RANGES.some(([k]) => k === st.yrs)) st.yrs = "all";
+  if (!COT_VIEWS.some(([k]) => k === st.view)) st.view = "all";
+  if (!S.markets.some((m) => m.id === st.solo)) st.solo = "all";
+  const ctl = h("div", { class: "cot-ctl" });
   const plot = h("div", { class: "chart cot-plot" });
-  const info = h("div", { class: "tw-info", role: "status", "aria-live": "polite" }, h("p", { class: "muted" }, "點上面的標記看事件或危機段當週四大市場的數字。"));
-  const basisChips = h("div", { class: "chips", role: "group", "aria-label": "口徑" });
-  const drawBasis = () => basisChips.replaceChildren(h("span", { class: "lab" }, "口徑"),
-    ...[["tff", "對沖基金口徑（2006 起）"], ["long", "大型投機客口徑（1995 起）"]].filter(([k]) => k === "tff" || S.long).map(([k, label]) =>
-      h("button", { class: "chip", type: "button", "aria-pressed": String(k === basis),
-        onclick: () => { basis = k; store.set("cot:basis", k); drawBasis(); plot._render(); } }, label)));
-  drawBasis();
-  const drawChips = () => chips.replaceChildren(
-    ...COT_MODES.map(([k, label]) => h("button", { class: "chip", type: "button", "aria-pressed": String(k === mode),
-      onclick: () => { mode = k; store.set("cot:mode", k); drawChips(); plot._render(); } }, label)),
-    h("span", { class: "lab" }, "期間"),
-    ...COT_RANGES.map(([k, label]) => h("button", { class: "chip", type: "button", "aria-pressed": String(k === yrs),
-      onclick: () => { yrs = k; store.set("cot:range", k); drawChips(); plot._render(); } }, label)));
-  drawChips();
+  const info = h("div", { class: "tw-info", role: "status", "aria-live": "polite" }, h("p", { class: "muted" }, COT_HINT));
+  const grp = (label, key, opts) => h("div", { class: "chips", role: "group", "aria-label": label }, h("span", { class: "lab" }, label),
+    ...opts.map(([k, text, more]) => h("button", { class: "chip", type: "button", "aria-pressed": String(k === st[key]), "data-g": key, "data-k": k,
+      onclick: () => { st.set(key, k); const b = ctl.querySelector(`.chip[data-g="${key}"][data-k="${k}"]`); if (b) b.focus(); } }, text, more ? h("span", { class: "cot-opt" }, more) : null)));
+  const drawCtl = () => ctl.replaceChildren(grp("看法", "view", COT_VIEWS), grp("縱軸", "mode", COT_MODES), grp("期間", "yrs", COT_RANGES),
+    grp("口徑", "basis", COT_BASES.filter(([k]) => k === "tff" || S.long)));
+  st.set = (key, v) => { st[key] = v; store.set(COT_KEYS[key], v); drawCtl(); plot._render(); };
+  drawCtl();
   const ov = S.overlap ? h("div", { class: "cot-seen" }, h("b", {}, "兩個口徑：大型投機客（CFTC 舊口徑「非商業」，1995 起）和對沖基金（Leveraged Funds／Managed Money，2006 起）不是同一群人，兩條線並存、沒有接在一起。"),
     ...S.overlap.text.map((t) => h("div", {}, ...emNums(t)))) : null;
-  c1.body.append(...[basisChips, chips, plot, cotLegend(S), ov, info].filter(Boolean));   // DOM 的 append(null) 會寫出文字「null」
+  const how = moreBox("這張圖怎麼讀", ...[
+    h("p", {}, "每條線＝一個市場內各標的的平均；z 分數 0＝和自己過去 3 年平均一樣，+1＝比平常多做多一個標準差。灰底＝危機段（段前 4 週到段內低點），底下色帶＝聯準會升／降息循環，點上排標記看說明。"),
+    h("p", {}, "淨部位占未平倉（%）＝（多單 − 空單）÷ 未平倉量，同樣是市場內各標的的平均；0＝多單和空單一樣多。"),
+    h("p", {}, "線往上代表什麼（各市場怎麼算方向）："),
+    h("ul", { class: "tw-notes cot-dirs" }, S.markets.map((m) => h("li", {}, h("b", {}, m.name), `：${m.dir}`))),
+    h("p", {}, `z 分數要有 3 年歷史才算，所以對沖基金口徑 ${S.z_first} 才開始${S.long ? `、大型投機客口徑 ${S.long.z_first} 才開始` : ""}；各標的加入的時間不同（Ultra Bond 2010 起），平均的組成會變。`),
+    ov].filter(Boolean));   // DOM 的 append(null) 會寫出文字「null」
+  how.classList.add("cot-how");
+  c1.body.append(ctl, plot, info, how);
   if (S.long) c1.body.append(moreBox("大型投機客口徑的合約與接點", h("ul", { class: "tw-notes" }, S.long.notes.map((t) => h("li", {}, t)))));
   g.append(c1.el);
-  mount(plot, () => cotChart(plot, S, mode, yrs, info, basis));
+  mount(plot, () => cotChart(plot, S, st, info));
 
   // (b) 標的熱度表
   const c2 = card({ title: "標的熱度：現在熱錢在哪裡", span: 12,

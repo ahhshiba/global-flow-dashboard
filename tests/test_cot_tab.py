@@ -1,21 +1,32 @@
 #!/usr/bin/env python3
 """網頁測試（2026-11-21）：「熱錢部位」分頁（web/js/23-cot.js）在 file／http、390／1280、亮／暗下
-沒有 JS 錯誤、合成線畫出四條線、事件與危機標記點得開、熱度表／危機段表／檢定表有列、限制與檢定結論收在預設關閉的「先看限制」點開處、點開後看得到（2026-12-05 起，擁有者要求橘色框先收起）、
-分頁鈕在分頁列裡（2026-11-28 起常駐、不再緊接「台股」）、z／淨部位與期間切換都會改圖、沒有橫向捲動、對比足夠。
+沒有 JS 錯誤、熱度表／危機段表／檢定表有列、限制與檢定結論收在預設關閉的「先看限制」點開處、點開後看得到（2026-12-05 起，擁有者要求橘色框先收起）、
+分頁鈕在分頁列裡（2026-11-28 起常駐、不再緊接「台股」）、沒有橫向捲動、對比足夠。
+2026-12-06（規格 Y）：「四大市場熱錢合成線」改成看得懂的版本——綜整（四條線一張圖，可只看一個市場）／分開（四張小圖）兩種看法、十字線同步、
+灰色直帶與編號、事件開關、聯準會色帶、白話切換鈕、「這張圖怎麼讀」。探針與逐點比對在 tests/cot_chart_js.py（期望值全部由 docs/data/cot.json 算），
+另外把第一次跑完的 localStorage 種回去重新載入兩次（記得看法、只看哪個市場、事件開關）。
 2026-11-26（規格 G）：危機／修正分開（1995 起 16 段：危機 3、修正 13）、表格上方「不是價格漲跌」（2026-12-05 起收在限制點開處）、每格「起點 → 終點」＋標籤、同窗價格、
 危機三段並排、2008 段內分期（雷曼／QE1 事件線）、口徑切換（對沖基金 2006 起／大型投機客 1995 起）與重疊期相關、平時走向卡（逐年圖 4 條線＋「看到什麼」、逐年表、6 組環境、輪動表）。
 2026-11-25（規格 F）：危機段 10 段都有折線圖（四市場＋S&P 500 副圖、三條直線）、4～6 句常駐敘述、跨危機總結點狀圖、滑過有值、淨部位／z 切換。探針沿用 tests/test_news_tab.py。
 
-用法：python3 tests/test_cot_tab.py [--root 專案根目錄]（先 python3 gfd.py analyze && build && build --public）
+用法：python3 tests/test_cot_tab.py [--root 專案根目錄] [--only file-390-light,…]（先 python3 gfd.py analyze && build && build --public）
 結束碼：0 通過、1 失敗、2 沒有瀏覽器／沒有建好的頁面（沒有測）。
 """
+import argparse
+import functools
+import http.server
+import json
 import pathlib
 import re
+import shutil
 import sys
+import tempfile
+import threading
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_news_tab as T     # noqa: E402
 from limfold_js import with_lim     # noqa: E402
+import cot_chart_js as CY     # noqa: E402
 
 READY = ('var tab = document.getElementById("tab-cot");\n'
          '    var ready = tab && !tab.hidden && (tab.querySelector(".cot-chart") || tab.querySelector(".empty:not(.loading)"));')
@@ -26,15 +37,12 @@ T.PROBE = (T.PROBE.replace('"#news"', '"#cot"')
                     '    var lim = tab ? tab.querySelector(".cot-limits") : null;\n'
                     '    var out')
            .replace("hidden: tab ? tab.hidden : null",
-                    "hidden: tab ? tab.hidden : null, paths: tab ? tab.querySelectorAll('.cot-chart:not(.cot-year-chart) path').length : 0, "
-                    "marks: tab ? tab.querySelectorAll('.cot-mark').length : 0, crisisBands: tab ? tab.querySelectorAll('.cot-chart .cot-crisis').length : 0, "
-                    "fed: tab ? tab.querySelectorAll('.cot-chart .cot-fed').length : 0, "
-                    "infoMark: !!(tab && tab.querySelector('.tw-info .tw-info-m')), "
+                    "hidden: tab ? tab.hidden : null, cotY: window.__cotY || null, "
                     "heatRows: tab ? tab.querySelectorAll('table.cot-heat tbody tr:not(.cot-grp)').length : 0, "
                     "crisisRows: tab ? tab.querySelectorAll('table.cot-crisis-t tbody tr.cot-cr-main').length : 0, "
                     "testRows: tab ? tab.querySelectorAll('table.cot-test tbody tr').length : 0, "
                     "limits: !!(lim && limShown(lim) && limFold(lim).firstElementChild.textContent === '先看限制' && lim.textContent.indexOf('基差') >= 0 && lim.textContent.indexOf('檢定結論') >= 0), "   # 2026-12-05：收在預設關閉的 lim-fold、點開看得到（改前常駐：!lim.closest('details')）
-                    "order: btns.indexOf('cot') >= 0, views: window.__cotViews || [], "
+                    "order: btns.indexOf('cot') >= 0, "
                     "segs: tab ? tab.querySelectorAll('.cot-seg').length : 0, "
                     "segCharts: tab ? Array.prototype.filter.call(tab.querySelectorAll('.cot-seg'), function (s) { return s.querySelector('svg.cot-seg-chart path.cot-seg-spx') && s.querySelectorAll('svg.cot-seg-chart path.cot-seg-line').length >= 3; }).length : 0, "
                     "segVl: tab ? Array.prototype.map.call(tab.querySelectorAll('.cot-seg'), function (s) { return s.querySelectorAll('.cot-vl').length + '/' + s.querySelectorAll('.cot-vlab').length; }) : [], "
@@ -43,7 +51,7 @@ T.PROBE = (T.PROBE.replace('"#news"', '"#cot"')
                     "sumDots: tab ? tab.querySelectorAll('.cot-sum-chart .cot-dot').length : 0, "
                     "sumText: tab ? Array.prototype.filter.call(tab.querySelectorAll('.cot-cr-sum li'), function (l) { return !l.closest('details') && l.getClientRects().length; }).length : 0, "
                     "sumSample: !!(tab && tab.querySelector('.cot-cr-sum') && tab.querySelector('.cot-cr-sum').textContent.indexOf('樣本只有') >= 0), "
-                    "hover: window.__cotHover || '', crViews: window.__cotCrViews || [], basisViews: window.__cotBasis || [], "
+                    "hover: window.__cotHover || '', crViews: window.__cotCrViews || [], "
                     "tableNote: !!(tab && Array.prototype.some.call(tab.querySelectorAll('.ces-warn'), function (e) { return e.textContent.indexOf('不是價格漲跌') >= 0 && limShown(e); })), "   # 2026-12-05：同上
                     "crGroups: tab ? Array.prototype.map.call(tab.querySelectorAll('table.cot-crisis-t'), function (t) { return t.querySelectorAll('tbody tr.cot-cr-main').length; }) : [], "
                     "abCells: tab ? Array.prototype.filter.call(tab.querySelectorAll('table.cot-crisis-t td .cot-ab'), function (e) { return e.textContent.indexOf('→') > 0 && e.nextElementSibling && /空單回補|多單減碼|加碼做多|加碼放空|由淨空轉淨多|由淨多轉淨空|幾乎不變/.test(e.nextElementSibling.textContent); }).length : 0, "
@@ -65,17 +73,10 @@ T.PROBE = (T.PROBE.replace('"#news"', '"#cot"')
            .replace('!!tab.querySelector(".ne-notes")', '!!tab.querySelector(".cot-limits")')
            .replace('var tab = document.getElementById("tab-news");\n    var ready = tab && !tab.hidden && (tab.querySelector(".ne-event") || tab.querySelector(".ne-notes") || tab.querySelector(".empty:not(.loading)"));', READY)
            .replace("if (ready || Date.now() - t0 > 15000) setTimeout(finish, 300); else setTimeout(poll, 100);\n  }",
-                    "if (ready || Date.now() - t0 > 20000) setTimeout(views, 300); else setTimeout(poll, 100);\n  }\n"
+                    "if (ready || Date.now() - t0 > 20000) setTimeout(cotY, 300); else setTimeout(poll, 100);\n  }\n"
+                    + CY.COT_Y +
                     "  function views() {\n"
-                    "    var tab = document.getElementById('tab-cot'); window.__cotViews = [];\n"
-                    "    var chips = tab ? Array.prototype.slice.call(tab.querySelectorAll('.card .chips[aria-label=\"顯示\"] .chip')) : [];\n"
-                    "    chips.forEach(function (c) { c.click(); var s = tab.querySelector('.cot-chart'); window.__cotViews.push(c.textContent + ':' + (s ? s.getAttribute('aria-label') : 'none')); });\n"
-                    "    if (chips.length) { chips[0].click(); var all = chips.filter(function (c) { return c.textContent === '全期'; })[0]; if (all) all.click(); }\n"
-                    "    window.__cotBasis = [];\n"
-                    "    var bc = tab ? Array.prototype.slice.call(tab.querySelectorAll('.card .chips[aria-label=\"口徑\"] .chip')) : [];\n"
-                    "    bc.slice().reverse().concat(bc).forEach(function (c) { c.click(); var s = tab.querySelector('.cot-chart'); window.__cotBasis.push(c.textContent + ':' + (s ? s.getAttribute('aria-label') : 'none')); });\n"
-                    "    var mk = tab ? tab.querySelector('.cot-mark') : null;\n"
-                    "    if (mk) mk.dispatchEvent(new MouseEvent('click', { bubbles: true }));\n"
+                    "    var tab = document.getElementById('tab-cot');\n"
                     "    window.__cotCrViews = [];\n"
                     "    var crc = tab ? Array.prototype.slice.call(tab.querySelectorAll('.cot-cr-chips .chip')) : [];\n"
                     "    crc.slice().reverse().concat(crc).forEach(function (c) { c.click(); var s = tab.querySelectorAll('.cot-seg-chart'); window.__cotCrViews.push(c.textContent + ':' + s.length + ':' + (s.length ? s[s.length - 1].getAttribute('aria-label') : 'none')); });\n"
@@ -85,20 +86,12 @@ T.PROBE = (T.PROBE.replace('"#news"', '"#cot"')
                     "    setTimeout(finish, 300);\n"
                     "  }"))
 T.PROBE = with_lim(T.PROBE)
-assert "tab-news" not in T.PROBE and "__cotViews" in T.PROBE, "探針替換失敗（test_news_tab.py 的探針改過了？）"
+assert "tab-news" not in T.PROBE and "__cotCrViews" in T.PROBE and "function cotY()" in T.PROBE, "探針替換失敗（test_news_tab.py 的探針改過了？）"
 _judge = T.judge
 
 
 def judge(res):
     f = [x.replace("時事分頁", "熱錢部位分頁").replace("時事", "熱錢部位").replace("#news", "#cot") for x in _judge(res)]
-    if res.get("paths") != 4:
-        f.append(f"合成線 {res.get('paths')} 條（應有外匯、債券、股票、商品 4 條）")
-    if res.get("marks", 0) < 5:
-        f.append(f"事件／危機標記只有 {res.get('marks')} 個")
-    if res.get("crisisBands", 0) < 1 or res.get("fed", 0) < 1:
-        f.append(f"危機段底色 {res.get('crisisBands')}、聯準會循環色帶 {res.get('fed')}（都應該有）")
-    if not res.get("infoMark"):
-        f.append("點標記後說明框沒有內容")
     if res.get("heatRows", 0) < 20:
         f.append(f"熱度表只有 {res.get('heatRows')} 列")
     if res.get("crisisRows", 0) < 5:
@@ -141,18 +134,100 @@ def judge(res):
         f.append(f"2008 段內分期／事件線不齊：{lh[:120]!r}")
     if res.get("yearPaths") != 4 or res.get("yearRows", 0) < 30 or res.get("groupRows") != 6 or res.get("rotRows", 0) < 30:
         f.append(f"平時走向：逐年圖 {res.get('yearPaths')} 條、逐年表 {res.get('yearRows')} 列、環境 {res.get('groupRows')} 組、輪動 {res.get('rotRows')} 列")
-    if res.get("seen", 0) < 3 or not res.get("normalFirst") or not res.get("overlap"):
-        f.append(f"「看到什麼」常駐 {res.get('seen')} 處、平時走向在危機卡之前 {res.get('normalFirst')}、口徑相關句 {res.get('overlap')}")
-    bv = res.get("basisViews") or []
-    if len(bv) != 4 or not ("大型投機客" in bv[0].split(":", 1)[1] and "1995" in bv[0] and "對沖基金" in bv[1].split(":", 1)[1] and "2006-06" in bv[1]):
-        f.append(f"口徑切換沒有改圖：{bv}")
-    v = res.get("views") or []
-    if len(v) != 5 or len(set(x.split(":", 1)[1] for x in v)) < 4:     # z、淨部位、全期（和上一個相同）、10 年、5 年 → 4 種圖
-        f.append(f"z／淨部位與期間切換沒有改變圖：{v}")
+    # 2026-12-06：合成線卡的「兩個口徑不是同一群人」那段收進「這張圖怎麼讀」（cot_chart_js.check_all 查），常駐的「看到什麼」剩平時走向卡的 2 處
+    if res.get("seen", 0) != 2 or not res.get("normalFirst") or not res.get("overlap"):
+        f.append(f"「看到什麼」常駐 {res.get('seen')} 處（應 2）、平時走向在危機卡之前 {res.get('normalFirst')}、口徑相關句 {res.get('overlap')}")
     return f
 
 
-T.judge = judge
+class _Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--root", default=str(T.ROOT), help="專案根目錄（要有建好的 dashboard.html 與 docs/）")
+    ap.add_argument("--only", default="", help="只跑其中幾格（除錯用，逗號分隔），例：file-390-light,http-1280-dark；不給＝8 格全跑")
+    a = ap.parse_args()
+    only = {x.strip() for x in a.only.split(",") if x.strip()}
+    root = pathlib.Path(a.root).resolve()
+    chrome = T.find_chrome()
+    if not chrome:
+        print("SKIP：找不到無頭 Chromium（設 GFD_CHROME 或安裝 Playwright 的 chromium_headless_shell）")
+        return 2
+    local, pub, cj = root / "dashboard.html", root / "docs" / "index.html", root / "docs" / "data" / "cot.json"
+    if not (local.exists() and pub.exists() and cj.exists()):
+        print(f"SKIP：{root} 沒有建好的 dashboard.html／docs/（先 python3 gfd.py build && python3 gfd.py build --public）")
+        return 2
+    S = json.loads(cj.read_text(encoding="utf-8"))
+    mkprobe = lambda persist: T.PROBE.replace("__COT_CFG__", json.dumps(CY.config(S, persist), ensure_ascii=False))     # noqa: E731
+    tmp = pathlib.Path(tempfile.mkdtemp(prefix="gfd_cottest_"))
+    results, srv = [], None
+    try:
+        site = tmp / "site"
+        shutil.copytree(root / "docs", site)
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(_Quiet, directory=str(site)))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        port = srv.server_address[1]
+        src = {"file": local.read_text(encoding="utf-8"), "http": pub.read_text(encoding="utf-8")}
+
+        def load(mode, theme, w, tag, probe):
+            if mode == "file":
+                page = tmp / f"local_{tag}.html"
+                url = page.as_uri()
+            else:
+                page = site / f"probe_{tag}.html"
+                url = f"http://127.0.0.1:{port}/{page.name}"
+            page.write_text(T.inject(src[mode], theme, probe), encoding="utf-8")
+            return T.run_chrome(chrome, url, w, tmp / f"prof_{tag}_{w}")
+
+        for mode in ("file", "http"):
+            for theme in T.THEMES:
+                for w in T.WIDTHS:
+                    name = f"{mode} {w}px {theme}"
+                    if only and f"{mode}-{w}-{theme}" not in only:
+                        continue
+                    res, err = load(mode, theme, w, f"{mode}_{theme}", mkprobe(False))
+                    if res is None:
+                        results.append((name, ["瀏覽器沒有回傳探針結果：" + (err or "")]))
+                        print(f"  FAIL {name}：沒有探針結果")
+                        continue
+                    f = judge(res) + CY.check_all(res, S, w)
+                    R = res.get("cotY") or {}
+                    # 重新載入：把這一次跑完的 localStorage（最後：綜整・只看債券・事件開；中途：分開）原樣種回去
+                    for label, seed in (("重載 綜整＋債券", (R.get("fin") or {}).get("store")), ("重載 分開", R.get("storeSplit"))):
+                        if not seed:
+                            f.append(f"{label}：第一次沒有留下 localStorage，無法驗證")
+                            continue
+                        pr = mkprobe(True).replace("try { localStorage.clear(); } catch (e) {}",
+                                                   "try { localStorage.clear(); var SEED = %s; for (var sk in SEED) localStorage.setItem(sk, SEED[sk]); } catch (e) {}" % json.dumps(seed))
+                        assert "var SEED" in pr, "探針裡找不到 localStorage.clear()（test_news_tab.py 改過了？）"
+                        r2, err2 = load(mode, theme, w, f"{mode}_{theme}_{'a' if '債券' in label else 'b'}", pr)
+                        f += [f"{label}：瀏覽器沒有回傳探針結果 {err2 or ''}"] if r2 is None else (CY.check_persist(r2, S, w, seed) + [f"{label}：JS 錯誤 {r2['errs'][:2]}" for _ in [0] if r2["errs"]])
+                    results.append((name, f))
+                    n_snap = sum(1 for v in R.values() if isinstance(v, dict) and "svgs" in v) + len(R.get("solo") or {})
+                    print(("  PASS " if not f else "  FAIL ") + f"{name}：合成線快照 {n_snap} 張＋重載 2 次、表格 {res['tables']}、檢查文字 {res['checked']} 個、"
+                          f"最低對比 一般 {res['minMain']:.2f}／全部 {res['minAny']:.2f}、頁寬 {res['sw']}／{res['cw']}、背景亮度 {res['bodyL']:.3f}"
+                          + ("" if not f else f"  ← （{len(f)} 項）" + "；".join(f[:8])))
+                    if theme == "dark" and res["bodyL"] > 0.2:
+                        results.append((name + " 暗色", ["暗色主題沒有生效（背景太亮）"]))
+                    if theme == "light" and res["bodyL"] < 0.5:
+                        results.append((name + " 亮色", ["亮色主題沒有生效（背景太暗）"]))
+    finally:
+        if srv:
+            srv.shutdown()
+        shutil.rmtree(tmp, ignore_errors=True)
+    bad = [n for n, f in results if f]
+    if bad:
+        print(f"COT TAB WEB TEST FAILED（{len(bad)}／{len(results)}）：{bad}")
+        return 1
+    if only:
+        print(f"COT TAB WEB TEST PASSED（只跑了 {len(results)} 格：{sorted(only)}；完整是 8 格）")
+        return 0 if results else 2
+    print(f"COT TAB WEB TEST PASSED（{len(results)} 項：file／http × 390／1280 × 亮／暗，每項另重新載入 2 次）")
+    return 0
+
 
 if __name__ == "__main__":
-    sys.exit(T.main())
+    sys.exit(main())

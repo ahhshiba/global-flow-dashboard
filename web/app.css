@@ -1365,7 +1365,6 @@ table.data.tw-anom td.tw-news { padding-top: 0; font-size: 12.5px; line-height: 
 /* 熱錢部位（23-cot.js，2026-11-21）：四大市場合成線、熱度表、危機段撤退表、事前登記檢定 */
 .cot-plot { min-width: 0; margin-top: 8px; }
 .cot-chart { display: block; width: 100%; }
-.cot-chart .cot-lane { font-size: 10.5px; fill: var(--muted); }
 .cot-chart .cot-crisis { fill: var(--ink-2); opacity: .09; }
 .cot-chart .cot-fed-up { fill: var(--s9); opacity: .75; }
 .cot-chart .cot-fed-down { fill: var(--s10); opacity: .75; }
@@ -1378,6 +1377,74 @@ table.data.tw-anom td.tw-news { padding-top: 0; font-size: 12.5px; line-height: 
 .cot-legend .cot-sw-crisis { height: 10px; background: var(--ink-2); opacity: .2; }
 .cot-legend .cot-sw-up { height: 6px; background: var(--s9); opacity: .75; }
 .cot-legend .cot-sw-down { height: 6px; background: var(--s10); opacity: .75; }
+/* 四大市場熱錢合成線（2026-12-06 規格 Y）：綜整一張圖（可只看一個市場）／分開四張小圖；做法同時間軸的小倍數圖 */
+.cot-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; }
+.cot-wrap { margin-top: 12px; }
+.cot-sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; flex: none; align-self: center; }
+.cot-solo .chip { display: inline-flex; align-items: center; gap: 6px; }
+.cot-solo .chip[aria-pressed="true"] .cot-sw { box-shadow: 0 0 0 1.5px var(--on-accent); }
+.cot-read-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; margin: 10px 0 4px; font-size: 12.5px; line-height: 1.6; color: var(--ink-2); }
+.cot-when { font: 600 13px var(--f-mono); color: var(--ink); white-space: nowrap; }
+.cot-cells { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 16px; margin: 4px 0 6px; }
+.cot-cells.cot-cells-one { grid-template-columns: minmax(0, 1fr); }
+.cot-cell { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; font-size: 12.5px; line-height: 1.55; color: var(--ink-2); }
+.cot-cell-k, .cot-cell-n { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; }
+.cot-cells > .cot-cell > .cot-cell-n { flex-basis: 100%; }
+.cot-cell-nm { font: 700 14px/1.4 var(--f-disp); color: var(--ink); }
+.cot-cell-d { font: 12px var(--f-mono); color: var(--ink-2); white-space: nowrap; }
+.cot-cell-v { font: 600 14px var(--f-mono); font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; }
+.cot-cell-w { color: var(--ink); font-weight: 500; }
+.cot-panel > .cot-cell, .cot-cells-one > .cot-cell { gap: 0 14px; }
+.cot-cells.cot-cells-one > .cot-cell > .cot-cell-n { flex-basis: auto; }
+.cot-panel + .cot-panel { margin-top: 8px; }
+.cot-cap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; margin: 8px 0 4px; font-size: 12.5px; line-height: 1.6; color: var(--ink-2); }
+.cot-cap-t { min-width: 0; display: flex; flex-wrap: wrap; gap: 2px 16px; }
+.cot-capn { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin: 0 1px; border: 1.2px solid var(--ink-2); border-radius: 50%;
+  font: 600 10px/1 var(--f-mono); font-style: normal; color: var(--ink); vertical-align: -3px; }
+.cot-capdot { display: inline-block; width: 7px; height: 7px; margin: 0 2px; border-radius: 50%; background: var(--accent); }
+.cot-ev-toggle { flex: none; }
+.cot-stack { position: relative; }
+.cot-stack:focus { outline: none; }
+.cot-stack:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
+.cot-mp .cot-grid, .cot-mp .cot-vgrid { stroke: var(--grid); stroke-width: 1; }
+.cot-mp .cot-axis { stroke: var(--line-strong); stroke-width: 1; }
+.cot-mp .cot-zero { stroke: var(--ink-2); stroke-width: 1.6; opacity: .8; }
+.cot-mp .cot-line { fill: none; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
+.cot-mp.cot-many .cot-line { stroke-width: 1.4; opacity: .9; }
+.cot-mp.cot-one .cot-line { stroke-width: 2.1; }
+.cot-mp .cot-band { fill: var(--ink); opacity: .1; }
+.cot-mp .cot-band.cot-band-on { fill: var(--accent); opacity: .3; }
+.chart svg text.cot-tk, .chart svg text.cot-yr { font: 10.5px var(--f-mono); fill: var(--muted); }
+.chart svg text.cot-fed-t { font: 10.5px var(--f-body); fill: var(--ink-2); }
+.chart svg text.cot-none { font: 11.5px var(--f-body); fill: var(--ink-2); }
+.chart svg text.cot-zero-t, .chart svg text.cot-dir { font: 600 11px var(--f-body); fill: var(--ink); paint-order: stroke; stroke: var(--surface); stroke-width: 3.5px; stroke-linejoin: round; }
+.chart svg text.cot-dir { font-weight: 500; fill: var(--ink-2); }
+.cot-mp .cot-x { stroke: var(--ink-2); stroke-width: 1; opacity: .7; pointer-events: none; }
+.cot-mp .cot-dot { stroke: var(--surface); stroke-width: 2; pointer-events: none; }
+.cot-plot .cot-mp .hit { touch-action: pan-y; }
+.cot-mark circle { fill: var(--accent); opacity: .8; }
+.cot-mark[aria-pressed="true"] circle { stroke: var(--ink); stroke-width: 2; opacity: 1; }
+.cot-mark-line { stroke: var(--line-strong); stroke-width: 1; }
+.cot-segmark { cursor: pointer; outline: none; }
+.cot-segmark circle { fill: var(--surface); stroke: var(--ink-2); stroke-width: 1.2; }
+.chart svg .cot-segmark text { font: 600 10px var(--f-mono); fill: var(--ink); pointer-events: none; }
+.cot-segmark:hover circle, .cot-segmark:focus-visible circle { stroke: var(--accent); stroke-width: 2.2; }
+.cot-segmark[aria-pressed="true"] circle { fill: var(--accent); stroke: var(--accent); }
+.chart svg .cot-segmark[aria-pressed="true"] text { fill: var(--on-accent); }
+.cot-key { margin-top: 2px; }
+.cot-key > span { white-space: nowrap; }
+.cot-how .cot-dirs b { color: var(--ink); }
+@media (max-width: 900px) {
+  .cot-cells { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .cot-ctl { gap: 6px 14px; }
+  .cot-ctl .cot-opt { display: none; }
+  .cot-cells { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .cot-cells > .cot-cell > .cot-cell-n, .cot-cell-n { flex-basis: auto; order: 2; }
+  .cot-cell-up { order: 3; }
+  .cot-cell-nm { font-size: 13.5px; }
+}
 .cot-limits ul { margin: 4px 0 6px; padding-left: 1.2em; font-weight: 400; }
 .cot-limits li { margin: 2px 0; }
 .cot-verdict { margin: 6px 0 0; }
