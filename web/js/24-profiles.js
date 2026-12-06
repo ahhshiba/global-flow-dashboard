@@ -14,6 +14,57 @@ window.PROF_EXTRA_SECTIONS = window.PROF_EXTRA_SECTIONS || [];
 const profPct = (v, d = 0) => (fin(v) ? `${(100 * v).toFixed(d)}%` : "—");
 const profUsd = (v) => (typeof i13Usd === "function" ? i13Usd(v) : fin(v) ? `$${(v / 1e6).toFixed(0)}M` : "—");
 
+/* ── 2026-12-07 擁有者：「最新占比 0% 的細小類別拿掉」 ──
+   只寫一行的小項目（主卡的微量格／常數格／選擇權只剩一行、配置卡各來源的類別列、產業列）最新一期「顯示出來」是 0 → 不列出。
+   判斷用畫面上會顯示的文字（各處沿用自己的格式函式），所以 0.003% 顯示成「0.00%」也算 0；傳幾個字就要每一個都是 0（例：N-PORT 的多、空、淨）。
+   有折線的一般格不走這裡（歷史有內容，最新是 0 也照畫）。只是不列出：合計、分母、其他項目的占比都不重算。 */
+function profZero(...texts) {
+  return texts.length > 0 && texts.every((t) => /^[−-]?\$?0(?:\.0+)?[%KMB]?$/.test(String(t).trim()));
+}
+
+/* ── 2026-12-07 擁有者：「以收合為主」——這個分頁裡每一句「看到什麼：…」先收起來 ──
+   profSeeFold(p)：把那一句包進預設關閉的 <details class="prof-seefold">，摘要「看到什麼」（原句開頭粗體字若還有別的字，放進括號，例：「看到什麼（N-PORT 公開基金）」）；
+   原句一個字都不改，只是點開才看得到；開頭那個和摘要重複的「看到什麼：」只藏畫面（文字還在，讀屏照念）。
+   這個檔與 25-alloc.js、26-five.js 畫的時候直接呼叫；別的檔畫進這個分頁的（掛件 27-hfagg.js、75-instscale.js 與稽核橫條 76-audit.js）由 profSeeWatch 看著分頁、畫出來就包。
+   只管 #tab-profiles 裡面，別的分頁的「看到什麼」照舊常駐。 */
+const PROF_SEE_RE = /看到什麼：$/;
+const PROF_SEE_TXT = "看到什麼：";
+/* 那一句開頭的「看到什麼：」：粗體字（多數）或純文字（稽核橫條）；不是這種句子回 null。split＝純文字時把開頭那幾個字切成一個 span（文字不變） */
+function profSeeLead(p, split) {
+  const f = p.firstChild;
+  if (!f) return null;
+  if (f.nodeType === 1 && f.tagName === "B" && PROF_SEE_RE.test(f.textContent)) return f;
+  if (f.nodeType !== 3 || f.textContent.indexOf(PROF_SEE_TXT) !== 0) return null;
+  if (!split) return f;
+  const lead = h("span", {}, PROF_SEE_TXT);
+  f.textContent = f.textContent.slice(PROF_SEE_TXT.length);
+  p.insertBefore(lead, f);
+  return lead;
+}
+function profSeeFold(p) {
+  if (!p || (p.parentElement && p.parentElement.closest("details.prof-seefold")) || !profSeeLead(p, false)) return p;
+  const lead = profSeeLead(p, true);
+  const pre = lead.textContent.replace(PROF_SEE_RE, "").replace(/[，、：:\s]+$/, "");
+  lead.classList.add("prof-see-dup");
+  const d = h("details", { class: "prof-seefold" }, h("summary", {}, pre ? `看到什麼（${pre}）` : "看到什麼"));
+  if (p.parentNode) p.parentNode.insertBefore(d, p);
+  d.append(p);
+  return d;
+}
+function profSeeScan(root) {
+  if (!root || root.nodeType !== 1) return;
+  if (root.tagName === "P" && profSeeLead(root, false)) profSeeFold(root);
+  root.querySelectorAll("p").forEach((e) => { if (profSeeLead(e, false)) profSeeFold(e); });
+}
+const profSeeRecs = (recs) => { for (const r of recs) for (const n of r.addedNodes) profSeeScan(n); };
+const PROF_SEE_MO = window.MutationObserver ? new MutationObserver(profSeeRecs) : null;
+function profSeeWatch(root) {
+  profSeeScan(root);
+  if (PROF_SEE_MO) PROF_SEE_MO.observe(root, { childList: true, subtree: true });
+}
+// 觀察者在這一段程式跑完後才收；同一段程式裡剛畫完就要找收合的人（測試探針）先呼叫這個，馬上包好
+window.profSeeFlush = () => { if (PROF_SEE_MO) profSeeRecs(PROF_SEE_MO.takeRecords()); };
+
 /* 小折線：pts＝[{x 年, v, hollow（非第 4 季）}]；y 軸從 0 起（看得出規模），標最大值與頭尾年份 */
 function profMini(host, pts, fmt, label) {
   const ok = pts.filter((p) => fin(p.v));
@@ -343,7 +394,7 @@ function profSectors(P, x) {
   const keys = Object.keys(PROF_SEC_COLOR).filter((k) => k in avg && k !== "ETF／基金");
   const top = keys.filter((k) => k !== "未分類").sort((a, b) => avg[b] - avg[a]).slice(0, 5);
   const ser = keys.map((k) => ({ key: k, label: k, color: PROF_SEC_COLOR[k], dash: k === "未分類" ? "4 3" : null, pts: Y.map((r) => ({ x: r.year, v: r.sectors[k] || 0 })) }));
-  c.body.append(h("p", { class: "prof-see-line" }, h("b", {}, "看到什麼："), ...emNums(x.lines.sector)),
+  c.body.append(profSeeFold(h("p", { class: "prof-see-line" }, h("b", {}, "看到什麼："), ...emNums(x.lines.sector))),
     profLines(null, ser, { label: `${x.label} 產業比重`, hidden: keys.filter((k) => k !== "未分類" && !top.includes(k)) }));
   const last = Y[Y.length - 1], src = last.src || {};
   c.body.append(h("p", { class: "note prof-tight" }, ...emNums(`${last.year} 年：SIC 代碼對到 ${profPct((src.sic || 0) + (src.override || 0))} 的市值（其中覆寫表 ${profPct(src.override || 0, 1)}）、`
@@ -351,7 +402,7 @@ function profSectors(P, x) {
   // ETF vs 個股
   const ser2 = [{ key: "etf", label: "ETF／基金", color: "var(--s12)", pts: Y.map((r) => ({ x: r.year, v: r.sectors["ETF／基金"] || 0 })) },
     { key: "single", label: "個股", color: "var(--s1)", pts: Y.map((r) => ({ x: r.year, v: 1 - (r.sectors["ETF／基金"] || 0) })) }];
-  c.body.append(h("h4", { class: "sub-h" }, "ETF／基金 vs 個股"), h("p", { class: "prof-see-line" }, h("b", {}, "看到什麼："), ...emNums(x.lines.etf || "")),
+  c.body.append(h("h4", { class: "sub-h" }, "ETF／基金 vs 個股"), profSeeFold(h("p", { class: "prof-see-line" }, h("b", {}, "看到什麼："), ...emNums(x.lines.etf || ""))),
     profLines(null, ser2, { label: `${x.label} ETF 與個股`, height: 170 }));
   const conf = Y.filter((r) => r.confidential).map((r) => r.year);
   if (conf.length) c.body.append(h("p", { class: "cs-warn prof-persist" }, h("b", {}, "機密另報："), `${conf.join("、")} 年的原始申報註明部分持股以機密方式另報（之後的修正申報 13F-HR/A 不取），那幾年的比重不含那些持股。`));
@@ -388,7 +439,7 @@ function profDecomp(P, x) {
       return h("span", { class: "prof-db" }, h("i", { class: cls, style: v >= 0 ? `left:50%;width:${w}%` : `left:${(50 - w).toFixed(1)}%;width:${w}%` })); };
     box.replaceChildren(
       i13Select("年", rows.map((q) => [q.year, `${q.year}（比 ${q.vs}）`]), year, (k) => { year = k; draw(); }),
-      h("p", { class: "prof-see-line" }, h("b", {}, "看到什麼："), ...emNums(D.text || "")),
+      profSeeFold(h("p", { class: "prof-see-line" }, h("b", {}, "看到什麼："), ...emNums(D.text || ""))),
       h("p", { class: "note prof-tight" }, ...emNums(`13F 股票部位 ${profUsd(D.v0)} → ${profUsd(D.v1)}；全部淨${D.flow >= 0 ? "買進" : "賣出"} ${profUsd(Math.abs(D.flow))}（占前一年 ${profPct(Math.abs(D.flow_pct || 0), 1)}）；`
         + `假設一整年都沒買賣，部位會變化 ${profPP(D.passive_ret)}%（股價漲跌）。`)),
       vizHow("每個產業一列（依變化幅度排序）。橘條＝主動買賣、藍條＝股價漲跌，下面的灰色細條＝兩塊相加＝比重變化（數字在最右邊）；往右＝比重變大、往左＝變小，單位百分點，尾端數字就是表裡的值。滑過看前後比重與淨買賣金額。"),
@@ -429,7 +480,7 @@ function profAlloc(P, x) {
     see = `${CL}從 ${f.year} 年 ${profPct(f.cash_pct)} 到 ${l.year} 年 ${profPct(l.cash_pct)}（最高 ${hi.year} 年 ${profPct(hi.cash_pct)}）；股票 ${profPct(f.stock_pct)} → ${profPct(l.stock_pct)}。`;
   }
   c.body.append(...vizKids(A.warn ? h("p", { class: "cs-warn prof-persist" }, h("b", {}, "會改變結論的缺口："), A.warn.replace(/\*\*/g, "")) : null,
-    h("p", { class: "prof-see-line" }, h("b", {}, "看到什麼："), ...emNums(see)), profLines(null, ser, { label: "波克夏整體資產配置" }),
+    profSeeFold(h("p", { class: "prof-see-line" }, h("b", {}, "看到什麼："), ...emNums(see))), profLines(null, ser, { label: "波克夏整體資產配置" }),
     h("p", { class: "cs-warn prof-persist" }, A.note),
     h("ul", { class: "hg-list" }, Object.keys(A.used).map((b) => h("li", {}, `${A.labels[b]}：${A.used[b].length ? A.used[b].join("、") : "找不到對應概念"}（${A.have[b].length ? `${A.have[b][0]}～${A.have[b][A.have[b].length - 1]}，${A.have[b].length} 年` : "沒有"}）`))),
     A.missing.length ? h("p", { class: "cs-warn prof-persist" }, `沒有對應概念的類別：${A.missing.map((b) => A.labels[b]).join("、")}；那一類算 0，比重會偏。`) : null));
@@ -482,7 +533,7 @@ function profCrash(P) {
         + "右：同一個變化拆成主動買賣（橘）與股價漲跌（藍），單位百分點，往右＝比重變大、往左＝變小。"),
         vizLegend([{ label: "期初年底", kind: "ring", color: VIZ.one }, { label: "期末年底", kind: "dot", color: VIZ.one }, { label: "主動買賣", color: VIZ.act }, { label: "股價漲跌", color: VIZ.px }]),
         profCrashViz(C, rows, focus)] : []),
-      h("p", { class: "prof-see-line" }, h("b", {}, "看到什麼："), ...emNums(C.lead)),
+      profSeeFold(h("p", { class: "prof-see-line" }, h("b", {}, "看到什麼："), ...emNums(C.lead))),
       rows.length ? vizNumbers(h("div", { class: "tbl-wrap" }, h("table", { class: "data prof-cr" },
         h("thead", {}, h("tr", {}, h("th", {}, "機構"), h("th", { class: "n" }, "科技＋通訊"), h("th", { class: "n" }, "主動"), h("th", { class: "n" }, "漲跌"),
           h("th", {}, "主動買進最多"), h("th", { class: "n" }, "13F 股票部位"), h("th", { class: "n" }, "ETF"))),
@@ -611,5 +662,6 @@ TABS.profiles = lazyTab("profiles", (root) => {
     if (fold.open) drawFold(); else fbody.replaceChildren();
   };
   root.append(chips, main, fold);
+  profSeeWatch(root);                    // 別的檔畫進這個分頁的「看到什麼」（掛件、稽核橫條）畫出來就收起來；這個檔與 25／26 畫的已經直接包好
   draw();
 });

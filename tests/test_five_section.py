@@ -19,6 +19,7 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_news_tab as T     # noqa: E402
 from limfold_js import with_lim     # noqa: E402
+from seefold_js import with_see     # noqa: E402
 import test_prof_simple as PS  # noqa: E402    （只借 expect()：從 JSON 算每家每格的期望；它在 import 時不動探針）
 
 READY = ('var tab = document.getElementById("tab-profiles");\n'
@@ -38,7 +39,7 @@ VIEWS = r"""
   // 規格 T2：改前這裡量 .five-gap／.five-nodata／[data-flat0]（規格 T 之後頁面已經沒有這三種元素，斷言空轉）；改後逐格回報：有圖的來源格（.five-src）與只寫一行的格（.pf5-mini）
   function rowInfo(r) {
     return { mk: r.dataset.mk, vals: r.querySelectorAll(".five-val").length, dens: r.querySelectorAll(".five-den").length, svgs: r.querySelectorAll("svg.five-svg path.five-line").length, btn: !!r.querySelector(".five-btn"),
-      cells: Array.prototype.map.call(r.querySelectorAll(".five-srcs > .five-src"), function (c) { return { kind: c.dataset.kind, see: c.querySelectorAll(".five-see").length, svg: c.querySelectorAll("svg.five-svg path.five-line").length }; }),
+      cells: Array.prototype.map.call(r.querySelectorAll(".five-srcs > .five-src"), function (c) { return { kind: c.dataset.kind, see: c.querySelectorAll(".five-see").length, seeOk: Array.prototype.filter.call(c.querySelectorAll(".five-see"), function (p) { return seeShown(p); }).length, svg: c.querySelectorAll("svg.five-svg path.five-line").length }; }),
       minis: Array.prototype.map.call(r.querySelectorAll(".pf5-minis > .pf5-mini"), function (p) { return { kind: p.dataset.kind, lv: p.querySelectorAll(".pf5-lv").length, svg: p.querySelectorAll("svg").length }; }) };
   }
   function openAll(pg, then) {
@@ -106,7 +107,7 @@ T.PROBE = (T.PROBE.replace('"#news"', '"#profiles"')
            .replace('var tab = document.getElementById("tab-news");\n    var ready = tab && !tab.hidden && (tab.querySelector(".ne-event") || tab.querySelector(".ne-notes") || tab.querySelector(".empty:not(.loading)"));', READY)
            .replace("if (ready || Date.now() - t0 > 15000) setTimeout(finish, 300); else setTimeout(poll, 100);\n  }",
                     "if (ready || Date.now() - t0 > 20000) setTimeout(views, 300); else setTimeout(poll, 100);\n  }" + VIEWS))
-T.PROBE = with_lim(T.PROBE)
+T.PROBE = with_see(with_lim(T.PROBE))     # 2026-12-07：「看到什麼」收在預設關閉的 prof-seefold（tests/seefold_js.py）
 assert "tab-news" not in T.PROBE and "__five" in T.PROBE, "探針替換失敗（test_news_tab.py 的探針改過了？）"
 _judge = T.judge
 
@@ -168,9 +169,11 @@ def make_judge(P, E):
                     if norm and any(c["svg"] < 1 for c in r["cells"]):
                         bad.append(f"{r['mk']}：沒有折線")
                     # 規格 T2：還原規格 T 拿掉的斷言——每個有圖的來源格都要有「看到什麼」，唯一例外是「其他」的 13F 格（JSON 的 other13.see 只講一個子類，和圖對不上，不放）
+                    # 2026-12-07：那一句收在預設關閉的「看到什麼」點開處、點開看得到（seeOk；改前只數有沒有這一句）
                     for c in r["cells"]:
-                        if c["see"] != (0 if (r["mk"] == "other" and c["kind"] == "13f") else 1):
-                            bad.append(f"{r['mk']}/{c['kind']}：「看到什麼」{c['see']} 句")
+                        want = 0 if (r["mk"] == "other" and c["kind"] == "13f") else 1
+                        if c["see"] != want or c["seeOk"] != want:
+                            bad.append(f"{r['mk']}/{c['kind']}：「看到什麼」{c['see']} 句、收在預設關閉的點開處而且點開看得到 {c['seeOk']} 句（應 {want}）")
                     if not r["btn"] and ("13f" in ec or (r["mk"] != "other" and ec)):     # 規格 T：只有資產負債表「其餘」的「其他」段沒有明細可看
                         bad.append(f"{r['mk']}：沒有「看標的」按鈕")
                 if x.get("t13", 0) != n13:      # 規格 T：改前「應 5」（每列一張）；改後＝有 13F 格的段數（規格 T2：由 JSON 算，含只寫一行的 13F 格）

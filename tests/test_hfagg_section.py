@@ -22,6 +22,7 @@ import threading
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_news_tab as T     # noqa: E402
 from limfold_js import with_lim     # noqa: E402
+from seefold_js import with_see     # noqa: E402
 
 BASE = T._BASE_PROBE
 assert BASE.count('document.getElementById("tab-news")') == 2 and BASE.count('"#news"') == 2, "test_news_tab.py 的探針改過了？"
@@ -92,7 +93,10 @@ PROF_STAGE = r"""
           warn: !!(sec && Array.prototype.some.call(sec.querySelectorAll(".hf-warn"), function (e) { return lv(e) && e.textContent.indexOf("不是 Form PF 的實際申報") >= 0; })),
           why: sec && sec.querySelector(".hf-peer-why") ? sec.querySelector(".hf-peer-why").textContent.slice(0, 60) : "",
           tiles: sec ? sec.querySelectorAll(".stat-tile").length : 0, paths: sec ? sec.querySelectorAll("svg.hf-chart path.hf-line").length : 0,
-          link: !!(sec && sec.querySelector('a[href="#hfagg"]')), seen: !!(sec && vis(sec.querySelector(".hf-seen"))),
+          link: !!(sec && sec.querySelector('a[href="#hfagg"]')),
+          // 2026-12-07 擁有者「以收合為主」：機構檔案分頁裡的「看到什麼」收在預設關閉的 details.prof-seefold（摘要「看到什麼」）、外面除了收合區沒有別的收合、點開看得到；
+          // 改前：vis(.hf-seen)＝常駐。熱錢部位分頁（上面 COT_STAGE）不收，照舊查常駐
+          seen: (function () { var p = sec && sec.querySelector(".hf-seen"), d = p && seeFold(p); return !!(d && !d.parentElement.closest("details:not(.pf5-fold)") && seeShown(p) && p.textContent.length > 30); })(),
           na: sec ? sec.textContent.indexOf("不是對沖基金，不適用") >= 0 : false, unavail: sec ? sec.textContent.indexOf("資料暫時取不到") >= 0 : false });
         one(k + 1);
       })();
@@ -105,7 +109,7 @@ def probe(hash_, tab_id, ready, stage):
     p = BASE.replace('"#news"', f'"{hash_}"').replace('document.getElementById("tab-news")', f'document.getElementById("{tab_id}")')
     p = p.replace(READY_OLD, f"var ready = {ready};")
     p = p.replace("hidden: tab ? tab.hidden : null", "hidden: tab ? tab.hidden : null, hfx: window.__hfx || {}")
-    return with_lim(p).replace(POLL_OLD, "if (ready || Date.now() - t0 > 20000) setTimeout(stage, 300); else setTimeout(poll, 100);\n  }" + stage)
+    return with_see(with_lim(p)).replace(POLL_OLD, "if (ready || Date.now() - t0 > 20000) setTimeout(stage, 300); else setTimeout(poll, 100);\n  }" + stage)
 
 
 PROBE_COT = probe("#hfagg", "tab-cot", 'tab && !tab.hidden && document.getElementById("hfagg") && document.getElementById("hfagg").querySelector(".hf-rows, .hf-na")', COT_STAGE)

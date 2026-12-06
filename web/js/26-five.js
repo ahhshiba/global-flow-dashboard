@@ -162,7 +162,7 @@ function fiveBondNotes(BN) {
   if (!ok.length) { out.push(h("p", { class: "empty" }, "每一年都解析不出：" + BN.bad.map((b) => `${b.year} ${b.why}`).join("；"))); return h("div", { class: "five-bn" }, out); }
   const L = ok[ok.length - 1];
   const pv = (y, lab) => ({ src: "10-K 附註 R 頁", acc: y.acc, url: y.url, period: `${y.year}-12-31`, denom: "附註依類型表的合計（Fair Value）", how: `列名原文：${lab}；${y.page}；${BN.how}` });
-  out.push(h("p", { class: "prof-see-line" }, h("b", {}, "看到什麼："), ...emNums(BN.see || "")),
+  out.push(profSeeFold(h("p", { class: "prof-see-line" }, h("b", {}, "看到什麼："), ...emNums(BN.see || ""))),
     h("div", { class: "tbl-wrap" }, h("table", { class: "data five-bnt" },
       h("thead", {}, h("tr", {}, h("th", {}, `${L.year} 年底（列名照原文）`), h("th", { class: "n" }, "公允價值"), h("th", { class: "n" }, "占附註合計"))),
       h("tbody", {}, L.rows.map((r) => h("tr", {}, h("td", {}, provSpan(r[0], pv(L, r[0])), r[1] ? h("span", { class: "sub" }, r[1]) : null),
@@ -208,6 +208,15 @@ const FIVE_MINI = 0.01;
 const FIVE_ETF_NOTE = "13F 的債市只有債券 ETF 與申報為 PRN 的部位（多為可轉債），商品同樣只是 ETF 形式的部位；其他債券、期貨、外匯遠期與交換沒有公開資料（Form PF 不公開）。"
   + "「看穿 ETF」＝ETF 依它投資的資產歸類（例：債券 ETF 算債市），歸類是規則判斷。";
 const fiveNz = (v) => fin(v) && v !== 0;
+/* 「其中 A x%、B y%」這種補充行（JSON 的 sub）：最新一期顯示為 0 的子類不列出（2026-12-07，同 profZero）；一個都不剩就整行不放；其餘的字照原樣。
+   不是「其中」開頭的句子（例：「美元指數期貨（併進匯市）這一季是 0」）不動。 */
+function fiveSubTrim(t) {
+  if (!t || !/^其中/.test(t)) return t || null;
+  const parts = t.replace(/^其中\s*/, "").split("、");
+  const keep = parts.filter((p) => { const m = /([−-]?\d+(?:\.\d+)?%)$/.exec(p.trim()); return !(m && profZero(m[1])); });
+  if (keep.length === parts.length) return t;
+  return keep.length ? `其中${/^[A-Za-z0-9]/.test(keep[0]) ? " " : ""}${keep.join("、")}` : null;
+}
 /* 金額是 0 一律寫「$0」（profUsd(0) 會寫成「$0K」；不改 profUsd／i13Usd，別的卡照舊） */
 const fiveUsd = (v) => (v === 0 ? "$0" : profUsd(v));
 /* 非同步內容（選擇權段、N-PORT 限制補句）寫入前：節點還在文件上、而且所在的主卡還是同一家（快速切換機構時，舊卡的回呼不能寫進新卡） */
@@ -222,8 +231,10 @@ function fiveOtherSrcs(V) {
   const pz = { "crypto-trust": "加密資產信託", "crypto-fund": "加密資產基金", vix: "波動率", "multi-asset": "多資產", unresolved: "基金未細分" };
   if (V.f13 && V.other13) {
     const o = V.other13, b = base("13f");
+    // 2026-12-07：最新一期顯示為 0 的子類不列出（profZero）；一個都不剩就不放這一行；「基金未細分」有列出才放它的說明
+    const ps = Object.entries(o.parts).map(([k, v]) => [k, fivePct(v)]).filter(([, t]) => !profZero(t));
     out.push({ kind: "13f", label: b.label || "13F（看穿 ETF）", value: o.value, usd: o.usd, date: o.date, denom: b.denom, prov: b.prov, see: null,
-      sub: "其中 " + Object.entries(o.parts).map(([k, v]) => `${pz[k] || k} ${fivePct(v)}`).join("、") + "（基金未細分＝判斷不出是哪一類的基金）" });
+      sub: ps.length ? "其中 " + ps.map(([k, t]) => `${pz[k] || k} ${t}`).join("、") + (ps.some(([k]) => k === "unresolved") ? "（基金未細分＝判斷不出是哪一類的基金）" : "") : null });
   }
   if (V.bs && V.rest) {
     const r = V.rest, b = base("bs");
@@ -250,21 +261,34 @@ function fiveCellKind(pts) {
   return "normal";
 }
 
-/* 每個類別：看得到的來源格 cells（how＝normal／mini／const）、看不到的來源 miss（一句話事實） */
+/* 2026-12-07 擁有者「最新占比 0% 的細小類別拿掉」：只寫一行的格子（微量格、常數格）最新一期顯示出來是 0 → 不列出（profZero，24-profiles.js）。
+   用畫面上會顯示的文字判斷（fivePct），所以 0.003% 顯示成「0.00%」也算；N-PORT 要多、空、淨三個都是 0。一般格（有折線）最新是 0 也照畫。 */
+function fiveGone(e) {
+  if (e.how === "normal") return false;
+  const s = e.s;
+  return s.kind === "nport" ? profZero(fivePct(s.long), fivePct(s.short), fivePct(s.net)) : profZero(fivePct(s.value));
+}
+/* 被拿掉的那一格在「不列出」清單裡的一句話：來源、最新值、日期、為什麼只有一行 */
+function fiveGoneText(e) {
+  const s = e.s, v = s.kind === "nport" ? `多 ${fivePct(s.long)}／空 ${fivePct(s.short)}／淨 ${fivePct(s.net)}` : fivePct(s.value);
+  return `${s.label} 最新一期 ${v}（${s.date}；${e.how === "mini" ? "歷年每一期都不到 1%" : "每一期都相同"}）`;
+}
+
+/* 每個類別：看得到而且列出來的來源格 cells（how＝normal／mini／const）、最新一期是 0 所以不列出的一行式格子 gone、看不到的來源 miss（一句話事實） */
 function fiveCells(V) {
   const mk = Object.fromEntries((V.markets || []).map((m) => [m.id, m]));
   return FIVE_CAT.map((c) => {
-    const m = mk[c.id], cells = [], miss = [];
+    const m = mk[c.id], cells = [], gone = [], miss = [];
     for (const s of (c.id === "other" ? fiveOtherSrcs(V) : (m ? m.sources : []))) {
       if (s.none) { miss.push(`${s.label}：${s.none}`); continue; }
       const pts = fivePts(V, c.id, s.kind);
-      if (pts.some((p) => p.vals.some(fiveNz))) cells.push({ s, pts, how: fiveCellKind(pts) });
+      if (pts.some((p) => p.vals.some(fiveNz))) { const e = { s, pts, how: fiveCellKind(pts) }; (fiveGone(e) ? gone : cells).push(e); }
       else miss.push(s.kind === "13f" ? "13F：每一期都是 0" : s.kind === "nport" ? "N-PORT：每一季多空都是 0" : `${s.label}：每一年都是 0`);
     }
     // 規格 T2（C3）：N-PORT 的「其他」類不在 five 這份摘要裡（JSON 沒有這一欄，不補數字），只留一句指路
     const npOther = c.id === "other" && !!V.nport;
     if (npOther) miss.push("N-PORT：「其他」類不在這份摘要裡，見「更多資料」的 N-PORT 卡");
-    return Object.assign({}, c, { gap: m ? m.gap : null, cells, miss, npOther });
+    return Object.assign({}, c, { gap: m ? m.gap : null, cells, gone, miss, npOther });
   });
 }
 
@@ -349,10 +373,10 @@ function fiveCell(c, e) {
     h("p", { class: "five-val" }, fiveLatest(s), h("span", { class: "five-date" }, `（${s.date}）`)),
     s.denom ? h("p", { class: "five-den" }, h("b", {}, "分母："), s.denom) : null,
     s.parts ? h("p", { class: "five-sub" }, s.parts.map((p) => `${p[0]} ${fivePct(p[1])}（${fiveUsd(p[2])}）`).join("；")) : null,
-    s.sub ? h("p", { class: "five-sub" }, s.sub) : null,
+    fiveSubTrim(s.sub) ? h("p", { class: "five-sub" }, fiveSubTrim(s.sub)) : null,
     late,
     chart,
-    s.see ? h("p", { class: "prof-see-line five-see" }, h("b", {}, "看到什麼："), ...emNums(s.see)) : null);
+    s.see ? profSeeFold(h("p", { class: "prof-see-line five-see" }, h("b", {}, "看到什麼："), ...emNums(s.see))) : null);
 }
 
 /* 微量格／常數格：一行，不畫折線、不放分母行、不放「其中…」、不放「看到什麼」（A1、A2）。「不到 1%」＝FIVE_MINI */
@@ -392,9 +416,10 @@ function fiveSection(P, x, V, c) {
     det);
 }
 
-/* 選擇權（13F 的 PUT／CALL 名目）：用持股明細檔（25-alloc.js 的 holdings_<機構>.json）逐期的 opts。data-opt＝chart（有圖）／line（最新一期是 0，只剩一行）／fail（明細檔載入失敗）。
-   每一期都是 0 才整段不畫；載入失敗要說出來（不然看起來和「這家沒有選擇權」一樣） */
-function fiveOptSection(P, x) {
+/* 選擇權（13F 的 PUT／CALL 名目）：用持股明細檔（25-alloc.js 的 holdings_<機構>.json）逐期的 opts。data-opt＝chart（有圖）／fail（明細檔載入失敗）。
+   每一期都是 0 整段不畫；最新一期 PUT、CALL 顯示出來都是 0（原本只剩一行）2026-12-07 起也不列出，改由 onGone(那一行原本的字) 交給主卡寫進「不列出」清單；
+   載入失敗要說出來（不然看起來和「這家沒有選擇權」一樣） */
+function fiveOptSection(P, x, onGone) {
   const host = h("section", { class: "five-row pf5-row pf5-opt", "data-opt": "", hidden: true });
   if (!(P.holdings_src || {})[x.key]) return host;
   const head = () => h("div", { class: "five-rh" }, h("h4", { class: "sub-h" }, "選擇權（13F，名目）"));
@@ -404,11 +429,11 @@ function fiveOptSection(P, x) {
     const nzy = ys.filter((y) => fiveNz(y.opts.PUT.value) || fiveNz(y.opts.CALL.value));
     if (!nzy.length) { host.remove(); return; }
     const L = ys[ys.length - 1];
-    if (!fiveNz(L.opts.PUT.value) && !fiveNz(L.opts.CALL.value)) {
-      // 最新一期 PUT、CALL 都是 0（例：AQR 只有 2012、2013 兩期申報過）：不畫圖，整段只剩一行
-      host.dataset.opt = "line";
-      host.replaceChildren(h("p", { class: "pf5-mini pf5-optline" }, h("b", {}, "選擇權（13F，名目）"), `：最新一期（${L.report}）PUT `, provSpan(fiveUsd(L.opts.PUT.value), L.prov),
-        `／CALL ${fiveUsd(L.opts.CALL.value)}；歷年只有 ${nzy.length} 期不是 0` + (nzy.length <= 4 ? `（${nzy.map((y) => y.year).join("、")}）` : "")));
+    if (profZero(fiveUsd(L.opts.PUT.value), fiveUsd(L.opts.CALL.value))) {
+      // 最新一期 PUT、CALL 都是 0（例：AQR 只有 2012、2013 兩期申報過）：原本整段只剩一行，現在不列出（同一句話收進「不列出」清單）
+      if (onGone) onGone(`最新一期（${L.report}）PUT ${fiveUsd(L.opts.PUT.value)}／CALL ${fiveUsd(L.opts.CALL.value)}；歷年只有 ${nzy.length} 期不是 0` + (nzy.length <= 4 ? `（${nzy.map((y) => y.year).join("、")}）` : ""));
+      host.remove();
+      return;
     } else {
       // 橫軸位置和 13F 折線同一套（刻度＝各年 12 月底）：年底申報落在那一年的刻度上，最新一季（例 2026-09-30）落在 2025.75，不是 2026
       const xOf = (y) => { const m = /^(\d{4})-(\d{2})/.exec(y.report || ""); return m ? Number(m[1]) - 1 + Number(m[2]) / 12 : y.year; };
@@ -424,13 +449,13 @@ function fiveOptSection(P, x) {
           h("p", { class: "five-val" }, h("span", { class: "pf5-lv" }, "PUT ", provSpan(fiveUsd(L.opts.PUT.value), L.prov), "／CALL ", fiveUsd(L.opts.CALL.value)), h("span", { class: "five-date" }, `（${L.report}）`)),
           h("p", { class: "five-den" }, h("b", {}, "限制："), "名目是標的股票市值，不是權利金；不在 13F 股票部位的分母裡。"),
           fiveChart(ser, { label: "13F 選擇權名目", yfmt: fiveUsd, vfmt: fiveUsd }),
-          h("p", { class: "prof-see-line five-see" }, h("b", {}, "看到什麼："), `13F 選擇權名目：${see("PUT")}；${see("CALL")}。`))));
+          profSeeFold(h("p", { class: "prof-see-line five-see" }, h("b", {}, "看到什麼："), `13F 選擇權名目：${see("PUT")}；${see("CALL")}。`)))));
     }
     host.hidden = false;
   }, (err) => {
     if (!fiveLive(host, x.key)) return;
     host.dataset.opt = "fail";
-    host.replaceChildren(head(), loadFailed(err, () => host.replaceWith(fiveOptSection(P, x))));
+    host.replaceChildren(head(), loadFailed(err, () => host.replaceWith(fiveOptSection(P, x, onGone))));
     host.hidden = false;
   });
   return host;
@@ -495,25 +520,39 @@ function profFiveCard(P, x) {
     V.bs && V.bs.note && drawn("bs") ? `資產負債表——${V.bs.note.split("；")[0].replace(/。$/, "")}。` : null].filter(Boolean);
   if (how.length) c.body.append(h("p", { class: "note pf5-how" }, h("b", {}, "怎麼讀圖："), how.join("")));
   // d. 每個看得到的類別一段（選擇權放在「其他」之前）
+  // 一類只剩「最新一期是 0、不列出」的一行式格子（q.gone）時整段不畫；選擇權最新一期是 0 也不列出（非同步，載到才知道 → optGone，再重畫 e 那一行）
+  const missHost = h("div", { class: "pf5-miss-w" });
+  let optGone = null;
+  const optSec = () => fiveOptSection(P, x, (t) => { optGone = t; drawMiss(); });
   const vis = cats.filter((q) => q.cells.length);
   for (const q of vis) {
-    if (q.id === "other") c.body.append(fiveOptSection(P, x));
+    if (q.id === "other") c.body.append(optSec());
     c.body.append(fiveSection(P, x, V, q));
   }
-  if (!vis.some((q) => q.id === "other")) c.body.append(fiveOptSection(P, x));
-  // e. 看不到的類別收成一行（原因點開看）
-  const full = cats.filter((q) => !q.cells.length), part = cats.filter((q) => q.cells.length && q.miss.length);
-  if (full.length || part.length) {
-    const sum = full.length ? `這家看不到：${full.map((q) => q.label).join("、")}（點開看原因）` : "每一類都至少有一個來源看得到（有些來源缺某些類別，點開看）";
-    const why = (q) => [q.gap ? q.gap.replace(/。$/, "") : null, ...q.miss].filter(Boolean).join("；");     // gap 原句以句號結尾，直接接「；」會變成「。；」
-    const go = (q) => (q.npOther ? [" ", h("button", { class: "linkish", type: "button", onclick: () => profFoldGo('.prof-extra[data-extra="nport"]') }, "跳過去")] : null);
-    c.body.append(h("details", { class: "more pf5-miss" }, h("summary", {}, sum), h("div", { class: "more-b" }, h("ul", { class: "hg-list" },
+  if (!vis.some((q) => q.id === "other")) c.body.append(optSec());
+  // e. 看不到的類別、最新一期是 0 所以不列出的項目：收成一行（原因點開看）。data-miss＝full（整類看不到）／zero（最新一期是 0，不列出）／part（只畫看得到的來源）
+  const why = (q) => [q.gap ? q.gap.replace(/。$/, "") : null, ...q.miss].filter(Boolean).join("；");     // gap 原句以句號結尾，直接接「；」會變成「。；」
+  const go = (q) => (q.npOther ? [" ", h("button", { class: "linkish", type: "button", onclick: () => profFoldGo('.prof-extra[data-extra="nport"]') }, "跳過去")] : null);
+  function drawMiss() {
+    const full = cats.filter((q) => !q.cells.length && !q.gone.length), zero = cats.filter((q) => !q.cells.length && q.gone.length),
+      part = cats.filter((q) => q.cells.length && (q.miss.length || q.gone.length));
+    const was = missHost.querySelector("details"), open = !!(was && was.open);
+    if (!full.length && !zero.length && !part.length && !optGone) { missHost.replaceChildren(); return; }
+    const zl = zero.map((q) => q.label).concat(optGone ? ["選擇權"] : []);
+    const heads = [full.length ? `這家看不到：${full.map((q) => q.label).join("、")}` : null, zl.length ? `最新一期是 0、不列出：${zl.join("、")}` : null].filter(Boolean);
+    const sum = heads.length ? `${heads.join("；")}（點開看原因）` : "每一類都至少有一個來源看得到（有些來源缺某些類別，點開看）";
+    missHost.replaceChildren(h("details", { class: "more pf5-miss", open: open || null }, h("summary", {}, sum), h("div", { class: "more-b" }, h("ul", { class: "hg-list" },
       full.map((q) => h("li", { "data-mk": q.id, "data-miss": "full" }, h("b", {}, `${q.label}：`), why(q), go(q))),
-      part.map((q) => h("li", { "data-mk": q.id, "data-miss": "part" }, h("b", {}, `${q.label}（只畫看得到的來源）：`), q.miss.join("；"), go(q)))))));
+      zero.map((q) => h("li", { "data-mk": q.id, "data-miss": "zero" }, h("b", {}, `${q.label}（最新一期是 0，不列出）：`), [q.gone.map(fiveGoneText).join("；"), why(q)].filter(Boolean).join("；"), go(q))),
+      optGone ? h("li", { "data-mk": "opt", "data-miss": "zero" }, h("b", {}, "選擇權（13F，名目；最新一期是 0，不列出）："), optGone) : null,
+      part.map((q) => h("li", { "data-mk": q.id, "data-miss": "part" }, h("b", {}, `${q.label}（只畫看得到的來源）：`),
+        [...q.miss, ...q.gone.map((e) => `${fiveGoneText(e)}，不列出`)].join("；"), go(q)))))));
   }
+  drawMiss();
+  c.body.append(missHost);
   // f. 判斷規則與顯示規則
   c.body.append(h("p", { class: "note prof-tight pf5-rule" }, "判斷規則：某個來源的某一類「看得到」＝那個來源這一類的序列裡至少有一期的原始值不是 0；否則那一格不畫、列進「看不到」。"
-    + "一類在所有來源都看不到才算「這家看不到」。顯示規則：歷年每一期都不到 1% → 只列最新值、不畫圖；每一期都相同 → 不畫圖；選擇權最新一期是 0 → 不畫圖。"
+    + "一類在所有來源都看不到才算「這家看不到」。顯示規則：歷年每一期都不到 1% → 只列最新值、不畫圖；每一期都相同 → 不畫圖；這種只寫一行的項目（含選擇權）最新一期顯示出來是 0 → 不列出，收在上面那一行的點開處（合計與其他比例不變）。"
     + "點數字看來源；「看到什麼」括號裡的變化量用未四捨五入的原始值計算，和句中兩個顯示值相減可能差 0.1 個百分點。"));
   return c.el;
 }

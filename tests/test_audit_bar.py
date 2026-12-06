@@ -16,13 +16,15 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_news_tab as T     # noqa: E402
 from limfold_js import with_lim     # noqa: E402
+from seefold_js import with_see     # noqa: E402
 
 TABS = ("profiles", "cot", "infer")
 _ORIG_JUDGE = T.judge
 EXTRA = r"""
   // 2026-12-03 規格 T：機構檔案頂端只留一行，完整橫條（.aud-full）與「這家機構」那段收進分頁最下面的收合區（details.pf5-fold，點開才畫）：先打開收合區
   function audOpen(tab) { var pf = tab && tab.querySelector("details.pf5-fold"); if (pf && !pf.open) { pf.open = true; if (pf._draw) pf._draw(); }
-    var d = tab ? tab.querySelectorAll(".aud-bar details, .prof-extra[data-extra=audit] details") : []; for (var i = 0; i < d.length; i++) d[i].open = true; }
+    // 2026-12-07：「看到什麼」的收合（details.prof-seefold，只有機構檔案分頁有）不在這裡先打開，留給 audInfo 檢查「預設關、點開看得到」
+    var d = tab ? tab.querySelectorAll(".aud-bar details:not(.prof-seefold), .prof-extra[data-extra=audit] details:not(.prof-seefold)") : []; for (var i = 0; i < d.length; i++) d[i].open = true; }
   function audInfo(tab) {
     var b = tab ? tab.querySelector(".aud-bar") : null, out = { bar: !!b };
     if (!b) return out;
@@ -43,6 +45,11 @@ EXTRA = r"""
     out.rows = full.querySelectorAll("table.aud-tbl tbody tr").length;
     out.csv = !!full.querySelector('a[href$="audit_checks.csv"], a[href$="audit_checks_public.csv"]');
     out.seen = !!(full.querySelector(".aud-seen") && /看到什麼/.test(full.querySelector(".aud-seen").textContent));
+    // 2026-12-07 擁有者「以收合為主」：機構檔案分頁裡那一句收在預設關閉的 details.prof-seefold（摘要「看到什麼」）、點開看得到＝"fold"；
+    // 別的分頁照舊常駐（不在 prof-seefold 裡、看得到）＝"plain"；其餘＝"bad"
+    var sn = full.querySelector(".aud-seen");
+    out.seenFold = !sn ? null : seeFold(sn) ? (seeShown(sn) && /^看到什麼：/.test(sn.textContent) ? "fold" : "bad") : (!sn.closest("details.prof-seefold") && sn.getClientRects().length ? "plain" : "bad");
+    out.seenAll = Array.prototype.map.call(tab.querySelectorAll(".aud-seen"), function (e) { return seeFold(e) ? (seeShown(e) ? "fold" : "bad") : "plain"; });
     out.junk = [];
     var tw = document.createTreeWalker(b, NodeFilter.SHOW_TEXT), nd;
     while ((nd = tw.nextNode())) { var s0 = nd.nodeValue.trim(); if (s0 === "null" || s0 === "undefined" || s0.indexOf("[object ") >= 0) out.junk.push(s0.slice(0, 40)); }
@@ -69,7 +76,7 @@ def make_probe(tab):
     p = p.replace("tables: tab ? tab.querySelectorAll(\"table\").length : 0,", "tables: tab ? tab.querySelectorAll(\"table\").length : 0, aud: audInfo(tab),")
     if "aud: audInfo(tab)" not in p or "audOpen(tab);" not in p:
         raise SystemExit("探針替換失敗（finish）")
-    return with_lim(p)
+    return with_see(with_lim(p))
 
 
 def make_judge(tab, A):
@@ -99,6 +106,10 @@ def make_judge(tab, A):
             f.append("沒有 CSV 連結")
         if not a.get("seen"):
             f.append("沒有規則產生的「看到什麼」")
+        # 2026-12-07：只有機構檔案分頁把「看到什麼」收起來（預設關、點開看得到）；別的分頁照舊常駐
+        want_fold = "fold" if tab == "profiles" else "plain"
+        if a.get("seenFold") != want_fold or any(v != want_fold for v in a.get("seenAll") or [""]):
+            f.append(f"「看到什麼」{a.get('seenFold')}（這個分頁每一句都應是 {want_fold}：fold＝收在預設關閉的點開處、plain＝常駐；全部 {a.get('seenAll')}）")
         if a.get("junk"):
             f.append(f"稽核列或明細裡有文字等於 null／undefined 或含 [object ：{a['junk'][:3]}")
         if tab == "profiles":

@@ -19,6 +19,12 @@ docs/data/profiles.json、holdings_<機構>.json、nport.json 算，不從頁面
   - 收合區點開後原有的卡都在（固定卡片標題＋每個掛件 data-extra），數量＝收合區標題寫的 N；開著時換機構，內容跟著換。
   - 「看明細」（稽核一行）：收合區打開、完整稽核列在畫面內、裡面的明細也打開；主卡「看標的 → 跳過去」（13F 持股明細）：目標在畫面內。
   - 沒有 JS 錯誤、390px 整頁不橫捲、對比（沿用 tests/test_news_tab.py 的判準）。
+  - 2026-12-07（擁有者：「最新占比 0% 的細小類別拿掉」「以收合為主」）：
+    只寫一行的格子（微量／常數）最新一期「顯示出來」是 0（0%／0.0%／0.00%；N-PORT 要多、空、淨都是）→ 不列出：不在類別段、不在總覽，
+    一類只剩這種格子時整段不畫；它們改列在「看不到」那一行的點開處（data-miss="zero"，或併在「只畫看得到的來源」那條後面寫「，不列出」），
+    句子裡的最新值、日期由這支程式從 JSON 算。選擇權最新一期 PUT、CALL 都是 $0 → 整段不列出（原本的一行改收進同一個點開處）。
+    有折線的一般格最新是 0 照畫（期望值照舊由 cell_kind 算，頁面少畫就會被抓到）。頁面上不能再有顯示為 0 的一行式格子。
+    每一句「看到什麼」收在預設關閉的 details.prof-seefold（摘要「看到什麼」），點開後文字照舊逐字等於 JSON（tests/seefold_js.py）。
 用法：python3 tests/test_prof_simple.py [--root 專案根目錄]（先 python3 gfd.py build && python3 gfd.py build --public）
 結束碼：0 通過、1 失敗、2 沒有瀏覽器／沒有建好的頁面。
 """
@@ -32,8 +38,9 @@ from decimal import Decimal, ROUND_HALF_UP
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_news_tab as T     # noqa: E402
 from limfold_js import with_lim     # noqa: E402
+from seefold_js import with_see     # noqa: E402
 
-CATS = ["equity", "bond", "fx", "commodity", "cash", "other"]
+CATS =["equity", "bond", "fx", "commodity", "cash", "other"]
 ZH = {"equity": "股市", "bond": "債市", "fx": "匯市", "commodity": "商品", "cash": "現金", "other": "其他"}
 BSK = {"equity": ["equity", "eqm"], "bond": ["fixed"], "cash": ["cash", "tbills"], "other": ["rest"]}
 MINI = 0.01          # 規格 T2 A1：歷年每一期的絕對值都小於 1% → 微量
@@ -98,7 +105,7 @@ VIEWS = r"""
       minisSvg: s.querySelectorAll(".pf5-minis svg").length,
       cells: each(s, ".five-src", function (c) { var ps = c.querySelectorAll("svg.five-svg path.five-line"), late = c.querySelector(".pf5-late"), see = c.querySelector(".five-see");
         return { kind: c.dataset.kind, val: txt(c.querySelector(".five-val .pf5-lv")), date: (c.querySelector(".five-val .five-date") || {}).textContent || "", den: c.querySelectorAll(".five-den").length,
-          svg: c.querySelectorAll("svg.five-svg").length, lines: ps.length, see: see ? see.textContent : null,
+          svg: c.querySelectorAll("svg.five-svg").length, lines: ps.length, subs: each(c, ".five-sub:not(.pf5-late)", function (p) { return p.textContent; }), see: see ? seeText(see) : null,     // 2026-12-07：「看到什麼」收在預設關閉的 prof-seefold；seeText＝確認收著、摘要對、點開看得到之後才讀（不合就回空字串）
           stroke: Array.prototype.map.call(ps, function (p) { return getComputedStyle(p).stroke; }),
           dash: Array.prototype.map.call(ps, function (p) { return getComputedStyle(p).strokeDasharray; }),
           lastM: Array.prototype.every.call(ps, function (p) { return /M[^LM]*$/.test(p.getAttribute("d") || ""); }),
@@ -108,9 +115,16 @@ VIEWS = r"""
       minis: each(s, ".pf5-minis > .pf5-mini", function (p) { return { kind: p.dataset.kind, why: p.dataset.why, val: txt(p.querySelector(".pf5-lv")), text: txt(p), svg: p.querySelectorAll("svg").length }; }) }; });
     var miss = card.querySelector(".pf5-miss");
     X.miss = miss ? { sum: miss.querySelector("summary").textContent, full: each(miss, 'li[data-miss="full"]', function (l) { return l.dataset.mk; }),
-      part: each(miss, 'li[data-miss="part"]', function (l) { return l.dataset.mk; }), text: miss.textContent } : null;
+      part: each(miss, 'li[data-miss="part"]', function (l) { return l.dataset.mk; }), text: miss.textContent, open: miss.open, n: card.querySelectorAll(".pf5-miss").length,
+      zero: each(miss, 'li[data-miss="zero"]', function (l) { return l.dataset.mk; }), li: {} } : null;
+    if (miss) each(miss, "li[data-miss]", function (l) { X.miss.li[l.dataset.mk] = txt(l); });
+    X.optline = card.querySelectorAll(".pf5-optline").length;
+    // 2026-12-07：主卡裡每一句「看到什麼：…」（不靠 class 找）都要收在預設關閉的 prof-seefold、點開看得到
+    var sees = seeAll(card);
+    X.seeN = sees.length; X.seeBad = sees.filter(function (p) { return !seeShown(p); }).map(function (p) { return p.textContent.slice(0, 24); });
+    X.seeLoose = each(card, ".prof-see-line, .five-see", function (p) { return seeFold(p) ? 0 : 1; }).reduce(function (a, b) { return a + b; }, 0);
     var opt = card.querySelector(".pf5-opt");
-    X.opt = opt ? { state: opt.dataset.opt, hidden: opt.hidden, svg: opt.querySelectorAll("svg.five-svg path.five-line").length, see: (opt.querySelector(".five-see") || {}).textContent || null,
+    X.opt = opt ? { state: opt.dataset.opt, hidden: opt.hidden, svg: opt.querySelectorAll("svg.five-svg path.five-line").length, see: opt.querySelector(".five-see") ? seeText(opt.querySelector(".five-see")) : null,
       line: txt(opt.querySelector(".pf5-optline")), val: txt(opt.querySelector(".five-val .pf5-lv")), head: (opt.querySelector(".five-rh") || {}).textContent || null } : null;
     var pre = card.querySelector(".five-premise");
     // 2026-12-05 擁有者「橘色的東西都先隱藏」：限制框收在預設關閉的 details.lim-fold（摘要「讀這些數字要知道」）、外面沒有別的收合、點開看得到；改前 shown(pre)（常駐）
@@ -256,6 +270,42 @@ def five_usd(v):
     return f"{s}${math.floor(a / 1e3 + 0.5)}K"
 
 
+ZERO_RE = re.compile(r"^[−-]?\$?0(\.0+)?[%KMB]?$")
+
+
+def zero_disp(*texts):
+    """畫面上顯示出來是 0（0%／0.0%／0.00%／$0…）；傳幾個就要每一個都是。和頁面的 profZero（24-profiles.js）各寫各的。"""
+    return bool(texts) and all(ZERO_RE.match(str(t).strip()) for t in texts)
+
+
+def val_zero(val):
+    """頁面上一行式格子的最新值文字（「0%」或「多 0%／空 0%／淨 0%」）是不是每一個數字都顯示為 0。"""
+    return zero_disp(*[re.sub(r"^(多|空|淨)\s*", "", p.strip()) for p in (val or "").split("／")])
+
+
+PZ = {"crypto-trust": "加密資產信託", "crypto-fund": "加密資產基金", "vix": "波動率", "multi-asset": "多資產", "unresolved": "基金未細分"}
+
+
+def sub_parts(t):
+    """「其中 A x%、B y%」→ [(那一段文字, 結尾的百分比文字或 None)]。"""
+    out = []
+    for p in re.sub(r"^其中\s*", "", t).split("、"):
+        m = re.search(r"([−-]?\d+(?:\.\d+)?%)(（[^（）]*）)?$", p.strip())
+        out.append((p, m.group(1) if m else None))
+    return out
+
+
+def sub_trim(t):
+    """2026-12-07：一般格的補充行「其中 A x%、B y%」裡，最新一期顯示為 0 的子類不列出；一個都不剩就整行不放（None）。不是「其中」開頭的照原樣。"""
+    if not t or not t.startswith("其中"):
+        return t or None
+    ps = sub_parts(t)
+    keep = [p for p, v in ps if not (v and zero_disp(v))]
+    if len(keep) == len(ps):
+        return t
+    return ("其中" + (" " if re.match(r"[A-Za-z0-9]", keep[0]) else "") + "、".join(keep)) if keep else None
+
+
 def cell_kind(ser):
     """一個來源在一個類別的逐期序列（每期一列數字；N-PORT 是 多、空、淨）→ hidden／mini／const／normal。和頁面各寫各的。"""
     rows = [[v for v in r if is_num(v)] for r in ser]
@@ -283,13 +333,17 @@ def expect(P, root, keys=None):
         base = {s["kind"]: s for s in mk["equity"]["sources"]}
         cats, late = {}, None
         for c in CATS:
-            cells, miss = {}, []
+            cells, miss, gone = {}, [], {}
             if c == "other":
                 srcs = []
                 if V.get("f13") and V.get("other13"):
-                    srcs.append(dict(kind="13f", label=base.get("13f", {}).get("label", OVK["13f"]), value=V["other13"]["value"], date=V["other13"]["date"], see=None))
+                    kept = [(k, five_pct(v)) for k, v in V["other13"]["parts"].items() if not zero_disp(five_pct(v))]
+                    srcs.append(dict(kind="13f", label=base.get("13f", {}).get("label", OVK["13f"]), value=V["other13"]["value"], date=V["other13"]["date"], see=None,
+                                     sub_want=("其中 " + "、".join(f"{PZ.get(k, k)} {t}" for k, t in kept)
+                                               + ("（基金未細分＝判斷不出是哪一類的基金）" if any(k == "unresolved" for k, _ in kept) else "")) if kept else None))
                 if V.get("bs") and V.get("rest"):
-                    srcs.append(dict(kind="bs", label=base.get("bs", {}).get("label", "資產負債表"), value=V["rest"]["value"], date=V["rest"]["date"], see=V["rest"].get("see")))
+                    srcs.append(dict(kind="bs", label=base.get("bs", {}).get("label", "資產負債表"), value=V["rest"]["value"], date=V["rest"]["date"], see=V["rest"].get("see"),
+                                     sub_want=V["rest"].get("label") or None))
             else:
                 srcs = mk[c]["sources"]
             for s in srcs:
@@ -307,7 +361,7 @@ def expect(P, root, keys=None):
                 if how == "hidden":
                     miss.append(k)
                     continue
-                e = dict(how=how, label=s["label"], date=s["date"], see=s.get("see"))
+                e = dict(how=how, label=s["label"], date=s["date"], see=s.get("see"), sub=s["sub_want"] if "sub_want" in s else sub_trim(s.get("sub")))
                 if k == "nport":
                     e["latest"] = f"多 {five_pct(s['long'])}／空 {five_pct(s['short'])}／淨 {five_pct(s['net'])}"
                     e["ov"] = five_pct(s["net"])
@@ -326,10 +380,15 @@ def expect(P, root, keys=None):
                             e["b5"] = five_pct(last["w"][c]) != five_pct(s["value"])       # 這一格分得出 B5 有沒有做（兩個值顯示不同）
                 if how == "const":
                     e["const"] = five_pct(ser[0][0])
+                # 2026-12-07：只寫一行的格子（微量／常數）最新一期顯示出來是 0 → 頁面不列出，改寫進「不列出」清單（句子由這裡從 JSON 組）
+                zs = [five_pct(s[f]) for f in ("long", "short", "net")] if k == "nport" else [five_pct(s["value"])]
+                if how != "normal" and zero_disp(*zs):
+                    gone[k] = f"{s['label']} 最新一期 {e['latest']}（{s['date']}；{'歷年每一期都不到 1%' if how == 'mini' else '每一期都相同'}）"
+                    continue
                 cells[k] = e
             if c == "other" and V.get("nport"):
                 miss.append("nport-other")
-            cats[c] = dict(cells=cells, miss=miss)
+            cats[c] = dict(cells=cells, miss=miss, gone=gone)
         H = json.loads((root / "docs" / "data" / f"holdings_{x['key']}.json").read_text(encoding="utf-8"))
         ys = [y for y in H.get("years") or [] if y.get("opts") and y["opts"].get("PUT") and y["opts"].get("CALL")]
         nzy = [y for y in ys if any(is_num(y["opts"][k]["value"]) and y["opts"][k]["value"] != 0 for k in ("PUT", "CALL"))]
@@ -339,7 +398,8 @@ def expect(P, root, keys=None):
             L = ys[-1]
             if all(L["opts"][k]["value"] == 0 for k in ("PUT", "CALL")):
                 yrs = "（" + "、".join(str(y["year"]) for y in nzy) + "）" if len(nzy) <= 4 else ""
-                opt = dict(kind="line", line=f"選擇權（13F，名目）：最新一期（{L['report']}）PUT $0／CALL $0；歷年只有 {len(nzy)} 期不是 0{yrs}")
+                # 2026-12-07：原本這種只剩一行（kind="line"）；現在整段不列出，同一句話收進「不列出」清單
+                opt = dict(kind="gone", gone=f"選擇權（13F，名目；最新一期是 0，不列出）：最新一期（{L['report']}）PUT $0／CALL $0；歷年只有 {len(nzy)} 期不是 0{yrs}")
             else:
                 def see(k):
                     hi = ys[0]
@@ -357,8 +417,9 @@ def expect(P, root, keys=None):
         sub = next((t for t in np_limits if t.startswith("子顧問") and word and re.search(rf"(^|[^A-Za-z]){re.escape(word)}([^A-Za-z]|$)", t)), None) if V.get("nport") else None
         out[x["key"]] = dict(
             label=x["label"], srcs=[(s["kind"], f"{s['label']}——{s['denom']}") for s in eq], funds=funds, cats=cats,
-            vis=[c for c in CATS if cats[c]["cells"]], hidden=[c for c in CATS if not cats[c]["cells"]],
-            part=[c for c in CATS if cats[c]["cells"] and cats[c]["miss"]], opt=opt, late=late,
+            vis=[c for c in CATS if cats[c]["cells"]], hidden=[c for c in CATS if not cats[c]["cells"] and not cats[c]["gone"]],
+            zero=[c for c in CATS if not cats[c]["cells"] and cats[c]["gone"]],
+            part=[c for c in CATS if cats[c]["cells"] and (cats[c]["miss"] or cats[c]["gone"])], opt=opt, late=late,
             premise=dict(den=len(eq) > 1, f13=bool(V.get("f13")), cashfx=f13(lambda c: c in ("cash", "fx")), etf=f13(lambda c: c != "equity"), nport=bool(V.get("nport")),
                          names=funds if 0 < len(funds) <= 2 else [], sub=sub, bs=(V["bs"]["note"].split("；")[1] if V.get("bs") and any(s["kind"] == "bs" for s in eq) else None)),
             how=[t for t in [V["f13"]["note"] if V.get("f13") and drawn("13f") else None, V["nport"]["note"] if V.get("nport") and drawn("nport") else None,
@@ -406,7 +467,9 @@ def check_inst(k, x, e, w):
     if e["funds"] and (not npl or any(f not in npl["text"] for f in e["funds"]) or npl["funds"] != (len(e["funds"]) > 2)):
         bad.append(f"N-PORT 來源列沒有寫出基金名稱，或名單的收法不對（{len(e['funds'])} 檔；{npl}）")
     r = x.get("rule") or {}
-    if not r.get("shown") or "至少有一期的原始值不是 0" not in r.get("text", "") or "歷年每一期都不到 1%" not in r.get("text", "") or "選擇權最新一期是 0" not in r.get("text", ""):
+    # 2026-12-07：顯示規則多一條「只寫一行的項目（含選擇權）最新一期顯示出來是 0 → 不列出」；舊的「選擇權最新一期是 0 → 不畫圖」不能還留著（已經不是那樣畫）
+    if (not r.get("shown") or "至少有一期的原始值不是 0" not in r.get("text", "") or "歷年每一期都不到 1%" not in r.get("text", "")
+            or "這種只寫一行的項目（含選擇權）最新一期顯示出來是 0 → 不列出" not in r.get("text", "") or "合計與其他比例不變" not in r.get("text", "") or "選擇權最新一期是 0 → 不畫圖" in r.get("text", "")):
         bad.append(f"判斷規則那行不見、藏在 <details> 裡或缺顯示規則（{r}）")
     h = x.get("how")
     if want_how:
@@ -463,6 +526,11 @@ def check_inst(k, x, e, w):
             want_see = None if (c == "other" and sk == "13f") else ("看到什麼：" + v["see"] if v["see"] else None)
             if g["see"] != want_see or (want_see is None and not (c == "other" and sk == "13f")):
                 bad.append(f"{c}/{sk} 的「看到什麼」「{(g['see'] or '')[:30]}」≠ JSON 的 see「{(want_see or '')[:30]}」")
+            # 2026-12-07：補充行「其中 A x%、B y%」裡顯示為 0 的子類不列出（其餘照 JSON 原字）；全是 0 就沒有這一行
+            subs = g.get("subs") or []
+            zs = [t for t in subs if t.startswith("其中") and any(pv and zero_disp(pv) for _, pv in sub_parts(t))]
+            if zs or (v["sub"] and v["sub"] not in subs) or (not v["sub"] and any(t.startswith("其中") for t in subs)):
+                bad.append(f"{c}/{sk} 的補充行 {subs}（應{'是「' + v['sub'] + '」' if v['sub'] else '沒有「其中…」這一行'}；顯示為 0 的子類不列出）")
             if v.get("lastpt") and g["labs"] != v["lastpt"]:
                 bad.append(f"{c}/{sk} 圖上最後一點「{g['labs']}」≠ 這一格的最新值「{v['lastpt']}」")
             if sk == "nport":
@@ -486,11 +554,21 @@ def check_inst(k, x, e, w):
             want = f"{v['label']}：{v['latest']}（{v['date']}）・{tail}"
             if g["why"] != v["how"] or g["val"] != v["latest"] or g["text"] != want or g["svg"]:
                 bad.append(f"{c}/{sk} 一行「{g['text']}」（{g['why']}）≠「{want}」（{v['how']}）")
+        # 2026-12-07：頁面上不能再有「最新一期顯示為 0」的一行式格子（不靠期望值，直接看頁面上那一行的數字）
+        for g in s["minis"]:
+            if val_zero(g["val"]):
+                bad.append(f"{c}/{g['kind']} 一行式格子最新一期顯示為 0（「{g['text']}」），應不列出")
         for sk, v in ec.items():
             ov = (x.get("ovv") or {}).get(OVK[sk]) or {}
             n += 1
             if ov.get(ZH[c] if sk == "nport" else c) != v["ov"]:
                 bad.append(f"總覽 {OVK[sk]} {c}：「{ov.get(ZH[c] if sk == 'nport' else c)}」≠ JSON 經 fivePct「{v['ov']}」")
+    # 2026-12-07：不列出的格子（最新一期顯示為 0 的一行式格子）也不在總覽裡；整類只剩這種格子的不成段（上面 e['vis'] 已比對）
+    for c in CATS:
+        for sk in e["cats"][c]["gone"]:
+            ov = (x.get("ovv") or {}).get(OVK[sk]) or {}
+            if (ZH[c] if sk == "nport" else c) in ov:
+                bad.append(f"總覽 {OVK[sk]} 還列著 {c}（最新一期顯示為 0 的一行式格子，應不列出）")
     for sk in ("13f", "bs"):
         rows = [c for c in CATS if sk in e["cats"][c]["cells"]]
         o = (x.get("ovOne") or {}).get(OVK[sk])
@@ -500,29 +578,47 @@ def check_inst(k, x, e, w):
         bad.append(f"比對的數值只有 {n} 個（應 ≥ 3）")
     # 看不到：雙向比對
     m = x.get("miss")
-    if not e["hidden"] and not e["part"]:
+    eo = e["opt"]
+    zl = [ZH[c] for c in e["zero"]] + (["選擇權"] if eo["kind"] == "gone" else [])     # 2026-12-07：最新一期是 0、不列出的類別（與選擇權）
+    if not e["hidden"] and not e["part"] and not zl:
         if m:
             bad.append(f"每個來源每一類都看得到，卻有「看不到」清單（{m['sum']}）")
     elif not m:
-        bad.append("沒有「看不到」清單")
+        bad.append("沒有「看不到／不列出」清單")
     else:
-        want_sum = f"這家看不到：{'、'.join(ZH[c] for c in e['hidden'])}（點開看原因）" if e["hidden"] else "每一類都至少有一個來源看得到（有些來源缺某些類別，點開看）"
-        if m["sum"] != want_sum or m["full"] != e["hidden"] or m["part"] != e["part"]:
-            bad.append(f"「看不到」清單「{m['sum']}」整類 {m['full']}、部分 {m['part']}（應「{want_sum}」整類 {e['hidden']}、部分 {e['part']}）")
+        heads = ([f"這家看不到：{'、'.join(ZH[c] for c in e['hidden'])}"] if e["hidden"] else []) + ([f"最新一期是 0、不列出：{'、'.join(zl)}"] if zl else [])
+        want_sum = f"{'；'.join(heads)}（點開看原因）" if heads else "每一類都至少有一個來源看得到（有些來源缺某些類別，點開看）"
+        want_zero = e["zero"] + (["opt"] if eo["kind"] == "gone" else [])
+        if m["sum"] != want_sum or m["full"] != e["hidden"] or m["part"] != e["part"] or m["zero"] != want_zero or m["open"] or m["n"] != 1:
+            bad.append(f"「看不到」清單「{m['sum']}」整類 {m['full']}、不列出 {m['zero']}、部分 {m['part']}、預設開著 {m['open']}、{m['n']} 份"
+                       f"（應「{want_sum}」整類 {e['hidden']}、不列出 {want_zero}、部分 {e['part']}、預設關、1 份）")
+        # 不列出的每一格在點開處都要有一句：來源、最新值、日期（由 JSON 算）、為什麼只有一行
+        for c in CATS:
+            gt = list(e["cats"][c]["gone"].values())
+            li = (m.get("li") or {}).get(c) or ""
+            if c in e["zero"] and not li.startswith(f"{ZH[c]}（最新一期是 0，不列出）：{'；'.join(gt)}"):
+                bad.append(f"不列出清單 {c}：「{li[:70]}」應以「{ZH[c]}（最新一期是 0，不列出）：{'；'.join(gt)}」開頭")
+            if c in e["part"] and (not li.startswith(f"{ZH[c]}（只畫看得到的來源）：") or any(f"{t}，不列出" not in li for t in gt)):
+                bad.append(f"只畫看得到的來源 {c}：「{li[:70]}」應寫出不列出的來源 {gt}")
+        if eo["kind"] == "gone" and (m.get("li") or {}).get("opt") != eo["gone"]:
+            bad.append(f"不列出清單的選擇權「{(m.get('li') or {}).get('opt')}」≠「{eo['gone']}」")
         if ("N-PORT：「其他」類不在這份摘要裡" in m["text"]) != e["premise"]["nport"]:
             bad.append("有 N-PORT 的機構，「其他」類要有一句「N-PORT：『其他』類不在這份摘要裡」")
     # 選擇權
-    o, eo = x.get("opt"), e["opt"]
-    if eo["kind"] == "none":
+    o = x.get("opt")
+    if x.get("optline"):
+        bad.append(f"主卡還有只寫一行的選擇權（.pf5-optline {x['optline']} 個；2026-12-07 起最新一期是 0 整段不列出）")
+    if eo["kind"] in ("none", "gone"):
         if o:
-            bad.append(f"選擇權每一期都是 0，不該有這一段（{o}）")
+            bad.append(f"選擇權{'每一期都是 0' if eo['kind'] == 'none' else '最新一期 PUT、CALL 都是 $0'}，不該有這一段（{o}）")
     elif not o or o["hidden"] or o["state"] != eo["kind"]:
         bad.append(f"選擇權段應是 {eo['kind']}（頁面 {o}）")
-    elif eo["kind"] == "line":
-        if o["svg"] or o["see"] or o["line"] != eo["line"]:
-            bad.append(f"選擇權最新一期是 0：應只有一行「{eo['line']}」（頁面「{o['line']}」、圖 {o['svg']}）")
     elif o["svg"] != 2 or o["val"] != eo["val"] or o["see"] != eo["see"]:
         bad.append(f"選擇權：圖線 {o['svg']} 條、最新值「{o['val']}」（應「{eo['val']}」）、看到什麼「{o['see']}」（應「{eo['see']}」）")
+    # 2026-12-07：主卡每一句「看到什麼」都收著（預設關、摘要「看到什麼」、點開看得到、開頭重複的字藏起來）；句數＝有 see 的一般格＋選擇權有圖的那一句
+    want_see_n = sum(1 for c in e["vis"] for sk, v in e["cats"][c]["cells"].items() if v["how"] == "normal" and v["see"] and not (c == "other" and sk == "13f")) + (1 if eo["kind"] == "chart" else 0)
+    if x.get("seeN") != want_see_n or x.get("seeBad") or x.get("seeLoose"):
+        bad.append(f"「看到什麼」{x.get('seeN')} 句（應 {want_see_n}）；沒有收在預設關閉的點開處或點開看不到：{x.get('seeBad')}；.prof-see-line 沒包進收合 {x.get('seeLoose')} 句")
     b = x.get("bad") or {}
     if any(b.values()):
         bad.append(f"主卡文字有不該出現的字樣（$0K {b.get('usd0K')}、「。；」{b.get('dsemi')}、完整日期後面接「年底）」{b.get('yend')}、「每一期都是 0%」{b.get('zero')}）")
@@ -567,7 +663,7 @@ def make_judge(E, keys):
             oo = S.get("oldOpt") or {}
             if S.get("oldConnected") is not False or oo.get("kids") != 0 or oo.get("hidden") is not True or S.get("oldSub") != 0:
                 f.append(f"快速切換：前一家的非同步內容寫進了已經換掉的卡片（{S}）")
-            if S.get("inst") != "citadel" or S.get("np") != (1 if E["citadel"]["premise"]["nport"] else 0) or S.get("opts") != (0 if E["citadel"]["opt"]["kind"] == "none" else 1):
+            if S.get("inst") != "citadel" or S.get("np") != (1 if E["citadel"]["premise"]["nport"] else 0) or S.get("opts") != (0 if E["citadel"]["opt"]["kind"] in ("none", "gone") else 1):
                 f.append(f"快速切換後的主卡不對（{S}）")
         F = R.get("fold") or {}
         miss = [t for t in FIXED if t not in (F.get("titles") or [])]
@@ -615,14 +711,14 @@ def main():
     for k in keys:
         e = E[k]
         cl = lambda how: [f"{ZH[c]}/{kk}" for c in CATS for kk, v in e["cats"][c]["cells"].items() if v["how"] == how]   # noqa: E731
-        print(f"  期望 {k}：一般 {len(cl('normal'))} 格、微量 {cl('mini')}、常數 {cl('const')}、看不到 {[ZH[c] for c in e['hidden']]}、選擇權 {e['opt']['kind']}"
+        print(f"  期望 {k}：一般 {len(cl('normal'))} 格、微量 {cl('mini')}、常數 {cl('const')}、看不到 {[ZH[c] for c in e['hidden']]}、最新一期是 0 不列出 {[f'{ZH[c]}/{kk}' for c in CATS for kk in e['cats'][c]['gone']]}、選擇權 {e['opt']['kind']}"
               + (f"、N-PORT 最後一季不同期" if e["late"] else ""))
     if not any(e["late"] for e in E.values()):
         print("  注意：目前沒有任何機構的 N-PORT 序列最後一季晚於最新值，.pf5-late 這條路徑這次沒有測到")
     if not any(v.get("b5") and v["how"] == "normal" for e in E.values() for c in CATS for v in e["cats"][c]["cells"].values()):
         print("  注意：目前沒有任何一個有圖的 13F 格，序列最後一點（6 位小數）和最新值原值經 fivePct 後顯示不同；「圖上最後一點＝最新值」照樣逐格比對，"
               "但這份資料分不出圖點用的是哪一個值（規格 T2 B5 這條路徑這次沒有測到）")
-    T.PROBE = (with_lim(T.PROBE).replace('"#news"', '"#profiles"')
+    T.PROBE = (with_see(with_lim(T.PROBE)).replace('"#news"', '"#profiles"')
                .replace('var tab = document.getElementById("tab-news");\n    var out', 'var tab = document.getElementById("tab-profiles");\n    var out')
                .replace("hidden: tab ? tab.hidden : null", "hidden: tab ? tab.hidden : null, ps: window.__ps || {}")
                .replace('tab.querySelectorAll(".ne-event").length', 'tab.querySelectorAll(".card").length')

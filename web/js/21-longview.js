@@ -77,11 +77,13 @@ const LNG_EP = {
   /* 年份區間：高點那年–谷底那年（同一年只寫一次） */
   years: (p) => (p.peak_date.slice(0, 4) === p.trough_date.slice(0, 4) ? p.peak_date.slice(0, 4) : `${p.peak_date.slice(0, 4)}–${p.trough_date.slice(0, 4)}`),
   /* 排行榜上的段名：年份已經另外寫了，段名開頭的「2007～2009 」「2012 年 」「2026-08～2026-11 」拿掉；
-     進行中的段旁邊另有「進行中」標記，段名結尾的「（進行中）」也拿掉（完整段名在小卡標題） */
+     進行中的段旁邊另有「進行中」標記，段名結尾的「（進行中）」也拿掉 */
   short: (p) => {
     const t = String(p.name || "").replace(/^\d{4}(?:-\d{2})?(?:～\d{4}(?:-\d{2})?)?(?:\s*年)?\s+/, "").replace(/\s*（進行中）$/, "");
     return t || p.name;
   },
+  /* 小卡標題上的段名：標題旁邊已經有「進行中」標籤，段名結尾的「（進行中）」不再寫一次（2026-12-07；年份照留） */
+  title: (p) => String(p.name || "").replace(/\s*（進行中）$/, "") || p.name,
   loss: (p) => (fin(p.loss_bn) ? `${lngFix(p.loss_bn / 1000, 1)} 兆美元` : "—"),
   gdp: (p) => (fin(p.gdp_pct) ? `${lngFix(p.gdp_pct, 1)}%` : "—"),
   dd: (p) => (fin(p.dd_pct) ? `−${lngFix(p.dd_pct, 1)}%` : "—"),
@@ -556,7 +558,7 @@ function lngEpCard(S, p, act) {
   const E = S.events, byEv = act.byEv, tw = p.tw || {};
   const box = h("div", { class: "lng-epc lng-detail lng-epd", "data-id": p.id, role: "region", "aria-label": `第 ${p.rank} 名 ${p.name}` });
   box.append(h("div", { class: "lng-d-h" },
-    h("h4", {}, `第 ${p.rank} 名　${p.name}`),
+    h("h4", {}, `第 ${p.rank} 名　${LNG_EP.title(p)}`),
     p.depth ? h("span", { class: "tag sec lng-nest", title: (p.calc || {}).nest || null }, "前一段回升途中") : null,
     p.open ? h("span", { class: "pill pill-warn" }, "進行中") : null));
   if (p.open) box.append(h("p", { class: "lng-d-note lng-open-note" }, "這一段還在進行中：全球股市還沒回到高點，谷底只是到目前為止的最低點，跌幅、蒸發市值、名次與名稱之後都還會變。"));
@@ -854,9 +856,9 @@ TABS.long = lazyTab("long", (root) => {
     const val = { loss: (p) => p.loss_bn, gdp: (p) => p.gdp_pct };
     const max = Math.max(1e-9, ...order.map((id) => val[key](byEp[id]) || 0));
     const list = h("div", { class: `lng-rank${hasWk ? " lng-has-wk" : ""}`, "data-sort": key, role: "list" });
-    /* 依占全球 GDP 排時，最左欄仍是蒸發市值名次（和圖上直帶的編號、每週討論順序一致），所以不連號：表頭寫明，上面加一句說明 */
+    /* 依占全球 GDP 排時，最左欄仍是蒸發市值名次（和圖上直帶的編號、每週討論順序一致），所以不連號：表頭寫明（2026-12-07：「市值名次」容易讀成市值大小的名次，改寫全名「蒸發市值名次」），上面加一句說明 */
     if (key === "gdp") list.append(h("p", { class: "lng-rk-cap" }, "依占全球 GDP 由大到小排。最左欄仍是蒸發市值名次（和圖上直帶的編號相同），所以不連號。"));
-    list.append(h("div", { class: "lng-rk-hd", "aria-hidden": "true" }, h("span", { class: "lng-rk-hn" }, key === "gdp" ? "市值名次" : "名次"), h("span", {}, "這一段"),
+    list.append(h("div", { class: "lng-rk-hd", "aria-hidden": "true" }, h("span", { class: "lng-rk-hn" }, key === "gdp" ? "蒸發市值名次" : "名次"), h("span", {}, "這一段"),
       h("span", { class: "lng-rk-hv" }, key === "gdp" ? "占全球 GDP" : "蒸發市值"), h("span", { class: "lng-rk-hd-dd" }, "跌幅")));
     for (const id of order) {
       const p = byEp[id], on = id === LNG_ST.sel;
