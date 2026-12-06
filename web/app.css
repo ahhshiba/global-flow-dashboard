@@ -1400,7 +1400,7 @@ table.data.tw-anom td.tw-news { padding-top: 0; font-size: 12.5px; line-height: 
 .cot-cap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; margin: 8px 0 4px; font-size: 12.5px; line-height: 1.6; color: var(--ink-2); }
 .cot-cap-t { min-width: 0; display: flex; flex-wrap: wrap; gap: 2px 16px; }
 .cot-capn { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin: 0 1px; border: 1.2px solid var(--ink-2); border-radius: 50%;
-  font: 600 10px/1 var(--f-mono); font-style: normal; color: var(--ink); vertical-align: -3px; }
+  font: 600 10px/1 var(--f-mono); font-style: normal; color: var(--ink); vertical-align: middle; position: relative; top: -1px; }
 .cot-capdot { display: inline-block; width: 7px; height: 7px; margin: 0 2px; border-radius: 50%; background: var(--accent); }
 .cot-ev-toggle { flex: none; }
 .cot-stack { position: relative; }
@@ -1434,6 +1434,32 @@ table.data.tw-anom td.tw-news { padding-top: 0; font-size: 12.5px; line-height: 
 .cot-key { margin-top: 2px; }
 .cot-key > span { white-space: nowrap; }
 .cot-how .cot-dirs b { color: var(--ink); }
+/* 規格 W（2026-12-06）：縱軸可以是金額。兩軸的名稱、線開始前空白處的小字、金額讀數、圖下方常駐的一行灰字、「這張圖怎麼讀」裡的金額說明 */
+.chart svg text.cot-yname, .chart svg text.cot-xname { font: 500 11px var(--f-body); fill: var(--ink-2); }
+.chart svg text.cot-gap { font: 10.5px var(--f-body); fill: var(--ink-2); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }
+.cot-cell-big { color: var(--ink-2); white-space: nowrap; }
+.cot-cell-x, .cot-cell-gap { flex-basis: 100%; font-size: 12px; line-height: 1.5; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.cot-axis-x, .cot-gap-all { color: var(--ink-2); }
+.card p.cot-money-note { margin: 6px 0 2px; max-width: none; font-size: 12.5px; line-height: 1.6; color: var(--ink-2); }   /* 通則 .card p 限 44em；這一行是整行的說明 */
+.cot-cell { align-content: flex-start; }
+.cot-wrap[data-mode="usd"] .cot-cells:not(.cot-cells-one) > .cot-cell > .cot-cell-up { flex-basis: 100%; }   /* 金額模式的債券名比較長：四格都排成「名稱／方向／數字」三行，數字才會對齊 */
+.cot-legend .cot-sw-zero { width: 16px; height: 0; border-radius: 0; border-top: 2px solid var(--ink-2); opacity: .8; }
+.cot-how .more-b > .cot-h4:first-child { margin-top: 2px; }
+.cot-how .cot-usd-sizes { min-width: 640px; }
+.cot-how .cot-usd-sizes td { vertical-align: top; line-height: 1.55; }
+.cot-how .cot-usd-sizes td:nth-child(-n+2) { white-space: nowrap; }
+/* 亮色主題債券線的綠（--s3）對底色只有 2.8:1：不改全站代幣，只在這張圖把它加粗到和其他線視覺份量相當；暗色主題照舊 */
+.cot-mp .cot-line[data-m="bond"] { stroke-width: 2.2; }
+.cot-mp.cot-many .cot-line[data-m="bond"] { stroke-width: 1.9; opacity: 1; }
+.cot-mp.cot-one .cot-line[data-m="bond"] { stroke-width: 2.6; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .cot-mp .cot-line[data-m="bond"] { stroke-width: 1.7; }
+  :root:not([data-theme="light"]) .cot-mp.cot-many .cot-line[data-m="bond"] { stroke-width: 1.4; opacity: .9; }
+  :root:not([data-theme="light"]) .cot-mp.cot-one .cot-line[data-m="bond"] { stroke-width: 2.1; }
+}
+:root[data-theme="dark"] .cot-mp .cot-line[data-m="bond"] { stroke-width: 1.7; }
+:root[data-theme="dark"] .cot-mp.cot-many .cot-line[data-m="bond"] { stroke-width: 1.4; opacity: .9; }
+:root[data-theme="dark"] .cot-mp.cot-one .cot-line[data-m="bond"] { stroke-width: 2.1; }
 @media (max-width: 900px) {
   .cot-cells { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -1443,6 +1469,8 @@ table.data.tw-anom td.tw-news { padding-top: 0; font-size: 12.5px; line-height: 
   .cot-cells { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .cot-cells > .cot-cell > .cot-cell-n, .cot-cell-n { flex-basis: auto; order: 2; }
   .cot-cell-up { order: 3; }
+  .cot-cell-x, .cot-cell-gap { order: 4; }
+  .cot-wrap[data-mode="usd"] .cot-cells:not(.cot-cells-one) > .cot-cell > .cot-cell-up { flex-basis: auto; }
   .cot-cell-nm { font-size: 13.5px; }
 }
 .cot-limits ul { margin: 4px 0 6px; padding-left: 1.2em; font-weight: 400; }

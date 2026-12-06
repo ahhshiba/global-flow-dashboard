@@ -4,7 +4,10 @@
 分頁鈕在分頁列裡（2026-11-28 起常駐、不再緊接「台股」）、沒有橫向捲動、對比足夠。
 2026-12-06（規格 Y）：「四大市場熱錢合成線」改成看得懂的版本——綜整（四條線一張圖，可只看一個市場）／分開（四張小圖）兩種看法、十字線同步、
 灰色直帶與編號、事件開關、聯準會色帶、白話切換鈕、「這張圖怎麼讀」。探針與逐點比對在 tests/cot_chart_js.py（期望值全部由 docs/data/cot.json 算），
-另外把第一次跑完的 localStorage 種回去重新載入兩次（記得看法、只看哪個市場、事件開關）。
+另外把第一次跑完的 localStorage 種回去重新載入兩次（記得看法、縱軸、只看哪個市場、事件開關）。
+2026-12-06（規格 W）：縱軸預設「金額（億美元）」、兩軸寫上名稱、金額模式的債券線＝美債期貨（聯邦基金另計）…（細目見 tests/cot_chart_js.py 檔頭）。
+多一次重新載入：只種舊鍵 gfd:cot:mode（要被忽略，看到的仍是金額）；http 模式另開一份「拿掉金額鍵」的副本（docs/data/cot.json 去掉 usd、weekly.usd、long.weekly.usd、now[].usd）
+載入兩次（空的 localStorage、存過 yaxis＝usd）：沒有「金額」那顆鈕、退回 z、不報錯。
 2026-11-26（規格 G）：危機／修正分開（1995 起 16 段：危機 3、修正 13）、表格上方「不是價格漲跌」（2026-12-05 起收在限制點開處）、每格「起點 → 終點」＋標籤、同窗價格、
 危機三段並排、2008 段內分期（雷曼／QE1 事件線）、口徑切換（對沖基金 2006 起／大型投機客 1995 起）與重疊期相關、平時走向卡（逐年圖 4 條線＋「看到什麼」、逐年表、6 組環境、輪動表）。
 2026-11-25（規格 F）：危機段 10 段都有折線圖（四市場＋S&P 500 副圖、三條直線）、4～6 句常駐敘述、跨危機總結點狀圖、滑過有值、淨部位／z 切換。探針沿用 tests/test_news_tab.py。
@@ -163,7 +166,7 @@ def main():
     S = json.loads(cj.read_text(encoding="utf-8"))
     mkprobe = lambda persist: T.PROBE.replace("__COT_CFG__", json.dumps(CY.config(S, persist), ensure_ascii=False))     # noqa: E731
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="gfd_cottest_"))
-    results, srv = [], None
+    results, srv, srv2 = [], None, None
     try:
         site = tmp / "site"
         shutil.copytree(root / "docs", site)
@@ -171,11 +174,29 @@ def main():
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         port = srv.server_address[1]
         src = {"file": local.read_text(encoding="utf-8"), "http": pub.read_text(encoding="utf-8")}
+        # 拿掉金額鍵的副本（另一個埠）：其他檔案用連結指回 site，只有 data/cot.json 換成沒有金額的
+        S2 = CY.strip_usd(S)
+        site2 = tmp / "site_nousd"
+        (site2 / "data").mkdir(parents=True)
+        for x in site.iterdir():
+            if x.name != "data":
+                (site2 / x.name).symlink_to(x, target_is_directory=x.is_dir())
+        for x in (site / "data").iterdir():
+            if x.name != "cot.json":
+                (site2 / "data" / x.name).symlink_to(x)
+        (site2 / "data" / "cot.json").write_text(json.dumps(S2, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        srv2 = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(_Quiet, directory=str(site2)))
+        threading.Thread(target=srv2.serve_forever, daemon=True).start()
+        port2 = srv2.server_address[1]
 
         def load(mode, theme, w, tag, probe):
             if mode == "file":
                 page = tmp / f"local_{tag}.html"
                 url = page.as_uri()
+            elif mode == "nousd":
+                page = site2 / f"probe_{tag}.html"
+                url = f"http://127.0.0.1:{port2}/{page.name}"
+                mode = "http"
             else:
                 page = site / f"probe_{tag}.html"
                 url = f"http://127.0.0.1:{port}/{page.name}"
@@ -193,21 +214,30 @@ def main():
                         results.append((name, ["瀏覽器沒有回傳探針結果：" + (err or "")]))
                         print(f"  FAIL {name}：沒有探針結果")
                         continue
-                    f = judge(res) + CY.check_all(res, S, w)
+                    f = judge(res) + CY.check_all(res, S, w, theme)
                     R = res.get("cotY") or {}
-                    # 重新載入：把這一次跑完的 localStorage（最後：綜整・只看債券・事件開；中途：分開）原樣種回去
-                    for label, seed in (("重載 綜整＋債券", (R.get("fin") or {}).get("store")), ("重載 分開", R.get("storeSplit"))):
+                    seeded = lambda seed: mkprobe(True).replace("try { localStorage.clear(); } catch (e) {}",     # noqa: E731
+                                                                "try { localStorage.clear(); var SEED = %s; for (var sk in SEED) localStorage.setItem(sk, SEED[sk]); } catch (e) {}" % json.dumps(seed))
+                    assert "var SEED" in seeded({}), "探針裡找不到 localStorage.clear()（test_news_tab.py 改過了？）"
+                    # 重新載入：把這一次跑完的 localStorage（最後：綜整・金額・只看債券・事件開；中途：分開・占比）原樣種回去；
+                    # 第三次只種舊鍵 gfd:cot:mode＝占比（擁有者的瀏覽器存過）：要被忽略，看到的是預設的金額
+                    for tag2, label, seed in (("a", "重載 綜整＋金額＋債券", (R.get("fin") or {}).get("store")), ("b", "重載 分開＋占比", R.get("storeSplit")),
+                                              ("c", "重載 只有舊鍵 cot:mode＝占比（要被忽略）", {"gfd:cot:mode": '"pos"'})):
                         if not seed:
                             f.append(f"{label}：第一次沒有留下 localStorage，無法驗證")
                             continue
-                        pr = mkprobe(True).replace("try { localStorage.clear(); } catch (e) {}",
-                                                   "try { localStorage.clear(); var SEED = %s; for (var sk in SEED) localStorage.setItem(sk, SEED[sk]); } catch (e) {}" % json.dumps(seed))
-                        assert "var SEED" in pr, "探針裡找不到 localStorage.clear()（test_news_tab.py 改過了？）"
-                        r2, err2 = load(mode, theme, w, f"{mode}_{theme}_{'a' if '債券' in label else 'b'}", pr)
-                        f += [f"{label}：瀏覽器沒有回傳探針結果 {err2 or ''}"] if r2 is None else (CY.check_persist(r2, S, w, seed) + [f"{label}：JS 錯誤 {r2['errs'][:2]}" for _ in [0] if r2["errs"]])
+                        r2, err2 = load(mode, theme, w, f"{mode}_{theme}_{tag2}", seeded(seed))
+                        f += [f"{label}：瀏覽器沒有回傳探針結果 {err2 or ''}"] if r2 is None else (CY.check_persist(r2, S, w, seed, theme) + [f"{label}：JS 錯誤 {r2['errs'][:2]}" for _ in [0] if r2["errs"]])
+                    # 資料沒有金額鍵的副本（只有 http 模式能換資料檔）：空的 localStorage、以及存過「金額」的瀏覽器
+                    n_no = 0
+                    if mode == "http":
+                        for tag2, label, seed in (("n0", "沒有金額鍵的資料", {}), ("n1", "沒有金額鍵的資料（瀏覽器存過 yaxis＝usd）", {"gfd:cot:yaxis": '"usd"'})):
+                            r3, err3 = load("nousd", theme, w, f"nousd_{theme}_{tag2}", seeded(seed))
+                            f += [f"{label}：瀏覽器沒有回傳探針結果 {err3 or ''}"] if r3 is None else CY.check_nousd(r3, S2, w, label, theme)
+                            n_no += 1
                     results.append((name, f))
                     n_snap = sum(1 for v in R.values() if isinstance(v, dict) and "svgs" in v) + len(R.get("solo") or {})
-                    print(("  PASS " if not f else "  FAIL ") + f"{name}：合成線快照 {n_snap} 張＋重載 2 次、表格 {res['tables']}、檢查文字 {res['checked']} 個、"
+                    print(("  PASS " if not f else "  FAIL ") + f"{name}：合成線快照 {n_snap} 張＋重載 3 次" + (f"＋沒有金額鍵的副本 {n_no} 次" if n_no else "") + f"、表格 {res['tables']}、檢查文字 {res['checked']} 個、"
                           f"最低對比 一般 {res['minMain']:.2f}／全部 {res['minAny']:.2f}、頁寬 {res['sw']}／{res['cw']}、背景亮度 {res['bodyL']:.3f}"
                           + ("" if not f else f"  ← （{len(f)} 項）" + "；".join(f[:8])))
                     if theme == "dark" and res["bodyL"] > 0.2:
@@ -215,8 +245,9 @@ def main():
                     if theme == "light" and res["bodyL"] < 0.5:
                         results.append((name + " 亮色", ["亮色主題沒有生效（背景太暗）"]))
     finally:
-        if srv:
-            srv.shutdown()
+        for x in (srv, srv2):
+            if x:
+                x.shutdown()
         shutil.rmtree(tmp, ignore_errors=True)
     bad = [n for n, f in results if f]
     if bad:
@@ -225,7 +256,7 @@ def main():
     if only:
         print(f"COT TAB WEB TEST PASSED（只跑了 {len(results)} 格：{sorted(only)}；完整是 8 格）")
         return 0 if results else 2
-    print(f"COT TAB WEB TEST PASSED（{len(results)} 項：file／http × 390／1280 × 亮／暗，每項另重新載入 2 次）")
+    print(f"COT TAB WEB TEST PASSED（{len(results)} 項：file／http × 390／1280 × 亮／暗，每項另重新載入 3 次；http 另跑沒有金額鍵的副本 2 次）")
     return 0
 
 

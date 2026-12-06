@@ -1,35 +1,84 @@
 "use strict";
 /* 分頁：熱錢部位（2026-11-21，gfd/cot.py）
-   CFTC 持倉報告 2006 起的週資料：(a) 四大市場合成線（綜整一張圖／分開四張小圖；危機段直帶、聯準會色帶、事件圓點要開才畫）；(b) 標的熱度表；(c) 危機段撤退表；
+   CFTC 持倉報告 2006 起的週資料：(a) 四大市場合成線（綜整一張圖／分開四張小圖；縱軸＝金額〔預設〕／z 分數／占未平倉 %；危機段直帶、聯準會色帶、事件圓點要開才畫）；(b) 標的熱度表；(c) 危機段撤退表；
    (d) 事前登記的檢定結果；(e) 常駐限制。資料＝GFD.cot（延後載入鍵 cot；公開版 docs/data/cot.json）。純 SVG，沒有圖表函式庫。 */
 
 /* 商品由 --s4（琥珀）改 --s7（紫）：2026-11-28 跑調色盤驗證，琥珀和股票的橘在亮色模式「一般視力下的分辨度」ΔE 13.7（門檻 15）不及格；改紫之後亮／暗都過（本檔所有圖、圖例共用這一個常數） */
 const COT_COLOR = { fx: "var(--s1)", bond: "var(--s3)", equity: "var(--s2)", commodity: "var(--s7)" };
 const COT_RANGES = [["all", "全期"], ["10", "10 年"], ["5", "5 年"]];
 /* 2026-12-06（規格 Y）：切換鈕改白話；看法＝綜整（四條線一張圖，可只看一個市場）／分開（一張圖一個市場） */
-/* 切換鈕：[鍵, 主要的字, 括號裡的補充]——括號那段在手機上不顯示（省兩行；單位另外寫在圖上方「縱軸＝…」那一句） */
-const COT_MODES = [["z", "和自己平常比", "（z 分數）"], ["pos", "淨部位占未平倉", "（%）"]];
+/* 切換鈕：[鍵, 主要的字, 括號裡的補充]——括號那段在手機上不顯示（省兩行；單位另外寫在縱軸名稱與圖上方「縱軸＝…」那一句） */
+/* 2026-12-06（規格 W）：第三種縱軸「金額（億美元）」排第一、是預設（擁有者：「縱軸寫錢橫軸寫時間」）。資料沒有金額鍵（舊資料、後端金額那段出錯）時不顯示這顆鈕，退回 z */
+const COT_MODES = [["usd", "金額", "（億美元）"], ["z", "和自己平常比", "（z 分數）"], ["pos", "淨部位占未平倉", "（%）"]];
 const COT_VIEWS = [["all", "綜整", "（一張圖）"], ["split", "分開", "（四張小圖）"]];
 const COT_BASES = [["tff", "對沖基金口徑", "（2006 起）"], ["long", "大型投機客口徑", "（1995 起）"]];
 /* 標題列用的短句（「往上＝…」）；完整的 S.markets[].dir（含美元指數、VIX 反過來算）在卡片底下「這張圖怎麼讀」 */
 const COT_UP = { fx: "做多外幣（做空美元）", bond: "做多美債（賭殖利率跌）", equity: "做多股票", commodity: "做多商品" };
-const COT_ZERO = { z: "0＝平常", pos: "0＝多空相等" };
-const COT_AXIS = { z: "縱軸＝z 分數：0＝平常（和自己過去 3 年的平均一樣），往上＝比平常偏做多",
+const COT_ZERO = { usd: "0＝多空金額相等", z: "0＝平常", pos: "0＝多空相等" };
+/* 兩軸的名稱：縱軸轉 90 度放在刻度左邊（分開看的小圖太矮，用短的）；橫軸在年份刻度正下方置中 */
+const COT_YNAME = { usd: "淨部位金額（億美元）", z: "和自己平常比（z 分數）", pos: "淨部位占未平倉（%）" };
+const COT_YSHORT = { usd: "金額（億美元）", z: "z 分數", pos: "占未平倉（%）" };
+const COT_XNAME = "時間（年）";
+const COT_AXIS = { usd: "縱軸＝淨部位金額（億美元）：0＝多空金額相等，往上＝淨多單、往下＝淨空單",
+  z: "縱軸＝z 分數：0＝平常（和自己過去 3 年的平均一樣），往上＝比平常偏做多",
   pos: "縱軸＝淨部位占未平倉量的 %：0＝多單和空單一樣多，往上＝淨多單、往下＝淨空單" };
-const COT_ARROW = { z: ["比平常偏多", "比平常偏空"], pos: ["淨多單", "淨空單"] };
+const COT_ARROW = { usd: ["淨多單", "淨空單"], z: ["比平常偏多", "比平常偏空"], pos: ["淨多單", "淨空單"] };
+const COT_USD_BIG = "債券期貨金額比其他市場大很多，其他三條會貼近 0；點上面的市場鈕可以單獨放大看。";
+const COT_USD_OWN = "每張圖的刻度不同（金額只適合同一個市場自己和自己的過去比）。";
+/* 金額模式常駐在圖正下方的一行灰字（不是橘色限制框，不會被 89-limfold.js 收起來）：名目不是資金流、債券是面額、不適合跨市場比大小 */
+const COT_USD_NOTE = "金額＝淨口數 × 一口的合約規模 × 當時價格，是這些合約代表的總值（名目金額），不是保證金，也不是流進流出的錢。債券用面額。各市場金額只適合自己和自己的過去比。";
+const COT_USD_BOND = "債券（美債期貨）", COT_USD_FF = "聯邦基金期貨另計";
 const COT_HINT = "點圖上方的編號或灰色直帶，看那一段的說明和當週四個市場的數字。";
 const cotDay = (iso) => Date.parse(iso.length === 7 ? iso + "-01T00:00:00Z" : iso + "T00:00:00Z") / 86400000;
 const cotMonthEnd = (m) => { const [y, mo] = m.split("-").map(Number); return Date.UTC(y, mo, 0) / 86400000; };
 const cotSide = { hi: "高檔 ≥90", lo: "低檔 ≤10" };
+/* 資料裡有沒有金額（規格 Z 的 usd、weekly.usd；有大型投機客口徑時它也要有） */
+const cotHasUsd = (S) => !!(S && S.usd && S.weekly && S.weekly.usd && (!S.long || (S.long.weekly && S.long.weekly.usd)));
 
-/* 一週的值：z 兩位小數、占比一位小數加 %；沒有值寫「—」 */
-const cotValText = (v, mode) => (fin(v) ? fmtSigned(v, mode === "z" ? 2 : 1, mode === "z" ? "" : "%") : "—");
+/* 金額（億美元）：千分位、小數 1 位；顯示出來是 0 的不帶正負號。只是格式化，數字是後端給的 */
+function cotUsdNum(v) {
+  const t = Number(Math.abs(v).toFixed(1));
+  return (t === 0 ? "" : v > 0 ? "+" : "−") + t.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+}
+const cotUsdAmt = (v) => (fin(v) ? `${cotUsdNum(v)} 億美元` : "—");
+/* 絕對值滿 1 萬億：後面加括號換算成兆（1 兆＝1 萬億） */
+const cotUsdBig = (v) => (fin(v) && Math.abs(v) >= 10000 ? `（約 ${(Math.abs(v) / 10000).toFixed(2)} 兆美元）` : "");
+/* 金額軸的刻度：千分位、不帶單位（單位在縱軸名稱）、不用 k／M 縮寫 */
+const cotUsdTick = (v) => (v < 0 ? "−" : "") + Math.abs(v).toLocaleString("en-US", { maximumFractionDigits: 1 });
+
+/* 一週的值：金額「−1,057.5 億美元」、z 兩位小數、占比一位小數加 %；沒有值寫「—」 */
+const cotValText = (v, mode) => (mode === "usd" ? cotUsdAmt(v) : fin(v) ? fmtSigned(v, mode === "z" ? 2 : 1, mode === "z" ? "" : "%") : "—");
 /* 值後面的白話：只看正負號（顯示出來是 0 的寫「一樣／相等」），不分級。early＝z 分數還沒開始的那幾年 */
 function cotWord(v, mode, early) {
-  if (!fin(v)) return mode === "z" && early ? "還沒滿 3 年歷史" : "";
+  if (!fin(v)) return mode === "usd" ? "這一週算不出金額" : mode === "z" && early ? "還沒滿 3 年歷史" : "";
   const zero = Number(Math.abs(v).toFixed(mode === "z" ? 2 : 1)) === 0;
+  if (mode === "usd") return zero ? "多空金額相等" : v > 0 ? "淨多單" : "淨空單";
   if (mode === "z") return zero ? "和平常一樣" : v > 0 ? "比平常偏多" : "比平常偏空";
   return zero ? "多空相等" : v > 0 ? "淨多單" : "淨空單";
+}
+/* 圖上小字大約多寬（px）：全形字算一個字寬、英數標點算 0.6 個。只用來決定左邊界與「放不放得下」 */
+const cotTextW = (s, size) => Array.from(String(s)).reduce((a, c) => a + (c.charCodeAt(0) > 0x2e7f ? size : size * 0.6), 0);
+/* 刻度數字實際多寬：用畫布量（等寬字體沒載到時，退回的字體可能比 0.6 個字寬還寬）；量不到就用上面的估計。取兩者較大的 */
+let cotCtx = null;
+function cotMonoW(s, size) {
+  const est = cotTextW(s, size);
+  try {
+    cotCtx = cotCtx || document.createElement("canvas").getContext("2d");
+    cotCtx.font = `${size}px ${getComputedStyle(document.documentElement).getPropertyValue("--f-mono").trim() || "monospace"}`;
+    return Math.max(est, cotCtx.measureText(s).width);
+  } catch (e) { return est; }
+}
+
+/* 線段 (x1,y1)→(x2,y2) 有沒有經過方框 [bx0,bx1]×[by0,by1]（Liang–Barsky）：圖上的字要不要避開線用 */
+function cotSegInBox(x1, y1, x2, y2, bx0, by0, bx1, by1) {
+  let t0 = 0, t1 = 1;
+  const dx = x2 - x1, dy = y2 - y1;
+  for (const [pp, q] of [[-dx, x1 - bx0], [dx, bx1 - x1], [-dy, y1 - by0], [dy, by1 - y1]]) {
+    if (pp === 0) { if (q < 0) return false; continue; }
+    const r = q / pp;
+    if (pp < 0) { if (r > t1) return false; if (r > t0) t0 = r; } else { if (r < t0) return false; if (r < t1) t1 = r; }
+  }
+  return true;
 }
 
 /* Y 軸：範圍＝資料的最小最大（已含 0）上下各留 6%，不撐到整數刻度（小圖才不會空一大截）；刻度是範圍內的整數倍，最多 max 個，0 一定在裡面 */
@@ -44,31 +93,47 @@ function cotTicks(lo, hi, max) {
 }
 
 /* 四大市場熱錢合成線（2026-12-06 規格 Y，做法同時間軸的 lngStack：一張小圖一條線、灰色直帶、十字線同步、數字在圖上方的標題列）
-   st：{ mode（z／pos）, yrs, basis, view（all＝綜整一張圖／split＝四張小圖）, solo（綜整時只看哪個市場；all＝四條都畫）,
+   st：{ mode（usd／z／pos）, yrs, basis, view（all＝綜整一張圖／split＝四張小圖）, solo（綜整時只看哪個市場；all＝四條都畫）,
          events（畫不畫事件庫的圓點）, sel（選了哪一段或哪個事件）, set(key, value)（記進 store 並重畫） }
-   兩種看法共用同一個 Y 範圍算法（畫出來的線在目前期間內的最小最大，含 0）、同一排直帶編號、同一條聯準會色帶與同一個說明區 info。
+   Y 範圍＝畫出來的線在目前期間內的最小最大（含 0）。z／占比：四張小圖共用同一個範圍（可以互相比高低）；金額：分開看時每張小圖用自己的範圍
+   （債券的金額比其他市場大很多，共用就只剩一條線看得到）。兩種看法共用同一排直帶編號、同一條聯準會色帶與同一個說明區 info。
+   金額模式（規格 W）：債券那條線畫「美債期貨（不含聯邦基金）」＝S.usd.bond_split.{口徑}.ust，聯邦基金那一週的金額另外寫在讀數旁
+   （債券合計的正負號常由聯邦基金決定，標成「債券」會讓人誤以為對沖基金在做多美債）。
    測試用的座標：每張 svg 的 data-ml／data-pw（X）、data-oy／data-ph／data-y0／data-y1（Y）、data-d0／data-d1（期間頭尾的日數）。 */
 function cotChart(host, S, st, info) {
-  const W8 = st.basis === "long" && S.long ? S.long.weekly : S.weekly, dates = W8.dates, n = dates.length;
+  const bk = st.basis === "long" && S.long ? "long" : "tff";
+  const W8 = bk === "long" ? S.long.weekly : S.weekly, dates = W8.dates, n = dates.length;
   const xs = dates.map(cotDay), last = xs[n - 1];
   let i0 = 0;
   if (st.yrs !== "all") { const from = last - Number(st.yrs) * 365.25; i0 = Math.max(0, xs.findIndex((x) => x >= from)); }
-  const mode = st.mode === "pos" ? "pos" : "z", src = mode === "z" ? W8.comp : W8.pos;
-  const all = S.markets.map((m) => { const values = src[m.id] || []; return { id: m.id, name: m.name, up: COT_UP[m.id] || m.dir, values, color: COT_COLOR[m.id], first: values.findIndex(fin) }; });
+  const U = S.usd || null;
+  const mode = st.mode === "usd" && U && W8.usd ? "usd" : st.mode === "pos" ? "pos" : "z";      // 沒有金額資料時退回 z
+  const src = mode === "usd" ? W8.usd : mode === "z" ? W8.comp : W8.pos;
+  const bsplit = mode === "usd" && U.bond_split && U.bond_split[bk] && U.bond_split[bk].ust && U.bond_split[bk].ff ? U.bond_split[bk] : null;
+  const all = S.markets.map((m) => {
+    const ust = m.id === "bond" && bsplit;
+    const values = (ust ? bsplit.ust : src[m.id]) || [];
+    return { id: m.id, name: ust ? COT_USD_BOND : m.name, short: m.name, up: COT_UP[m.id] || m.dir, values, extra: ust ? bsplit.ff : null, color: COT_COLOR[m.id], first: values.findIndex(fin) };
+  });
   const split = st.view === "split";
   const solo = !split && all.some((l) => l.id === st.solo) ? st.solo : null;
   const live = solo ? all.filter((l) => l.id === solo) : all;      // 畫出來的線（分開＝四條各一張圖）
-  let lo = Infinity, hi = -Infinity;
-  for (const l of live) for (let i = i0; i < n; i++) { const v = l.values[i]; if (fin(v)) { if (v < lo) lo = v; if (v > hi) hi = v; } }
-  if (!isFinite(lo)) { lo = -1; hi = 1; }
-  lo = Math.min(lo, 0); hi = Math.max(hi, 0);
-  const t = cotTicks(lo, hi, split ? 5 : 8);
+  const scale = (lines, max) => {
+    let lo = Infinity, hi = -Infinity;
+    for (const l of lines) for (let i = i0; i < n; i++) { const v = l.values[i]; if (fin(v)) { if (v < lo) lo = v; if (v > hi) hi = v; } }
+    if (!isFinite(lo)) { lo = -1; hi = 1; }
+    return cotTicks(Math.min(lo, 0), Math.max(hi, 0), max);
+  };
+  const own = split && mode === "usd";        // 金額＋分開：每張小圖自己的 Y 範圍
+  const tAll = own ? null : scale(live, split ? 5 : 8);
+  const panels = (split ? all.map((l) => ({ id: l.id, lines: [l] })) : [{ id: solo || "all", lines: live }]).map((p) => ({ ...p, t: own ? scale(p.lines, 5) : tAll }));
+  const tick = (v) => (mode === "usd" ? cotUsdTick(v) : fmtAxis(v) + (mode === "z" ? "" : "%"));
   const W = Math.max(280, host.clientWidth || 640), narrow = W < 560;
-  const PH = split ? (narrow ? 90 : 110) : (narrow ? 220 : 300), PT = 6, AX = 40;
-  const ml = narrow ? 42 : 50, mr = narrow ? 8 : 12, pw = W - ml - mr;          // 左邊界固定：四張小圖的週才會上下對齊
+  const PH = split ? (narrow ? 90 : 110) : (narrow ? 220 : 300), PT = 6, AX = 58;
+  // 左邊界：縱軸名稱（轉 90 度，約 18px）＋最寬的刻度數字；每張小圖都一樣（週才會上下對齊）
+  const YN = 18, tw = Math.max(...panels.flatMap((p) => p.t.ticks.map((v) => cotMonoW(tick(v), 10.5))));
+  const ml = Math.max(narrow ? 42 : 50, Math.ceil(YN + tw + 10)), mr = narrow ? 8 : 12, pw = W - ml - mr;
   const d0 = xs[i0], X = (d) => ml + ((d - d0) / ((last - d0) || 1)) * pw;
-  const yOf = (oy, v) => oy + (1 - (v - t.min) / ((t.max - t.min) || 1)) * PH;
-  const tick = (v) => fmtAxis(v) + (mode === "z" ? "" : "%");
 
   // 危機／修正段：段前 4 週 → 段內低點，照時間順序編號 1…N（只算碰到目前期間的段；很短的段至少 2.5px）
   const BMIN = 2.5;
@@ -101,9 +166,11 @@ function cotChart(host, S, st, info) {
   function idxNear(day) { let a = 0, b = n - 1; while (b - a > 1) { const m = (a + b) >> 1; if (xs[m] < day) a = m; else b = m; } return Math.abs(xs[a] - day) <= Math.abs(xs[b] - day) ? a : b; }
   const idxOf = (day) => Math.max(i0, idxNear(day));
 
-  // 說明區：點編號、直帶或事件圓點（內容與 2026-11-21 起的版本相同：段名、日期、說明、那一週四個市場的數字）
+  // 說明區：點編號、直帶或事件圓點（段名、日期、說明、那一週四個市場的數字；金額模式顯示金額，債券同樣用美債期貨並附聯邦基金）
   const unit = mode === "z" ? "" : " 個百分點";
-  const valHTML = (i) => all.map((l) => tipRow(l.color, l.name, fin(l.values[i]) ? fmtSigned(l.values[i], mode === "z" ? 2 : 1) + unit : "—")).join("");
+  const valHTML = (i) => all.map((l) => (mode === "usd"
+    ? tipRow(l.color, l.name, cotUsdAmt(l.values[i])) + (l.extra ? tipRow("transparent", COT_USD_FF, cotUsdAmt(l.extra[i])) : "")
+    : tipRow(l.color, l.name, fin(l.values[i]) ? fmtSigned(l.values[i], mode === "z" ? 2 : 1) + unit : "—"))).join("");
   function showInfo(m) {
     const i = idxNear(cotDay(m.date));
     const kids = [h("div", { class: "tw-info-h" }, m.date, h("span", { class: "sub" }, m.kind === "seg" ? "危機段" : "事件庫")),
@@ -114,21 +181,34 @@ function cotChart(host, S, st, info) {
     info.replaceChildren(...kids);
   }
 
+  // 線開始之前的空白：金額「從哪個月起（更早沒有價格資料）」、z 分數「要滿 3 年才有」。日期：金額取 S.usd.first，z 取第一個有值的週
+  const gapOf = (l) => {
+    if (l.first <= i0) return null;                 // 期間一開始就有值（或整段沒有值：另外寫「這段期間沒有資料」）
+    if (mode === "usd") { const d = (U.first && U.first[bk] && U.first[bk][l.id]) || dates[l.first]; return [`金額從 ${d.slice(0, 7)} 起`, "（更早沒有價格資料）"]; }
+    if (mode === "z") return ["z 分數要滿 3 年才有", `（${dates[l.first].slice(0, 7)} 起）`];
+    return null;
+  };
+  for (const l of all) { l.gap = gapOf(l); l.gapText = l.gap ? l.gap.join("") : ""; }
+  // 綜整＋四條都畫：每條線各寫一行太擠。四條的說明一樣就在圖上方寫一次，不一樣就寫在各自的讀數格裡
+  const gapAll = !split && !solo && live.every((l) => l.gap && l.gapText === live[0].gapText) ? live[0].gapText : "";
+
   // 讀數：每個市場一格「色塊＋市場名＋往上＝做多什麼＋那一週的值與白話」（綜整：圖上方一排；分開：各圖的標題列）
   const cells = [];
-  const mkCell = (l, own) => {
-    const d = own ? h("span", { class: "cot-cell-d" }) : null, v = h("b", { class: "cot-cell-v" }), w = h("span", { class: "cot-cell-w" });
-    cells.push({ l, d, v, w });
-    return h("div", { class: "cot-cell", "data-m": l.id },
+  const mkCell = (l, own1) => {
+    const d = own1 ? h("span", { class: "cot-cell-d" }) : null, v = h("b", { class: "cot-cell-v" }), w = h("span", { class: "cot-cell-w" });
+    const big = mode === "usd" ? h("span", { class: "cot-cell-big" }) : null, x = l.extra ? h("span", { class: "cot-cell-x" }) : null;
+    const c = { l, d, v, w, big, x, gap: h("span", { class: "cot-cell-gap" }) };
+    cells.push(c);
+    c.el = h("div", { class: "cot-cell", "data-m": l.id },
       h("span", { class: "cot-cell-k" }, h("i", { class: "cot-sw", style: `background:${l.color}`, "aria-hidden": "true" }), h("b", { class: "cot-cell-nm" }, l.name)),
       h("span", { class: "cot-cell-up" }, `往上＝${l.up}`),
-      h("span", { class: "cot-cell-n" }, d, v, w));
+      h("span", { class: "cot-cell-n" }, d, v, big, w), x);
+    return c.el;
   };
 
-  const basisName = st.basis === "long" ? "大型投機客口徑" : "對沖基金口徑", modeName = mode === "z" ? "z 分數" : "淨部位占未平倉比";
+  const basisName = bk === "long" ? "大型投機客口徑" : "對沖基金口徑", modeName = mode === "usd" ? "金額（億美元）" : mode === "z" ? "z 分數" : "淨部位占未平倉比";
   const stack = h("div", { class: "cot-stack", tabindex: "0", role: "group",
     "aria-label": `四大市場熱錢合成（${basisName}，${modeName}）：${dates[i0]}～${dates[n - 1]}。左右方向鍵逐週查看，圖上方的數字會換成那一週。` });
-  const panels = split ? all.map((l) => ({ id: l.id, lines: [l] })) : [{ id: solo || "all", lines: live }];
   const views = [];
   // X 軸：年份刻度（放得下就每年，放不下每 2／5／10 年）
   const pxY = pw / (((last - d0) / 365.25) || 1), step = [1, 2, 5, 10].find((s) => s * pxY >= (narrow ? 40 : 52)) || 10;
@@ -137,24 +217,27 @@ function cotChart(host, S, st, info) {
     const d = cotDay(`${y}-01-01`);
     if (d >= d0 && d <= last && y % step === 0) xt.push({ x: X(d), y });
   }
+  let zeroOut = false;      // 有哪張圖的「0＝…」放不進線外的空白（例：手機綜整圖四條線都畫）：改寫在圖下方的圖例，不壓在線上
   panels.forEach((p, k) => {
-    const first = k === 0, end = k === panels.length - 1, top = first ? laneH : 0, oy = top + PT;
+    const first = k === 0, end = k === panels.length - 1, top = first ? laneH : 0, oy = top + PT, t = p.t;
     const H = oy + PH + (end ? AX : 4);
-    const Y = (v) => yOf(oy, v);
+    const Y = (v) => oy + (1 - (v - t.min) / ((t.max - t.min) || 1)) * PH;
     const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: first ? "group" : "img", class: `cot-chart cot-mp${p.lines.length > 1 ? " cot-many" : split ? "" : " cot-one"}`,
       "data-m": p.id, "data-ml": ml, "data-pw": pw, "data-oy": oy, "data-ph": PH, "data-y0": t.min, "data-y1": t.max, "data-d0": d0, "data-d1": last,
-      "aria-label": `${split ? p.lines[0].name : p.lines.length > 1 ? "四大市場" : p.lines[0].name}熱錢合成（${basisName}，${modeName}）：${dates[i0]}～${dates[n - 1]}` });
+      "aria-label": `${split ? p.lines[0].name : p.lines.length > 1 ? "四大市場" : p.lines[0].name}熱錢合成（${basisName}，${modeName}）：${dates[i0]}～${dates[n - 1]}。縱軸＝${COT_YNAME[mode]}，橫軸＝${COT_XNAME}` });
     for (const x of xt) svg.append(sv("line", { x1: x.x, x2: x.x, y1: oy, y2: oy + PH, class: "cot-vgrid" }));
     for (const v of t.ticks) {
       svg.append(sv("line", { x1: ml, x2: ml + pw, y1: Y(v), y2: Y(v), class: v === 0 ? "cot-zero" : "cot-grid", "data-v": v }));
       svg.append(sv("text", { x: ml - 6, y: Y(v) + 3.6, "text-anchor": "end", class: "cot-tk", "data-v": v }, tick(v)));
     }
+    // 縱軸名稱：轉 90 度、對著這張圖的中間，放在刻度數字左邊
+    svg.append(sv("text", { transform: `translate(14,${(oy + PH / 2).toFixed(1)}) rotate(-90)`, "text-anchor": "middle", class: "cot-yname" }, split ? COT_YSHORT[mode] : COT_YNAME[mode]));
     for (const b of bands) svg.append(sv("rect", { x: b.x0, y: oy, width: b.x1 - b.x0, height: PH, class: "cot-band", "data-id": b.m.id }));
     for (const l of p.lines) {
       let d = "", pen = false;
       for (let i = i0; i < n; i++) {
         const v = l.values[i];
-        if (!fin(v)) { pen = false; continue; }
+        if (!fin(v)) { pen = false; continue; }      // 中途算不出來的那一週：線斷開，不連過去
         d += `${pen ? "L" : "M"}${X(xs[i]).toFixed(2)},${Y(v).toFixed(2)}`; pen = true;
       }
       if (d) svg.append(sv("path", { d, class: "cot-line", "data-m": l.id, style: `stroke:${l.color}` }));
@@ -162,15 +245,49 @@ function cotChart(host, S, st, info) {
         `${p.lines.length > 1 ? l.name + "：" : ""}這段期間沒有資料`));
     }
     // 0 那條線是什麼意思直接寫在線上；綜整圖另外標上下方向（小圖的標題列已經寫了「往上＝…」）
-    const zy = Y(0), zUp = zy - oy >= 18;
-    svg.append(sv("text", { x: ml + 6, y: zUp ? zy - 5 : zy + 14, class: "cot-zero-t" }, COT_ZERO[mode]));
+    // 「0＝…」只放在線外：先試 0 線上面、再試下面，兩個位置都會壓到線就不畫在圖上（改寫在圖例）
+    const zy = Y(0), used = [];          // used：左邊已經放了字的高度（基線），空白處的小字要避開
+    const zx1 = ml + 6 + cotTextW(COT_ZERO[mode], 11) + 3;
+    const zHit = (yb) => p.lines.some((l) => {
+      let px = null, py = null;
+      for (let i = i0; i < n; i++) {
+        const v = l.values[i];
+        if (!fin(v)) { px = null; continue; }
+        const x = X(xs[i]), y = Y(v);
+        if (cotSegInBox(px == null ? x : px, px == null ? y : py, x, y, ml + 2, yb - 12, zx1, yb + 4)) return true;
+        if (x > zx1) break;
+        px = x; py = y;
+      }
+      return false;
+    });
+    const zt = [zy - 5, zy + 14].find((yb) => yb - 11 >= oy && yb + 3 <= oy + PH && !zHit(yb));
+    if (zt != null) { svg.append(sv("text", { x: ml + 6, y: zt, class: "cot-zero-t" }, COT_ZERO[mode])); used.push(zt); } else zeroOut = true;
     if (!split) {
-      const zt = zUp ? zy - 5 : zy + 14;
-      if (Math.abs(zt - (oy + 14)) >= 16) svg.append(sv("text", { x: ml + 6, y: oy + 14, class: "cot-dir" }, `↑ ${COT_ARROW[mode][0]}`));
-      if (Math.abs(zt - (oy + PH - 7)) >= 16) svg.append(sv("text", { x: ml + 6, y: oy + PH - 7, class: "cot-dir" }, `↓ ${COT_ARROW[mode][1]}`));
+      // 方向字要在 0 線的那一邊放得下才寫（線全在 0 以上時，0 線貼著圖底，就不寫「↓」）
+      if (zy - (oy + 14) >= 6 && (zt == null || Math.abs(zt - (oy + 14)) >= 16)) { svg.append(sv("text", { x: ml + 6, y: oy + 14, class: "cot-dir", "data-dir": "up" }, `↑ ${COT_ARROW[mode][0]}`)); used.push(oy + 14); }
+      if (oy + PH - 18 - zy >= 2 && (zt == null || Math.abs(zt - (oy + PH - 7)) >= 16)) { svg.append(sv("text", { x: ml + 6, y: oy + PH - 7, class: "cot-dir", "data-dir": "down" }, `↓ ${COT_ARROW[mode][1]}`)); used.push(oy + PH - 7); }
+    }
+    // 線開始之前的空白處：一行小字說明為什麼沒有線（只看一個市場、或分開看的小圖；放不下就改寫在讀數格）
+    if (p.lines.length === 1 && p.lines[0].gap) {
+      const l = p.lines[0], room = X(xs[l.first]) - ml - 12, FS = 10.5, LH = 13;
+      const rows = cotTextW(l.gapText, FS) <= room ? [l.gapText] : Math.max(...l.gap.map((s) => cotTextW(s, FS))) <= room ? l.gap : null;
+      let gy = null;
+      if (rows) {
+        const free = (y) => rows.every((_, r) => { const b = y + r * LH; return Math.abs(b - 4 - zy) >= 9 && used.every((u) => Math.abs(u - b) >= LH); });
+        const want = zy + 16;       // 最好就在 0 線下面
+        for (let dlt = 0; dlt <= PH && gy == null; dlt += 2) for (const y of [want + dlt, want - dlt]) {
+          if (y >= oy + 11 && y + (rows.length - 1) * LH <= oy + PH - 5 && free(y)) { gy = y; break; }
+        }
+      }
+      if (gy != null) {
+        const tx = sv("text", { x: ml + 6, y: gy, class: "cot-gap", "data-m": l.id });
+        rows.forEach((s, r) => tx.append(sv("tspan", { x: ml + 6, dy: r ? LH : 0 }, s)));
+        svg.append(tx);
+        l.gapDrawn = true;
+      }
     }
     if (end) {
-      // 聯準會循環：圖正下方一條色帶，左邊標「聯準會」；年份在色帶下面
+      // 聯準會循環：圖正下方一條色帶，左邊標「聯準會」；年份在色帶下面，再下面是橫軸名稱
       const fy = oy + PH + 11;
       svg.append(sv("line", { x1: ml, x2: ml + pw, y1: oy + PH, y2: oy + PH, class: "cot-axis" }));
       svg.append(sv("text", { x: ml - 6, y: fy + 7.5, "text-anchor": "end", class: "cot-fed-t" }, "聯準會"));
@@ -181,6 +298,7 @@ function cotChart(host, S, st, info) {
         svg.append(sv("rect", { x: a, y: fy, width: Math.max(2, b - a), height: 8, class: `cot-fed cot-fed-${f.dir}` }));
       }
       for (const x of xt) if (x.x <= ml + pw - 6) svg.append(sv("text", { x: x.x, y: fy + 24, "text-anchor": "middle", class: "cot-yr" }, String(x.y)));
+      svg.append(sv("text", { x: ml + pw / 2, y: fy + 42, "text-anchor": "middle", class: "cot-xname" }, COT_XNAME));
     }
     const xl = sv("line", { x1: 0, x2: 0, y1: oy, y2: oy + PH, class: "cot-x", visibility: "hidden" });
     const dots = p.lines.map((l) => sv("circle", { r: 3.2, class: "cot-dot", style: `fill:${l.color}`, visibility: "hidden" }));
@@ -240,7 +358,9 @@ function cotChart(host, S, st, info) {
       const v = c.l.values[k];
       if (c.d) c.d.textContent = txt;
       c.v.textContent = cotValText(v, mode);
+      if (c.big) c.big.textContent = cotUsdBig(v);
       c.w.textContent = cotWord(v, mode, c.l.first < 0 || k < c.l.first);
+      if (c.x) { const f = c.l.extra[k]; c.x.textContent = `${COT_USD_FF}：${cotUsdAmt(f)}${cotUsdBig(f)}`; }
     }
     for (const v of views) {
       if (i == null) { v.xl.setAttribute("visibility", "hidden"); v.dots.forEach((c) => c.setAttribute("visibility", "hidden")); continue; }
@@ -276,20 +396,24 @@ function cotChart(host, S, st, info) {
       onclick: () => { st.set("solo", id); refocus(`.cot-solo .chip[data-m="${id}"]`); } },
     color ? h("i", { class: "cot-sw", style: `background:${color}`, "aria-hidden": "true" }) : null, label);
     kids.push(h("div", { class: "chips cot-solo", role: "group", "aria-label": "只看一個市場" }, h("span", { class: "lab" }, "只看"),
-      btn("all", "全部"), ...all.map((l) => btn(l.id, l.name, l.color))));
-    kids.push(h("div", { class: "cot-read-h" }, when, h("span", { class: "cot-axis-t" }, COT_AXIS[mode])));
+      btn("all", "全部"), ...all.map((l) => btn(l.id, l.short, l.color))));
+    kids.push(h("div", { class: "cot-read-h" }, when, h("span", { class: "cot-axis-t" }, COT_AXIS[mode]),
+      mode === "usd" && !solo ? h("span", { class: "cot-axis-x" }, COT_USD_BIG) : null,
+      gapAll ? h("span", { class: "cot-gap-all" }, gapAll) : null));
     kids.push(h("div", { class: `cot-cells${solo ? " cot-cells-one" : ""}` }, live.map((l) => mkCell(l, false))));
   } else {
-    kids.push(h("div", { class: "cot-read-h" }, h("span", { class: "cot-axis-t" }, `${COT_AXIS[mode]}。四張圖用同一個刻度，可以互相比高低。`)));
+    kids.push(h("div", { class: "cot-read-h" }, h("span", { class: "cot-axis-t" }, `${COT_AXIS[mode]}。${own ? COT_USD_OWN : "四張圖用同一個刻度，可以互相比高低。"}`)));
   }
+  // 空白處的小字沒有畫在圖上的（綜整四條線、或手機上放不下）：寫在那個市場的讀數格
+  for (const c of cells) if (c.l.gap && !c.l.gapDrawn && !gapAll) { c.gap.textContent = c.l.gapText; c.el.append(c.gap); }
   kids.push(h("div", { class: "cot-cap" },
     h("span", { class: "cot-cap-t" }, h("span", { class: "cot-cap-i" }, bands.length ? [h("i", { class: "cot-capn" }, "1"),
       bands.length > 1 ? "～" : null, bands.length > 1 ? h("i", { class: "cot-capn" }, String(bands.length)) : null, "＝危機／修正段（灰色直帶），點編號或直帶看說明"] : "這段期間沒有危機／修正段"),
     st.events ? h("span", { class: "cot-cap-i" }, h("i", { class: "cot-capdot", "aria-hidden": "true" }), "＝事件，點圓點看說明") : null),
     h("button", { class: "chip cot-ev-toggle", type: "button", "aria-pressed": String(!!st.events),
-      onclick: () => { st.set("events", !st.events); refocus(".cot-ev-toggle"); } }, `顯示事件（${evs.length} 個）`)));
-  host.replaceChildren(h("div", { class: "cot-wrap", "data-view": split ? "split" : "all", "data-mode": mode, "data-basis": st.basis === "long" ? "long" : "tff", "data-solo": solo || "all",
-    "data-i0": i0, "data-n": n }, ...kids, stack, cotLegend()));
+      onclick: () => { st.set("events", !st.events); refocus(".cot-ev-toggle"); } }, `顯示重大事件（${evs.length} 個）`)));
+  host.replaceChildren(h("div", { class: "cot-wrap", "data-view": split ? "split" : "all", "data-mode": mode, "data-basis": bk, "data-solo": solo || "all",
+    "data-i0": i0, "data-n": n }, ...kids, stack, mode === "usd" ? h("p", { class: "cot-money-note" }, COT_USD_NOTE) : null, cotLegend(zeroOut ? COT_ZERO[mode] : null)));
   show(null);
   // 重畫（換模式、口徑、期間、看法、視窗寬度）之後：選的那一段還在畫面上就照新的數字重寫說明區，不在了就回到提示
   if (st.sel) {
@@ -298,9 +422,11 @@ function cotChart(host, S, st, info) {
   }
 }
 
-/* 圖正下方的圖例：只剩灰色直帶與聯準會色帶（各市場的顏色與方向在圖上方的讀數／各圖標題列） */
-function cotLegend() {
+/* 圖正下方的圖例：只剩灰色直帶與聯準會色帶（各市場的顏色與方向在圖上方的讀數／各圖標題列）；
+   zero＝手機綜整圖四條線都畫時，「0＝…」不壓在線上、改寫在這裡 */
+function cotLegend(zero) {
   return h("div", { class: "cot-legend cot-key" },
+    zero ? h("span", { class: "cot-key-zero" }, h("i", { class: "cot-sw-zero" }), `粗橫線：${zero}`) : null,
     h("span", {}, h("i", { class: "cot-sw-crisis" }), "危機／修正段（段前 4 週 → 低點）"),
     h("span", {}, "聯準會（圖最下面那條色帶）："),
     h("span", {}, h("i", { class: "cot-sw-up" }), "升息循環"),
@@ -752,13 +878,15 @@ TABS.cot = lazyTab("cot", (root) => {
     h("p", { class: "cot-verdict" }, h("b", {}, "檢定結論："), ...emNums(T.verdict))));
 
   // (a) 合成線（2026-12-06 規格 Y）：綜整一張圖（可只看一個市場）／分開四張小圖；原本副標、註記、圖例裡的定義收進「這張圖怎麼讀」
+  // 規格 W：縱軸預設「金額（億美元）」。換了 store 鍵（cot:yaxis；舊的 cot:mode 不再讀），所有人第一次看到的都是金額；資料沒有金額鍵時沒有這顆鈕、退回 z
   const c1 = card({ title: "四大市場熱錢合成線", span: 12,
     sub: "一個市場一條線，線往上＝投機資金比較偏做多；灰色直帶＝危機／修正段。" });
-  const COT_KEYS = { mode: "cot:mode", yrs: "cot:range", basis: "cot:basis", view: "cot:view", solo: "cot:solo", events: "cot:events" };
-  const st = { mode: store.get("cot:mode", "z"), yrs: store.get("cot:range", "all"), basis: store.get("cot:basis", "tff"),
+  const hasUsd = cotHasUsd(S), modes = COT_MODES.filter(([k]) => k !== "usd" || hasUsd);
+  const COT_KEYS = { mode: "cot:yaxis", yrs: "cot:range", basis: "cot:basis", view: "cot:view", solo: "cot:solo", events: "cot:events" };
+  const st = { mode: store.get("cot:yaxis", modes[0][0]), yrs: store.get("cot:range", "all"), basis: store.get("cot:basis", "tff"),
     view: store.get("cot:view", "all"), solo: store.get("cot:solo", "all"), events: store.get("cot:events", false) === true, sel: null };
   if (!S.long || !["tff", "long"].includes(st.basis)) st.basis = "tff";
-  if (!COT_MODES.some(([k]) => k === st.mode)) st.mode = "z";
+  if (!modes.some(([k]) => k === st.mode)) st.mode = modes[0][0];
   if (!COT_RANGES.some(([k]) => k === st.yrs)) st.yrs = "all";
   if (!COT_VIEWS.some(([k]) => k === st.view)) st.view = "all";
   if (!S.markets.some((m) => m.id === st.solo)) st.solo = "all";
@@ -768,13 +896,28 @@ TABS.cot = lazyTab("cot", (root) => {
   const grp = (label, key, opts) => h("div", { class: "chips", role: "group", "aria-label": label }, h("span", { class: "lab" }, label),
     ...opts.map(([k, text, more]) => h("button", { class: "chip", type: "button", "aria-pressed": String(k === st[key]), "data-g": key, "data-k": k,
       onclick: () => { st.set(key, k); const b = ctl.querySelector(`.chip[data-g="${key}"][data-k="${k}"]`); if (b) b.focus(); } }, text, more ? h("span", { class: "cot-opt" }, more) : null)));
-  const drawCtl = () => ctl.replaceChildren(grp("看法", "view", COT_VIEWS), grp("縱軸", "mode", COT_MODES), grp("期間", "yrs", COT_RANGES),
+  const drawCtl = () => ctl.replaceChildren(grp("看法", "view", COT_VIEWS), grp("縱軸", "mode", modes), grp("期間", "yrs", COT_RANGES),
     grp("口徑", "basis", COT_BASES.filter(([k]) => k === "tff" || S.long)));
   st.set = (key, v) => { st[key] = v; store.set(COT_KEYS[key], v); drawCtl(); plot._render(); };
   drawCtl();
   const ov = S.overlap ? h("div", { class: "cot-seen" }, h("b", {}, "兩個口徑：大型投機客（CFTC 舊口徑「非商業」，1995 起）和對沖基金（Leveraged Funds／Managed Money，2006 起）不是同一群人，兩條線並存、沒有接在一起。"),
     ...S.overlap.text.map((t) => h("div", {}, ...emNums(t)))) : null;
+  // 金額怎麼算（規格 W）：後端給的規則、限制、債券拆兩條的說明、來源原文照登，加一張 27 個標的「一口＝多少、用哪個價格」的表
+  const U = hasUsd ? S.usd : null, mkName = Object.fromEntries(S.markets.map((m) => [m.id, m.name]));
+  const usdHow = U ? [
+    h("h4", { class: "cot-h4 cot-usd-h" }, `金額怎麼算（${U.unit || "億美元"}）`),
+    h("ul", { class: "tw-notes cot-usd-rules" }, (U.rules || []).map((t) => h("li", {}, t))),
+    U.bond_split && U.bond_split.note ? h("p", { class: "cot-usd-split" }, U.bond_split.note) : null,
+    h("h4", { class: "cot-h4" }, "讀金額之前要知道"),
+    h("ul", { class: "tw-notes cot-usd-caveats" }, (U.caveats || []).map((t) => h("li", {}, t))),
+    h("h4", { class: "cot-h4" }, "每個標的一口是多少、用哪個價格"),
+    h("div", { class: "tbl-wrap cot-usd-tbl" }, h("table", { class: "data cot-usd-sizes" },
+      h("thead", {}, h("tr", {}, h("th", {}, "標的"), h("th", {}, "市場"), h("th", {}, "一口是多少"), h("th", {}, "用哪個價格"))),
+      h("tbody", {}, (U.sizes || []).map((x) => h("tr", {}, h("td", {}, x.name), h("td", {}, mkName[x.m] || x.m), h("td", {}, x.size_text), h("td", {}, x.price_text)))))),
+    U.sources ? h("p", { class: "cot-usd-src" }, U.sources) : null,
+    h("h4", { class: "cot-h4" }, "z 分數與淨部位占未平倉")] : [];
   const how = moreBox("這張圖怎麼讀", ...[
+    ...usdHow,
     h("p", {}, "每條線＝一個市場內各標的的平均；z 分數 0＝和自己過去 3 年平均一樣，+1＝比平常多做多一個標準差。灰底＝危機段（段前 4 週到段內低點），底下色帶＝聯準會升／降息循環，點上排標記看說明。"),
     h("p", {}, "淨部位占未平倉（%）＝（多單 − 空單）÷ 未平倉量，同樣是市場內各標的的平均；0＝多單和空單一樣多。"),
     h("p", {}, "線往上代表什麼（各市場怎麼算方向）："),
