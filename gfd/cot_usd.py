@@ -21,7 +21,8 @@ CFTC 週六公布週二的部位，不接 detail 的話最新一週會用到週�
 兩次請求至少隔 PX_GAP 秒；同一個代碼 RETRY_HOURS 小時內問過就不再問。只連 query1.finance.yahoo.com，不連 CFTC。
 
 python3 -m gfd.cot_usd --fetch       只抓／補價格快取（7 個代碼，最多 7 次請求；不連 CFTC）
-python3 -m gfd.cot_usd --check       合約規模表 vs 原始檔的合約單位欄逐一對、每個標的最新一週「一口值多少美元」的數量級（只讀快取）
+python3 -m gfd.cot_usd --check       合約規模表 vs 原始檔的合約單位欄逐一對（寫法在不在表裡、文字裡寫的數字和表裡的數量一不一樣）、
+                                     每個標的最新一週「一口值多少美元」的數量級（只讀快取）
 python3 -m gfd.cot_usd --selftest    封閉自我測試（合成資料，不連網、不寫正式 data/；python3 -m gfd.cot --selftest 也會跑）
 python3 -m gfd.cot --build           離線重算 data/cot/site.json（只讀快取，不連任何網站）
 """
@@ -31,6 +32,7 @@ import datetime as dt
 import json
 import math
 import pathlib
+import re
 import sys
 import time
 import urllib.error
@@ -196,6 +198,24 @@ SIZE_TEXT_LONG = {
     "rty": "2008-09 以前另含大合約：指數 × 500 美元",
     "nk": "2004-11 以前用美元計價的合約：指數 × 5 美元",
 }
+# 合約單位欄的文字裡寫的數字和規模表的數量不一樣的寫法（明列；selftest 會把規模表每一筆的文字和數量對一遍，不在這裡的都要相等）。
+# (代碼, 文字) → (文字裡的數字, 理由)
+UNITS_TEXT_EXC = {
+    ("1170E1", "($100 X VBI)"): (100, "2007-03-20 以前 VIX 期貨的標的是 10 倍的 VIX（VBI）、乘數 100 美元，一口的名目＝VIX × 1,000 美元，"
+                                      "和後來的「$1000 X INDEX」相同（改寫法那一週未平倉量沒有 10 倍的跳動），所以表裡的數量是 1000"),
+}
+# 羅素 2000 換過兩次交易所（合約代碼跟著換；接點＝gfd/cot.py INSTRUMENTS 與 gfd/cot_long.py LEGACY 的 legs，這裡不改算法，只在限制說明裡講）。
+# 新舊合約同時掛牌的週（原始檔：2008-07-22～2008-09-16、2017-08-15～2018-06-05）只算接點那一邊；換手那一週另一邊的部位還很大，股票金額會偏。
+# 2026-12-06 直接讀原始 zip 核對（另寫的腳本，不經這支程式；^RUT 收盤 2008-09-16＝710.65、2017-09-12＝1,423.46）：
+#   對沖基金口徑 2017-09-12：算進來的 239742 淨 +59,617 口 × 50 美元＝+42.4 億；沒算的 23977A 淨 −64,083 口 × 50 美元＝−45.6 億。
+#   大型投機客口徑 2008-09-16：算進來的 23977A 淨 −6,069 口 × 100 美元＝−4.3 億；沒算的 239741 淨 −4,686 口 × 500 美元＋239742 淨 −62,895 口 × 100 美元＝−61.3 億。
+#   大型投機客口徑 2017-09-12：算進來的 239742 淨 +38,318 口 × 50 美元＝+27.3 億；沒算的 23977A 淨 −102,325 口 × 50 美元＝−72.8 億。
+#   其餘同時掛牌的週，沒算的那一邊（絕對值）：對沖基金口徑最多 11.2 億（2017-10-10）、大型投機客口徑最多 4.4 億（2017-11-07）。
+# RTY_SWITCH_EX＝(口徑, 部位日, 網站上寫的股票合計, 同時掛牌的合約都算進來的股票合計)，億美元。算出來的股票合計和第三欄對不上（資料變了）就不舉那個例子；
+# tests/test_cot_usd_anchor.py 另外從原始檔重算這幾個數字，例子不見或對不上會失敗。
+RTY_SWITCH = ("2008-09-16", "2017-09-12")
+RTY_SWITCH_EX = (("tff", "2017-09-12", -120.9, -166.5), ("long", "2008-09-16", -10.3, -71.6), ("long", "2017-09-12", 307.5, 234.7))
+RTY_SWITCH_REST = 12            # 其餘同時掛牌的週，沒算進來的那一邊都不到幾億美元（說明文字用；錨點測試會對）
 # 最新一週「一口值多少美元」的合理範圍（數量級檢查；--check 與 selftest 用，寬鬆到只擋單位錯）
 ONE_RANGE = {
     "eur": (60e3, 260e3), "jpy": (50e3, 250e3), "gbp": (40e3, 180e3), "chf": (50e3, 250e3), "aud": (30e3, 150e3), "cad": (40e3, 150e3),
@@ -209,6 +229,23 @@ ONE_RANGE = {
 
 def norm_units(s):
     return " ".join((s or "").split())
+
+
+_INDEX_NAMES = ("S&P 500", "NASDAQ 100", "RUSSELL 2000", "RUSSEL 2000")      # 指數名稱裡的數字不是合約規模
+
+
+def units_number(text):
+    """合約單位欄的文字裡寫的那個數量（selftest 拿來和規模表對）：先拿掉指數名稱裡的數字（S&P 500、NASDAQ 100、RUSSEL(L) 2000），
+    「THOUSAND」當成 1000，剩下的數字要剛好一個；不是剛好一個＝None（看不懂，不猜）。"""
+    t = norm_units(text).upper()
+    for nm in _INDEX_NAMES:
+        t = t.replace(nm, " ")
+    t = re.sub(r"\bTHOUSAND\b", "1000", t)
+    nums = re.findall(r"\d[\d,]*(?:\.\d+)?", t)
+    if len(nums) != 1:
+        return None
+    v = float(nums[0].replace(",", ""))
+    return int(v) if v == int(v) else v
 
 
 def rnd(v):
@@ -479,7 +516,7 @@ RULES = [
     "價格有兩份：一週重抓一次的長歷史，和每天更新的近三年日線（同一個 Yahoo 代碼，數字四捨五入到 4～5 位有效數字）。長歷史最後一天之後的日子用每天更新的那份接上，"
     "接之前先比對兩份重疊的日子，對不上就不接。所以最近一週的金額在長歷史重抓之後，最後一位可能差 0.1；更早的週不會變。",
     "已知的壞價格不用：Yahoo 的歐元與日圓匯率把 2008 年 8 月 1～12 日的收盤錯放到 2008 年各月的 8 日（8 月因此只剩 8 日一天有收盤），"
-    "這些日子改用前一個交易日的收盤；2008-08-19 那一週往前 7 天內沒有收盤，外匯金額留空。",
+    "這些日子改用前一個交易日的收盤；2008-08-19 那一週往前 7 天內沒有收盤，外匯與股票（日經要換匯）留空。",
     "同一個市場只要有一個當週有部位的標的算不出金額（缺價格），那一週整個市場的金額就留空，不拿其他標的湊數。",
     "已經在算的標的某一週沒有出現在 CFTC 報告時（交易人太少 CFTC 就不公布，或那一週交易所停開）：它上一次公布的金額不到這個市場其他標的金額（絕對值合計）的 5%，"
     "就當成 0、其他標的照樣相加；超過 5%，那一週整個市場留空。一年以上沒再出現的標的視為已經退出。",
@@ -553,7 +590,15 @@ def build_usd(Pt, Pl, raw=None, cache=None, px=None, info=None):
     cav.append(first_line("對沖基金口徑", Dt))
     if Dl:
         cav.append(first_line("大型投機客口徑", Dl))
-        cav.append("價格只有 Yahoo 有的年份：外匯現貨匯率最早 2003 年底、商品近月期貨多半 2000 年 8～9 月才有，更早不外插、不另找來源，所以大型投機客口徑的外匯與商品金額不是從 1995 年開始。")
+        # 外匯現貨匯率各幣別從哪個月起有：照價格快取實際的第一個收盤寫（2026-12-06：日圓 1996-10、瑞郎／加幣 2003-09、歐元／英鎊／墨西哥披索 2003-12、澳幣 2006-05）
+        fxm = {}
+        for x in C.INSTRUMENTS:
+            cc = CONTRACTS.get(x["legs"][-1][0]) or {}
+            sym = next(iter(cc.get("mul", ()) + cc.get("div", ())), None)
+            if x["m"] == "fx" and x["id"] != "dxy" and sym in info:
+                fxm.setdefault(info[sym]["first"][:7], []).append(x["name"])
+        fxs = "（" + "、".join("／".join(fxm[ym]) + " " + ym for ym in sorted(fxm)) + " 起）" if fxm else ""
+        cav.append(f"價格只有 Yahoo 有的年份：外匯現貨匯率各幣別起點不同{fxs}、商品近月期貨多半 2000 年 8～9 月才有，更早不外插、不另找來源，所以大型投機客口徑的外匯與商品金額不是從 1995 年開始。")
 
     def join_line(bname, D):
         bits = [f"{mn}：" + "、".join(f"{C.INST[k]['name']} {d}" for k, d in D["joins"][m]) for m, mn in C.MARKETS if D["joins"][m]]
@@ -589,6 +634,22 @@ def build_usd(Pt, Pl, raw=None, cache=None, px=None, info=None):
     for ln in (partial_line("對沖基金口徑", Dt), partial_line("大型投機客口徑", Dl) if Dl else ""):
         if ln:
             cav.append(ln)
+
+    # 羅素 2000 換交易所（RTY_SWITCH）：資料涵蓋到接點才寫；例子只在算出來的股票合計和核對時的數字相同時才舉
+    bases = [("tff", "對沖基金口徑", Pt, Ut)] + ([("long", "大型投機客口徑", Pl, Ul)] if Ul else [])
+    if any(P["dates"] and P["dates"][0] <= d <= P["dates"][-1] for _t, _b, P, _u in bases for d in RTY_SWITCH):
+        exs, n_ex = [], 0
+        for tag, bname, P, U in bases:
+            at = {d: i for i, d in enumerate(P["dates"])}
+            got = [(day, shown, both) for t, day, shown, both in RTY_SWITCH_EX if t == tag and day in at and rnd(U["market"]["equity"][at[day]]) == shown]
+            n_ex += len(got)
+            if got:
+                exs.append(bname + " " + "、".join(f"{day} 股票合計寫 {shown:+,.1f}、都算進來約 {both:+,.1f}" for day, shown, both in got))
+        cav.append(f"羅素 2000 期貨換過兩次交易所，合約代碼跟著換：{RTY_SWITCH[0]} 那一週起由芝商所（CME）換到洲際交易所（ICE），{RTY_SWITCH[1]} 那一週起又換回芝商所。"
+                   "新舊合約同時掛牌的那幾個月（2008-07～09、2017-08～2018-06），每一週只算其中一邊（接點之前算舊的、接點那一週起算新的），另一邊的部位沒有算進來；"
+                   "換手那一週另一邊的部位可能還很大，股票金額會偏。"
+                   + (f"例（億美元）：{'；'.join(exs)}。" if exs else "")
+                   + (f"其餘同時掛牌的週，沒算進來的那一邊都不到 {RTY_SWITCH_REST} 億美元。" if n_ex == len(RTY_SWITCH_EX) else ""))
 
     # 債券拆成「30 天聯邦基金」與「美債期貨」：聯邦基金一口 500 萬美元，常常決定債券合計的正負號
     def split(P, U):
@@ -809,6 +870,13 @@ def check(cache=None, raw=None, log=print):
     for t in tab:
         log(f"  {'OK  ' if t['ok'] else 'FAIL'} {t['basis']} {C.INST[t['id']]['name']} {t['code']} {t['first']}～{t['last']}（{t['weeks']} 週）"
             f"「{t['text']}」→ {t['qty'] if t['qty'] is not None else '表裡沒有'}")
+    odd = [t for t in tab if t["ok"] and units_number(t["text"]) != t["qty"]]
+    unlisted = [t for t in odd if (t["code"], t["text"]) not in UNITS_TEXT_EXC]
+    log(f"合約單位欄文字裡寫的數字 vs 表裡的數量：{len(odd)} 種不一樣，其中 {len(unlisted)} 種不在明列的例外裡")
+    for t in odd:
+        why = UNITS_TEXT_EXC.get((t["code"], t["text"]))
+        log(f"  {'例外' if why else 'FAIL'} {t['basis']} {C.INST[t['id']]['name']} {t['code']}「{t['text']}」文字寫 {units_number(t['text'])}、表裡 {t['qty']}"
+            + (f"：{why[1]}" if why else "：不在明列的例外裡"))
     ones = one_now(Pt, px)
     nb = [o for o in ones if not o["ok"]]
     log(f"最新一週一口值多少美元（數量級）：{len(ones)} 個標的，{len(nb)} 個不在合理範圍或算不出來")
@@ -819,7 +887,7 @@ def check(cache=None, raw=None, log=print):
         log(f"  價格 {s}：{info[s]['first']}～{info[s]['last']}（{info[s]['src']}" + (f"；{info[s]['cut']} 以前是代理價、不用" if info[s].get("cut") else "")
             + (f"；{info[s]['base_last']} 之後的 {info[s]['tail']} 天接自每天更新的日線" if info[s].get("tail") else "")
             + (f"；每天更新的日線沒有接上：{info[s]['tail_err']}" if info[s].get("tail_err") else "") + "）")
-    return not bad and not nb
+    return not bad and not nb and not unlisted
 
 
 # ───────────────────────── 封閉自我測試（python3 -m gfd.cot --selftest 也會呼叫） ─────────────────────────
@@ -877,12 +945,20 @@ def selftest(ok):
        and rnd(-96.0e6) == -1.0 and rnd(1.26e8) == 1.3,
        "四捨五入到 0.1 億美元：123,456,789 → 1.2；−400 萬 → 0.0（不印 −0.0）；算不出來＝空")
     # (3) 缺價格 → 那個市場那一週留空；其他市場、其他週不受影響；沒有部位資料的標的不擋
-    px2 = dict(px)
+    # 外匯 8 個標的要 4 個有部位才算合計。這裡放 5 個有部位的（多一個英鎊）：缺價格的日圓就算被濾掉，剩下 4 個仍然夠數，
+    # 所以「留空」只能是因為缺價格（原因要是缺價格，不是「不到一半」）——只放 4 個的話，濾掉日圓會因為不到一半而留空，測不出湊數。
+    px5 = dict(px, **{"GBPUSD=X": daily(1.30)})
+    P5 = _mkP(tue, dict(parts, gbp={d: [("096742", 2000, "(CONTRACTS OF GBP 62,500)")] for d in tue}))
+    fx5 = fx + 2000 * 62500 * 1.30
+    U5 = compute(P5, px5)
+    ok(sum(1 for k in ("eur", "jpy", "gbp", "chf", "dxy") if P5["S"][k]["parts"][0]) == 5 and abs(U5["market"]["fx"][0] - fx5) < 1e-3 and U5["mwhy"]["fx"][0] is None,
+       "對照：5 個外匯標的有部位、價格都在 → 外匯合計＝五個相加（英鎊 2,000 口 × 62,500 × 1.30＝+1.625 億）")
+    px2 = dict(px5)
     px2["JPY=X"] = (["2020-03-10", "2020-03-11", "2020-03-12", "2020-03-13", "2020-03-16", "2020-03-17"], [160.0] * 6)
-    U2 = compute(P, px2)
-    ok(U2["market"]["fx"][0] is None and U2["market"]["fx"][1] is not None and U2["market"]["bond"][0] is not None
-       and U2["why"]["jpy"][0] == ("px", "JPY=X") and U2["inst"]["eur"][0] is not None,
-       "缺價格：日圓那一週沒有匯率 → 外匯那一週整個留空（歐元算得出來也不湊數），債券與下一週照算")
+    U2 = compute(P5, px2)
+    ok(U2["market"]["fx"][0] is None and U2["mwhy"]["fx"][0] == ("px", ["jpy"]) and abs(U2["market"]["fx"][1] - fx5) < 1e-3 and U2["market"]["bond"][0] is not None
+       and U2["why"]["jpy"][0] == ("px", "JPY=X") and all(U2["inst"][k][0] is not None for k in ("eur", "gbp", "chf", "dxy")),
+       "缺價格：5 個有部位的外匯標的裡日圓那一週沒有匯率 → 外匯那一週整個留空，原因是缺價格（不是「不到一半」；其他 4 個算得出來也不湊數），債券與下一週照算")
     ok(U["inst"]["gbp"][0] is None and U["why"]["gbp"][0] is None and U["market"]["fx"][0] is not None,
        "沒有部位資料的標的（還沒加入）不算缺價格、不擋市場合計")
     Pn = _mkP(tue, dict(eur=parts["eur"]))
@@ -955,6 +1031,42 @@ def selftest(ok):
     Ul = compute(Pl, dict(pxs, **{"^NDX": (["1997-11-04"], [1000.0]), "^N225": (["1997-11-04"], [16000.0])}))
     ok(Ul["inst"]["es"][0] == -100 * 250 * 940.0 + 300 * 50 * 940.0 and Ul["inst"]["nk"][0] == 10 * 5 * 16000.0,
        "大型投機客口徑：大合約 −100 口 × 250 ＋ E-mini 300 口 × 50，各用各的規模相加；美元計價的日經不必換匯")
+    # (6b) 整條路：假的舊格式 zip（同一週大合約＋迷你合約）→ parse_legacy_zip → prepare_long → 金額 → 併進網站資料。
+    # prepare_long 算淨部位占比時大合約乘權重 5（換成迷你合約的口數）；金額不能用那個權重，要各自的淨口數 × 各自的規模（大合約再乘 5 會多算 5 倍）。
+    day6 = "2005-03-01"
+    u6 = {"138741": "(S&P 500 INDEX X  $250.00)", "13874A": "($50 X S&P 500 INDEX)", "209741": "(NASDAQ 100 INDEX X $100)",
+          "209742": "(NASDAQ 100 STOCK INDEX X $20)", "239741": "(RUSSEL 2000 INDEX X $500)", "239742": "(RUSSEL 2000 INDEX X $100)"}
+    z6 = CL._fake_legacy_zip([("138741", day6, 600000, 40000, 50000), ("13874A", day6, 900000, 130000, 100000),       # S&P：大 −10,000 口、迷你 +30,000 口
+                              ("209741", day6, 80000, 9000, 5000), ("209742", day6, 300000, 20000, 27000),             # 那斯達克：大 +4,000、迷你 −7,000
+                              ("239741", day6, 30000, 3000, 2000), ("239742", day6, 400000, 12500, 10000)],            # 羅素：大 +1,000、迷你 +2,500
+                             units=u6)
+    R6 = CL.parse_legacy_zip(z6)
+    P6 = CL.prepare_long(R6)
+    px6 = {"^GSPC": (["2005-02-28", day6], [1190.0, 1200.0]), "^NDX": (["2005-02-28", day6], [1490.0, 1500.0]), "^RUT": (["2005-02-28", day6], [590.0, 600.0])}
+    U6 = compute(P6, px6)
+    want6 = dict(es=-10000 * 250 * 1200.0 + 30000 * 50 * 1200.0, nq=4000 * 100 * 1500.0 - 7000 * 20 * 1500.0, rty=1000 * 500 * 600.0 + 2500 * 100 * 600.0)
+    ok(P6["dates"] == [day6] and R6[("138741", day6)]["units"] == "(S&P 500 INDEX X $250.00)" and P6["S"]["es"]["net"][0] == 5 * -10000 + 30000
+       and P6["S"]["es"]["parts"][0] == [("138741", -10000, "(S&P 500 INDEX X $250.00)"), ("13874A", 30000, "($50 X S&P 500 INDEX)")],
+       "整條路（假的舊格式 zip）：讀得到合約單位欄；淨部位占比那邊大合約照舊乘 5（−10,000 × 5 ＋ 30,000＝−20,000），留給金額用的是每個合約自己的淨口數（沒有乘 5）")
+    ok(all(U6["inst"][k][0] == want6[k] for k in want6) and rnd(U6["inst"]["es"][0]) == -12.0 and rnd(U6["inst"]["nq"][0]) == 3.9 and rnd(U6["inst"]["rty"][0]) == 4.5,
+       "整條路：金額＝各自淨口數 × 各自規模——S&P 500（−10,000 × 250 ＋ 30,000 × 50）× 1,200＝−12.0 億（大合約誤乘權重 5 會變成 −132.0 億）；"
+       f"那斯達克 +3.9 億、羅素 +4.5 億（算出 {[rnd(U6['inst'][k][0]) for k in want6]}）")
+    s6 = dict(weekly=dict(dates=tue, comp={}, pos={}), now=[], long=dict(weekly=dict(dates=P6["dates"])))
+    attach(s6, build_usd(P, P6, px=dict(px, **px6), info={}), P)
+    ok(U6["market"]["equity"][0] == sum(want6.values()) and s6["long"]["weekly"]["usd"]["equity"] == [-3.6] and s6["long"]["weekly"]["usd"]["bond"] == [None],
+       "整條路：大型投機客口徑的股票合計＝−12.0 ＋ 3.9 ＋ 4.5＝−3.6 億美元，一路寫進網站資料")
+    # (6c) 規模表每一筆：合約單位欄文字裡寫的數字＝表裡的數量（表打錯字抓得到）；不一樣的只准是明列的例外
+    exc = {k: v[0] for k, v in UNITS_TEXT_EXC.items()}
+    diff = {(code, txt): (units_number(txt), q) for code, c in CONTRACTS.items() for txt, q in c["units"].items() if units_number(txt) != q}
+    n_units = sum(len(c["units"]) for c in CONTRACTS.values())
+    ok({k: v[0] for k, v in diff.items()} == exc and all(CONTRACTS[c]["units"][t] != n for (c, t), n in exc.items()) and n_units >= 50,
+       f"規模表 {n_units} 筆（代碼 × 寫法）：合約單位欄文字裡的數字＝表裡的數量；例外只有明列的 {len(exc)} 筆（VIX 舊寫法「$100 X VBI」＝VIX × 1,000 美元）"
+       + (f"：對不上 {sorted(diff.items())}" if {k: v[0] for k, v in diff.items()} != exc else ""))
+    ok(units_number("(S&P 500 INDEX X $250.00)") == 250 and units_number("($50 X S&P 500 INDEX)") == 50 and units_number("( NASDAQ 100 STOCK INDEX X $20)") == 20
+       and units_number("(RUSSELL 2000 IND X $100.00)") == 100 and units_number("(CONTRACTS OF JPY 12,500,000)") == 12500000
+       and units_number("(THOUSAND BUSHELS)") == 1000 and units_number("(NIKKEI INDEX X $5.00)") == 5 and units_number("(CONTRACTS)") is None
+       and units_number("(CONTRACTS OF 100 X 5,000 BUSHELS)") is None,
+       "從合約單位欄文字抽數量：指數名稱裡的數字（S&P 500、NASDAQ 100、RUSSELL 2000）不算、THOUSAND＝1000；沒有數字或不只一個數字＝看不懂（不猜）")
     def zh(q):
         if q >= 62500:
             w = q / 10000
@@ -1098,6 +1210,23 @@ def selftest(ok):
     cav = "".join(site["usd"]["caveats"])
     ok(all(w in cav for w in ("面額", "不適合拿四個市場互比大小", "名目曝險", "保證金", "VIX", "第一週")) and "500 萬美元" in cav,
        "會改變讀法的限制都在：債券是面額且一口面額大、不能四個市場互比、名目曝險不是保證金也不是流量、代理價格、各市場第一週")
+    ok("外匯現貨匯率各幣別起點不同（歐元／日圓／瑞郎 2020-02 起）" in cav and "美元指數 2020-02" not in cav and "2003 年底" not in cav,
+       "限制：外匯現貨匯率從哪個月起有，照價格實際的第一個收盤逐幣別寫（同一個月的併在一起；美元指數不是現貨匯率，不列）")
+    # 羅素 2000 換交易所那句：資料涵蓋接點才寫；例子只在算出來的股票合計和核對時的數字一樣時才舉（不會寫出和網站對不上的數字）
+    wk17 = ["2017-09-05", "2017-09-12", "2017-09-19"]
+    px17 = {"^GSPC": daily(3000.0, "2017-08-28"), "^NDX": daily(10000.0, "2017-08-28"), "^VIX": daily(20.0, "2017-08-28")}
+
+    def rty_cav(es_net):
+        Pr = _mkP(wk17, dict(es={d: [("13874A", es_net, U_ES)] for d in wk17}, nq={d: [("209742", 0, "(NASDAQ 100 STOCK INDEX X $20)")] for d in wk17},
+                             vix={d: [("1170E1", 0, U_VIX)] for d in wk17}))
+        return [t for t in build_usd(Pr, None, px=px17, info={})["meta"]["caveats"] if "羅素 2000 期貨換過" in t]
+    c_hit, c_miss = rty_cav(-80600), rty_cav(-80000)                              # −80,600 口 × 50 × 3,000＝−120.9 億（和核對時的數字相同）；−80,000 口＝−120.0 億
+    t_hit, t_miss = "".join(c_hit), "".join(c_miss)
+    ok("羅素 2000 期貨換過" not in cav and len(c_hit) == 1 and len(c_miss) == 1 and all("2008-09-16" in t and "2017-09-12" in t and "只算其中一邊" in t for t in c_hit + c_miss),
+       "限制：羅素 2000 換交易所（2008-09-16、2017-09-12）那一句，資料涵蓋到接點才寫（只有 2020 年的資料不寫）")
+    ok("對沖基金口徑 2017-09-12 股票合計寫 -120.9、都算進來約 -166.5" in t_hit and t_miss and "例（億美元）" not in t_miss and "-166.5" not in t_miss
+       and "其餘同時掛牌的週" not in t_hit and "-71.6" not in t_hit,
+       "限制：羅素那一句的例子只在算出來的股票合計等於核對時的數字（−120.9）才舉；對不上（−120.0）就不舉，也不寫「其餘都不到 12 億」")
     txt = "".join(site["usd"]["rules"] + site["usd"]["caveats"] + [s["size_text"] + s["price_text"] + "".join(s["source"]) for s in site["usd"]["sizes"]])
     ok(not any(w in txt for w in ("weekly", "first_tff", "parts", "orient", "npct", "prepare", "site.", "usd")), "說明文字裡沒有程式欄位名")
 
