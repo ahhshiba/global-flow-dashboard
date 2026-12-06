@@ -3,10 +3,14 @@
 沒有 JS 錯誤、四列同步時間軸畫出來（四列＋三排標記）、點一個異常日標記後說明框有內容、異常日表與描述性關係表有列、
 「相關不等於因果」常駐、分頁鈕在「股市」後面、1／3／10 年都切得動、沒有橫向捲動、對比足夠。探針沿用 tests/test_news_tab.py。
 
+另外一條不用瀏覽器的檢查（2026-12-07）：這個分頁不畫月彙總（S.months）；月資料只經由後端算好的描述性關係出現，而後端只把「資料到月底」的月份
+（complete，見 gfd/twmarket.py 的 month_closed）算進去。以後 22-twmarket.js 要是開始讀 S.months，就一定要看 complete，不然月初會把還沒到月底的上個月當成完整月畫出來。
+
 用法：python3 tests/test_twmarket_tab.py [--root 專案根目錄]（先 python3 gfd.py analyze && build && build --public）
 結束碼：0 通過、1 失敗、2 沒有瀏覽器／沒有建好的頁面（沒有測）。
 """
 import pathlib
+import re
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -70,5 +74,19 @@ def judge(res):
 
 T.judge = judge
 
+
+def months_guard(js=None):
+    """22-twmarket.js 讀了月彙總（.months）卻沒有看 .complete → 回傳失敗訊息（註解不算）。"""
+    js = js if js is not None else (T.ROOT / "web" / "js" / "22-twmarket.js").read_text(encoding="utf-8")
+    code = re.sub(r"/\*.*?\*/", "", js, flags=re.S)
+    code = "\n".join(re.sub(r"(^|\s)//.*$", "", ln) for ln in code.splitlines())
+    if re.search(r"\.months\b", code) and not re.search(r"\.complete\b", code):
+        return ["22-twmarket.js 讀了月彙總（.months）但沒有看 .complete：還沒到月底的月份會被當成完整月畫出來（跳過 complete=false 的月份，或標明「未到月底」）"]
+    return []
+
+
 if __name__ == "__main__":
-    sys.exit(T.main())
+    g = months_guard()
+    print(("  FAIL " + "；".join(g)) if g else "  PASS 月彙總：分頁沒有直接畫月彙總，或有看 complete")
+    rc = T.main()
+    sys.exit(1 if g else rc)

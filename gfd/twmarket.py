@@ -522,6 +522,20 @@ def month_end_index(dates):
     return out
 
 
+def month_closed(last, days_all, mg):
+    """last＝某個月在日線裡的最後一天。它是不是那個月最後一個交易日（＝這個月的資料到月底了）？只認兩種證據，都沒有就回 False：
+    一、日線自己已經有之後月份的交易日（歷史月份都是這種，結果和原本相同）。
+    二、日線還沒到下個月（日線每週才更新，常落後幾天），但 last 之後第一個有融資表的請求日（一定是交易日，見 margin_points）
+        落在之後的月份，而且確定兩天之間沒有別的交易日（_no_day_between：連續的日曆日，或兩份表的餘額一仟元不差）。
+    不另外用日曆或休市表推算：月底是週末或連假時，也要等下個月第一個交易日的資料進來才算。
+    2026-12-07 修正：原本只看「日曆月份過了沒有」，月初日線還停在上個月下旬（或抓取落後）時，上個月就被當成完整，
+    月報酬、外資月合計、月底匯率與融資月增減都拿「不是月底」的那一天算，還進了描述性關係。"""
+    if days_all and days_all[-1][:7] > last[:7]:
+        return True
+    nxt = min((d for d in mg if d > last), default=None)
+    return nxt is not None and nxt[:7] > last[:7] and _no_day_between(last, nxt, mg)
+
+
 def _corr(x, y):
     pts = [(a, b) for a, b in zip(x, y) if a is not None and b is not None]
     n = len(pts)
@@ -648,7 +662,8 @@ def prepare(days_all, twii, fx_rec, bfi, mg, today=None):
     for k, m in enumerate(months):
         idx = [i for i, d in enumerate(days) if d[:7] == m]
         f = [daily["fgn"][i] for i in idx]
-        row = dict(m=m, days=len(idx), fgn_days=sum(1 for v in f if v is not None), complete=(m < cur_m))
+        row = dict(m=m, days=len(idx), fgn_days=sum(1 for v in f if v is not None),
+                   complete=(m < cur_m and month_closed(days[idx[-1]], days_all, mg)))   # 當月永遠不算；過去的月份要資料到月底才算
         row["fgn"] = r(sum(bfi[days[i]]["foreign"] for i in idx) / YI, 1) if row["fgn_days"] == len(idx) else None   # 用逐元原值加總
         i = me[m]
         row["twii"] = daily["twii"][i]
@@ -1097,11 +1112,13 @@ def _signals(ctx):
 
 
 def _garble_inputs(twii, fxr, bfi, mg, cut):
-    """cut 之後的日資料全部換成垃圾（價格乘上變動的倍數、外資與融資亂改）。"""
+    """cut 之後的日資料全部換成垃圾（價格乘上變動的倍數、外資與融資亂改）。
+    融資的倍數也逐份表不同（2026-12-07）：原本每份表都乘同一個倍數，相鄰月底的比值幾乎不變，之後各月的融資月增率等於沒被弄亂，
+    偷看未來月增率的排名只靠「日線最後那個月（當時被當成完整月）的輔助數字」才被抓到；那個月現在不算完整，所以改成真的弄亂。"""
     tw2 = dict(dates=twii["dates"], c=[(c * (2.3 + (k % 7)) if c is not None and d > cut else c) for k, (d, c) in enumerate(zip(twii["dates"], twii["c"]))])
     fx2 = dict(dates=fxr["dates"], c=[(c * (0.5 + (k % 3)) if c is not None and d > cut else c) for k, (d, c) in enumerate(zip(fxr["dates"], fxr["c"]))])
     b2 = {d: (dict(b, foreign=-b["foreign"] * 7 + 123) if d > cut else b) for d, b in bfi.items()}
-    m2 = {d: (dict(m, prev=m["prev"] * 3 + 9, today=m["today"] * 5) if d > cut else m) for d, m in mg.items()}
+    m2 = {d: (dict(m, prev=m["prev"] * (3 + k % 5) + 9, today=m["today"] * (5 + k % 3)) if d > cut else m) for k, (d, m) in enumerate(sorted(mg.items()))}
     return tw2, fx2, b2, m2
 
 
@@ -1396,6 +1413,66 @@ def selftest():
                 n_final += sum(1 for v in got.values() if v[1] == "final")
                 wrong += sum(1 for x, v in got.items() if v != ((bal[x] / YI_K, "final") if v[1] == "final" else (sub[x]["today"] / YI_K, "provisional")))
         ok(wrong == 0 and n_final > 5000, f"融資：300 組缺表 × 各種落後與缺日的日曆，放進去的 {n_final} 個最終餘額沒有一個放錯日")
+        # (5c) 月彙總的「完整」：資料要到那個月最後一個交易日才算（2026-12-07 修正）。原本只看日曆月份過了沒有：月初日線還停在
+        #      上個月下旬時，上個月就被當成完整，月報酬、外資月合計、月底匯率與融資都拿「不是月底」的那一天算，還進了描述性關係。
+        CD, d = [], dt.date(2026, 8, 3)          # 真正的交易日：2026-08-03～2026-12-04 的平日，扣掉 09-28～09-30（放在月底的連假）
+        while d <= dt.date(2026, 12, 4):
+            if d.weekday() < 5 and not "2026-09-28" <= d.isoformat() <= "2026-09-30":
+                CD.append(d.isoformat())
+            d += dt.timedelta(days=1)
+        cb = {x: 500_000_000 + 1_234_567 * i + 7_001 * i * i for i, x in enumerate(CD)}      # 每天真正的最終融資餘額（仟元）
+
+        def mon(cal_to, today_, tabs=(), rev=()):
+            """日線到 cal_to、手上有 tabs 這幾天的融資表（rev＝今日餘額事後被修正的日子）、今天是 today_ → ({月: 月彙總列}, ctx)。"""
+            dd = [x for x in CD if x <= cal_to]
+            mg_ = {x: dict(prev=cb[CD[CD.index(x) - 1]], today=cb[x] + (24 if x in rev else 0), check=0) for x in tabs}
+            bf_ = {x: dict(foreign=(i % 7 - 3) * 1_000_000_000, check=0, fmt="split") for i, x in enumerate(dd)}
+            c_ = prepare(dd, dict(dates=dd, c=[20000.0 + 37 * CD.index(x) for x in dd]), dict(dates=dd, c=[31.0 + 0.01 * CD.index(x) for x in dd]),
+                         bf_, mg_, today=dt.date.fromisoformat(today_))
+            return {x["m"]: x for x in c_["months"]}, c_
+
+        def done(*a, **k):
+            return [m for m, x in mon(*a, **k)[0].items() if x["complete"]]
+        A = ["2026-08", "2026-09", "2026-10"]
+        late = ["2026-11-27", "2026-11-30", "2026-12-01", "2026-12-02"]
+        ok(all(done("2026-11-26", t) == A for t in ("2026-12-01", "2026-12-02", "2026-12-03")),
+           "月彙總：今天是 12 月 1～3 日、日線只到 11 月倒數第 3 個交易日（11-26）→ 11 月不算完整（修正前會算）")
+        rows_l, c_l = mon("2026-11-26", "2026-12-03", tabs=late)
+        ok([m for m, x in rows_l.items() if x["complete"]] == A, "月彙總：同上而且之後每天的融資表都有 → 仍不算（11 月還有交易日是日線沒有的）")
+        full = mon("2026-12-04", "2026-12-07", tabs=CD[1:])[0]
+        s_l = build_site(c_l, [], {})["months"][-1]
+        ok(rows_l["2026-11"]["twii"] != full["2026-11"]["twii"] and rows_l["2026-11"]["fgn"] != full["2026-11"]["fgn"]
+           and rows_l["2026-10"]["fwd1"] is None and "2026-11" not in _signals(c_l)
+           and relations(c_l)[0][1]["n"] == 2            # 外資 vs 大盤報酬：只有 9、10 兩個月（8 月沒有上個月底的基準）；把 11 月算進去會是 3
+           and s_l["m"] == "2026-11" and s_l["complete"] is False,
+           "月彙總：沒到月底的 11 月（指數、外資合計都和真正的月底不同）不進描述性關係、不當 10 月的「之後 1 個月」，site.json 標 complete=false")
+        ok(done("2026-12-01", "2026-12-02") == A + ["2026-11"] and [m for m, x in full.items() if x["complete"]] == A + ["2026-11"],
+           "月彙總：日線已經有 12 月的交易日 → 11 月完整（12 月是當月，不算）")
+        r2 = mon("2026-11-30", "2026-12-02", tabs=["2026-11-02", "2026-12-01"])[0]      # 11-02 那份表＝10 月底的最終餘額（算月增率用）
+        ok(r2["2026-11"]["complete"] and r2["2026-11"]["margin_flag"] == "final" and r2["2026-11"]["margin"] == round(cb["2026-11-30"] / YI_K, 2)
+           and all(r2["2026-11"][k] == full["2026-11"][k] for k in ("twii", "twii_ret", "fgn", "fx", "twd_chg", "margin", "margin_chg"))
+           and done("2026-11-30", "2026-12-07", tabs=["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"]) == A + ["2026-11"],
+           "月彙總：日線到 11-30、有 12-01 的融資表（連續的日曆日）→ 11 月完整，每個數字都和日線補齊後相同；之後幾天的表也有時（看的是下一份，不是最後一份）一樣")
+        ok(done("2026-11-30", "2026-12-01") == A and done("2026-11-30", "2026-12-01", tabs=["2026-11-30"]) == A,
+           "月彙總：日線到 11-30 但之後沒有任何資料 → 先不算（隔天的融資表或日線一到就算）")
+        ok(done("2026-10-30", "2026-11-02") == A[:2] and done("2026-10-30", "2026-11-03", tabs=["2026-10-30", "2026-11-02"]) == A,
+           "月彙總：月底是週末（10-31 週六）、日線到 10-30 → 沒有 11 月的資料時先不算；11-02 那份融資表的前日餘額＝10-30 的今日餘額（一仟元不差）就算")
+        ok(done("2026-10-30", "2026-11-03", tabs=["2026-10-30", "2026-11-02"], rev=["2026-10-30"]) == A[:2]
+           and done("2026-11-02", "2026-11-03", tabs=["2026-10-30", "2026-11-02"], rev=["2026-10-30"]) == A,
+           "月彙總：同上但 10-30 的今日餘額事後被修正（分不出是修正還是週六補行交易）→ 先不算；日線有 11 月的交易日後就算")
+        ok(done("2026-09-25", "2026-10-01") == A[:1] and done("2026-09-25", "2026-10-02", tabs=["2026-09-25", "2026-10-01"]) == A[:2]
+           and done("2026-10-01", "2026-10-02") == A[:2],
+           "月彙總：月底是連假（09-28～09-30 休市）、日線到 09-25 → 先不算；10-01 那份融資表對得上、或日線有 10 月的交易日後就算")
+        ok(done("2026-12-02", "2026-11-30") == A and done("2026-12-02", "2026-11-30", tabs=CD[1:]) == A
+           and all("2026-12" not in done("2026-12-04", t, tabs=CD[1:]) for t in ("2026-12-04", "2026-12-07", "2026-12-31")),
+           "月彙總：當月永遠不算完整（時鐘慢、資料已經有下個月的日子時也一樣；12 月沒有之後的資料也不算）")
+        ok(done("2026-11-10", "2026-12-03", tabs=[x for x in CD if "2026-11-10" <= x <= "2026-12-02"]) == A and done("2026-11-10", "2026-12-25") == A
+           and done("2026-11-27", "2026-12-02", tabs=["2026-11-27", "2026-12-01"]) == A,
+           "月彙總：日線落後很多天（到 11-10）→ 11 月不算；日線到 11-27、11-30 的融資表沒抓到、只有 12-01 的 → 餘額對不上，也不算")
+        cur_s, last_s = today.isoformat()[:7], days[-1][:7]
+        hist = [x for x in ctx["months"] if x["m"] < last_s]
+        ok(len(hist) >= 38 and all(x["complete"] for x in hist) and last_s < cur_s and not ctx["months"][-1]["complete"],
+           f"月彙總：歷史月份（日線已有之後月份的交易日）{len(hist)} 個月全部完整，和修正前相同；日線最後那個月之後沒有資料，不算")
         ok(any(a["news"] for a in site["anomalies"]) or days[60] not in [a["date"] for a in site["anomalies"]], "異常日附上當天新聞（有的話）")
         ok(site["marks"] and any(m["src"] == "lib" for m in site["marks"]), "事件標註進得去")
         # (6) 偷看檢查
