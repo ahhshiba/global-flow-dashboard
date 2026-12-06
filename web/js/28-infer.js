@@ -76,7 +76,7 @@ function infChart(host, series, marks, o = {}) {
   });
   series.forEach((s, k) => {
     let d = "", pen = false;
-    s.vals.forEach((v, i) => { if (!fin(v)) { pen = false; return; } d += `${pen ? "L" : "M"}${X(infX(s.dates[i])).toFixed(1)},${Y(v).toFixed(1)}`; pen = true; });
+    s.vals.forEach((v, i) => { if (!fin(v) || s.dates[i] == null) { pen = false; return; } d += `${pen ? "L" : "M"}${X(infX(s.dates[i])).toFixed(1)},${Y(v).toFixed(1)}`; pen = true; });   // 沒有日期的點不畫（第二道防線；呼叫端已經先濾掉筆數對不上的線）
     if (d) svg.append(sv("path", { d, class: "inf-line", style: `stroke:${s.color || INF_COL[k % 4]}` }));
   });
   const ref = series[0];
@@ -153,8 +153,15 @@ function infSegCharts(M) {
     const C = M.charts[cur];
     const kids = [];
     if (C && C.cot && C.cot.dates.length) {
+      // 2026-12-07 修：點「1997 國際炒家狙擊港幣」會丟 TypeError（infX 讀到 undefined）、整張圖畫不出來。
+      // 根因在資料檔：四條線共用的 C.cot.dates 其實只是最後一條線（商品）的日期（gfd/infer.py 的 seg_charts 每個市場各自濾掉缺值、日期卻只留最後一個市場的），
+      // 某一週只有商品缺值時，其他三條線的數值會比日期多一筆（1997 那一段：25 筆數值、24 個日期）。
+      // 這裡的做法：每條線用自己的日期（資料檔之後若每條線各帶 dates 就直接用）；數值筆數和日期筆數對不上的線不知道該對到哪一天，硬畫會錯位，先不畫並寫明。顏色照原本的順序，不因為少畫而換色。
+      const all = C.cot.lines.map((l, k) => ({ name: l.name, dates: l.dates || C.cot.dates, vals: l.vals, color: INF_COL[k % 4] }));
+      const ok = all.filter((s) => s.vals.length === s.dates.length), bad = all.filter((s) => s.vals.length !== s.dates.length);
       kids.push(h("p", { class: "inf-seen" }, h("b", {}, "看到什麼："), ...emNums(C.cot.seen)),
-        infPlot(C.cot.lines.map((l) => ({ name: l.name, dates: C.cot.dates, vals: l.vals })), C.cot.marks, { label: `${segs[cur].name}：${C.cot.basis}${C.cot.unit}` }),
+        ok.length ? infPlot(ok, C.cot.marks, { label: `${segs[cur].name}：${C.cot.basis}${C.cot.unit}` }) : null,
+        bad.length ? h("p", { class: "note inf-seg-skip" }, `這一段的${bad.map((s) => s.name).join("、")}線先不畫：資料檔裡${bad.length > 1 ? "它們" : "它"}的數值筆數和日期筆數對不上（${bad.map((s) => `${s.vals.length} 筆對 ${s.dates.length} 天`).join("、")}），照畫會錯位。上面那句「看到什麼」不受影響（它不是從這張圖算的）。`) : null,
         h("p", { class: "note" }, `縱軸：${C.cot.basis}${C.cot.unit}（多單 − 空單；外匯做多外幣為正）。直線＝段前、低點、段後三個時點。`));
     }
     if (C && C.pf) {
@@ -162,7 +169,8 @@ function infSegCharts(M) {
         infPlot(C.pf.lines.map((l) => ({ name: l.name, dates: l.dates, vals: l.vals })), C.pf.marks, { label: `${segs[cur].name}：Form PF ${C.pf.unit}` }),
         h("p", { class: "note" }, `縱軸：Form PF 合計${C.pf.unit}（季資料）；分母淨資產大跌時自己也在跌。`));
     }
-    box.replaceChildren(...(kids.length ? kids : [h("p", { class: "muted" }, "這一段沒有可畫的資料。")]));
+    const list = kids.filter(Boolean);
+    box.replaceChildren(...(list.length ? list : [h("p", { class: "muted" }, "這一段沒有可畫的資料。")]));
   };
   draw();
   return h("div", { class: "inf-charts" }, chips, box);

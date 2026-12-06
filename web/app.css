@@ -1669,6 +1669,15 @@ table.data tr.prof-nq4 td { color: var(--ink-2); }
 .prof-ev li > span:not(.ck-meta) { display: block; }
 /* 2026-11-26：產業比重折線、主動 vs 漲跌、科技股大跌、波克夏配置、focus 下拉 */
 .prof-see-line { margin: 6px 0; font-size: 13.5px; line-height: 1.6; max-width: 52em; }
+/* 2026-12-07 擁有者「以收合為主」：機構檔案分頁的「看到什麼：…」先收起來（24-profiles.js 的 profSeeFold）。摘要是一行小字加三角形，同一張卡有很多個也不佔版面；點開才是原句 */
+details.prof-seefold { margin: 4px 0; font-size: 12.5px; min-width: 0; }
+details.prof-seefold > summary { cursor: pointer; width: fit-content; color: var(--muted); padding: 1px 0; line-height: 1.5; }
+details.prof-seefold > summary:hover { color: var(--ink-2); }
+details.prof-seefold[open] > summary { margin-bottom: 2px; }
+details.prof-seefold > p { margin-top: 0; }
+/* 原句開頭的「看到什麼：」和摘要重複：只藏畫面，文字還在（讀屏照念、複製貼上也在） */
+details.prof-seefold .prof-see-dup { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 720px) { details.prof-seefold > summary { padding: 6px 0; } }
 .prof-lwrap { margin: 4px 0 8px; min-width: 0; }
 .prof-lg { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 0 0 4px; }
 .prof-lg-b { display: inline-flex; align-items: center; gap: 5px; font: inherit; font-size: 12px; color: var(--ink); background: var(--surface); border: 1px solid var(--line-strong); border-radius: 999px; padding: 2px 9px; cursor: pointer; }

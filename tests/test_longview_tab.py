@@ -955,8 +955,8 @@ def check_rank(f, tag, rk, exp, key="loss", sel_id=None):
         return
     if rk.get("sort") != key:
         f.append(f"{tag}：排行標的排序是 {rk.get('sort')}，應 {key}")
-    # 占全球 GDP 排時最左欄仍是蒸發市值名次（不連號）：表頭寫「市值名次」、列表上方一句說明；蒸發市值排時表頭「名次」、沒有說明
-    want_hd = ["市值名次" if key == "gdp" else "名次", "這一段", "占全球 GDP" if key == "gdp" else "蒸發市值", "跌幅"]
+    # 占全球 GDP 排時最左欄仍是蒸發市值名次（不連號）：表頭寫「蒸發市值名次」（2026-12-07：原本的「市值名次」容易讀成市值大小的名次）、列表上方一句說明；蒸發市值排時表頭「名次」、沒有說明
+    want_hd = ["蒸發市值名次" if key == "gdp" else "名次", "這一段", "占全球 GDP" if key == "gdp" else "蒸發市值", "跌幅"]
     want_cap = ["依占全球 GDP 由大到小排。最左欄仍是蒸發市值名次（和圖上直帶的編號相同），所以不連號。"] if key == "gdp" else []
     if rk.get("hd") != want_hd or rk.get("cap") != want_cap:
         f.append(f"{tag}：排行表頭／說明 {rk.get('hd')} {rk.get('cap')} ≠ {want_hd} {want_cap}")
@@ -991,8 +991,9 @@ def check_card(f, tag, d, p, exp):
         return
     if d["row"] != p["id"] or not d["afterRow"]:
         f.append(f"{tag}：小卡要緊接在被點的那一列下面")
-    if d["h4"] != f"第 {p['rank']} 名　{p['name']}":
-        f.append(f"{tag}：小卡標題 {d['h4']!r}")
+    # 2026-12-07：標題旁邊已經有「進行中」標籤，段名結尾的「（進行中）」不再寫一次（進行中的段：標題裡 0 個「進行中」、標籤 1 個，見下面）
+    if d["h4"] != f"第 {p['rank']} 名　" + re.sub(r"\s*（進行中）$", "", p["name"]) or "進行中" in d["h4"]:
+        f.append(f"{tag}：小卡標題 {d['h4']!r}（段名結尾的「（進行中）」不該再寫，旁邊有標籤）")
     got = [(t["l"], t["v"], t["s"]) for t in d["tiles"]]
     want = card_want(p)
     if got != want:
@@ -1019,7 +1020,7 @@ def check_card(f, tag, d, p, exp):
         f.append(f"{tag}：「在時間軸上看」鈕應{'有' if on_axis else '沒有'}")
     if not on_axis and "標不出來" not in (d["na"] or ""):
         f.append(f"{tag}：高點早於時間軸的段要說標不出來：{d['na']!r}")
-    if p["open"] and (not d["openNote"] or "之後都還會變" not in d["openNote"] or "進行中" not in d["tags"]):
+    if p["open"] and (not d["openNote"] or "之後都還會變" not in d["openNote"] or d["tags"].count("進行中") != 1):
         f.append(f"{tag}：進行中的段要常駐寫「之後都還會變」並標「進行中」：{d['openNote']!r} {d['tags']}")
 
 

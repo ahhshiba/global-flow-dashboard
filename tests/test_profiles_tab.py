@@ -14,6 +14,7 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_news_tab as T     # noqa: E402
 from limfold_js import with_lim     # noqa: E402
+from seefold_js import with_see     # noqa: E402
 
 HOOK = ('  window.PROF_EXTRA_SECTIONS = [{ id: "probe-x", title: "探針掛件", order: 5, render: function (host, ctx) {'
         ' var p = document.createElement("p"); p.className = "probe-x"; p.textContent = "掛件 " + ctx.key + " " + ctx.label; return p; } }];\n')
@@ -51,7 +52,8 @@ VIEWS = r"""
         top: pg.querySelectorAll("table.prof-top tbody tr").length, ev: pg.querySelectorAll(".prof-ev li").length,
         opt: pg.querySelectorAll("table.prof-opt").length, putWarn: pg.textContent.indexOf("PUT 不一定是看空，可能是避險") >= 0,
         lines: pg.querySelectorAll("svg.prof-lines path.prof-lc-line").length, lcharts: pg.querySelectorAll("svg.prof-lines").length,
-        see: pg.querySelectorAll(".prof-see-line").length, dec: pg.querySelectorAll("table.prof-dec tbody tr").length,
+        // 2026-12-07：「看到什麼」收在預設關閉的 details.prof-seefold；改成只數「收著、點開後看得到」的句子（改前：數 .prof-see-line 有幾個）
+        see: Array.prototype.filter.call(pg.querySelectorAll(".prof-see-line"), function (p) { return seeShown(p); }).length, dec: pg.querySelectorAll("table.prof-dec tbody tr").length,
         basis: pg.textContent.indexOf("未分類＝對不到代碼的公司") >= 0, nodata: !!pg.querySelector(".prof-nodata"),
         probe: (pg.querySelector(".probe-x") || {}).textContent || "" });
     });
@@ -85,7 +87,7 @@ T.PROBE = (T.PROBE.replace('"#news"', '"#profiles"')
            .replace('var tab = document.getElementById("tab-news");\n    var ready = tab && !tab.hidden && (tab.querySelector(".ne-event") || tab.querySelector(".ne-notes") || tab.querySelector(".empty:not(.loading)"));', READY)
            .replace("if (ready || Date.now() - t0 > 15000) setTimeout(finish, 300); else setTimeout(poll, 100);\n  }",
                     "if (ready || Date.now() - t0 > 20000) setTimeout(views, 300); else setTimeout(poll, 100);\n  }" + VIEWS))
-T.PROBE = with_lim(T.PROBE)
+T.PROBE = with_see(with_lim(T.PROBE))
 assert "tab-news" not in T.PROBE and "__profViews" in T.PROBE and "probe-x" in T.PROBE, "探針替換失敗（test_news_tab.py 的探針改過了？）"
 _judge = T.judge
 ORDER = ["一句話看懂", "投資習性（13F 美股多頭部位）", "產業比重逐年（13F 股票部位）", "比重變化：主動買賣 vs 股價漲跌", "常客標的", "最新一季持股", "探針掛件", "公開大事時間軸"]
