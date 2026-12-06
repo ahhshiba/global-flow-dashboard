@@ -838,16 +838,17 @@ def markdown(site):
 
 # ───────────────────────── 封閉自我測試（gfd/cot.py --selftest 會呼叫） ─────────────────────────
 
-def _fake_legacy_zip(recs, annual=False):
-    """合成舊口徑檔：recs＝[(代碼, ISO 日, oi, 非商業多, 非商業空)]。欄名照原始檔（含前面有空白的欄）。"""
+def _fake_legacy_zip(recs, annual=False, units=None):
+    """合成舊口徑檔：recs＝[(代碼, ISO 日, oi, 非商業多, 非商業空)]。欄名照原始檔（含前面有空白的欄）。
+    units＝{代碼: 合約單位欄的文字}：給了才多一欄「Contract Units」（原始檔在最後面幾欄；gfd/cot_usd.py 的自我測試用）。"""
     head = ["Market and Exchange Names", "As of Date in Form YYMMDD", "As of Date in Form YYYY-MM-DD", "CFTC Contract Market Code",
             "CFTC Market Code in Initials", "Open Interest (All)", "Noncommercial Positions-Long (All)", "Noncommercial Positions-Short (All)",
-            "Noncommercial Positions-Spreading (All)", " Total Reportable Positions-Long (All)"]
+            "Noncommercial Positions-Spreading (All)", " Total Reportable Positions-Long (All)"] + (["Contract Units"] if units is not None else [])
     buf = io.StringIO()
     w = csv.writer(buf, quoting=csv.QUOTE_NONNUMERIC)
     w.writerow(head)
     for c, d, oi, lo, sh in recs:
-        w.writerow([f"FAKE {c}", d[2:4] + d[5:7] + d[8:10], d, c, "X", f"{oi:>9}", lo, sh, 7, 1])
+        w.writerow([f"FAKE {c}", d[2:4] + d[5:7] + d[8:10], d, c, "X", f"{oi:>9}", lo, sh, 7, 1] + ([units.get(c, "")] if units is not None else []))
     b = io.BytesIO()
     with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("annual.txt" if annual else "FUT86_16.txt", buf.getvalue())

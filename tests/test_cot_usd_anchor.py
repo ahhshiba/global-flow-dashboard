@@ -24,6 +24,9 @@ gfd/cot_usd.py 的規模表或換算寫錯、site.json 跟著錯時，兩邊都�
   (c) 各市場金額的第一週、標的熱度表每一列的金額、債券拆成聯邦基金／美債期貨兩條。
   (d) 一份小 golden（不靠被測程式也不靠 site.json）：幾個日子「一口值多少美元」的已知合理值（例：2020-03-17 S&P 500 收 2,529.19 →
       E-mini 一口 126,459.5 美元），與最近一週每個標的一口的數量級。改了規則或價格快取壞掉時這裡會失敗。
+  (e) 限制說明（網站資料的 usd.caveats／usd.rules）裡寫死的事實，從原始檔與價格快取自己算一遍再對：羅素 2000 換交易所那幾週
+      「沒算進來的那一邊」有多少（例子裡的數字、其餘各週都不到 12 億美元、同時掛牌的月份）、外匯現貨匯率各幣別從哪個月起有、
+      2008-08-19 那一週留空的是外匯與股票。
 
 用法：python3 tests/test_cot_usd_anchor.py [--root 專案根目錄] [--require]（只讀檔，不連網，不寫任何檔案）
 結束碼：0 全部相符，或資料不在而跳過（乾淨 checkout 沒有 data/；會印出「跳過」與原因）；1 有不符；加 --require 時資料不在回 2。
@@ -211,7 +214,7 @@ def one_lot(code, day, px):
     if code == "209741":
         return times(100, "^NDX")
     if code == "239742":
-        return times(100 if day <= "2008-09-09" else 50, "^RUT")         # CME E-mini 羅素：2008 以前 100 美元，2017 回到 CME 後 50 美元
+        return times(100 if day <= "2008-09-16" else 50, "^RUT")         # CME E-mini 羅素：2008 以前 100 美元（原始檔最後一列 2008-09-16），2017-08 重新掛牌後 50 美元
     if code == "23977A":
         return times(100 if day < "2016-12-06" else 50, "^RUT")          # ICE 羅素 mini：2016-12 起 50 美元
     if code == "239741":
@@ -524,8 +527,9 @@ def main():
     lw = (site.get("long") or {}).get("weekly") or {}
     if "usd" in lw:
         print("大型投機客口徑（舊格式的非商業，1995 起）")
-        compare("long", "大型投機客口徑", SPEC, lambda iid: spec_raw, lw, SAMPLE_LONG_EXTRA)
+        _pos_s, _amt_s, tot_s = compare("long", "大型投機客口徑", SPEC, lambda iid: spec_raw, lw, SAMPLE_LONG_EXTRA)
     else:
+        tot_s = None
         ok(False, "網站資料沒有大型投機客口徑的金額")
 
     # (c) 標的熱度表：每一列最新一週的金額（原始方向）
@@ -553,6 +557,61 @@ def main():
         ok(v is not None and lo <= v <= hi, f"{iid} {latest}：一口 {v:,.0f} 美元（合理範圍 {lo:,.0f}～{hi:,.0f}）" if v is not None else f"{iid} {latest}：算不出來")
     eq = tot_h["equity"][latest]
     ok(eq is not None and abs(eq) < 1e12, "對沖基金口徑最近一週股票金額的絕對值小於 1 兆美元（期貨淨部位是幾百到上千億美元的量級，不是幾兆）")
+
+    # (e) 限制說明裡寫死的事實
+    print("(e) 限制說明裡的數字（從原始檔與價格快取重算）")
+    cav = site["usd"].get("caveats") or []
+    rules = site["usd"].get("rules") or []
+    note = next((t for t in cav if "羅素 2000 期貨換過" in t), "")
+    ok(sum(1 for t in cav if "羅素 2000 期貨換過" in t) == 1 and "2008-09-16" in note and "2017-09-12" in note and "2008-07～09、2017-08～2018-06" in note,
+       "限制說明有一句講羅素 2000 換交易所（2008-09-16、2017-09-12；同時掛牌 2008-07～09、2017-08～2018-06）")
+
+    def left_out(legs, raw):
+        """{部位日: 那一週沒算進來的羅素合約金額合計（美元）}：代碼在清單裡、那一天卻不在它的起訖區間內的列。"""
+        out = {}
+        for (code, day), net in raw.items():
+            if net is None or not any(c == code for c, _, _ in legs) or any(c == code and _within(day, a, b) for c, a, b in legs):
+                continue
+            v = one_lot(code, day, px)
+            if v is not None:
+                out[day] = out.get(day, 0.0) + net * v
+        return out
+
+    def signed(v):
+        return "{:+,.1f}".format(round(v / YI, 1))
+    lo_h = left_out(HEDGE["rty"], hedge_raw["fin"])
+    lo_s = left_out(SPEC["rty"], spec_raw)
+    for name, day, tot, lo in (("對沖基金口徑", "2017-09-12", tot_h, lo_h), ("大型投機客口徑", "2008-09-16", tot_s, lo_s), ("大型投機客口徑", "2017-09-12", tot_s, lo_s)):
+        t = (tot or {}).get("equity", {}).get(day)
+        if t is None or day not in lo:
+            ok(False, f"{name} {day}：算不出羅素 2000 換交易所那一週的例子")
+            continue
+        want = f"{day} 股票合計寫 {signed(t)}、都算進來約 {signed(t + lo[day])}"
+        ok(want in note, f"{name} {want}（沒算進來的那一邊 {lo[day] / YI:+.1f} 億美元）——限制說明裡是同樣的數字")
+    for name, lo, shown_days in (("對沖基金口徑", lo_h, {"2017-09-12"}), ("大型投機客口徑", lo_s, {"2008-09-16", "2017-09-12"})):
+        rest = {d: v for d, v in lo.items() if d not in shown_days}
+        if not rest:
+            ok(False, f"{name}：原始檔裡找不到羅素 2000 同時掛牌的週")
+            continue
+        worst = max(rest, key=lambda d: abs(rest[d]))
+        ok(abs(rest[worst]) < 12 * YI and "都不到 12 億美元" in note,
+           f"{name}：其餘同時掛牌的 {len(rest)} 週，沒算進來的那一邊最多 {abs(rest[worst]) / YI:.1f} 億美元（{worst}）——限制說明寫「都不到 12 億美元」")
+        days = sorted(lo)
+        ok(all("2008-07" <= d[:7] <= "2008-09" or "2017-08" <= d[:7] <= "2018-06" for d in days),
+           f"{name}：同時掛牌的 {len(days)} 週（{days[0]}～{days[-1]}）都落在 2008-07～09 與 2017-08～2018-06")
+    by_month = {}
+    for zh, sym in (("歐元", "EURUSD=X"), ("日圓", "JPY=X"), ("英鎊", "GBPUSD=X"), ("瑞郎", "CHF=X"), ("澳幣", "AUDUSD=X"), ("加幣", "CAD=X"), ("墨西哥披索", "MXN=X")):
+        if sym in px.s:
+            by_month.setdefault(px.s[sym][0][0][:7], []).append(zh)
+    want = "外匯現貨匯率各幣別起點不同（" + "、".join("／".join(by_month[m]) + " " + m for m in sorted(by_month)) + " 起）"
+    ok(len(by_month) > 0 and any(want in t for t in cav), f"限制說明裡的「{want}」＝價格快取裡每個匯率實際的第一個收盤")
+    day = "2008-08-19"
+    empty = {}
+    for tag, tot in (("對沖基金口徑", tot_h), ("大型投機客口徑", tot_s)):          # 用這支自己重算的合計（和網站資料逐週相符已在 (b) 對過）
+        if tot and day in tot["fx"]:
+            empty[tag] = sorted(mk for mk, _mn, _ids in GROUPS if tot[mk][day] is None)
+    ok(len(empty) == 2 and all(v == ["equity", "fx"] for v in empty.values()) and any("2008-08-19" in t and "外匯與股票（日經要換匯）留空" in t for t in rules),
+       f"2008-08-19 那一週兩個口徑留空的都是外匯與股票（債券、商品有金額），規則說明也這樣寫（{empty}）")
 
     print(("全部相符" if not fails else f"有 {len(fails)} 項不符") + f"（{site_p}）")
     return 1 if fails else 0
