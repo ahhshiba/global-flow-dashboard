@@ -10,6 +10,9 @@
 載入兩次（空的 localStorage、存過 yaxis＝usd）：沒有「金額」那顆鈕、退回 z、不報錯。
 2026-12-07（小瑕疵收尾）：圖上的字不壓線（全部狀態掃一遍）、債券線在這張卡用較深的綠、聯邦基金括號不斷行、手機合約表直排、標的熱度表多「金額」欄、
 手機縱軸鈕「金額（億美元）」…（細目見 tests/cot_chart_js.py 檔頭）。
+2026-12-07（規格 HS1「高中生看得懂」）：預設看法改四張小圖（新鍵 gfd:cot:look；舊鍵 gfd:cot:view／gfd:cot:mode 被忽略）、問句標題、每張小圖一句結論、
+0 線上下塗賭漲／賭跌色、聯準會色帶預設關（新鍵 gfd:cot:fed）、縱軸／口徑／事件／升降息收進預設關閉的「進階」；其他卡的長表、限制、統計細節收進
+details.plain-adv（這裡的限制框檢查允許外層是它）。共用元件與原則 2／3／4 的檢查在 tests/test_plain_cot.py。
 2026-11-26（規格 G）：危機／修正分開（1995 起 16 段：危機 3、修正 13）、表格上方「不是價格漲跌」（2026-12-05 起收在限制點開處）、每格「起點 → 終點」＋標籤、同窗價格、
 危機三段並排、2008 段內分期（雷曼／QE1 事件線）、口徑切換（對沖基金 2006 起／大型投機客 1995 起）與重疊期相關、平時走向卡（逐年圖 4 條線＋「看到什麼」、逐年表、6 組環境、輪動表）。
 2026-11-25（規格 F）：危機段 10 段都有折線圖（四市場＋S&P 500 副圖、三條直線）、4～6 句常駐敘述、跨危機總結點狀圖、滑過有值、淨部位／z 切換。探針沿用 tests/test_news_tab.py。
@@ -52,12 +55,12 @@ T.PROBE = (T.PROBE.replace('"#news"', '"#cot"')
                     "segCharts: tab ? Array.prototype.filter.call(tab.querySelectorAll('.cot-seg'), function (s) { return s.querySelector('svg.cot-seg-chart path.cot-seg-spx') && s.querySelectorAll('svg.cot-seg-chart path.cot-seg-line').length >= 3; }).length : 0, "
                     "segVl: tab ? Array.prototype.map.call(tab.querySelectorAll('.cot-seg'), function (s) { return s.querySelectorAll('.cot-vl').length + '/' + s.querySelectorAll('.cot-vlab').length; }) : [], "
                     "segStory: tab ? Array.prototype.map.call(tab.querySelectorAll('.cot-seg'), function (s) { var li = s.querySelectorAll('ol.cot-story > li'); return li.length + (li.length && li[li.length - 1].textContent.indexOf('不代表因果') >= 0 ? 'c' : ''); }) : [], "
-                    "storyHidden: tab ? Array.prototype.some.call(tab.querySelectorAll('ol.cot-story'), function (o) { return !!o.closest('details') || !o.getClientRects().length; }) : true, "
+                    "storyHidden: tab ? Array.prototype.some.call(tab.querySelectorAll('ol.cot-story'), function (o) { return !!o.closest('details:not(.plain-adv)') || !o.getClientRects().length; }) : true, "   # 2026-12-07 規格 HS1：收在「進階」（details.plain-adv），views() 已打開；改前 closest('details')
                     "sumDots: tab ? tab.querySelectorAll('.cot-sum-chart .cot-dot').length : 0, "
-                    "sumText: tab ? Array.prototype.filter.call(tab.querySelectorAll('.cot-cr-sum li'), function (l) { return !l.closest('details') && l.getClientRects().length; }).length : 0, "
+                    "sumText: tab ? Array.prototype.filter.call(tab.querySelectorAll('.cot-cr-sum li'), function (l) { return !l.closest('details:not(.plain-adv)') && l.getClientRects().length; }).length : 0, "
                     "sumSample: !!(tab && tab.querySelector('.cot-cr-sum') && tab.querySelector('.cot-cr-sum').textContent.indexOf('樣本只有') >= 0), "
                     "hover: window.__cotHover || '', crViews: window.__cotCrViews || [], "
-                    "tableNote: !!(tab && Array.prototype.some.call(tab.querySelectorAll('.ces-warn'), function (e) { return e.textContent.indexOf('不是價格漲跌') >= 0 && limShown(e); })), "   # 2026-12-05：同上
+                    "tableNote: !!(tab && Array.prototype.some.call(tab.querySelectorAll('.ces-warn'), function (e) { return e.textContent.indexOf('不是價格漲跌') >= 0 && limShownIn(e, '.plain-adv'); })), "   # 2026-12-05：同上
                     "crGroups: tab ? Array.prototype.map.call(tab.querySelectorAll('table.cot-crisis-t'), function (t) { return t.querySelectorAll('tbody tr.cot-cr-main').length; }) : [], "
                     "abCells: tab ? Array.prototype.filter.call(tab.querySelectorAll('table.cot-crisis-t td .cot-ab'), function (e) { return e.textContent.indexOf('→') > 0 && e.nextElementSibling && /空單回補|多單減碼|加碼做多|加碼放空|由淨空轉淨多|由淨多轉淨空|幾乎不變/.test(e.nextElementSibling.textContent); }).length : 0, "
                     "pxLines: tab ? Array.prototype.filter.call(tab.querySelectorAll('table.cot-crisis-t tr.cot-cr-text'), function (r) { return r.textContent.indexOf('同一窗的價格') >= 0 && r.textContent.indexOf('黃金') >= 0; }).length : 0, "
@@ -70,9 +73,10 @@ T.PROBE = (T.PROBE.replace('"#news"', '"#cot"')
                     "yearRows: tab ? tab.querySelectorAll('table.cot-years tbody tr').length : 0, "
                     "groupRows: tab ? tab.querySelectorAll('table.cot-groups tbody tr').length : 0, "
                     "rotRows: tab ? tab.querySelectorAll('table.cot-rot tbody tr').length : 0, "
-                    "seen: tab ? Array.prototype.filter.call(tab.querySelectorAll('.cot-seen'), function (e) { return !e.closest('details') && e.getClientRects().length; }).length : 0, "
+                    "seen: tab ? Array.prototype.filter.call(tab.querySelectorAll('.cot-seen'), function (e) { return !e.closest('details:not(.plain-adv)') && e.getClientRects().length; }).length : 0, "
+                    "advClosed0: window.__advClosed0 || [], advNow: tab ? tab.querySelectorAll('details.plain-adv').length : 0, "
                     "normalFirst: (function () { var c = tab ? Array.prototype.map.call(tab.querySelectorAll('.card'), function (x) { var t = x.querySelector('h2,h3'); return t ? t.textContent : ''; }) : []; "
-                    "  var a = c.findIndex(function (t) { return t.indexOf('平時走向') >= 0; }), b = c.findIndex(function (t) { return t.indexOf('危機與修正') >= 0; }); return a >= 0 && b > a; })(), "
+                    "  var a = c.findIndex(function (t) { return t.indexOf('沒有股災的平常日子') >= 0; }), b = c.findIndex(function (t) { return t.indexOf('股市大跌的時候') >= 0; }); return a >= 0 && b > a; })(), "
                     "overlap: !!(tab && tab.textContent.indexOf('兩個口徑在重疊期') >= 0)")
            .replace('tab.querySelectorAll(".ne-event").length', 'tab.querySelectorAll(".cot-chart").length')
            .replace('!!tab.querySelector(".ne-notes")', '!!tab.querySelector(".cot-limits")')
@@ -82,6 +86,7 @@ T.PROBE = (T.PROBE.replace('"#news"', '"#cot"')
                     + CY.COT_Y +
                     "  function views() {\n"
                     "    var tab = document.getElementById('tab-cot');\n"
+                    "    if (tab) Array.prototype.forEach.call(tab.querySelectorAll('details.plain-adv'), function (d) { d.open = true; });\n"   # 規格 HS1：進階預設關（cotY 開頭記在 __advClosed0），打開後照舊查裡面的內容
                     "    window.__cotCrViews = [];\n"
                     "    var crc = tab ? Array.prototype.slice.call(tab.querySelectorAll('.cot-cr-chips .chip')) : [];\n"
                     "    crc.slice().reverse().concat(crc).forEach(function (c) { c.click(); var s = tab.querySelectorAll('.cot-seg-chart'); window.__cotCrViews.push(c.textContent + ':' + s.length + ':' + (s.length ? s[s.length - 1].getAttribute('aria-label') : 'none')); });\n"
@@ -115,7 +120,10 @@ def judge(res):
     if not st or any(not (x.endswith("c") and 4 <= int(x[:-1]) <= 6) for x in st):
         f.append(f"危機段敘述應每段 4～6 句、最後一句常駐「不代表因果」：{st}")
     if res.get("storyHidden"):
-        f.append("危機段敘述被收進點開或看不到（要常駐）")
+        f.append("危機段敘述看不到（規格 HS1 起收在危機卡的「進階」裡，點開要看得到；不能再多包一層點開）")
+    ac = res.get("advClosed0") or []
+    if len(ac) < 6 or any(o for _, o in ac) or any(len(t) < 8 or not t.startswith("進階：") for t, _ in ac):
+        f.append(f"「進階」點開處應每張卡都有（≥ 6 個）、預設全部關著、摘要是「進階：…」的完整句子：{ac}")
     if res.get("sumDots", 0) < 30 or res.get("sumText", 0) < 3 or not res.get("sumSample2"):
         f.append(f"跨危機總結：點 {res.get('sumDots')} 個、常駐文字 {res.get('sumText')} 句、寫明樣本數 {res.get('sumSample')}")
     hv = res.get("hover") or ""
@@ -141,7 +149,7 @@ def judge(res):
         f.append(f"平時走向：逐年圖 {res.get('yearPaths')} 條、逐年表 {res.get('yearRows')} 列、環境 {res.get('groupRows')} 組、輪動 {res.get('rotRows')} 列")
     # 2026-12-06：合成線卡的「兩個口徑不是同一群人」那段收進「這張圖怎麼讀」（cot_chart_js.check_all 查），常駐的「看到什麼」剩平時走向卡的 2 處
     if res.get("seen", 0) != 2 or not res.get("normalFirst") or not res.get("overlap"):
-        f.append(f"「看到什麼」常駐 {res.get('seen')} 處（應 2）、平時走向在危機卡之前 {res.get('normalFirst')}、口徑相關句 {res.get('overlap')}")
+        f.append(f"「看到什麼」{res.get('seen')} 處（應 2，規格 HS1 起在平時走向卡的進階裡）、平時走向在危機卡之前 {res.get('normalFirst')}、口徑相關句 {res.get('overlap')}")
     return f
 
 
@@ -224,7 +232,7 @@ def main():
                     # 重新載入：把這一次跑完的 localStorage（最後：綜整・金額・只看債券・事件開；中途：分開・占比）原樣種回去；
                     # 第三次只種舊鍵 gfd:cot:mode＝占比（擁有者的瀏覽器存過）：要被忽略，看到的是預設的金額
                     for tag2, label, seed in (("a", "重載 綜整＋金額＋債券", (R.get("fin") or {}).get("store")), ("b", "重載 分開＋占比", R.get("storeSplit")),
-                                              ("c", "重載 只有舊鍵 cot:mode＝占比（要被忽略）", {"gfd:cot:mode": '"pos"'})):
+                                              ("c", "重載 只有舊鍵 cot:mode＝占比、cot:view＝綜整（都要被忽略）", {"gfd:cot:mode": '"pos"', "gfd:cot:view": '"all"'})):
                         if not seed:
                             f.append(f"{label}：第一次沒有留下 localStorage，無法驗證")
                             continue

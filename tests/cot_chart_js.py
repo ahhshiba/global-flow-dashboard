@@ -11,6 +11,11 @@ tests/test_cot_tab.py 用：COT_Y 是放進探針的一段 JS（function cotY，
 另外三次「重新載入」：把第一次跑完時 localStorage 裡的 gfd:cot:* 原樣種回去再開一次頁面，看它記不記得看法、縱軸（新鍵 gfd:cot:yaxis）、只看哪個市場、事件開關；
 以及只種舊鍵 gfd:cot:mode（擁有者的瀏覽器存過「占比」）→ 要被忽略，看到的仍是金額。check_nousd()：資料沒有金額鍵的副本 → 沒有「金額」那顆鈕、退回 z、不報錯。
 
+2026-12-07 規格 HS1：預設改成「四張小圖・金額・對沖基金口徑・全期・聯準會色帶關」，順序 股票→債券→外匯→商品；看法記在新鍵 gfd:cot:look（舊鍵 gfd:cot:view 不再讀），
+聯準會色帶記在 gfd:cot:fed。探針先拍預設（四張小圖）、記下「進階」預設關著再打開它，然後按「疊成一張」，從上面那串原本的操作開始（上面的「預設」從此指疊成一張那張）。
+另加：每張小圖標題列一句結論逐字對資料（含 13 週前比較、null 不寫）、0 線上下塗色在正確一側、「0＝賭漲賭跌一樣多」只在第一張、右上角「這張最大約 ±N 億美元」、
+橫軸「年份」、聯準會色帶開／關兩張快照。用詞全部改白話（賭漲／賭跌），比對的字串跟著改。
+
 快照比對（每一張）：幾張圖、每張幾條線、線是哪個市場與顏色；每條線逐點的 x＝那一週的日期、y＝那一週的值（用 svg 上標的座標換算）；
 Y 範圍四張圖相同、包住資料而且不多留；刻度文字＝格式化的刻度值、格線在刻度值的位置、0 那條線比別的粗並寫著「0＝平常／0＝多空相等」；
 灰色直帶數＝期間內的段數、左右邊＝段前 4 週／段內低點；編號 1…N 在直帶正上方；聯準會色帶；年份刻度；事件圓點；標題列的最新值與白話；
@@ -37,24 +42,33 @@ import pathlib
 import re
 from decimal import ROUND_HALF_UP, Decimal
 
-UP = {"fx": "往上＝做多外幣（做空美元）", "bond": "往上＝做多美債（賭殖利率跌）", "equity": "往上＝做多股票", "commodity": "往上＝做多商品"}      # 規格寫死的四句
+# 2026-12-07（規格 HS1，高中生看得懂）：白話改寫——標題列的方向短句、0 線標籤、方向字、兩軸名稱、切換鈕的字都換了；預設看法改成「四張小圖」。
+# 改前：UP＝「往上＝做多外幣（做空美元）」…、ZERO＝「0＝多空金額相等／0＝平常／0＝多空相等」、ARROW＝「↑ 淨多單」…、YNAME＝「淨部位金額（億美元）」…、XNAME＝「時間（年）」
+UP = {"fx": "↑賭美元跌（外幣漲）／↓賭美元漲（外幣跌）", "bond": "↑賭債券漲（利率跌）／↓賭債券跌（利率漲）", "equity": "↑賭股票漲／↓賭股票跌", "commodity": "↑賭商品漲／↓賭商品跌"}      # 規格寫死的四句
+BET = {"fx": ["賭美元跌（外幣漲）", "賭美元漲（外幣跌）"], "bond": ["賭債券漲", "賭債券跌"], "equity": ["賭漲", "賭跌"], "commodity": ["賭漲", "賭跌"]}      # 一句結論與白話裡的方向詞
+ORDER = ["equity", "bond", "fx", "commodity"]          # 規格 HS1：四個市場的順序（股票→債券→外匯→商品）
+TITLE = "大戶在四個市場是賭漲還是賭跌？賭多大？"
+SUB = "線在 0 上面＝賭漲的錢比較多；在 0 下面＝賭跌的錢比較多。離 0 越遠，賭得越大。"
+KEEP_CMP = "四個市場的金額不能互相比大小，只能各自和過去比。"
+USD_NOTE = "金額＝淨口數 × 一口的合約規模 × 當時價格，是這些合約代表的總值（名目金額），不是保證金，也不是流進流出的錢。債券用面額。各市場金額只適合自己和自己的過去比。"
 COLOR = {"fx": "var(--s1)", "bond": "var(--cot-bond, var(--s3))", "equity": "var(--s2)", "commodity": "var(--s7)"}                         # 23-cot.js 的 COT_LINE_COLOR（債券：這張卡自己的綠）
 LINE_MIN, BOND_LIGHT_MIN = 3.0, 3.5     # 線對卡片底色的最低對比；亮色主題的債券線（2026-12-07 起這張卡改用較深的綠，不再靠加粗）
-ZERO = {"usd": "0＝多空金額相等", "z": "0＝平常", "pos": "0＝多空相等"}
-ARROW = {"usd": ["↑ 淨多單", "↓ 淨空單"], "z": ["↑ 比平常偏多", "↓ 比平常偏空"], "pos": ["↑ 淨多單", "↓ 淨空單"]}
-YNAME = {"usd": "淨部位金額（億美元）", "z": "和自己平常比（z 分數）", "pos": "淨部位占未平倉（%）"}       # 規格 W 寫死的縱軸名稱
-YSHORT = {"usd": "金額（億美元）", "z": "z 分數", "pos": "占未平倉（%）"}                                # 分開看的小圖放不下整句，用短的
-XNAME = "時間（年）"
+ZERO = {"usd": "0＝賭漲賭跌一樣多", "z": "0＝和平常一樣", "pos": "0＝賭漲賭跌一樣多"}
+ARROW = {"usd": ["↑ 賭漲的多", "↓ 賭跌的多"], "z": ["↑ 比平常偏賭漲", "↓ 比平常偏賭跌"], "pos": ["↑ 賭漲的多", "↓ 賭跌的多"]}
+YNAME = {"usd": "賭漲減賭跌（億美元）", "z": "和自己平常比（z 分數）", "pos": "占全部合約的比例（%）"}       # 縱軸名稱（規格 HS1）
+YSHORT = {"usd": "賭漲減賭跌（億美元）", "z": "和平常比", "pos": "占全部合約（%）"}                         # 分開看的小圖放不下整句，用短的
+XNAME = "年份"
 AXIS_UNIT = {"usd": "億美元", "z": "z 分數", "pos": "%"}
 BOND_USD, FF_USD = "債券（美債期貨）", "聯邦基金期貨另計"
-MODE_BTN = {"usd": "金額（億美元）", "z": "和自己平常比（z 分數）", "pos": "淨部位占未平倉（%）"}
-MODE_BTN_NARROW = {"usd": "金額（億美元）", "z": "和自己平常比", "pos": "淨部位占未平倉"}       # 手機（≤560px）：括號裡的補充不顯示，只有金額帶單位
+MODE_BTN = {"usd": "金額（億美元）", "z": "和自己平常比（z 分數）", "pos": "占全部合約的比例（%）"}
+MODE_BTN_NARROW = {"usd": "金額（億美元）", "z": "和自己平常比", "pos": "占全部合約的比例"}       # 手機（≤560px）：括號裡的補充不顯示，只有金額帶單位
 PAD_FREE = 2.5                 # 「這個位置放不放得下字」：頁面在字框四周留 2px，這裡多留一點，才不會把頁面認定放不下的位置當成放得下
 
 
 def ctl(usd_ok=True):
+    """切換鈕（規格 HS1）：預設看得到的只有「期間」「看法」兩組；「縱軸」「統計哪一群人」在預設關閉的「進階」裡（探針量之前先把進階打開）。"""
     modes = [MODE_BTN[k] for k in ("usd", "z", "pos") if usd_ok or k != "usd"]
-    return ["看法:綜整（一張圖）|分開（四張小圖）", "縱軸:" + "|".join(modes), "期間:全期|10 年|5 年", "口徑:對沖基金口徑（2006 起）|大型投機客口徑（1995 起）"]
+    return ["期間:全期|10 年|5 年", "看法:四張小圖|疊成一張", "縱軸:" + "|".join(modes), "統計哪一群人:對沖基金（2006 起）|大型投機客（1995 起）"]
 
 
 def ctl_shown(usd_ok=True, narrow=False):
@@ -62,7 +76,7 @@ def ctl_shown(usd_ok=True, narrow=False):
     if not narrow:
         return [x.replace(" ", "") for x in ctl(usd_ok)]
     modes = [MODE_BTN_NARROW[k] for k in ("usd", "z", "pos") if usd_ok or k != "usd"]
-    return ["看法:綜整|分開", "縱軸:" + "|".join(modes), "期間:全期|10年|5年", "口徑:對沖基金口徑|大型投機客口徑"]
+    return ["期間:全期|10年|5年", "看法:四張小圖|疊成一張", "縱軸:" + "|".join(modes), "統計哪一群人:對沖基金|大型投機客"]
 
 
 def seg_in_box(x1, y1, x2, y2, b):
@@ -129,11 +143,11 @@ def strip_usd(S):
     return S2
 
 
-HINT = "點圖上方的編號或灰色直帶，看那一段的說明和當週四個市場的數字。"
+HINT = "點圖上方的編號或灰色直帶，看那一次大跌的說明和當週四個市場的數字。"
 OLD_SUB = "每條線＝一個市場內各標的的平均；z 分數 0＝和自己過去 3 年平均一樣，+1＝比平常多做多一個標準差。灰底＝危機段（段前 4 週到段內低點），底下色帶＝聯準會升／降息循環，點上排標記看說明。"
 OV_HEAD = "兩個口徑：大型投機客（CFTC 舊口徑「非商業」，1995 起）和對沖基金（Leveraged Funds／Managed Money，2006 起）不是同一群人，兩條線並存、沒有接在一起。"
 BMIN, FMIN = 2.5, 2.0          # 直帶、聯準會色帶最窄的寬度（px）
-PH = {("all", False): 300, ("all", True): 220, ("split", False): 110, ("split", True): 90}       # 圖高：桌機／手機（寬 < 560）
+PH = {("all", False): 300, ("all", True): 220, ("split", False): 130, ("split", True): 120}       # 圖高：桌機／手機（寬 < 560）；規格 HS1 起四張小圖是預設，加高
 TOL = 0.011                    # 座標寫到小數兩位
 
 COT_Y = r"""
@@ -141,6 +155,8 @@ COT_Y = r"""
     var CFG = __COT_CFG__;
     var tab = document.getElementById("tab-cot"), host = tab && tab.querySelector(".cot-plot"), card = host && host.closest(".card");
     var R = window.__cotY = { ok: false, persist: !!CFG.persist };
+    // 規格 HS1：整個分頁的「進階」點開處（details.plain-adv）預設都關著——先記下來（test_cot_tab.py 的 views() 之後會全部打開再查裡面的內容）
+    window.__advClosed0 = tab ? Array.prototype.map.call(tab.querySelectorAll("details.plain-adv"), function (d) { return [d.firstElementChild ? d.firstElementChild.textContent : "", d.open]; }) : [];
     function q(s, r) { return (r || card).querySelector(s); }
     function qa(s, r) { return Array.prototype.slice.call((r || card).querySelectorAll(s)); }
     function txt(e) { return e ? e.textContent : null; }
@@ -152,10 +168,15 @@ COT_Y = r"""
     // 一段字排成幾行（Range 的各個字框有幾個不同的上緣）
     function lines(e) { if (!e || !e.textContent) return 0; var r = document.createRange(); r.selectNodeContents(e); var tops = []; Array.prototype.forEach.call(r.getClientRects(), function (b) { if (b.width > 0 && !tops.some(function (t) { return Math.abs(t - b.top) < 3; })) tops.push(b.top); }); return tops.length; }
     function bgc(e) { return e ? getComputedStyle(e).backgroundColor : null; }
-    function cells() { return qa(".cot-cell").map(function (c) { var sw = q(".cot-sw", c), x = q(".cot-cell-x", c), g = q(".cot-cell-gap", c), xb = q(".cot-cell-xbig", c); return { m: c.dataset.m,
+    // 規格 HS1：聯邦基金另計收在標題列預設關閉的點開處（details.cot-ff）——量的時候暫時打開（量排成幾行），量完照原樣關回去
+    function cells() { return qa(".cot-cell").map(function (c) { var sw = q(".cot-sw", c), x = q(".cot-cell-x", c), g = q(".cot-cell-gap", c), xb = q(".cot-cell-xbig", c), ff = q("details.cot-ff", c);
+      var ffOpen = ff ? ff.open : null; if (ff) ff.open = true;
+      var o = { m: c.dataset.m,
       xbig: xb && shown(xb) ? xb.textContent : null, xbigLines: xb && shown(xb) ? lines(xb) : 0, swc: bgc(sw), nm: txt(q(".cot-cell-nm", c)), up: txt(q(".cot-cell-up", c)), d: txt(q(".cot-cell-d", c)),
       v: txt(q(".cot-cell-v", c)), big: txt(q(".cot-cell-big", c)), w: txt(q(".cot-cell-w", c)), x: x && shown(x) ? x.textContent : null, gap: g && shown(g) ? g.textContent : null,
-      sw: sw ? sw.style.background : "", inPanel: !!c.closest(".cot-panel"), vis: c.getClientRects().length > 0 }; }); }
+      say: txt(q(".cot-cell-say", c)), scale: txt(q(".cot-cell-scale", c)), ff: ff ? [txt(ff.firstElementChild), ffOpen, !!(x && ff.contains(x))] : null,
+      sw: sw ? sw.style.background : "", inPanel: !!c.closest(".cot-panel"), vis: c.getClientRects().length > 0 };
+      if (ff) ff.open = ffOpen; return o; }); }
     function crossOf(s) { var l = q("line.cot-x", s); return { vis: l.getAttribute("visibility"), x: num(l, "x1"),
       dots: qa("circle.cot-dot", s).map(function (c) { return { vis: c.getAttribute("visibility"), cx: num(c, "cx"), cy: num(c, "cy") }; }) }; }
     function state() { return { when: txt(q(".cot-when")), cells: cells(), cross: svgs().map(crossOf) }; }
@@ -166,8 +187,11 @@ COT_Y = r"""
     // 在可以自己橫捲的容器裡（例：「這張圖怎麼讀」裡的表格外框；關著的 details 內容在 Chrome 仍有版面）
     function inScroll(e) { for (var p = e.parentElement; p && p !== card; p = p.parentElement) { var ox = getComputedStyle(p).overflowX; if (ox === "auto" || ox === "scroll" || ox === "hidden") return true; } return false; }
     function snap() {
-      var w = q(".cot-wrap"), evb = q(".cot-ev-toggle"), mn = q(".cot-money-note");
-      var o = { view: w.dataset.view, mode: w.dataset.mode, basis: w.dataset.basis, solo: w.dataset.solo, i0: +w.dataset.i0, n: +w.dataset.n, iw: window.innerWidth,
+      var w = q(".cot-wrap"), evb = q(".cot-ev-toggle"), mn = q(".cot-money-note"), fdb = q(".cot-fed-toggle");
+      var o = { view: w.dataset.view, mode: w.dataset.mode, basis: w.dataset.basis, solo: w.dataset.solo, i0: +w.dataset.i0, n: +w.dataset.n, iw: window.innerWidth, fed: w.dataset.fed,
+        fedBtn: fdb ? [fdb.textContent, fdb.getAttribute("aria-pressed"), !!fdb.closest("details.cot-adv")] : null, evInAdv: evb ? !!evb.closest("details.cot-adv") : null,
+        soloInAdv: qa(".cot-solo").every(function (e) { return !!e.closest("details.cot-adv"); }),
+        advCtl: qa("details.cot-adv .cot-ctl .chips").map(function (g) { return g.getAttribute("aria-label"); }),
         pressed: qa(".cot-ctl .chip[aria-pressed=true]").map(function (b) { return b.dataset.g + "=" + b.dataset.k; }).sort(),
         ctl: qa(".cot-ctl .chips").map(function (g) { return g.getAttribute("aria-label") + ":" + qa(".chip", g).map(txt).join("|"); }),
         soloBtns: qa(".cot-solo .chip").map(function (b) { var sw = q(".cot-sw", b); return [b.dataset.m, b.textContent, b.getAttribute("aria-pressed"), sw ? sw.style.background : ""]; }),
@@ -178,7 +202,7 @@ COT_Y = r"""
         when: txt(q(".cot-when")), axis: txt(q(".cot-axis-t")), axisX: txt(q(".cot-axis-x")), gapAll: txt(q(".cot-gap-all")), cap: txt(q(".cot-cap-t")), evBtn: evb ? [evb.textContent, evb.getAttribute("aria-pressed")] : null,
         cells: cells(), legend: qa(".cot-key > span").map(txt), legendZero: txt(q(".cot-key > .cot-key-zero")), info: txt(q(".tw-info")), store: stored(),
         note: mn ? { t: mn.textContent, vis: shown(mn), inDetails: !!mn.closest("details"), lim: mn.matches(CFG.limSel) || !!mn.closest(CFG.limSel) || !!mn.querySelector(CFG.limSel),
-          afterStack: mn.previousElementSibling === q(".cot-stack"), c: contrast(mn, "color"), right: mn.getBoundingClientRect().right } : null,
+          afterStack: mn.previousElementSibling === q(".cot-cap") && q(".cot-cap").previousElementSibling === q(".cot-stack"), keep: mn.classList.contains("plain-keep"), c: contrast(mn, "color"), right: mn.getBoundingClientRect().right } : null,
         notes: qa(".cot-money-note").length,
         panels: qa(".cot-stack > .cot-panel").map(function (p) { return [p.dataset.m, !!(p.firstElementChild && p.firstElementChild.classList.contains("cot-cell")), !!q("svg.cot-mp", p)]; }),
         over: qa("*").filter(function (e) { var r = e.getBoundingClientRect(); return r.width && r.right > window.innerWidth + 1 && !inScroll(e); }).map(function (e) { return e.tagName + "." + (e.getAttribute("class") || ""); }).slice(0, 5),
@@ -206,7 +230,11 @@ COT_Y = r"""
           fed: qa("rect.cot-fed", s).map(function (b) { return { dir: b.classList.contains("cot-fed-up") ? "up" : b.classList.contains("cot-fed-down") ? "down" : "?", x: num(b, "x"), w: num(b, "width") }; }),
           fedT: qa("text.cot-fed-t", s).map(txt),
           years: qa("text.cot-yr", s).map(function (t) { return [+t.textContent, num(t, "x")]; }),
-          marks: qa(".cot-segmark", s).map(function (g) { return { id: g.dataset.id, k: g.dataset.k, t: txt(g.querySelector("text")), x: num(g.querySelector("circle"), "cx"), on: g.getAttribute("aria-pressed"), role: g.getAttribute("role"), tab: g.getAttribute("tabindex") }; }),
+          marks: qa(".cot-segmark", s).map(function (g) { var lb = g.querySelector("text.cot-bandlab"); return { id: g.dataset.id, k: g.dataset.k, t: txt(g.querySelector("text")), x: num(g.querySelector("circle"), "cx"), on: g.getAttribute("aria-pressed"), role: g.getAttribute("role"), tab: g.getAttribute("tabindex"),
+            lab: lb ? lb.textContent : null, labR: lb ? rel(lb, s) : null, cr: rel(g.querySelector("circle"), s) }; }),
+          // 規格 HS1：一張圖一條線時 0 線上下塗色（上＝賭漲色、下＝賭跌色）
+          fills: qa("path.cot-fill", s).map(function (p) { var cs = getComputedStyle(p); return { up: p.classList.contains("cot-fill-up"), dn: p.classList.contains("cot-fill-dn"), m: p.dataset.m, d: p.getAttribute("d"),
+            y0: num(p, "data-y0"), y1: num(p, "data-y1"), clip: p.getAttribute("clip-path"), fill: cs.fill, op: parseFloat(cs.opacity), pe: cs.pointerEvents }; }),
           evs: qa(".cot-mark", s).map(function (g) { return { id: g.dataset.id, x: num(g.querySelector("circle"), "cx"), on: g.getAttribute("aria-pressed") }; }),
           orphan: qa("text", s).filter(function (t) { return /^(事件|段)$/.test(t.textContent.trim()); }).length,
           cross: crossOf(s) };
@@ -280,9 +308,14 @@ COT_Y = r"""
     }
     function run() {
       R.title = txt(q("h3")); R.sub = txt(q(".card-sub")); R.note = txt(q(":scope > .note"));
+      // 「進階」：預設關著、摘要是一句完整的話；裡面有縱軸、統計哪一群人、事件、升降息（只看一個市場在疊成一張時才有）。之後的量測都在打開的狀態下做
+      var adv = q("details.cot-adv");
+      R.adv0 = adv ? { open: adv.open, summary: txt(adv.firstElementChild), cls: adv.className } : null;
+      if (adv) adv.open = true;
       R.s3 = (function () { var e = document.createElement("i"); e.style.color = "var(--s3)"; card.appendChild(e); var c = getComputedStyle(e).color; card.removeChild(e); return c; })();
       R.tsize = {}; CFG.sizeTexts.forEach(function (x) { R.tsize[x[1]] = textSize(x[0], x[1]); });
       R.init = snap();
+      R.initHint = txt(q(".tw-info"));
       var how = q("details.cot-how");
       R.how = { exists: !!how };
       if (how) {
@@ -328,6 +361,9 @@ COT_Y = r"""
         var el = cotHeat(S2); return ids.map(function (id) { return txt(el.querySelector('tr[data-id="' + id + '"] td.cot-heat-usd')); }); })() : null;
       R.outside = (function () { var c = card.cloneNode(true); Array.prototype.forEach.call(c.querySelectorAll("details"), function (d) { d.remove(); }); return c.textContent; })();
       if (CFG.persist) return;
+      // 預設是四張小圖；底下原本的整套操作從「疊成一張」開始（規格 HS1 之前的預設）
+      press("view", "all");
+      R.initAll = snap();
       // 金額的格式（真實資料裡沒有「顯示出來剛好是 0.0」的週，直接拿幾個數字問頁面上的格式化函式；23-cot.js 的函式是全域的）
       R.fmt = typeof cotValText === "function" && typeof cotWord === "function" && typeof cotUsdBig === "function"
         ? CFG.fmtVals.map(function (v) { return [cotValText(v, "usd"), cotUsdBig(v), cotWord(v, "usd", false)]; }) : null;
@@ -371,6 +407,11 @@ COT_Y = r"""
       click(q(".cot-ev-toggle"));
       R.evOff = snap();
       click(q(".cot-ev-toggle"));
+      // 升息／降息色帶（進階裡的開關，預設關）：打開畫在最下面那張圖、圖例多兩格；關掉就不畫
+      click(q(".cot-fed-toggle"));
+      R.fedOn = snap();
+      click(q(".cot-fed-toggle"));
+      R.fedOff = snap();
       // z 分數（事件開著）
       press("mode", "z");
       R.z = snap();
@@ -491,16 +532,62 @@ def val_text(v, mode):
     return "—" if not fin(v) else fsigned(v, 2 if mode == "z" else 1, "" if mode == "z" else "%")
 
 
-def word(v, mode, early):
-    """值後面的白話：只看正負號（規格：正→偏多／淨多單、負→偏空／淨空單；顯示出來是 0 → 一樣／相等）。"""
+def word(v, mode, early, m=None):
+    """值後面的白話：只看正負號（規格 HS1：正→「賭漲的多」、負→「賭跌的多」，外匯、債券用自己的方向詞；z：比平常偏…；顯示出來是 0 → 一樣多）。"""
     if not fin(v):
         return "這一週算不出金額" if mode == "usd" else "還沒滿 3 年歷史" if mode == "z" and early else ""
     zero = float(tofixed(v, 2 if mode == "z" else 1)) == 0
-    if mode == "usd":
-        return "多空金額相等" if zero else "淨多單" if v > 0 else "淨空單"
+    up, dn = BET.get(m, ["賭漲", "賭跌"])
     if mode == "z":
-        return "和平常一樣" if zero else "比平常偏多" if v > 0 else "比平常偏空"
-    return "多空相等" if zero else "淨多單" if v > 0 else "淨空單"
+        return "和平常一樣" if zero else f"比平常偏{up}" if v > 0 else f"比平常偏{dn}"
+    return "賭漲賭跌一樣多" if zero else f"{up}的多" if v > 0 else f"{dn}的多"
+
+
+def r_half(x, d):
+    """JS 的 Number(x.toFixed(d))（x ≥ 0）。"""
+    return float(tofixed(x, d))
+
+
+def say_text(D, m):
+    """小圖標題列那一句（23-cot.js 的 cotSay）：最新一週和往前第 13 週兩個既有的值。全部由資料算，規格寫死的只有句型。"""
+    vals, n = D.src[m], D.n
+    v, p = vals[n - 1], (vals[n - 14] if n >= 14 else None)
+    if not fin(v):
+        return None
+    up, dn = BET[m]
+    d = 2 if D.mode == "z" else 1
+    zero = r_half(abs(v), d) == 0
+    fmt = (lambda x: usd_num(x)) if D.mode == "usd" else (lambda x: fsigned(x, d, "%" if D.mode == "pos" else ""))
+    if D.mode == "z":
+        a = D.act[m][n - 1] if D.act.get(m) else None
+        real = "" if not fin(a) else "；實際上賭漲賭跌差不多一樣多" if r_half(abs(a), d) == 0 else f"；實際上仍是{up if a > 0 else dn}的多"
+        return f"現在和自己過去 3 年平均差不多（{fmt(v)}）{real}" if zero else f"現在比自己過去 3 年平均偏{up if v > 0 else dn}（{fmt(v)}）{real}"
+    side = up if v > 0 else dn
+    absv = usd_num(abs(v)).lstrip("+") if D.mode == "usd" else tofixed(abs(v), 1)
+    s = "現在賭漲賭跌差不多一樣多" if zero else f"現在{side}的多 {absv} 億美元" if D.mode == "usd" else f"現在{side}的多，每 100 口合約裡多 {absv} 口"
+    if fin(p):
+        sv = 0 if zero else (1 if v > 0 else -1)
+        sp = 0 if r_half(abs(p), d) == 0 else (1 if p > 0 else -1)
+        if sv == sp:
+            av, ap = r_half(abs(v), d), r_half(abs(p), d)
+            cmp = "，和 3 個月前一樣" if not sv or av == ap else "，比 3 個月前多" if av > ap else "，比 3 個月前少"
+        elif not sp:
+            cmp = "；3 個月前賭漲賭跌差不多一樣多"
+        else:
+            cmp = f"；3 個月前是{up if sp > 0 else dn}的多"
+        s += f"{cmp}（{fmt(p)} → {fmt(v)}）"
+    return s
+
+
+def scale_text(D, m):
+    """「這張最大約 ±N 億美元」（23-cot.js 的 cotScaleText）：期間內離 0 最遠的值取兩位有效數字。"""
+    import math
+    mx = max((abs(v) for v in D.src[m][D.i0:] if fin(v)), default=0)
+    if not mx:
+        return None
+    k = 10 ** (math.floor(math.log10(mx)) - 1)
+    r = math.floor(mx / k + 0.5) * k
+    return f"這張最大約 ±{usd_tick(float(f'{r:.2g}'))} 億美元"
 
 
 def fmt_axis(v):
@@ -547,7 +634,8 @@ class Data:
             frm = self.last - float(yrs) * 365.25
             self.i0 = next(i for i, x in enumerate(self.xs) if x >= frm)
         self.d0 = self.xs[self.i0]
-        self.markets = [m["id"] for m in S["markets"]]
+        ids = [m["id"] for m in S["markets"]]
+        self.markets = [m for m in ORDER if m in ids] + [m for m in ids if m not in ORDER]      # 規格 HS1：股票→債券→外匯→商品
         self.name = {m["id"]: m["name"] for m in S["markets"]}        # 市場鈕上的名字
         self.cname = dict(self.name)                                    # 讀數格／說明區的名字
         self.ff = None
@@ -558,6 +646,12 @@ class Data:
             self.cname["bond"] = BOND_USD
         else:
             self.src = W8["comp" if mode == "z" else "pos"]
+        # 「實際方向」的序列（z 模式那一句要同時講實際是賭漲還是賭跌的多）：有金額用金額（債券＝美債期貨），沒有用占比
+        if S.get("usd") and W8.get("usd"):
+            sp2 = S["usd"]["bond_split"][basis]
+            self.act = dict(W8["usd"], bond=sp2["ust"])
+        else:
+            self.act = W8["pos"]
         self.first = {m: next((i for i, v in enumerate(self.src[m]) if fin(v)), -1) for m in self.markets}
         # 期間內的危機／修正段（照段前 4 週的日期排）、聯準會循環、事件
         self.segs = sorted([c for c in S["crisis"] if day(c["trough_rep"]) > self.d0 and day(c["pre_rep"]) < self.last], key=lambda c: day(c["pre_rep"]))
@@ -580,7 +674,7 @@ class Data:
     def cell(self, m, i):
         """讀數格那一週要有的字：值、兆換算（金額才有）、白話、聯邦基金另計（金額模式的債券才有）。"""
         v = self.src[m][i]
-        out = dict(v=val_text(v, self.mode), w=word(v, self.mode, self.first[m] < 0 or i < self.first[m]),
+        out = dict(v=val_text(v, self.mode), w=word(v, self.mode, self.first[m] < 0 or i < self.first[m], m),
                    big=usd_big(v) if self.mode == "usd" else None, x=None)
         if self.mode == "usd" and m == "bond":
             out["x"] = f"{FF_USD}：{usd_amt(self.ff[i])}{usd_big(self.ff[i])}"
@@ -608,7 +702,7 @@ def parse_path(d):
     return segs
 
 
-def check_snap(f, tag, S, sn, view, mode, basis, yrs, solo="all", events=False, narrow=False, full=True, theme=None, usd_ok=True, tsize=None, s3=None):
+def check_snap(f, tag, S, sn, view, mode, basis, yrs, solo="all", events=False, narrow=False, full=True, theme=None, usd_ok=True, tsize=None, s3=None, fed=False):
     """一張快照對資料。full＝False 時不逐點比線（只比結構與讀數）。theme、s3（全站代幣 --s3 算出來的顏色）有給時另外比債券線的顏色
     （亮色主題：這張卡自己較深的綠；暗色主題：--s3）。tsize＝圖上各種字的寬高（探針量的），用來算「沒畫在圖上的字原本該放的位置」。"""
     D = Data(S, basis, yrs, mode)
@@ -629,6 +723,11 @@ def check_snap(f, tag, S, sn, view, mode, basis, yrs, solo="all", events=False, 
     rows_ = sn["ctlRows"]
     if len(rows_) != 4 or sum(rows_) > (5 if narrow else 4) or max(rows_) > 2:
         e(f"控制列每一組排成 {rows_} 行（{'手機：四組合計最多 5 行' if narrow else '桌機：每組一行'}）")
+    # 規格 HS1：「縱軸」「統計哪一群人」兩組、事件與升降息開關、只看一個市場都在「進階」點開處裡（不在預設的控制列）
+    if sn.get("advCtl") != ["縱軸", "統計哪一群人"] or sn.get("evInAdv") is not True or not (sn.get("fedBtn") or [0, 0, False])[2] or not sn.get("soloInAdv"):
+        e(f"進階點開處裡應有縱軸、統計哪一群人、事件、升降息、只看一個市場：{sn.get('advCtl')}、事件 {sn.get('evInAdv')}、升降息 {sn.get('fedBtn')}、市場鈕 {sn.get('soloInAdv')}")
+    if sn.get("fed") != ("true" if fed else "false") or (sn.get("fedBtn") or [None, None])[:2] != ["顯示美國央行升息／降息時期", "true" if fed else "false"]:
+        e(f"升降息色帶的開關 {sn.get('fedBtn')}、圖上 {sn.get('fed')}（應{'開' if fed else '關（預設）'}）")
     shown = D.markets if (view == "split" or solo == "all") else [solo]
     svgs = sn["svgs"]
     # 幾張圖、每張幾條線、是哪個市場、顏色
@@ -747,7 +846,11 @@ def check_snap(f, tag, S, sn, view, mode, basis, yrs, solo="all", events=False, 
         # 「0＝…」：寫在圖上就要緊貼 0 線（上面或下面）、字框不碰到任何一段線；0 線旁邊找不到不壓線的位置的那張圖不寫（改寫在圖例，下面查）
         if s["zeroT"] not in ([ZERO[mode]], []):
             ee(f"0 線的標籤 {s['zeroT']}（應「{ZERO[mode]}」）")
-        zero_missing += not s["zeroT"]
+        # 規格 HS1：四張小圖只在第一張寫「0＝…」（四張意思一樣，每張都寫是重複）
+        z_here = view != "split" or k == 0
+        if not z_here and s["zeroT"]:
+            ee(f"四張小圖只在第一張寫「0＝…」，這張不該有：{s['zeroT']}")
+        zero_missing += z_here and not s["zeroT"]
         segs = segs_of(s)
         zyl = zs[0]["y"] if zs else None
         for z in s["zero"]:
@@ -760,7 +863,7 @@ def check_snap(f, tag, S, sn, view, mode, basis, yrs, solo="all", events=False, 
             if zyl is not None and not (min(abs(zb[3] - zyl), abs(zb[1] - zyl)) <= 4 and not (zb[1] < zyl < zb[3])):
                 ee(f"「{z['t']}」沒有緊貼 0 那條線（字框 y {zb[1]:.0f}～{zb[3]:.0f}、線在 {zyl:.0f}）")
         # 沒寫在圖上：0 線左端的上面、下面這兩個最基本的位置應該真的放不下（壓到線或超出繪圖區）；不然就是沒有理由地退回圖例
-        if not s["zero"] and zyl is not None and tsize:
+        if z_here and not s["zero"] and zyl is not None and tsize:
             zw, zh = tsize[ZERO[mode]]
             spots = [("上面", (ml + 6, zyl - 2 - zh, ml + 6 + zw, zyl - 2)), ("下面", (ml + 6, zyl + 2, ml + 6 + zw, zyl + 2 + zh))]
             okp = [nm for nm, b in spots if b[1] >= oy and b[3] <= oy + ph and not box_hits(segs, b, PAD_FREE)]
@@ -801,6 +904,17 @@ def check_snap(f, tag, S, sn, view, mode, basis, yrs, solo="all", events=False, 
                 for m, b in zip(s["marks"], s["bands"]):
                     if not near(m["x"], b["x"] + b["w"] / 2) or m["role"] != "button" or m["tab"] != "0":
                         ee(f"編號 {m['t']} 不在直帶正上方或不能用鍵盤點：{m}")
+            # 規格 HS1：編號右邊的短名（段名去掉開頭年份）：放得下才寫；寫了就要對、彼此不疊、不壓到別的編號
+            segn = {c["id"]: re.sub(r"^\d{4}(?:[–-]\d{2,4})?\s*", "", c["name"]) for c in D.segs}
+            labs = [m for m in s["marks"] if m.get("lab")]
+            if any(m["lab"] != segn.get(m["id"]) for m in labs):
+                ee(f"編號旁的短名不對：{[(m['lab'], segn.get(m['id'])) for m in labs if m['lab'] != segn.get(m['id'])][:3]}")
+            for i_, a in enumerate(labs):
+                ra = rbox(a["labR"])
+                if ra[2] > ml + pw + 1 or any(overlap(a["labR"], b["labR"]) for b in labs[i_ + 1:]) or any(o is not a and overlap(a["labR"], o["cr"]) for o in s["marks"]):
+                    ee(f"編號旁的短名「{a['lab']}」超出圖右邊、或和別的短名／編號疊在一起")
+            if not narrow and yrs == "all" and len(labs) < 3:
+                ee(f"桌機全期時編號旁的短名只有 {len(labs)} 個（放得下的應該寫出來）")
             want_ev = [f"{x['date']}|{x['name']}" for x in D.evs] if events else []
             if [x["id"] for x in s["evs"]] != want_ev:
                 ee(f"事件圓點 {len(s['evs'])} 顆（{'開著，期間內事件 ' + str(len(D.evs)) + ' 個' if events else '預設不畫，應 0 顆'}）")
@@ -812,15 +926,15 @@ def check_snap(f, tag, S, sn, view, mode, basis, yrs, solo="all", events=False, 
             ee("編號／事件圓點只該在最上面那張圖")
         # 聯準會色帶、年份、橫軸名稱：只在最下面那張圖
         if k == len(svgs) - 1:
-            if [x["dir"] for x in s["fed"]] != [x["dir"] for x in D.fed]:
+            if [x["dir"] for x in s["fed"]] != ([x["dir"] for x in D.fed] if fed else []):
                 ee(f"聯準會色帶 {[x['dir'] for x in s['fed']]}（期間內的循環 {[x['dir'] for x in D.fed]}）")
             else:
                 for x, fd in zip(s["fed"], D.fed):
                     a, z = max(X(day(fd["start"])), ml), min(X(month_end(fd["end"])), ml + pw)
                     if not (near(x["x"], a) and near(x["w"], max(FMIN, z - a))):
                         ee(f"聯準會 {fd['start']}～{fd['end']} 的色帶 x={x['x']:.2f} 寬 {x['w']:.2f}（應 {a:.2f}、{max(FMIN, z - a):.2f}）")
-            if s["fedT"] != ["聯準會"]:
-                ee(f"色帶左邊的標籤 {s['fedT']}（應「聯準會」）")
+            if s["fedT"] != (["聯準會"] if fed else []):
+                ee(f"色帶左邊的標籤 {s['fedT']}（{'應「聯準會」' if fed else '升降息色帶預設關，不該有'}）")
             yrs_ = s["years"]
             if len(yrs_) < 2 or any(not near(x, X(day(f"{y}-01-01"))) for y, x in yrs_) or any(not (D.d0 <= day(f"{y}-01-01") <= D.last) for y, x in yrs_):
                 ee(f"年份刻度不在那一年 1 月 1 日的位置：{yrs_[:4]}")
@@ -840,6 +954,30 @@ def check_snap(f, tag, S, sn, view, mode, basis, yrs, solo="all", events=False, 
             ee("聯準會色帶、年份與橫軸名稱只該在最下面那張圖")
         if s["cross"]["vis"] != "hidden" or any(d["vis"] != "hidden" for d in s["cross"]["dots"]):
             ee("沒有滑過時不該有十字線")
+        # 規格 HS1：一張圖一條線（四張小圖、或只看一個市場）時，線和 0 線之間塗淡色：0 線上面用賭漲色、下面用賭跌色；四條線疊在一起時不塗
+        fl = s.get("fills") or []
+        single = len(s["paths"]) == 1
+        if not single:
+            if fl:
+                ee(f"四條線疊在一起時不該塗色（{len(fl)} 塊）")
+        elif zyl is not None:
+            ups, dns = [x for x in fl if x["up"]], [x for x in fl if x["dn"]]
+            if len(ups) != 1 or len(dns) != 1:
+                ee(f"塗色應有上下各一塊：上 {len(ups)}、下 {len(dns)}")
+            else:
+                u, d_ = ups[0], dns[0]
+                if not (near(u["y0"], oy) and near(u["y1"], zyl, 0.02) and near(d_["y0"], zyl, 0.02) and near(d_["y1"], oy + ph)):
+                    ee(f"塗色的上下範圍不對：上 {u['y0']}～{u['y1']}、下 {d_['y0']}～{d_['y1']}（0 線 {zyl}、圖 {oy}～{oy + ph}）")
+                if u["fill"] == d_["fill"] or not (0 < u["op"] < 0.5 and 0 < d_["op"] < 0.5) or u["pe"] != "none" or not u["clip"] or u["clip"] == d_["clip"]:
+                    ee(f"塗色要上下不同色、半透明、不擋滑鼠、各自裁切：{u['fill']}／{d_['fill']}、{u['op']}、{u['pe']}、{u['clip']}／{d_['clip']}")
+                # 塗色的形狀＝線的每一段圍到 0 線（每段頭尾各加一個 0 線上的點）
+                if full and s["paths"]:
+                    lr = parse_path(s["paths"][0]["d"])
+                    fr = parse_path(u["d"])
+                    okf = len(fr) == len(lr) and all(len(a) == len(b) + 2 and near(a[0][1], zyl, 0.02) and near(a[-1][1], zyl, 0.02) and near(a[0][0], b[0][0], 0.02) and near(a[-1][0], b[-1][0], 0.02)
+                                                      and all(near(p[0], q[0], 0.02) and near(p[1], q[1], 0.02) for p, q in zip(a[1:-1], b)) for a, b in zip(fr, lr))
+                    if not okf or u["d"] != d_["d"]:
+                        ee(f"塗色的形狀和線對不上（{len(fr)} 段／線 {len(lr)} 段）")
         # 綜整圖的方向字：「↑ …」在 0 線上面、「↓ …」在 0 線下面（靠 0 線太近的那一個可以不畫）；小圖的標題列已經寫了「往上＝…」
         zy = zs[0]["y"] if zs else None
         if view == "all" and zy is not None:
@@ -919,15 +1057,25 @@ def check_snap(f, tag, S, sn, view, mode, basis, yrs, solo="all", events=False, 
     check_cells(f, tag, D, sn["cells"], sn.get("when"), view, shown, None)
     # 圖上方的說明、開關、圖例
     ax = sn["axis"] or ""
-    if AXIS_UNIT[mode] not in ax or "0＝" not in ax or "縱軸" not in ax:
-        e(f"圖上方沒有寫清楚縱軸單位與 0 的意思：{sn['axis']!r}")
-    if "往上＝" not in ax or "往下＝" not in ax:
-        e(f"圖上方那句要把兩個方向都寫出來（往上＝…、往下＝…）：{sn['axis']!r}")
-    if view == "split" and (("每張圖的刻度不同" in ax) != own or ("同一個刻度" in ax) == own):
-        e(f"分開看時圖上方要寫明刻度是不是共用（金額：每張圖的刻度不同；z／占比：同一個刻度）：{ax!r}")
+    if own:
+        # 規格 HS1：四張小圖＋金額（預設）圖上方不放那句長說明——每張圖的刻度寫在自己的標題列「這張最大約 ±N 億美元」，縱軸名稱在圖上
+        if sn["axis"] is not None:
+            e(f"四張小圖＋金額時圖上方不該再有縱軸那句長說明：{ax!r}")
+        bad_sc = {c["m"]: c.get("scale") for c in sn["cells"] if c.get("scale") != scale_text(D, c["m"])}
+        if bad_sc:
+            e(f"每張小圖的「這張最大約 ±N 億美元」不對：{ {m: (v, scale_text(D, m)) for m, v in bad_sc.items()} }")
+    else:
+        if AXIS_UNIT[mode] not in ax or "0＝" not in ax or "縱軸" not in ax:
+            e(f"圖上方沒有寫清楚縱軸單位與 0 的意思：{sn['axis']!r}")
+        if "往上＝" not in ax or "往下＝" not in ax:
+            e(f"圖上方那句要把兩個方向都寫出來（往上＝…、往下＝…）：{sn['axis']!r}")
+        if view == "split" and "同一個刻度" not in ax:
+            e(f"四張小圖＋z／占比時圖上方要寫明四張用同一個刻度：{ax!r}")
+        if any(c.get("scale") for c in sn["cells"]):
+            e("不是四張小圖＋金額時不該有「這張最大約 ±N」")
     big_hint = mode == "usd" and view == "all" and solo == "all"
-    if bool(sn["axisX"]) != big_hint or (big_hint and not all(x in sn["axisX"] for x in ("債券", "比其他市場大很多", "貼近 0", "市場鈕", "單獨放大"))):
-        e(f"「債券期貨金額比其他市場大很多…點市場鈕單獨放大看」那句只在金額＋綜整＋全部時出現：{sn['axisX']!r}")
+    if bool(sn["axisX"]) != big_hint or (big_hint and not all(x in sn["axisX"] for x in ("債券", "比其他市場大很多", "貼近 0", "四張小圖"))):
+        e(f"「債券的金額比其他市場大很多…選四張小圖」那句只在金額＋疊成一張＋全部時出現：{sn['axisX']!r}")
     # 圖正下方常駐的一行灰字：金額模式才有；不是橘色限制框（不落入 89-limfold.js 的選擇器、不在任何點開處裡）
     nt = sn["note"]
     if mode != "usd":
@@ -936,20 +1084,24 @@ def check_snap(f, tag, S, sn, view, mode, basis, yrs, solo="all", events=False, 
     elif not nt or sn["notes"] != 1:
         e(f"金額模式圖下方應有一行常駐灰字（現在 {sn['notes']} 個）")
     else:
-        miss = [x for x in ("金額＝", "淨口數", "合約規模", "價格", "名目", "不是保證金", "流進流出", "面額", "自己和自己") if x not in nt["t"]]
-        if miss or not nt["vis"] or nt["inDetails"] or nt["lim"] or not nt["afterStack"] or not (nt["c"] and nt["c"] >= 4.5) or nt["right"] > sn["iw"] + 1:
-            e(f"常駐灰字不對：少了 {miss}、看得到 {nt['vis']}、在點開處裡 {nt['inDetails']}、落入限制框選擇器 {nt['lim']}、緊接在圖下方 {nt['afterStack']}、對比 {nt['c']}")
+        # 規格 HS1：常駐的是限制第 4 句（「金額＝淨口數 × …」那段搬進「這張圖怎麼讀」，check_all 查）。改前：查「金額＝、淨口數…」九個關鍵詞
+        if nt["t"] != KEEP_CMP or not nt.get("keep") or not nt["vis"] or nt["inDetails"] or nt["lim"] or not nt["afterStack"] or not (nt["c"] and nt["c"] >= 4.5) or nt["right"] > sn["iw"] + 1:
+            e(f"圖下方常駐灰字不對：{nt['t']!r}（應「{KEEP_CMP}」）、plain-keep {nt.get('keep')}、看得到 {nt['vis']}、在點開處裡 {nt['inDetails']}、落入限制框選擇器 {nt['lim']}、緊接在圖與圖說下方 {nt['afterStack']}、對比 {nt['c']}")
     nseg = len(D.segs)
     cap = sn["cap"] or ""
-    if not ((f"1～{nseg}＝危機／修正段" in cap if nseg > 1 else "危機／修正段" in cap) and ("點" in cap or not nseg)):
-        e(f"直帶編號那一行的說明不對：{cap!r}（期間內 {nseg} 段）")
-    if ("事件" in cap.replace("危機／修正段", "")) != bool(events):
+    want_cap = f"1～{nseg}＝股市大跌的時期（灰色直帶），點編號或灰帶看是哪一次" if nseg > 1 else "1＝股市大跌的時期（灰色直帶），點編號或灰帶看是哪一次" if nseg else "這段期間沒有股市大跌的時期"
+    if not cap.startswith(want_cap):
+        e(f"直帶編號那一行的說明不對：{cap!r}（應「{want_cap}」；期間內 {nseg} 段）")
+    if ("事件" in cap) != bool(events):
         e(f"事件圓點的說明只在開著的時候出現：{cap!r}")
     if sn["evBtn"] != [f"顯示重大事件（{len(D.evs)} 個）", "true" if events else "false"]:
         e(f"事件開關 {sn['evBtn']}（應「顯示重大事件（{len(D.evs)} 個）」、{'開' if events else '關'}）")
-    lg = "".join(sn["legend"])
-    if not (len(sn["legend"]) <= 4 + bool(zero_missing) and "危機／修正段（段前 4 週 → 低點）" in lg and "聯準會" in lg and "升息" in lg and "降息" in lg) or any(D.name[m] in lg for m in D.markets):
-        e(f"圖例應只剩灰色直帶與聯準會（外加放不進圖上的 0 線說明）：{sn['legend']}")
+    # 圖例（規格 HS1）：〔放不進圖上的 0 線說明〕＋〔一張圖一條線時：塗色兩格〕＋灰色直帶＋〔升降息打開時：三格〕；不列市場名（市場名在各圖標題列）
+    fills_on = view == "split" or solo != "all"
+    want_lg = ([f"粗橫線：{ZERO[mode]}"] if zero_missing else []) + (["0 線上面塗色＝賭漲的多", "0 線下面塗色＝賭跌的多"] if fills_on else []) \
+        + ["灰色＝股市大跌的時期（大跌前一個月 → 最低那週）"] + (["美國央行（圖最下面那條色帶）：", "升息時期", "降息時期"] if fed else [])
+    if sn["legend"] != want_lg:
+        e(f"圖例 {sn['legend']}（應 {want_lg}）")
     if view == "all":
         want_btns = [["all", "全部", "true" if solo == "all" else "false", ""]] + [[m, D.name[m], "true" if solo == m else "false", COLOR[m]] for m in D.markets]
         if sn["soloBtns"] != want_btns:
@@ -979,6 +1131,13 @@ def check_cells(f, tag, D, cells, when, view, shown, iso):
             diff = {k: (got[k], want[k]) for k in want if got[k] != want[k]}
             f.append(f"{tag}：{D.name[c['m']]}的讀數不對（資料 {D.dates[i]}＝{D.src[c['m']][i]}"
                      + (f"、聯邦基金 {D.ff[i]}" if D.ff and c["m"] == "bond" else "") + f"）：{ {k: f'現在 {a!r}，應 {b!r}' for k, (a, b) in diff.items()} }")
+        # 規格 HS1：每張圖標題列一句「現在…，比 3 個月前…」（只在最新一週查；十字線不改這一句）
+        if iso is None and c.get("say") != say_text(D, c["m"]):
+            f.append(f"{tag}：{D.name[c['m']]}標題列那一句 {c.get('say')!r}（應 {say_text(D, c['m'])!r}）")
+        # 聯邦基金另計收在預設關閉的點開處（摘要「聯邦基金期貨另計（點開）」）
+        want_ff = ["聯邦基金期貨另計（點開）", False, True] if D.ff and c["m"] == "bond" else None
+        if c.get("ff") != want_ff:
+            f.append(f"{tag}：聯邦基金另計的點開處 {c.get('ff')}（應 {want_ff}）")
         # 「聯邦基金期貨另計：… 億美元（約 1.31 兆美元）」：括號那段整段不斷行（放不下就整段換到下一行，不斷在「兆／美元」中間）
         xb = usd_big(D.ff[i]) if D.ff and c["m"] == "bond" else ""
         if (c.get("xbig") or "") != xb or (xb and c.get("xbigLines") != 1):
@@ -1023,9 +1182,12 @@ def info_want(D, c):
     """點一段之後說明區要有的字（23-cot.js showInfo）：段前 4 週的日期、段名、分類與起訖、S&P 高低點那句、說明、那一週四個市場的數字
     （金額模式顯示金額；債券用美債期貨，另附聯邦基金）。"""
     i = D.near(c["pre_rep"])
-    grp = "危機" if c.get("group") == "crisis" else "修正" if c.get("group") == "correction" else "危機段"
+    RR = D.S.get("crisis_rules") or {}
+    g_ = lambda k, d: f"{float(RR.get(k, d)):g}"     # noqa: E731（JS 把 30.0 寫成 30）
+    grp = (f"股市大跌（跌 {g_('crisis_dd', 30)}% 以上）" if c.get("group") == "crisis"
+           else f"股市中型下跌（跌 {g_('corr_dd', 10)}～{g_('crisis_dd', 30)}%）" if c.get("group") == "correction" else "股市大跌的時期")
     unit = "" if D.mode == "z" else " 個百分點"
-    out = [c["pre_rep"], "危機段", c["name"], f"{grp}・段前 4 週 {c['pre_rep']} → 低點 {c['trough_rep']}", f"{D.dates[i]} 那週"]
+    out = [c["pre_rep"], "股市大跌的時期", c["name"], f"{grp}・大跌前一個月 {c['pre_rep']} → 最低那週 {c['trough_rep']}", f"{D.dates[i]} 那週"]
     out += [x for x in (c.get("title_dates"), c.get("text")) if x]
     if D.mode == "usd":
         out += [D.cname[m] + usd_amt(D.src[m][i]) for m in D.markets] + [FF_USD + usd_amt(D.ff[i])]
@@ -1066,8 +1228,8 @@ def config(S, persist=False):
 
 FMT_VALS = [0, 0.04, -0.04, 0.05, -1057.5, 345.0, 9999.94, 9999.96, 10000, -13142.9, -36080.1, None]
 # 規格 W 寫死的例子（不是後端的句子）：值、兆換算、白話
-FMT_SPEC = {0: ["0.0 億美元", "", "多空金額相等"], -1057.5: ["−1,057.5 億美元", "", "淨空單"], 345.0: ["+345.0 億美元", "", "淨多單"],
-            -13142.9: ["−13,142.9 億美元", "（約 1.31 兆美元）", "淨空單"], None: ["—", "", "這一週算不出金額"]}
+FMT_SPEC = {0: ["0.0 億美元", "", "賭漲賭跌一樣多"], -1057.5: ["−1,057.5 億美元", "", "賭跌的多"], 345.0: ["+345.0 億美元", "", "賭漲的多"],
+            -13142.9: ["−13,142.9 億美元", "（約 1.31 兆美元）", "賭跌的多"], None: ["—", "", "這一週算不出金額"]}
 
 
 def check_fmt(f, R):
@@ -1207,20 +1369,24 @@ def check_all(res, S, width, theme=None):
     if not R.get("ok"):         # 操作到一半就找不到要點的東西：除了說在哪裡停下，預設那張快照照樣比（通常就是原因）
         f.append("合成線探針沒有跑完：" + " ".join(str(R.get("err")).split())[:200])
         if R.get("init"):
-            check_snap(f, "預設（綜整・金額・全部）", S, R["init"], "all", "usd", "tff", "all", narrow=narrow, theme=theme)
+            check_snap(f, "預設（四張小圖・金額）", S, R["init"], "split", "usd", "tff", "all", narrow=narrow, theme=theme)
         return f
     C = config(S)
     mk = C["markets"]
     kw = dict(narrow=narrow, theme=theme, tsize=R.get("tsize"), s3=R.get("s3"))
     if not R.get("tsize") or not R.get("s3"):
         f.append(f"探針沒有量到圖上字的大小或 --s3 的顏色：{R.get('tsize')}、{R.get('s3')}")
-    # 卡片：短副標；原本的定義收進預設關閉的「這張圖怎麼讀」，一個字不少
-    if not (R["sub"] and len(R["sub"]) <= 40 and "往上" in R["sub"] and "灰色直帶" in R["sub"]) or R["note"]:
-        f.append(f"卡片副標要一句短的（≤ 40 字，講往上＝什麼、灰色直帶＝什麼），原本的註記收進點開處：副標 {R['sub']!r}、註記 {R['note']!r}")
+    # 卡片：問題標題＋一句怎麼讀（規格 HS1 寫死）；原本的定義收進預設關閉的「這張圖怎麼讀」，一個字不少。改前：副標 ≤ 40 字、講往上與灰色直帶
+    if R["title"] != TITLE or R["sub"] != SUB or R["note"]:
+        f.append(f"第一張圖的標題／說明：{R['title']!r}／{R['sub']!r}（應 {TITLE!r}／{SUB!r}）、註記 {R['note']!r}")
+    # 進階點開處：預設關、摘要是完整的一句
+    a0 = R.get("adv0") or {}
+    if a0.get("open") is not False or a0.get("summary") != "進階：換縱軸、換統計的人群、只看一個市場、顯示重大事件與升降息時期" or "plain-adv" not in (a0.get("cls") or ""):
+        f.append(f"第一張圖的「進階」要預設關閉、摘要是完整一句：{a0}")
     H = R["how"]
     old_note = (f"z 分數要有 3 年歷史才算，所以對沖基金口徑 {S['z_first']} 才開始、大型投機客口徑 {S['long']['z_first']} 才開始；"
                 "各標的加入的時間不同（Ultra Bond 2010 起），平均的組成會變。")
-    keep = [OLD_SUB, old_note, OV_HEAD] + [f"{m['name']}：{m['dir']}" for m in S["markets"]] + list(S["overlap"]["text"])
+    keep = [OLD_SUB, old_note, OV_HEAD] + [f"{m['name']}：{m['dir']}" for m in S["markets"]] + list(S["overlap"]["text"]) + ([USD_NOTE] if S.get("usd") else [])
     if not H.get("exists") or H.get("open0") or H.get("summary") != "這張圖怎麼讀" or H.get("inFold") or H.get("shown0") or not H.get("shown1"):
         f.append(f"「這張圖怎麼讀」要是預設關閉、點開看得到的點開處：{ {k: v for k, v in H.items() if k not in ('text', 'usd')} }")
     else:
@@ -1232,10 +1398,18 @@ def check_all(res, S, width, theme=None):
     gone = [x[:20] for x in keep + list(S["usd"]["rules"]) + list(S["usd"]["caveats"]) if x in (R.get("outside") or "")]
     if gone:
         f.append(f"定義與金額的規則、限制應該收進點開處，卻常駐在卡片上：{gone[:4]}")
-    # 預設：綜整・金額・對沖基金口徑・全期・全部・事件關
-    D = check_snap(f, "預設（綜整・金額・全部）", S, R["init"], "all", "usd", "tff", "all", **kw)
-    s0 = R["init"]["svgs"]
-    if R["init"]["info"] != HINT:
+    # 預設（規格 HS1）：四張小圖・金額・對沖基金口徑・全期・事件關・升降息關
+    check_snap(f, "預設（四張小圖・金額）", S, R["init"], "split", "usd", "tff", "all", **kw)
+    if R.get("initHint") != HINT:
+        f.append(f"還沒點任何東西時說明區應是提示：{R.get('initHint')!r}")
+    if "gfd:cot:mode" in R["init"]["store"] or "gfd:cot:view" in R["init"]["store"]:
+        f.append(f"不該再寫舊的 gfd:cot:mode／gfd:cot:view：{R['init']['store']}")
+    # 換成疊成一張（之後的整套操作都從這裡開始）
+    D = check_snap(f, "疊成一張（金額・全部）", S, R["initAll"], "all", "usd", "tff", "all", **kw)
+    s0 = R["initAll"]["svgs"]
+    if R["initAll"]["store"].get("gfd:cot:look") != '"all"':
+        f.append(f"切到疊成一張要記進新的鍵 gfd:cot:look：{R['initAll']['store']}")
+    if R["initAll"]["info"] != HINT:
         f.append(f"還沒點任何東西時說明區應是提示：{R['init']['info']!r}")
     if "gfd:cot:mode" in R["init"]["store"]:
         f.append("不該再寫舊的 gfd:cot:mode")
@@ -1306,9 +1480,13 @@ def check_all(res, S, width, theme=None):
     check_snap(f, "事件打開", S, R["evOn"], "all", "usd", "tff", "all", events=True, full=False, **kw)
     ev = D.evs[C["evIdx"]]
     es = R["evSel"]
-    if any(x not in (es["info"] or "") for x in (ev["date"], ev["name"], ev["cat"], "事件庫")) or es["evsOn"] != [f"{ev['date']}|{ev['name']}"] or es["marksOn"] or any(es["bandsOn"][0]):
+    if any(x not in (es["info"] or "") for x in (ev["date"], ev["name"], ev["cat"], "重大事件")) or es["evsOn"] != [f"{ev['date']}|{ev['name']}"] or es["marksOn"] or any(es["bandsOn"][0]):
         f.append(f"點事件圓點後說明區／選取狀態不對：{(es['info'] or '')[:60]!r}、{es['evsOn']}、{es['marksOn']}")
     check_snap(f, "事件關掉", S, R["evOff"], "all", "usd", "tff", "all", full=False, **kw)
+    check_snap(f, "升降息色帶打開", S, R["fedOn"], "all", "usd", "tff", "all", events=True, full=False, fed=True, **kw)
+    check_snap(f, "升降息色帶關掉", S, R["fedOff"], "all", "usd", "tff", "all", events=True, full=False, **kw)
+    if R["fedOn"]["store"].get("gfd:cot:fed") != "true" or R["fedOff"]["store"].get("gfd:cot:fed") != "false":
+        f.append("升降息開關沒有記進 gfd:cot:fed")
     if R["evOff"]["info"] != HINT:
         f.append(f"關掉事件後，原本選的事件已經不在圖上，說明區應回到提示：{R['evOff']['info'][:40]!r}")
     if R["evOn"]["store"].get("gfd:cot:events") != "true" or R["evOff"]["store"].get("gfd:cot:events") != "false":
@@ -1382,11 +1560,11 @@ def check_all(res, S, width, theme=None):
             f.append(f"期間 {label} 按 Home 應停在期間第一週「{want}」（i0={Dx.i0}）：{got}")
     check_snap(f, "綜整・5 年・金額", S, R["all5usd"], "all", "usd", "long", "5", events=True, **kw)
     check_snap(f, "綜整・5 年・金額・只看債券", S, R["fin"], "all", "usd", "long", "5", solo="bond", events=True, **kw)
-    want_store = {"gfd:cot:view": '"all"', "gfd:cot:yaxis": '"usd"', "gfd:cot:basis": '"long"', "gfd:cot:range": '"5"', "gfd:cot:solo": '"bond"', "gfd:cot:events": "true"}
+    want_store = {"gfd:cot:look": '"all"', "gfd:cot:yaxis": '"usd"', "gfd:cot:basis": '"long"', "gfd:cot:range": '"5"', "gfd:cot:solo": '"bond"', "gfd:cot:events": "true", "gfd:cot:fed": "false"}
     if R["fin"]["store"] != want_store:
         f.append(f"最後記住的設定 {R['fin']['store']}（應 {want_store}）")
-    if R["storeSplit"].get("gfd:cot:view") != '"split"' or R["storeSplit"].get("gfd:cot:yaxis") != '"pos"':
-        f.append(f"切到分開・占比時沒有記進 gfd:cot:view／gfd:cot:yaxis：{R['storeSplit']}")
+    if R["storeSplit"].get("gfd:cot:look") != '"split"' or R["storeSplit"].get("gfd:cot:yaxis") != '"pos"':
+        f.append(f"切到分開・占比時沒有記進 gfd:cot:look／gfd:cot:yaxis：{R['storeSplit']}")
     check_sweep(f, R, mk)
     # 字型晚到：字寬沒變不重畫、變了重畫一次（圖上的字是照量到的字寬找位置的）
     if R.get("font") != {"had": True, "same": True, "redrawn": True, "sig": True}:
@@ -1411,14 +1589,15 @@ def check_sweep(f, R, mk, n_modes=3):
 
 def check_persist(res, S, width, seed, theme=None):
     """把上一次的 localStorage 種回去重新載入：畫面要直接是記住的看法／縱軸／市場／事件開關（也對資料）。
-    縱軸只認新鍵 gfd:cot:yaxis；只有舊鍵 gfd:cot:mode（擁有者的瀏覽器存過占比）時要被忽略，看到的是預設的金額。"""
+    縱軸只認新鍵 gfd:cot:yaxis；只有舊鍵 gfd:cot:mode（擁有者的瀏覽器存過占比）時要被忽略，看到的是預設的金額。
+    規格 HS1：看法只認新鍵 gfd:cot:look；舊鍵 gfd:cot:view（擁有者存過「綜整」）要被忽略，看到的是預設的四張小圖。"""
     R = res.get("cotY") or {}
     if not R.get("ok") or not R.get("persist"):
         return [f"重新載入的探針沒有跑完：{R.get('err')}"]
     g = lambda k, d: json.loads(seed.get("gfd:cot:" + k, json.dumps(d)))     # noqa: E731
     f = []
-    check_snap(f, f"重新載入（記住 {g('view', 'all')}／{g('yaxis', 'usd')}／{g('solo', 'all')}／事件 {g('events', False)}）", S, R["init"], g("view", "all"), g("yaxis", "usd"), g("basis", "tff"), g("range", "all"),
-               solo=g("solo", "all"), events=g("events", False), narrow=width < 560, theme=theme, tsize=R.get("tsize"), s3=R.get("s3"))
+    check_snap(f, f"重新載入（記住 {g('look', 'split')}／{g('yaxis', 'usd')}／{g('solo', 'all')}／事件 {g('events', False)}）", S, R["init"], g("look", "split"), g("yaxis", "usd"), g("basis", "tff"), g("range", "all"),
+               solo=g("solo", "all"), events=g("events", False), narrow=width < 560, theme=theme, tsize=R.get("tsize"), s3=R.get("s3"), fed=g("fed", False))
     return f
 
 
@@ -1430,7 +1609,7 @@ def check_nousd(res, S2, width, label, theme=None):
         f.append(f"{label}：JS 錯誤 {res['errs'][:2]}")
     if not R.get("ok") or not R.get("init"):
         return f + [f"{label}：探針沒有跑完：{R.get('err')}"]
-    check_snap(f, label, S2, R["init"], "all", "z", "tff", "all", narrow=width < 560, theme=theme, usd_ok=False, tsize=R.get("tsize"), s3=R.get("s3"))
+    check_snap(f, label, S2, R["init"], "split", "z", "tff", "all", narrow=width < 560, theme=theme, usd_ok=False, tsize=R.get("tsize"), s3=R.get("s3"))
     check_heat(f, S2, R, width < 560, usd_ok=False, label=label + "・標的熱度表")
     H = R.get("how") or {}
     if (H.get("usd") or {}).get("has") or "金額怎麼算" in (H.get("text") or "") or "億美元" in (R.get("outside") or ""):

@@ -32,15 +32,26 @@ POLL_OLD = "if (ready || Date.now() - t0 > 15000) setTimeout(finish, 300); else 
 assert BASE.count('document.getElementById("tab-news")') == 2 and BASE.count('"#news"') == 2 and READY_OLD in BASE and POLL_OLD in BASE, "test_news_tab.py 的探針改過了？"
 
 IDS = ["cot-heat", "cot-crisis", "cot-test", "cot-env", "hf-overview", "hf-fed", "hf-strat", "hf-size"]
+# 規格 HS1：預設畫面上的圖（每張卡一張主圖）與收在「進階」裡的圖
+WHERE = {"cot-heat": "default", "cot-crisis": "default", "hf-overview": "default", "cot-test": "adv", "cot-env": "adv", "hf-fed": "adv", "hf-strat": "adv", "hf-size": "adv"}
+FOLD = {"cot-heat", "cot-crisis", "hf-overview"}      # 「怎麼讀」「看到什麼」收在「這張圖怎麼讀」的圖
+ORDER = ["equity", "bond", "fx", "commodity"]
 # 每張圖要被抽查的資料列（第幾個非標題列／第幾個點）
 PICK = {"cot-heat": [0, 13, 26], "cot-crisis": [0, 6, 15], "cot-test": [0, 45, 90], "cot-env": [0, 2, 5], "hf-overview": [0, 1, 3], "hf-fed": [0, 3, 7], "hf-strat": [0, 4, 8], "hf-size": [0, 1, 2]}
 
 STAGE = r"""
   function stage() {
     var tab = document.getElementById("tab-cot");
-    var vis = function (e) { return !!(e && !e.closest("details") && e.getClientRects().length); };
     var V = window.__viz = { ids: {}, limits: {}, txt: [] };
     var IDS = __IDS__, PICK = __PICK__;
+    // 2026-12-07（規格 HS1「以收合為主」）：每張卡預設只留一張主圖，其餘收進預設關閉的「進階」（details.plain-adv）；
+    // 摺疊版的圖（標的熱度、危機段、五大市場）把「怎麼讀」「看到什麼」收進預設關閉的「這張圖怎麼讀」（details.cvz-howbox）。
+    // 先記下每張圖在哪裡（預設畫面／進階裡）與這些點開處預設都關著，再全部打開，之後照舊查內容。改前：vis()＝不在任何 <details> 裡（常駐）
+    V.where = {}; IDS.forEach(function (id) { var el = tab.querySelector('[data-viz="' + id + '"]'); V.where[id] = !el ? null : !el.closest("details") ? "default" : el.closest("details").classList.contains("plain-adv") && !el.closest("details").parentElement.closest("details") ? "adv" : "other"; });
+    V.advClosed = Array.prototype.every.call(tab.querySelectorAll("details.plain-adv, details.cvz-howbox"), function (d) { return !d.open; });
+    V.nAdv = tab.querySelectorAll("details.plain-adv").length;
+    Array.prototype.forEach.call(tab.querySelectorAll("details.plain-adv, details.cvz-howbox, details.cvz-heat-all"), function (d) { d.open = true; });
+    var vis = function (e) { return !!(e && !e.closest("details:not([open])") && e.getClientRects().length); };
     var tipEl = document.getElementById("tip");
     function fire(el, type, x, y) { el.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: x, clientY: y })); }
     function center(e) { var b = e.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; }
@@ -54,11 +65,16 @@ STAGE = r"""
       var el = tab.querySelector('[data-viz="' + id + '"]'), r = V.ids[id] = { exists: !!el };
       if (!el) return;
       var svg = el.querySelector("svg.cvz-svg");
+      // 標的熱度：預設那張只畫極端的標的；全部 27 個在「看全部」點開處（.cvz-heat-all）——標記數與滑過的抽查用那一張
+      var scope = (id === "cot-heat" && el.querySelector(".cvz-heat-all")) || el;
+      var svgAll = scope.querySelector("svg.cvz-svg");
       r.visible = vis(el); r.svg = !!svg;
       r.how = vis(el.querySelector(".cvz-how")) ? el.querySelector(".cvz-how").textContent.length : 0;
       r.seen = vis(el.querySelector(".cvz-seen")) ? el.querySelector(".cvz-seen").textContent.length : 0;
+      r.howFold = !!(el.querySelector(".cvz-how") && el.querySelector(".cvz-how").closest("details.cvz-howbox"));
+      r.dotsMain = svg ? svg.querySelectorAll("circle.cvz-dot").length : 0;
       r.legend = el.querySelectorAll(".cvz-legend > span").length;
-      r.dots = el.querySelectorAll("circle.cvz-dot").length; r.bars = el.querySelectorAll("path.cvz-bar").length; r.marks = el.querySelectorAll(".cvz-mark").length;
+      r.dots = scope.querySelectorAll("circle.cvz-dot").length; r.bars = el.querySelectorAll("path.cvz-bar").length; r.marks = el.querySelectorAll(".cvz-mark").length;
       r.vals = Array.prototype.map.call(el.querySelectorAll("text.cvz-val"), function (t) { return t.textContent; });
       // 2026-11-30 小修：列標籤、軸刻度文字、檢定圖的點距／捲動／圖例
       r.labs = Array.prototype.map.call(el.querySelectorAll("text.cvz-lab"), function (t) { return t.textContent; });
@@ -72,18 +88,18 @@ STAGE = r"""
       r.smalls = el.querySelectorAll("text.cvz-small").length;
       r.sw0 = document.documentElement.scrollWidth;
       var det = el.querySelector("details[data-viz-table]");
-      r.det = !!det; r.detClosed = !!det && !det.open; r.chartInDet = !!(svg && svg.closest("details"));
+      r.det = !!det; r.detClosed = !!det && !det.open; r.chartInDet = !!(svg && svg.closest("details:not(.plain-adv)"));
       r.tips = [];
       if (svg) {
-        var hit = el.querySelector(".cvz-hit"), rows = el.querySelectorAll(".cvz-hitrow");
+        var hit = scope.querySelector(".cvz-hit"), rows = scope.querySelectorAll(".cvz-hitrow");
         PICK[id].forEach(function (k) {
           var tg, c;
-          if (hit) { var d = el.querySelectorAll("circle.cvz-dot")[k]; tg = hit; c = center(d); }
+          if (hit) { var d = scope.querySelectorAll("circle.cvz-dot")[k]; tg = hit; c = center(d); }
           else { tg = rows[k]; c = tg ? center(tg) : [0, 0]; }
-          r.tips.push(tg ? tipOf(tg, c, hit || svg) : "");
+          r.tips.push(tg ? tipOf(tg, c, hit || svgAll) : "");
         });
         // 方向鍵：聚焦感應層、按下（或右）鍵，要出現提示框
-        var g = el.querySelector(".cvz-hitg") || hit;
+        var g = scope.querySelector(".cvz-hitg") || hit;
         if (g) { g.focus(); g.dispatchEvent(new KeyboardEvent("keydown", { key: hit ? "ArrowRight" : "ArrowDown", bubbles: true })); r.kbd = tipEl && !tipEl.hidden ? tipEl.textContent.length : 0; g.blur(); }
         // SVG 文字對比（含亮暗）
         var minC = 99, low = [];
@@ -100,7 +116,8 @@ STAGE = r"""
     var L = V.limits, any = function (sel, kw) { return Array.prototype.some.call(tab.querySelectorAll(sel), function (e) { return vis(e) && e.textContent.indexOf(kw) >= 0; }); };
     // 2026-12-05 擁有者「橘色的東西都先隱藏」：橘色框（.cot-limits、.cot-warn、.ces-warn、.hf-limits、.hf-warn）改收在預設關閉的 details.lim-fold，
     // 摘要＝框開頭的粗體字、外面沒有別的收合、點開看得到（anyf）；改前 any()＝常駐。不是橘色的（p.note、li、.cvz-note）照舊 any()
-    var anyf = function (sel, kw) { return Array.prototype.some.call(tab.querySelectorAll(sel), function (e) { return limShown(e) && e.textContent.indexOf(kw) >= 0; }); };
+    // 規格 HS1：橘色框有的在「進階」（details.plain-adv）裡面——限制點開處外面允許那一層（limShownIn）；不是橘色的照舊 any()（進階已打開，只要不在關著的點開處裡）
+    var anyf = function (sel, kw) { return Array.prototype.some.call(tab.querySelectorAll(sel), function (e) { return limShownIn(e, ".plain-adv") && e.textContent.indexOf(kw) >= 0; }); };
     L.cotLimits = anyf(".cot-limits", "檢定結論") && anyf(".cot-limits", "基差");
     L.postReg = any("p.note", "登記後的改動");
     L.verdictWarn = anyf(".cot-warn", "歷史上看不出來");
@@ -190,11 +207,12 @@ def expect(root):
     E = {}
     # 1. 標的熱度
     rows = []
-    for m in S["markets"]:
+    for m in sorted(S["markets"], key=lambda m: ORDER.index(m["id"]) if m["id"] in ORDER else 9):      # 規格 HS1：股票→債券→外匯→商品
         xs = sorted([r for r in S["now"] if r["m"] == m["id"]], key=lambda r: -(r["pct"] if isinstance(r.get("pct"), (int, float)) else -1))
         rows += xs
     fin = lambda v: isinstance(v, (int, float))  # noqa: E731
     E["cot-heat"] = dict(dots=sum(1 for r in S["now"] if fin(r.get("pct"))), legend=3, tbl=("heat", [len(S["now"])]),
+                         dotsMain=sum(1 for r in S["now"] if fin(r.get("pct")) and (r["pct"] >= 90 or r["pct"] <= 10)),
                          tips=[[inst[r["id"]]["name"], r["date"], fnum(r["pct"], 0), fsigned(r["npct"], 1, "%"), fsigned(r["net"], 0)] + ([fsigned(r["chg13"], 1)] if fin(r.get("chg13")) else []) + ([fsigned(r["am"], 1, "%")] if fin(r.get("am")) else []) for r in (rows[k] for k in PICK["cot-heat"])],
                          vals=[fnum(r["pct"], 0) for r in rows if fin(r.get("pct")) and (r["pct"] >= 90 or r["pct"] <= 10)])
     # 2. 危機與修正
@@ -220,7 +238,7 @@ def expect(root):
     ms = [m for m in H["markets"] if m.get("latest") and m.get("short") and m.get("net") and m["id"] not in ("ird", "cash")]
     E["hf-overview"] = dict(other=any(m["id"] == "other" for m in ms), bars=len(ms) * 2, legend=2, tbl=("ov", [len(ms)]),
                             tips=[[ms[k]["name"], hp(ms[k]["latest"]["long"]), hp(ms[k]["latest"]["short"]), hp(ms[k]["latest"]["net"])] for k in PICK["hf-overview"]],
-                            vals=[f"多 {hp(m['latest']['long'])}" for m in ms] + [f"空 {hp(m['latest']['short'])}" for m in ms])
+                            vals=[f"賭漲 {hp(m['latest']['long'])}" for m in ms] + [f"賭跌 {hp(m['latest']['short'])}" for m in ms])
     # 6. 聯準會
     L = H["fed"]["latest"]
     rs = sorted(L["rows"], key=lambda r: -r["pct"])
@@ -261,7 +279,12 @@ def judge(res, E):
             f.append(f"{id_}：圖沒有顯示（visible {r['visible']}、svg {r['svg']}）")
             continue
         if r["how"] < 20 or r["seen"] < 10:
-            f.append(f"{id_}：「怎麼讀」{r['how']} 字、「看到什麼」{r['seen']} 字（兩者都要常駐）")
+            f.append(f"{id_}：「怎麼讀」{r['how']} 字、「看到什麼」{r['seen']} 字（點開後都要看得到）")
+        # 規格 HS1：主圖在預設畫面、其他在「進階」；摺疊版的圖把「怎麼讀」「看到什麼」收在「這張圖怎麼讀」。改前：兩者常駐
+        if (V.get("where") or {}).get(id_) != WHERE[id_] or r.get("howFold") != (id_ in FOLD):
+            f.append(f"{id_}：位置 {(V.get('where') or {}).get(id_)}（應 {WHERE[id_]}）、「怎麼讀」收在「這張圖怎麼讀」{r.get('howFold')}（應 {id_ in FOLD}）")
+        if "dotsMain" in e and r.get("dotsMain") != e["dotsMain"]:
+            f.append(f"{id_}：預設那張只畫 3 年來最極端的標的：{r.get('dotsMain')} 個點（JSON 有 {e['dotsMain']} 個）")
         for k in ("dots", "bars"):
             if k in e and r[k] != e[k]:
                 f.append(f"{id_}：{k} 標記 {r[k]} 個，JSON 應有 {e[k]} 個")
@@ -315,6 +338,8 @@ def judge(res, E):
             f.append(f"{id_}：原表列數 {tc.get(key)}（應 {rows}）")
         if key in to and to[key] != rows:
             f.append(f"{id_}：點開「看數字」後原表列數 {to[key]}（應 {rows}）")
+    if not V.get("advClosed") or (V.get("nAdv") or 0) < 6:
+        f.append(f"「進階」與「這張圖怎麼讀」預設都要關著（{V.get('advClosed')}）、進階至少 6 個（{V.get('nAdv')}）")
     if not V.get("openDetVisible"):
         f.append("點開「看數字」後有的 details 沒有顯示")
     L = V.get("limits") or {}

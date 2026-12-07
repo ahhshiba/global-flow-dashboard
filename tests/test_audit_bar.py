@@ -41,6 +41,8 @@ EXTRA = r"""
     var box = fold || b, idx = Array.prototype.indexOf.call(tab.children, box);
     // 規格 T：機構檔案的稽核一行緊接在機構選擇列（.prof-inst）後面＝第 3 個子元素。改前：idx ≤ 1
     out.top = idx >= 0 && (idx <= 1 || (idx === 2 && !!box.previousElementSibling && box.previousElementSibling.classList.contains("prof-inst")));
+    // 2026-12-07 規格 HS1：熱錢部位分頁的橫條移到分頁最下面（第一屏留給問題、結論與第一張圖）＝分頁的最後一個子元素
+    out.bottom = idx >= 0 && idx === tab.children.length - 1;
     var full = tab.querySelector(".aud-bar.aud-full") || b;     // 規格 T：明細、CSV、看到什麼在收合區裡的完整橫條；其他分頁就是頂端那條
     out.rows = full.querySelectorAll("table.aud-tbl tbody tr").length;
     out.csv = !!full.querySelector('a[href$="audit_checks.csv"], a[href$="audit_checks_public.csv"]');
@@ -95,8 +97,10 @@ def make_judge(tab, A):
             f.append(f"橫條數字 {a.get('nums')} ≠ JSON {exp}")
         if a.get("warn") != (want["fail"] > 0):
             f.append(f"警示色 {a.get('warn')}（不符 {want['fail']}）")
-        if a.get("inDetails") or not a.get("visible") or not a.get("top"):
-            f.append("橫條不在分頁最上面，或有不符時沒有收在預設關閉、摘要正確的 lim-fold 裡、點開看不到" if want["fail"] > 0 else "橫條不是常駐在分頁最上面")
+        where_ok = a.get("bottom") if tab == "cot" else a.get("top")      # 熱錢部位（規格 HS1）：在分頁最下面；其他分頁照舊在最上面
+        where = "最下面" if tab == "cot" else "最上面"
+        if a.get("inDetails") or not a.get("visible") or not where_ok:
+            f.append(f"橫條不在分頁{where}，或有不符時沒有收在預設關閉、摘要正確的 lim-fold 裡、點開看不到" if want["fail"] > 0 else f"橫條不是常駐在分頁{where}")
         want_label = f"數字稽核：{want['n']:,} 個數字裡有 {want['fail']:,} 個不符" if want["fail"] > 0 else None
         if a.get("label") != want_label:
             f.append(f"收合摘要「{a.get('label')}」≠「{want_label}」")

@@ -32,20 +32,34 @@ POLL_OLD = "if (ready || Date.now() - t0 > 15000) setTimeout(finish, 300); else 
 assert READY_OLD in BASE and POLL_OLD in BASE
 
 COT_STAGE = r"""
+  // 2026-12-07 規格 HS1「以收合為主」：卡片預設只攤開股市／債市／匯市三列，其餘四列、限制、聯準會、策略、規模、歸群、對帳收在預設關閉的「進階」（details.plain-adv）；
+  // 每列的「看到什麼」收在預設關閉的「這一列的歷史變化（看到什麼）」。先記下預設狀態，打開進階（折線在打開後才畫，等一下）再照舊查內容
   function stage() {
+    var card = document.getElementById("hfagg"), adv = card ? card.querySelectorAll("details.plain-adv") : [];
+    window.__hf0 = { advClosed: adv.length > 0 && Array.prototype.every.call(adv, function (d) { return !d.open; }), nAdv: adv.length,
+      advSum: adv.length ? adv[0].firstElementChild.textContent : "",
+      where: card ? Array.prototype.map.call(card.querySelectorAll(".hf-row"), function (r) { return [r.getAttribute("data-m"), !r.closest("details") ? "default" : r.closest("details").classList.contains("plain-adv") ? "adv" : "other"]; }) : [],
+      take: card && card.querySelector(".plain-take") ? card.querySelector(".plain-take").textContent : "", keep: card ? Array.prototype.map.call(card.querySelectorAll(".plain-keep"), function (e) { return [e.textContent, !e.closest("details")]; }) : [],
+      title: card ? card.querySelector(".card-h h3").textContent : "" };
+    Array.prototype.forEach.call(adv, function (d) { d.open = true; });
+    setTimeout(stage2, 600);
+  }
+  function stage2() {
     var card = document.getElementById("hfagg");
     // 2026-12-03 規格 T：掛件卡整張收進收合區（details.pf5-fold）；收合區以外的 <details> 仍算藏起來。改前：closest("details")
     var vis = function (e) { return !!(e && !e.closest("details:not(.pf5-fold)") && e.getClientRects().length); };
     // 2026-12-05 擁有者「橘色的東西都先隱藏」：橘色框（.hf-warn／.hf-limits）改收在預設關閉的 details.lim-fold、點開看得到（web/js/89-limfold.js）；
     // 改前：vis(e)＝常駐，而且列裡的警語用 :scope > .hf-warn 找（包進收合後多一層 details.lim-fold）
-    var lv = function (e) { return !!(e && limShownIn(e, ".pf5-fold")); };
-    var X = window.__hfx = { hash: location.hash, card: !!card, inCot: !!(card && card.closest("#tab-cot")), rows: [], na: !!(card && card.querySelector(".hf-na")) };
+    var lv = function (e) { return !!(e && limShownIn(e, ".pf5-fold, .plain-adv")); };
+    var X = window.__hfx = { hash: location.hash, card: !!card, inCot: !!(card && card.closest("#tab-cot")), rows: [], na: !!(card && card.querySelector(".hf-na")), d0: window.__hf0 || {} };
+    // 「看到什麼」：在列裡預設關閉的點開處（details.more），點開看得到
+    var seenOf = function (r) { var p = r.querySelector(".hf-seen"), d = p && p.closest("details"); if (!p || !d || !d.classList.contains("more") || d.open || d.parentElement.closest(".hf-row") !== r) return 0; d.open = true; var n = p.getClientRects().length ? p.textContent.length : 0; d.open = false; return n; };
     if (card) {
       Array.prototype.forEach.call(card.querySelectorAll(".hf-row"), function (r) {
         var nums = Array.prototype.map.call(r.querySelectorAll(":scope > .hf-vals b.num"), function (b) { return b.textContent; });
         X.rows.push({ m: r.getAttribute("data-m"), nums: nums, pct: /\d%/.test(r.textContent),
           svgs: r.querySelectorAll("svg").length, cftc: !!r.querySelector("a.hf-cftc"), paths: r.querySelectorAll(":scope > .hf-plotwrap svg.hf-chart path.hf-line").length,
-          seen: vis(r.querySelector(":scope > .hf-seen")) ? r.querySelector(":scope > .hf-seen").textContent.length : 0,
+          seen: seenOf(r),
           warn: Array.prototype.filter.call(r.querySelectorAll(":scope > details.lim-fold > .hf-warn"), lv).map(function (e) { return e.textContent; }) });
       });
       var lim = card.querySelector(".hf-limits");
@@ -57,7 +71,7 @@ COT_STAGE = r"""
       X.fedRows = card.querySelectorAll("table.hf-fed-t tbody tr").length;
       X.svgs = card.querySelectorAll("svg.hf-chart").length;
       X.cohNote = Array.prototype.some.call(card.querySelectorAll(".hf-warn"), function (e) { return lv(e) && e.textContent.indexOf("不是 Form PF 的實際申報") >= 0; });
-      X.toc = Array.prototype.some.call(document.querySelectorAll("#tab-cot .toc .chip"), function (c) { return c.textContent.indexOf("對沖基金業整體") >= 0; });
+      X.toc = Array.prototype.some.call(document.querySelectorAll("#tab-cot .toc .chip"), function (c) { return c.textContent.indexOf("全美國的對沖基金") >= 0; });   // 規格 HS1：標題改成問題（改前「對沖基金業整體」）
       limOpenAll(card);
       X.partsPaths = card.querySelectorAll(".hf-part svg.hf-chart path.hf-line").length;
     }
@@ -146,6 +160,14 @@ def judge_cot(res):
         if not X.get("na"):
             f.append("快取不在時卡片沒有顯示「資料暫時取不到」")
         return f
+    d0 = X.get("d0") or {}
+    want_where = [[m, "default" if m in ("equity", "bonds", "fx") else "adv"] for m in SIX]
+    if d0.get("where") != want_where or not d0.get("advClosed") or d0.get("nAdv") != 1 or not (d0.get("advSum") or "").startswith("進階："):
+        f.append(f"規格 HS1：預設只攤開股市／債市／匯市，其餘四列在預設關閉的「進階」：{d0.get('where')}、進階關著 {d0.get('advClosed')}（{d0.get('nAdv')} 個，摘要 {d0.get('advSum')!r}）")
+    if d0.get("title") != "全美國的對沖基金，把錢押在哪些市場？賭漲多還是賭跌多？" or not (d0.get("take") or "").startswith("現在：") or "每 100 元本金" not in (d0.get("take") or ""):
+        f.append(f"標題要是問題、標題下要有「現在：每 100 元本金…」一句：{d0.get('title')!r}／{d0.get('take')!r}")
+    if d0.get("keep") != [["超過 100 是因為借錢放大（槓桿），而且賭漲和賭跌常是同一筆交易的兩邊。", True]]:
+        f.append(f"常駐一行「超過 100 是因為借錢放大…」不對：{d0.get('keep')}")
     rows = {r["m"]: r for r in X.get("rows") or []}
     if list(rows) != SIX:
         f.append(f"列 {list(rows)}（應是 {SIX}）")
@@ -158,7 +180,7 @@ def judge_cot(res):
                 f.append(f"商品列應該沒有百分比數字與折線、要有「沒有單獨的商品欄」（收在預設關閉的限制點開處）並連到 CFTC：{r}")
             continue
         if not r["nums"] or not any("%" in t for t in r["nums"]) or r["paths"] < 1 or r["seen"] < 30:
-            f.append(f"{m} 列缺數值／折線／看到什麼：{r}")
+            f.append(f"{m} 列缺數值／折線／看到什麼（收在列裡預設關閉的點開處、點開看得到）：{r}")
         if m in ("equity", "bonds", "fx", "other", "ird") and (r["paths"] < 2 or sum("%" in t for t in r["nums"]) < 3):
             f.append(f"{m} 列應有多／空／淨三個數與兩條線：{r}")
     if rows.get("other") and not any("不是商品" in w for w in rows["other"]["warn"]):
