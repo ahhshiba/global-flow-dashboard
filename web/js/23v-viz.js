@@ -262,7 +262,7 @@ function cvzCrisisBlock(S, R, tables) {
   return cvzBlock({ id: "cot-crisis", plot, fold: true,
     axname: "橫軸：每 100 口合約裡，賭漲比賭跌多幾口（%）；0 的左邊＝賭跌的多、右邊＝賭漲的多。四個小圖用同一把尺。",
     how: "每一列是一段（上面 3 段是全球性危機、下面是修正）；四個小圖＝四大市場、用同一把尺（淨部位占未平倉 %）。空心圓＝段前 4 週，實心圓＝段內低點那週，連線＝這段怎麼變；跨過 0 線＝由淨空轉淨多（或反過來）。這是期貨部位的變化，不是價格漲跌。",
-    legend: cvzLegend([["ring", "var(--ink-2)", "○ 大跌前一個月（段前 4 週）"], ["dot", "var(--ink-2)", "● 跌到最低那週"], ...S.markets.map((m) => ["line", COT_COLOR[m.id], m.name])]),
+    legend: cvzLegend([["ring", "var(--ink-2)", "大跌前一個月（段前 4 週）"], ["dot", "var(--ink-2)", "跌到最低那週"], ...S.markets.map((m) => ["line", COT_COLOR[m.id], m.name])]),
     notes: hasLong ? [h("p", { class: "cvz-note" }, "＊＝2006-06 以前的段，用大型投機客口徑（CFTC 舊口徑「非商業」）；其餘用對沖基金口徑。兩個口徑不是同一群人，口徑不同的段不要直接比大小。")] : [],
     seen, table: tables, tableLabel: "看數字：每段的起點 → 終點、標籤、同一窗價格" });
 }
@@ -475,19 +475,20 @@ const cvzHfName = (m) => (m.id === "other" ? "其他（含商品）" : m.name.sp
 function cvzHfOverview(S) {
   const ms = S.markets.filter((m) => m.latest && m.short && m.net && m.id !== "ird" && m.id !== "cash");
   if (!ms.length) return null;
-  const rows = ms.map((m) => ({ label: cvzHfName(m), sub: `淨 ${hfP(m.latest.net)}`, m }));
+  const rows = ms.map((m) => ({ label: cvzHfName(m), sub: `賭漲減賭跌 ${hfP(m.latest.net)}`, m }));
   const mx = Math.max(...ms.map((m) => Math.max(m.latest.long, m.latest.short))), t = linTicks(0, mx, 4);
   const spec = {
-    id: "hf-overview", aria: `${S.latest_q} 對沖基金業整體：${ms.map(cvzHfName).join("、")}的多方、空方占淨資產`, rows, panels: [{ id: "all" }], lo: 0, hi: t.max, ticks: t.ticks, labelW: 118, padL: 4, padR: 84, rowH: 44,
+    id: "hf-overview", aria: `${S.latest_q} 對沖基金業整體：${ms.map(cvzHfName).join("、")}每 100 元本金賭漲、賭跌各押多少`, rows, panels: [{ id: "all" }], lo: 0, hi: t.max, ticks: t.ticks, labelW: 118, padL: 4, padR: 96, rowH: 44,
+    axTitle: "每 100 元本金押了多少（占淨資產 %）",
     tickFmt: (v) => `${fmtAxis(v)}%`,
     draw(g, row, c) {
       const x = row.m.latest;
       g.append(cvzBar(c.X(0), c.X(x.long), c.cy - 16, 13, "cvz-long", HF_COL.long));
-      g.append(sv("text", { x: c.X(x.long) + 6, y: c.cy - 5, class: "cvz-val" }, `多 ${hfP(x.long)}`));
+      g.append(sv("text", { x: c.X(x.long) + 6, y: c.cy - 5, class: "cvz-val" }, `賭漲 ${hfP(x.long)}`));
       g.append(cvzBar(c.X(0), c.X(x.short), c.cy + 3, 13, "cvz-short", HF_COL.short));
-      g.append(sv("text", { x: c.X(x.short) + 6, y: c.cy + 14, class: "cvz-val" }, `空 ${hfP(x.short)}`));
+      g.append(sv("text", { x: c.X(x.short) + 6, y: c.cy + 14, class: "cvz-val" }, `賭跌 ${hfP(x.short)}`));
     },
-    tip(i) { const m = rows[i].m, x = m.latest; return cvzTipHTML(m.name, `${x.q}（OFR Form PF）・占淨資產`, [[HF_COL.long, "多方", hfP(x.long)], [HF_COL.short, "空方", hfP(x.short)], [null, "淨（多 − 空）", hfP(x.net)]]); },
+    tip(i) { const m = rows[i].m, x = m.latest; return cvzTipHTML(m.name, `${x.q}（OFR Form PF）・占淨資產`, [[HF_COL.long, "賭漲（多方）", hfP(x.long)], [HF_COL.short, "賭跌（空方）", hfP(x.short)], [null, "賭漲減賭跌", hfP(x.net)]]); },
   };
   const plot = h("div", { class: "chart cvz-plot" });
   mount(plot, () => cvzPanels(plot, spec));
@@ -500,10 +501,10 @@ function cvzHfOverview(S) {
   const tbl = h("div", { class: "tbl-wrap" }, h("table", { class: "data hf-ov-t" },
     h("thead", {}, h("tr", {}, h("th", {}, `市場（${S.latest_q}）`), h("th", { class: "n" }, "多方占淨資產"), h("th", { class: "n" }, "空方占淨資產"), h("th", { class: "n" }, "淨（多 − 空）"))),
     h("tbody", {}, ms.map((m) => h("tr", {}, h("td", {}, m.name), h("td", { class: "n" }, hfP(m.latest.long)), h("td", { class: "n" }, hfP(m.latest.short)), h("td", { class: "n" }, hfP(m.latest.net)))))));
-  return cvzBlock({ id: "hf-overview", plot, title: "一張圖看五大市場：多方、空方各放了淨資產的多少",
-    how: "每一列是一個市場，兩條長條＝全體合格對沖基金的多方曝險、空方曝險，各自除以淨資產合計。多和空加起來可以遠超過 100%：這是名目曝險不是風險，多空也常是同一筆交易的兩腳（見上面「先看限制」）。",
-    legend: cvzLegend([["line", HF_COL.long, "多方（漲了會賺的曝險）"], ["line", HF_COL.short, "空方（跌了會賺的曝險）"]]),
-    notes: why.length || ms.some((m) => m.id === "other") ? [h("p", { class: "cvz-note" }, (why.length ? `不在這張圖裡：${why.join("、")}；見下面各列。` : "")
+  return cvzBlock({ id: "hf-overview", plot, title: "一張圖看各市場：每 100 元本金，賭漲、賭跌各押了多少", fold: true,
+    how: "每一列是一個市場，兩條長條＝全體合格對沖基金的賭漲（多方曝險）、賭跌（空方曝險），各自除以淨資產合計（＝每 100 元本金押了幾元）。賭漲和賭跌加起來可以遠超過 100%：這是名目曝險不是風險，賭漲和賭跌也常是同一筆交易的兩腳（見下面「進階」裡的資料限制）。",
+    legend: cvzLegend([["line", HF_COL.long, "賭漲（漲了會賺）"], ["line", HF_COL.short, "賭跌（跌了會賺）"]]),
+    notes: why.length || ms.some((m) => m.id === "other") ? [h("p", { class: "cvz-note" }, (why.length ? `不在這張圖裡：${why.join("、")}；見下面「進階」裡的各列。` : "")
       + (ms.some((m) => m.id === "other") ? "「其他」裡含商品，但官方統計拆不開，所以不能當成商品曝險來看。" : ""))] : [],
     seen, table: tbl, tableLabel: "看數字：各市場的多方、空方、淨" });
 }

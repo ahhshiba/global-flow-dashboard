@@ -101,9 +101,12 @@ function cotHeatTake(S) {
 function cotTestTake(S) {
   const T = S.test;
   if (!T || !fin(T.m) || !fin(T.n_sig)) return null;
-  const s = T.n_sig === 0 ? `看不出來。我們比了 ${T.m} 種情況，通過嚴格標準的是 0 種。` : `我們比了 ${T.m} 種情況，通過嚴格標準的有 ${T.n_sig} 種（細節在進階）。`;
+  const s = T.n_sig === 0 ? `看不出價格會照他們賭的方向走、還是反過來：我們比了 ${T.m} 種情況，通過嚴格標準的是 0 種。`
+    : `我們比了 ${T.m} 種情況，通過嚴格標準的有 ${T.n_sig} 種（細節在進階）。`;
   const el = plainTakeaway(s, S.data_until);
-  if (el) el.insertBefore(h("span", { class: `pill ${T.n_sig === 0 ? "pill-meh" : "pill-neutral"} cot-grade` }, T.n_sig === 0 ? "看不出來" : "有通過的"), el.firstChild);
+  // 評等（一個小標籤）接在句子後面
+  const t = el && el.querySelector(".plain-take-t");
+  if (t) t.append(" ", h("span", { class: `pill ${T.n_sig === 0 ? "pill-meh" : "pill-neutral"} cot-grade` }, T.n_sig === 0 ? "結論：看不出來" : "結論：有通過的"));
   return el;
 }
 const cotDay = (iso) => Date.parse(iso.length === 7 ? iso + "-01T00:00:00Z" : iso + "T00:00:00Z") / 86400000;

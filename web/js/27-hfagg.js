@@ -18,7 +18,9 @@ function hfNeed() {
   return HF_P;
 }
 
-const HF_COL = { long: "var(--s1)", short: "var(--s2)", a: "var(--s3)", b: "var(--s7)" };
+// 多／空：熱錢部位分頁裡用那一頁的方向雙色（--cot-up 賭漲＝金、--cot-dn 賭跌＝青；規格 HS1），機構檔案分頁沒有這兩個變數、照舊藍／橘
+const HF_COL = { long: "var(--cot-up, var(--s1))", short: "var(--cot-dn, var(--s2))", a: "var(--s3)", b: "var(--s7)" };
+const HF_MAIN = ["equity", "bonds", "fx"];   // 熱錢部位分頁預設只攤開這三列，其餘收進「進階」（規格 HS1）
 const HF_STRAT_COL = ["var(--s1)", "var(--s2)", "var(--s3)", "var(--s4)", "var(--s5)", "var(--s6)", "var(--s7)", "var(--s8)", "var(--s12)"];
 /* 四捨五入規則同 gfd/hfagg.py（ROUND_HALF_UP，.x5 進位、負數往離 0 的方向）：不用 toFixed（二進位誤差會讓 4.85 變 4.8），
    而是對 JSON 數字的最短十進位字串做進位。site.json 的比例存到小數 10 位，所以和 Python 句子裡的數字一致。 */
@@ -58,7 +60,9 @@ function hfChart(host, dates, lines, o = {}) {
   if (!isFinite(hi)) { host.replaceChildren(h("p", { class: "muted" }, "沒有資料")); return; }
   const t = linTicks(lo, hi, o.ticks || 4);
   const W = Math.max(260, host.clientWidth || 600), H = o.height || (W < 560 ? 150 : 170);
-  const ml = Math.max(...t.ticks.map((v) => fmtAxis(v).length)) * 6.9 + 18, mr = 8, mt = 8, mb = 22, pw = W - ml - mr, ph = H - mt - mb;
+  // o.yTitle：縱軸名稱（轉 90 度放在刻度左邊）；有它時橫軸下面也寫「年份」（規格 HS1：軸名用白話）。沒有時照舊（機構檔案分頁）
+  const yT = o.yTitle ? 16 : 0, xT = o.yTitle ? 14 : 0;
+  const ml = Math.max(...t.ticks.map((v) => fmtAxis(v).length)) * 6.9 + 18 + yT, mr = 8, mt = 8, mb = 22 + xT, pw = W - ml - mr, ph = H - mt - mb;
   const X = (x) => ml + ((x - xs[0]) / ((xs[n - 1] - xs[0]) || 1)) * pw;
   const Y = (v) => mt + (1 - (v - t.min) / ((t.max - t.min) || 1)) * ph;
   const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", class: "hf-chart",
@@ -70,7 +74,11 @@ function hfChart(host, dates, lines, o = {}) {
   const y0 = Math.floor(xs[0]) + 1, y1 = Math.floor(xs[n - 1]), step = W < 560 ? 4 : 2;
   for (let y = y0; y <= y1; y++) {
     if ((y - y0) % step) continue;
-    svg.append(sv("text", { x: X(y), y: H - 6, "text-anchor": "middle" }, String(y)));
+    svg.append(sv("text", { x: X(y), y: H - 6 - xT, "text-anchor": "middle" }, String(y)));
+  }
+  if (o.yTitle) {
+    svg.append(sv("text", { transform: `translate(11,${(mt + ph / 2).toFixed(1)}) rotate(-90)`, "text-anchor": "middle", class: "hf-axt" }, o.yTitle),
+      sv("text", { x: ml + pw / 2, y: H - 3, "text-anchor": "middle", class: "hf-axt" }, "年份"));
   }
   for (const l of lines) {
     let d = "", pen = false;
@@ -140,25 +148,26 @@ function hfNoCommodityRow(m) {
 function hfRow(S, m) {
   if (m.no_data) return hfNoCommodityRow(m);
   const x = m.latest;
-  const lines = [{ name: m.id === "cash" ? "未設質現金" : "多方", values: m.long, color: HF_COL.long }];
-  if (m.short) lines.push({ name: "空方", values: m.short, color: HF_COL.short });
+  const lines = [{ name: m.id === "cash" ? "未設質現金" : "賭漲（多方）", values: m.long, color: HF_COL.long }];
+  if (m.short) lines.push({ name: "賭跌（空方）", values: m.short, color: HF_COL.short });
   const title = m.id === "cash" ? "現金（未設質現金，回推）" : m.name;
   const vals = h("div", { class: "hf-vals" },
-    h("span", { class: "hf-v" }, h("span", { class: "lab" }, m.id === "cash" ? "持有" : "多"), h("b", { class: "num" }, hfP(x.long))),
-    h("span", { class: "hf-v" }, h("span", { class: "lab" }, "空"), h("b", { class: "num" }, m.short ? hfP(x.short) : "不適用")),
-    h("span", { class: "hf-v" }, h("span", { class: "lab" }, "淨"), h("b", { class: "num" }, m.net ? hfP(x.net) : "不適用")),
-    h("span", { class: "hf-when" }, `占淨資產；${x.q}（OFR Form PF）${fin(x.top10) ? `；這一類曝險最大的 10 檔基金占 ${hfP(x.top10)}` : ""}`));
+    h("span", { class: "hf-v" }, h("span", { class: "lab" }, m.id === "cash" ? "持有" : "賭漲"), h("b", { class: "num" }, hfP(x.long))),
+    h("span", { class: "hf-v" }, h("span", { class: "lab" }, "賭跌"), h("b", { class: "num" }, m.short ? hfP(x.short) : "不適用")),
+    h("span", { class: "hf-v" }, h("span", { class: "lab" }, "賭漲減賭跌"), h("b", { class: "num" }, m.net ? hfP(x.net) : "不適用")),
+    h("span", { class: "hf-when" }, `每 100 元本金押了多少（占淨資產 %）；${x.q}`));
+  const top = fin(x.top10) ? `這一類押最多的 10 檔基金占 ${hfP(x.top10)}。` : "";
   const row = h("section", { class: "hf-row", "data-m": m.id, "aria-label": title },
     h("h4", { class: "hf-rt" }, title), vals,
     m.note && (m.id === "other" || m.id === "cash" || m.id === "ird") ? h("p", { class: "ces-warn hf-warn" }, m.note) : (m.note ? h("p", { class: "note" }, m.note) : null),
-    hfPlot(S.dates, lines, { label: `${title}占淨資產` }),
-    h("p", { class: "hf-seen" }, h("b", {}, "看到什麼："), ...emNums(m.seen + (m.seen_net ? " " + m.seen_net : ""))));
+    hfPlot(S.dates, lines, { label: `${title}占淨資產`, yTitle: "每 100 元本金（%）" }),
+    moreBox("這一列的歷史變化（看到什麼）", h("p", { class: "hf-seen" }, h("b", {}, "看到什麼："), ...emNums(m.seen + (m.seen_net ? " " + m.seen_net : "") + (top ? " " + top : "")))));
   if (m.parts && m.parts.length) {
     const i = S.dates.length - 1;
     row.append(moreBox(m.id === "bonds" ? "展開：美國政府債／外國主權債／信用（＋其中的美國公債）" : "展開：股票現貨／股票衍生品",
       ...m.parts.map((p) => h("div", { class: "hf-part" },
-        h("h5", {}, p.name, h("span", { class: "sub" }, ` 多 ${hfP(p.long[i])}、空 ${hfP(p.short[i])}、淨 ${hfP(p.net[i])}（${x.q}）`)),
-        hfPlot(S.dates, [{ name: "多方", values: p.long, color: HF_COL.long }, { name: "空方", values: p.short, color: HF_COL.short }], { label: `${p.name}占淨資產` }),
+        h("h5", {}, p.name, h("span", { class: "sub" }, ` 賭漲 ${hfP(p.long[i])}、賭跌 ${hfP(p.short[i])}、賭漲減賭跌 ${hfP(p.net[i])}（${x.q}）`)),
+        hfPlot(S.dates, [{ name: "賭漲（多方）", values: p.long, color: HF_COL.long }, { name: "賭跌（空方）", values: p.short, color: HF_COL.short }], { label: `${p.name}占淨資產`, yTitle: "每 100 元本金（%）" }),
         h("p", { class: "hf-seen" }, ...emNums(p.seen))))));
   }
   const codes = m.id === "cash" ? m.prov_codes : (m.prov_codes || []).concat(...(m.parts || []).map((p) => Object.values(p.codes || {})));
@@ -247,29 +256,45 @@ function hfCohort(S) {
   return box;
 }
 
+/* 一句結論：預設攤開的三個市場，每 100 元本金賭漲、賭跌各押幾元（latest.long／short 就是占淨資產 %） */
+function hfTake(S) {
+  const ms = HF_MAIN.map((id) => S.markets.find((m) => m.id === id)).filter((m) => m && m.latest && fin(m.latest.long) && fin(m.latest.short));
+  if (!ms.length) return null;
+  const r0 = (v) => hfRound(v, 0);
+  const all = ms.every((m) => m.latest.long > m.latest.short) ? "都是賭漲的多" : ms.every((m) => m.latest.long < m.latest.short) ? "都是賭跌的多" : null;
+  return plainTakeaway(`${ms[0].latest.q} 每 100 元本金：` + ms.map((m) => `${m.name}賭漲 ${r0(m.latest.long)} 元、賭跌 ${r0(m.latest.short)} 元`).join("；")
+    + (all ? `。${ms.length === 3 ? "三個" : `${ms.length} 個`}市場${all}。` : "。"), ms[0].latest.date);
+}
 function hfDraw(body, S) {
   if (!S || !S.ok) { body.replaceChildren(hfUnavailable(S && S.why)); return; }
   const i = S.dates.length - 1, rs = S.recon_summary;
-  const kids = [hfLimits(S),
-    h("p", { class: "hf-lead" }, ...emNums(`${S.latest_q} 全體合格對沖基金 ${hfN(S.count[i], 0)} 檔、淨資產 ${hfT(S.nav_usd[i])}、總名目曝險 ${hfT(S.gne_usd[i])}（淨資產的 ${hfP(S.gne_pct[i], 0)}）。`
-      + `下面每一列的分母都是淨資產合計；多＝漲了會賺的曝險、空＝跌了會賺的曝險（OFR 原文 long／short notional exposure）。`)),
+  const main = S.markets.filter((m) => HF_MAIN.includes(m.id)), rest = S.markets.filter((m) => !HF_MAIN.includes(m.id));
+  // 規格 HS1：預設＝一句結論、一行常駐、五大市場一覽、股市／債市／匯市三列；其餘原樣收進「進階」（內容不刪）
+  const kids = [hfTake(S), plainKeep("超過 100 是因為借錢放大（槓桿），而且賭漲和賭跌常是同一筆交易的兩邊。"),
     cvzHfOverview(S),   // 2026-11-28（規格 S）：五大市場多空一覽（23v-viz.js）
-    h("div", { class: "hf-rows" }, S.markets.map((m) => hfRow(S, m))),
-    h("p", { class: "note" }, `附買回（基金借入現金、送出證券；OFR 記為空方）占淨資產 ${hfP(S.repo.repo[i])}、附賣回（借出現金）${hfP(S.repo.reverse[i])}，不在上面任何一列。`),
-    hfFed(S), hfStrats(S), hfSizes(S), hfCohort(S),
-    h("p", { class: "hf-recon" }, `對帳：${rs.n_ok}／${rs.n} 項相符`, rs.bad.length ? `；不符：${rs.bad.join("、")}` : "",
-      "（多＋空＝總名目、七類相加＝全體、九種策略相加＝全體、兩種加權回推的現金一致、聯準會各項相加＝總資產…）。原始檔在 data/raw/hfagg/，每個數字都能從那裡重算。"),
-    moreBox("對帳明細", h("ul", { class: "hf-list" }, S.recon.map((r) => h("li", {}, `${r.ok ? "相符" : "不符"}：${r.check}（${r.n} 季，最大差 ${r.max_abs_diff} ${r.unit}）`)))),
-    moreBox("「看過、但沒有當現金」的代碼", h("ul", { class: "hf-defs" }, Object.entries(S.considered || {}).map(([c, d]) => h("li", {}, h("code", {}, c), "：", d.name,
-      h("span", { class: "sub" }, `${d.notes} → ${d.why_not}`))))),
+    h("div", { class: "hf-rows" }, main.map((m) => hfRow(S, m))),
+    plainAdvanced("進階：其他市場（商品、現金、利率衍生品、其他）、資料限制、聯準會的表、依策略和規模分群、11 家機構歸群、對帳",
+      h("div", { class: "hf-rows hf-rows-more" }, rest.map((m) => hfRow(S, m))),
+      h("p", { class: "note hf-src" }, "資料來源：美國財政部 OFR Hedge Fund Monitor 公布的 SEC Form PF 合計（全體合格對沖基金，每季）＋聯準會的對沖基金資產負債表。13F 只有美股多頭；這是 13F 之外看得到「熱錢在各市場放多少」最接近的官方資料。"),
+      hfLimits(S),
+      h("p", { class: "hf-lead" }, ...emNums(`${S.latest_q} 全體合格對沖基金 ${hfN(S.count[i], 0)} 檔、淨資產 ${hfT(S.nav_usd[i])}、總名目曝險 ${hfT(S.gne_usd[i])}（淨資產的 ${hfP(S.gne_pct[i], 0)}）。`
+        + `上面每一列的分母都是淨資產合計；賭漲（多）＝漲了會賺的曝險、賭跌（空）＝跌了會賺的曝險（OFR 原文 long／short notional exposure）。`)),
+      h("p", { class: "note" }, `附買回（基金借入現金、送出證券；OFR 記為空方）占淨資產 ${hfP(S.repo.repo[i])}、附賣回（借出現金）${hfP(S.repo.reverse[i])}，不在上面任何一列。`),
+      hfFed(S), hfStrats(S), hfSizes(S), hfCohort(S),
+      h("p", { class: "hf-recon" }, `對帳：${rs.n_ok}／${rs.n} 項相符`, rs.bad.length ? `；不符：${rs.bad.join("、")}` : "",
+        "（多＋空＝總名目、七類相加＝全體、九種策略相加＝全體、兩種加權回推的現金一致、聯準會各項相加＝總資產…）。原始檔在 data/raw/hfagg/，每個數字都能從那裡重算。"),
+      moreBox("對帳明細", h("ul", { class: "hf-list" }, S.recon.map((r) => h("li", {}, `${r.ok ? "相符" : "不符"}：${r.check}（${r.n} 季，最大差 ${r.max_abs_diff} ${r.unit}）`)))),
+      moreBox("「看過、但沒有當現金」的代碼", h("ul", { class: "hf-defs" }, Object.entries(S.considered || {}).map(([c, d]) => h("li", {}, h("code", {}, c), "：", d.name,
+        h("span", { class: "sub" }, `${d.notes} → ${d.why_not}`)))))),
   ];
   body.replaceChildren(...kids.filter(Boolean));
 }
 
 /* 熱錢部位分頁的卡（23-cot.js 呼叫） */
 function hfaggCard() {
-  const c = card({ title: "對沖基金業整體：五大市場放了多少（Form PF 合計）", span: 12,
-    sub: "美國財政部 OFR Hedge Fund Monitor 公布的 SEC Form PF 合計（全體合格對沖基金，每季）＋聯準會的對沖基金資產負債表。13F 只有美股多頭；這是 13F 之外看得到「熱錢在各市場放多少」最接近的官方資料。" });
+  // 規格 HS1：標題改成問題。改前標題「對沖基金業整體：五大市場放了多少（Form PF 合計）」、說明是資料出處（出處搬進「進階」的資料限制前面）
+  const c = card({ title: "全美國的對沖基金，把錢押在哪些市場？賭漲多還是賭跌多？", span: 12,
+    sub: "每 100 元本金，押在各市場賭漲、賭跌的各是多少（美國主管機關收到的對沖基金合計申報，每季更新）。" });
   c.el.id = "hfagg";
   c.el.classList.add("hf-card");
   c.body.append(loadingNote("載入對沖基金業整體資料中…"));
