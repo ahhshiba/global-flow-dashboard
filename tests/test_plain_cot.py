@@ -14,6 +14,8 @@
          基準＝tests/fixtures/plain_cot_baseline.json.gz（改動前 d513fca 的頁面抓下來的原文），只在資料日期一樣時比（資料更新後跳過並印出）。
   原則 5  第一張圖塗色用的賭漲／賭跌雙色不是漲跌紅綠（--up／--down）。
   頁首    「現在：…」那一句逐字等於由 docs/data/cot.json 算出來的句子（四大市場最新一週方向＋3 年排最高／最低的標的，套原則 2）。
+  各卡    （驗收第 1 輪）標的熱度、對沖基金、平時走向、危機、檢定的「現在：…」與檢定卡「不嚴格算的話…」逐字等於由 cot.json／hfagg.json 另外算的期望值；
+         對沖基金股市／債市／匯市三列的賭漲、賭跌、賭漲減賭跌與季別逐字對 hfagg.json；常駐限制逐句列出（頁首、合成線、標的熱度、對沖基金、平時走向、危機）。
   其他    每句「現在：…」都不含程式字；第一屏（1280×900、390×844）看得到第一張圖的開頭；390 寬不橫捲；沒有 JS 錯誤。
 
 用法：python3 tests/test_plain_cot.py [--root 專案根目錄]（先 python3 gfd.py build && python3 gfd.py build --public）
@@ -40,7 +42,7 @@ FIX = ROOT / "tests" / "fixtures" / "plain_cot_baseline.json.gz"
 SIZES = ((1280, 900), (390, 844))
 THEMES = ("light", "dark")
 KEEP_US = "只看得到美國期貨這一塊，不是全部的錢。"
-KEEP_BASIS = "債券的賭跌多半是套利交易的另一半，不等於看壞債券。"
+KEEP_BASIS = "債券的賭跌多半是套利交易（買債券、同時賣期貨）的另一半，不等於看壞債券。"
 KEEP_TEST0 = "賭得特別多（3 年來最極端）不代表接下來會漲或會跌，歷史上看不出來。"
 KEEP_CMP = "四個市場的金額不能互相比大小，只能各自和過去比。"
 TERMS = ["淨部位", "淨多單", "淨空單", "做多", "做空", "未平倉", "占未平倉", "z 分數", "3 年百分位", "擁擠", "口徑", "對沖基金", "大型投機客", "名目金額", "保證金",
@@ -54,6 +56,11 @@ PLAIN_NAME = {"es": "美股大盤（S&P 500）", "nq": "美股科技股（那斯
               "dxy": "美元指數", "wti": "美國原油（WTI）", "ng": "天然氣", "gold": "黃金", "silver": "白銀", "copper": "銅", "corn": "玉米", "soy": "黃豆", "wheat": "小麥"}
 
 
+def jsnum(v):
+    """JS 把數字變字串的樣子（30.0 → "30"）。"""
+    return str(int(v)) if isinstance(v, float) and v.is_integer() else str(v)
+
+
 def _fin(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(v) != float("inf")
 
@@ -61,7 +68,7 @@ def _fin(v):
 def rank_word(x):
     hi, ext = x["pct"] >= 50, x["pct"] >= 90 or x["pct"] <= 10
     if float(f"{abs(x['npct']):.1f}") == 0:
-        return f"賭漲賭跌差不多一樣多（3 年裡排第 {x['pct']:.0f}）"
+        return f"賭漲賭跌差不多一樣多（和自己 3 年比的分數 {x['pct']:.0f}）"
     long_now = x["npct"] > 0
     same, side = hi == long_now, "賭漲" if long_now else "賭跌"
     if ext:
@@ -91,7 +98,95 @@ def head_want(c):
     return s
 
 
-BAD_WORDS = re.compile(r"擁擠做多|擁擠做空|(?<!不代表)在賭[漲跌]")   # 「排得高不代表在賭漲」是正確的提醒
+def ext_long(x):
+    if not _fin(x.get("npct")) or float(f"{abs(x['npct']):.1f}") == 0:
+        return "賭漲賭跌差不多"
+    side = "賭漲" if x["npct"] > 0 else "賭跌"
+    return f"{side}的多，而且{side} 3 年來最多" if (x["pct"] >= 50) == (x["npct"] > 0) else f"仍是{side}的多，只是{side} 3 年來最少"
+
+
+def heat_want(c):
+    """標的熱度那一句（cotHeatTake）：分數 ≥90／≤10 的標的，同一種說法併在一起，括號講完整的方向（原則 2）。"""
+    xs = [x for x in c["now"] if _fin(x.get("pct"))]
+    inst = {i["id"]: i["name"] for i in c["insts"]}
+    nm = lambda i: PLAIN_NAME.get(i) or inst.get(i) or i   # noqa: E731
+    hi = sorted([x for x in xs if x["pct"] >= 90], key=lambda x: -x["pct"])
+    lo = sorted([x for x in xs if x["pct"] <= 10], key=lambda x: x["pct"])
+
+    def lst(arr):
+        g = {}
+        for x in arr:
+            g.setdefault(ext_long(x), []).append(nm(x["id"]))
+        out = []
+        for k, ns in g.items():
+            k2 = k if len(ns) < 2 else ("都" + k if k.startswith("仍是") or k.startswith("賭漲賭跌") else "都是" + k)
+            out.append(f"{'、'.join(ns)}（{k2}）")
+        return "；".join(out)
+    mid = len(xs) - len(hi) - len(lo)
+    return f"和自己 3 年比，分數最高（90 以上）：{lst(hi) if hi else '沒有'}。分數最低（10 以下）：{lst(lo) if lo else '沒有'}。其餘 {mid} 個在中間。"
+
+
+def normal_want(c):
+    """平時走向那一句（cotNormal）：normal.years[].markets[].avg（整年平均）大於 0 的年數，依年數由多到少（同數照 markets 順序）。"""
+    Y = c["normal"]["years"]
+    cnt = []
+    for m in c["markets"]:
+        v = [y["markets"][m["id"]]["avg"] for y in Y if _fin(y["markets"][m["id"]]["avg"])]
+        if v:
+            cnt.append((m["name"], sum(1 for x in v if x > 0)))
+    cnt.sort(key=lambda t: -t[1])
+    return f"{Y[0]['y']}～{Y[-1]['y']} 這 {len(Y)} 年裡，年平均是賭漲的多的年數：" + "、".join(f"{n} {u} 年" for n, u in cnt) + "。"
+
+
+def crisis_want(c):
+    CS, R, names = c["crisis_summary"], c["crisis_rules"], {m["id"]: m["name"] for m in c["markets"]}
+    ids = sorted([i for i in HEAD_ORDER if i in CS["markets"]], key=lambda i: -CS["markets"][i]["n_down"])
+    js = jsnum
+    return (f"{CS['n']} 次中型下跌（跌 {js(R['corr_dd'])}～{js(R['crisis_dd'])}%）裡，從大跌前一個月到最低那週，大戶的部位往賭跌那邊移的次數："
+            + "、".join(f"{names.get(i, i)} {CS['markets'][i]['n_down']} 次" + ("（往賭外幣跌、美元漲那邊移）" if i == "fx" else "") for i in ids) + "。")
+
+
+def test_want(c):
+    T = c["test"]
+    if T["n_sig"] == 0:
+        return f"看不出價格會照他們賭的方向走、還是反過來：我們比了 {T['m']} 種情況，通過嚴格標準的是 0 種。 結論：看不出來"
+    return f"我們比了 {T['m']} 種情況，通過嚴格標準的有 {T['n_sig']} 種（細節在進階）。 結論：有通過的"
+
+
+def hf_round(v, d):
+    """同 27-hfagg.js hfRound：對最短十進位字串 ROUND_HALF_UP。"""
+    from decimal import Decimal, ROUND_HALF_UP
+    q = Decimal(repr(abs(v))).quantize(Decimal(1).scaleb(-d), rounding=ROUND_HALF_UP)
+    return ("-" if v < 0 and q != 0 else "") + (f"{q:.{d}f}" if d else str(int(q)))
+
+
+def hf_want(hf):
+    """對沖基金卡那一句（hfTake）與股市／債市／匯市三列的數字（hf-vals）。"""
+    ms = [m for i in ("equity", "bonds", "fx") for m in hf["markets"] if m["id"] == i and m.get("latest") and _fin(m["latest"].get("long")) and _fin(m["latest"].get("short"))]
+    q = re.sub(r"^(\d{4})Q([1-4])$", r"\1 年第 \2 季", ms[0]["latest"]["q"])
+    take = f"{q}，每 100 元本金：" + "；".join(f"{m['name']}賭漲 {hf_round(m['latest']['long'], 0)} 元、賭跌 {hf_round(m['latest']['short'], 0)} 元" for m in ms) + "。"
+    vals = {m["id"]: [hf_round(m["latest"]["long"], 1) + "%", hf_round(m["latest"]["short"], 1) + "%", hf_round(m["latest"]["net"], 1) + "%",
+                      f"每 100 元本金押了幾元（%）；{q}"] for m in ms}
+    return take, vals
+
+
+KEEP_CR0 = "這是大戶期貨部位的變化，不是價格漲跌。"
+HF_KEEP_LEV = "超過 100 是因為借錢放大（槓桿）；賭漲和賭跌常是同一筆交易的兩邊，所以不代表看漲或看跌。"
+HF_KEEP_SCOPE = "這張算的是大型對沖基金申報的全部部位（股票、債券本身和各種合約都算）；最上面幾張只算美國期貨的一小塊，所以方向可能和上面不一樣，兩個都對，只是算的範圍不同。"
+
+
+def keeps_want(c):
+    """預設畫面必須常駐的每一句（原則 3）：頁首兩句、合成線一句、標的熱度一句、對沖基金兩句、平時走向一句、危機三句。"""
+    out = [KEEP_US, KEEP_BASIS, KEEP_CMP, KEEP_CR0, f"只有 {len(c['crisis'])} 次，不能拿來預測下一次。", HF_KEEP_LEV, HF_KEEP_SCOPE,
+           f"這張算的是範圍更大的一群人（所有大額的投機交易人，{c['long']['first'][:4]} 起），和最上面那張（對沖基金，{c['first'][:4]} 起）不是同一群，不要互相比數字。"]
+    if c["test"]["n_sig"] == 0:
+        out.append(KEEP_TEST0)
+    if any(x.get("basis") == "long" for x in c["crisis"]):
+        out.append(f"＊＝{c['first'][:4]} 年以前的大跌，算的是另一群人（所有大額的投機交易人），不要和沒有＊的那幾段比大小。")
+    return out
+
+
+BAD_WORDS = re.compile(r"擁擠做多|擁擠做空|(?<!不代表)(?<!現)在賭[漲跌]")   # 「排得高不代表在賭漲」是正確的提醒；「現在賭漲的多」（圖例）是實際方向、不算
 
 PROBE = r"""<script>
 (function () {
@@ -190,7 +285,15 @@ PROBE = r"""<script>
       return { t: e.textContent, shown: shown(e), det: !!e.closest("details"), lim: !!e.closest(LIMFOLD_SEL), fold: !!e.closest(".lim-fold"), gray: cs.color === ink2, bg: cs.backgroundColor, bl: cs.borderLeftWidth };
     });
     out.head = txt(tab.querySelector(".cot-head-x .plain-take .plain-take-t"));
-    out.takes = Array.prototype.map.call(tab.querySelectorAll(".plain-take"), function (e) { return { t: e.textContent, shown: shown(e), det: !!e.closest("details"), asof: txt(e.querySelector(".plain-asof")) }; });
+    out.takes = Array.prototype.map.call(tab.querySelectorAll(".plain-take"), function (e) { var cd = e.closest(".card"), h3 = cd && cd.querySelector(".card-h h3");
+      return { t: e.textContent, tt: txt(e.querySelector(".plain-take-t")), card: h3 ? h3.textContent : "頁首", shown: shown(e), det: !!e.closest("details"), asof: txt(e.querySelector(".plain-asof")) }; });
+    // 標的熱度的圓點：顏色＝現在實際方向（data-dir 由 npct 的正負號來），要和第一張圖的賭漲／賭跌雙色一樣
+    out.heatDots = Array.prototype.map.call(tab.querySelectorAll('svg[data-viz-svg="cot-heat"] circle.cvz-dot'), function (c) { return [c.getAttribute("data-dir"), getComputedStyle(c).fill]; });
+    out.heatCol = { up: colorOf("var(--cot-up)"), dn: colorOf("var(--cot-dn)") };
+    out.ansSub = Array.prototype.map.call(tab.querySelectorAll("p.cot-answer-sub"), function (e) { return [e.textContent, shown(e), !!e.closest("details")]; });
+    out.hfVals = {}; Array.prototype.forEach.call(tab.querySelectorAll(".hf-rows:not(.hf-rows-more) > .hf-row[data-m]"), function (r) {
+      var v = r.querySelector(".hf-vals"); if (!v) return;
+      out.hfVals[r.getAttribute("data-m")] = Array.prototype.map.call(v.querySelectorAll(".hf-v b"), function (b) { return b.textContent; }).concat([txt(v.querySelector(".hf-when"))]).concat([shown(v)]); });
     out.adv = Array.prototype.map.call(tab.querySelectorAll("details.plain-adv"), function (d) { return { sum: d.firstElementChild.textContent, open: d.open }; });
     // 原則 5：塗色雙色不是漲跌紅綠
     var fu = tab.querySelector("path.cot-fill-up"), fd = tab.querySelector("path.cot-fill-dn");
@@ -246,7 +349,7 @@ def judge(res, w, theme, fx):
         f.append(f"原則 2 副本跑出例外：{P['err']}")
     else:
         a, b = P.get("nameA"), P.get("nameB")
-        for k, need in (("head", [f"{a}仍是賭跌的多，只是 3 年來賭跌最少", f"{b}仍是賭漲的多，只是 3 年來賭漲最少"]), ("heat", [f"{a}（仍是賭跌的多）", f"{b}（仍是賭漲的多）"]),
+        for k, need in (("head", [f"{a}仍是賭跌的多，只是 3 年來賭跌最少", f"{b}仍是賭漲的多，只是 3 年來賭漲最少"]), ("heat", [f"{a}（仍是賭跌的多，只是賭跌 3 年來最少）", f"{b}（仍是賭漲的多，只是賭漲 3 年來最少）"]),
                         ("cvz", ["（仍是賭跌的多）", "（仍是賭漲的多）"])):
             t = P.get(k) or ""
             miss = [n for n in need if n not in t]
@@ -259,8 +362,30 @@ def judge(res, w, theme, fx):
     # 頁首結論逐字對資料
     if res.get("head") != fx.get("_head_want"):
         f.append(f"頁首結論和資料算的不一樣：{res.get('head')!r} ≠ {fx.get('_head_want')!r}")
-    # 原則 3：四句常駐
-    want = [KEEP_US, KEEP_BASIS, KEEP_TEST0 if res.get("nsig") == 0 else None, KEEP_CMP]
+    # 其他卡的「現在：…」逐字對資料（驗收第 1 輪：改壞結論句時要抓得到）
+    takes = res.get("takes") or []
+    for key, want_t in fx["_takes_want"].items():
+        hit = [t for t in takes if t.get("card", "").startswith(key)]
+        if not hit or hit[0].get("tt") != want_t:
+            f.append(f"「{key}…」那張卡的結論和資料算的不一樣：{(hit[0].get('tt') if hit else None)!r} ≠ {want_t!r}")
+    dots = res.get("heatDots") or []
+    if sorted(d[0] for d in dots) != fx["_heat_dirs"]:
+        f.append(f"標的熱度圓點的方向和資料（npct 正負號）不一樣：{sorted(d[0] for d in dots)} ≠ {fx['_heat_dirs']}")
+    hc = res.get("heatCol") or {}
+    bad = [d for d in dots if d[0] in ("up", "dn") and d[1] != hc.get(d[0])]
+    if bad or not dots:
+        f.append(f"標的熱度圓點的顏色要＝現在實際方向（金＝賭漲的多、青＝賭跌的多）：{bad[:3]}／{hc}")
+    ans = res.get("ansSub") or []
+    if [a[0] for a in ans] != [fx["_ans_want"]] or not all(a[1] and not a[2] for a in ans):
+        f.append(f"檢定卡「不嚴格算的話…」那一句不對或被收起來：{ans} ≠ {fx['_ans_want']!r}")
+    if res.get("hq") == fx["_hf_q"]:
+        hv = res.get("hfVals") or {}
+        for mid, want_v in fx["_hf_vals"].items():
+            got = hv.get(mid)
+            if not got or got[:4] != want_v or not got[4]:
+                f.append(f"對沖基金「{mid}」那列的數字和資料算的不一樣或看不到：{got} ≠ {want_v}")
+    # 原則 3：每一句常駐（頁首兩句、合成線、標的熱度、對沖基金兩句、平時走向、危機三句）
+    want = fx["_keeps_want"]
     keeps = res.get("keep") or []
     for s in filter(None, want):
         hit = [k for k in keeps if k["t"] == s]
@@ -334,7 +459,18 @@ def main():
         print("SKIP：沒有建好的 dashboard.html 或 docs/index.html（先 python3 gfd.py build && python3 gfd.py build --public）")
         return 2
     fx = json.loads(gzip.decompress(FIX.read_bytes()).decode("utf-8"))
-    fx["_head_want"] = head_want(json.loads((root / "docs" / "data" / "cot.json").read_text(encoding="utf-8")))
+    cj = json.loads((root / "docs" / "data" / "cot.json").read_text(encoding="utf-8"))
+    hj = json.loads((root / "docs" / "data" / "hfagg.json").read_text(encoding="utf-8"))
+    fx["_head_want"] = head_want(cj)
+    hf_take, fx["_hf_vals"] = hf_want(hj)
+    fx["_hf_q"] = hj.get("latest_q")
+    fx["_takes_want"] = {"和過去 3 年比，大戶現在": heat_want(cj), "全美國的對沖基金": hf_take, f"{cj['normal']['years'][0]['y']} 年以來": normal_want(cj),
+                         "股市大跌的時候": crisis_want(cj), "大戶都擠到同一邊之後": test_want(cj)}
+    fx["_heat_dirs"] = sorted(("flat" if not _fin(x.get("npct")) or float(f"{abs(x['npct']):.1f}") == 0 else "up" if x["npct"] > 0 else "dn") for x in cj["now"]
+                              if _fin(x.get("pct")) and (x["pct"] >= 90 or x["pct"] <= 10))
+    T0 = cj["test"]
+    fx["_ans_want"] = f"不嚴格算的話有 {jsnum(T0['n_raw05'])} 種看起來有效，但純靠運氣本來就會出現大約 {jsnum(T0['expect05'])} 種。"
+    fx["_keeps_want"] = keeps_want(cj)
     sels = sorted({s for v in fx["w"].values() for s in v["sel"]})
     probe = PROBE.replace("__SELS__", json.dumps(sels, ensure_ascii=False)).replace("__TERMS__", json.dumps(TERMS, ensure_ascii=False))
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="gfd_plain_"))

@@ -1532,6 +1532,15 @@ details.cot-ff > summary { cursor: pointer; width: fit-content; color: var(--acc
   .cot-tab > .tab-head h2 { font-size: 21px; }
   .cot-tab > .tab-head p.tab-lead.cot-def { font-size: 13px; }
   .cot-head-x p.plain-take { font-size: 14.5px; line-height: 1.55; }
+  /* 驗收第 1 輪：390×844 第一屏要多露一點第一張圖——頁首常駐兩句字小一點、行距緊一點；頁首與第一張卡的上下留白收一點 */
+  .cot-head-x p.plain-keep { font-size: 12px; line-height: 1.5; }
+  .cot-tab > .tab-head p.tab-lead.cot-def { line-height: 1.5; }
+  .cot-head-x p.plain-take { font-size: 14px; line-height: 1.5; margin: 4px 0 2px; }
+  .cot-tab .cot-c1 .card-sub { line-height: 1.5; }
+  .cot-tab > .tab-head { margin-bottom: 12px; }
+  .cot-tab > .tab-head details.how { margin-top: 2px; }
+  .cot-tab .cot-c1 { padding-top: 14px; }
+  .cot-tab .cot-c1 .card-h { margin-bottom: 8px; }
   .cot-tab .card-h h3 { font-size: 16px; }
   .cot-c1-b { display: flex; flex-direction: column; }
   .cot-c1-b > * { order: 2; min-width: 0; }

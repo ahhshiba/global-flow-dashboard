@@ -37,12 +37,12 @@ const COT_USD_BIG = "債券的金額比其他市場大很多，其他三條會�
 /* 圖正下方常駐的一行灰字（原則 3：會改變結論的限制，不是橘色框、不會被 89-limfold.js 收起來）；金額怎麼算那一整段進「這張圖怎麼讀」 */
 const COT_KEEP_CMP = "四個市場的金額不能互相比大小，只能各自和過去比。";
 const COT_USD_NOTE = "金額＝淨口數 × 一口的合約規模 × 當時價格，是這些合約代表的總值（名目金額），不是保證金，也不是流進流出的錢。債券用面額。各市場金額只適合自己和自己的過去比。";
-const COT_USD_BOND = "債券（美債期貨）", COT_USD_FF = "聯邦基金期貨另計";
+const COT_USD_BOND = "債券（美債期貨）", COT_USD_FF = "短期利率期貨另外算";
 const COT_HINT = "點圖上方的編號或灰色直帶，看那一次大跌的說明和當週四個市場的數字。";
 const COT_ADV = "進階：換縱軸、換統計的人群、只看一個市場、顯示重大事件與升降息時期";
 /* 原則 3（會改變結論的限制）常駐的句子：頁首兩句、合成線圖下一句（COT_KEEP_CMP）、標的熱度與檢定各一句（cotKeepTest） */
 const COT_KEEP_US = "只看得到美國期貨這一塊，不是全部的錢。";
-const COT_KEEP_BASIS = "債券的賭跌多半是套利交易的另一半，不等於看壞債券。";   // 依據 normal.basis_trade、limits 第 4 句（基差交易：買現貨、賣期貨）
+const COT_KEEP_BASIS = "債券的賭跌多半是套利交易（買債券、同時賣期貨）的另一半，不等於看壞債券。";   // 依據 normal.basis_trade、limits 第 4 句（基差交易：買現貨、賣期貨）
 /* 檢定結論（test）：0 組成立＝「看不出來」；有成立的就照 verdict 原文 */
 const cotKeepTest = (T) => (T && T.n_sig === 0 ? "賭得特別多（3 年來最極端）不代表接下來會漲或會跌，歷史上看不出來。" : T ? T.verdict : null);
 /* 標的的白話名稱（規格 HS1）：原名放在括號、滑過提示與「看數字」的表 */
@@ -77,7 +77,7 @@ function cotHeadTake(S) {
 function cotRankWord(x) {
   if (!fin(x.pct) || !fin(x.npct)) return null;
   const hi = x.pct >= 50, ext = x.pct >= 90 || x.pct <= 10, z = Number(Math.abs(x.npct).toFixed(1)) === 0;
-  if (z) return `賭漲賭跌差不多一樣多（3 年裡排第 ${fmtNum(x.pct, 0)}）`;
+  if (z) return `賭漲賭跌差不多一樣多（和自己 3 年比的分數 ${fmtNum(x.pct, 0)}）`;
   const longNow = x.npct > 0, same = hi === longNow, side = longNow ? "賭漲" : "賭跌";
   if (ext) return same ? `${side}的多，而且是 3 年來${side}最多` : `仍是${side}的多，只是 3 年來${side}最少`;
   return same ? `${side}的多，比 3 年來多數時候多` : `${side}的多，比 3 年來多數時候少`;
@@ -92,10 +92,21 @@ function cotHeatTake(S) {
   const xs = S.now.filter((x) => fin(x.pct));
   if (!xs.length) return null;
   const hi = xs.filter((x) => x.pct >= 90).sort((a, b) => b.pct - a.pct), lo = xs.filter((x) => x.pct <= 10).sort((a, b) => a.pct - b.pct);
-  const list = (arr) => arr.map((x) => `${cotPlainName(S, x.id)}（${cotExtTag(x)}）`).join("、");
+  // 驗收第 1 輪：用「分數」不用「排第」；同一種說法的標的併在一起，括號裡把「仍是賭跌的多，只是賭跌 3 年來最少」講完整（原則 2）
+  const list = (arr) => {
+    const grp = new Map();
+    for (const x of arr) { const k = cotExtLong(x); grp.set(k, [...(grp.get(k) || []), cotPlainName(S, x.id)]); }
+    return [...grp].map(([k, ns]) => `${ns.join("、")}（${ns.length < 2 ? k : k.startsWith("仍是") ? "都" + k : k.startsWith("賭漲賭跌") ? "都" + k : "都是" + k}）`).join("；");
+  };
   const mid = xs.length - hi.length - lo.length;
-  const s = `3 年來最偏賭漲（排第 90 以上）：${hi.length ? list(hi) : "沒有"}；3 年來最偏賭跌（排第 10 以下）：${lo.length ? list(lo) : "沒有"}；其餘 ${mid} 個在中間。`;
+  const s = `和自己 3 年比，分數最高（90 以上）：${hi.length ? list(hi) : "沒有"}。分數最低（10 以下）：${lo.length ? list(lo) : "沒有"}。其餘 ${mid} 個在中間。`;
   return plainTakeaway(s, S.data_until);
+}
+/* 標的熱度那一句用的完整說法：現在實際的方向（now[].npct 的正負號）＋和自己 3 年比在哪一端（pct ≥ 90／≤ 10） */
+function cotExtLong(x) {
+  if (!fin(x.npct) || Number(Math.abs(x.npct).toFixed(1)) === 0) return "賭漲賭跌差不多";
+  const side = x.npct > 0 ? "賭漲" : "賭跌";
+  return (x.pct >= 50) === (x.npct > 0) ? `${side}的多，而且${side} 3 年來最多` : `仍是${side}的多，只是${side} 3 年來最少`;
 }
 /* 檢定的一句結論＋等級：0 組通過＝「看不出來」；只用 test 的 m、n_sig */
 function cotTestTake(S) {
@@ -152,7 +163,7 @@ function cotSay(l, mode, n, act) {
   }
   const unit = mode === "usd" ? " 億美元" : "";
   let s = zero ? "現在賭漲賭跌差不多一樣多" : mode === "usd" ? `現在${v > 0 ? up : dn}的多 ${cotAbsText(v, mode)}${unit}`
-    : `現在${v > 0 ? up : dn}的多，每 100 口合約裡多 ${cotAbsText(v, mode)} 口`;
+    : `現在${v > 0 ? up : dn}的多，每 100 份合約裡多 ${cotAbsText(v, mode)} 份`;
   if (fin(p)) {
     const sv = zero ? 0 : Math.sign(v), sp = r(Math.abs(p)) === 0 ? 0 : Math.sign(p);
     let cmp;
@@ -353,7 +364,7 @@ function cotChart(host, S, st, info) {
       l.say ? h("span", { class: "cot-cell-say" }, l.say) : null,
       h("span", { class: "cot-cell-row" }, h("span", { class: "cot-cell-up" }, l.up), h("span", { class: "cot-cell-n" }, d, v, big, w),
         sc ? h("span", { class: "cot-cell-scale" }, sc) : null),
-      x ? h("details", { class: "cot-ff" }, h("summary", {}, "聯邦基金期貨另計（點開）"), x) : null);
+      x ? h("details", { class: "cot-ff" }, h("summary", {}, `${COT_USD_FF}（點開）`), x) : null);
     return c.el;
   };
 
@@ -641,8 +652,8 @@ function cotChart(host, S, st, info) {
 function cotLegend(zero, fed, fills) {
   return h("div", { class: "cot-legend cot-key" },
     zero ? h("span", { class: "cot-key-zero" }, h("i", { class: "cot-sw-zero" }), `粗橫線：${zero}`) : null,
-    fills ? h("span", { class: "cot-key-dir" }, h("i", { class: "cot-sw-fup" }), "0 線上面塗色＝賭漲的多") : null,
-    fills ? h("span", { class: "cot-key-dir" }, h("i", { class: "cot-sw-fdn" }), "0 線下面塗色＝賭跌的多") : null,
+    fills ? h("span", { class: "cot-key-dir" }, h("i", { class: "cot-sw-fup" }), "0 線上面塗色＝賭漲的多（外匯：賭外幣漲、美元跌）") : null,
+    fills ? h("span", { class: "cot-key-dir" }, h("i", { class: "cot-sw-fdn" }), "0 線下面塗色＝賭跌的多（外匯：賭外幣跌、美元漲）") : null,
     h("span", {}, h("i", { class: "cot-sw-crisis" }), "灰色＝股市大跌的時期（大跌前一個月 → 最低那週）"),
     fed ? h("span", {}, "美國央行（圖最下面那條色帶）：") : null,
     fed ? h("span", {}, h("i", { class: "cot-sw-up" }), "升息時期") : null,
@@ -779,7 +790,7 @@ function cotYearChart(host, S) {
   const step = narrow ? 5 : 2;
   Y.forEach((y, i) => { if (y.y % step === 0) svg.append(sv("text", { x: X(i), y: mt + PH + 16, "text-anchor": "middle" }, String(y.y))); });
   svg.append(sv("text", { x: ml + pw / 2, y: H - 4, "text-anchor": "middle", class: "cot-xname" }, "年份"));
-  svg.append(sv("text", { transform: `translate(13,${(mt + PH / 2).toFixed(1)}) rotate(-90)`, "text-anchor": "middle", class: "cot-yname" }, "每 100 口合約裡，賭漲比賭跌多幾口"));
+  svg.append(sv("text", { transform: `translate(13,${(mt + PH / 2).toFixed(1)}) rotate(-90)`, "text-anchor": "middle", class: "cot-yname" }, "每 100 份合約裡，賭漲比賭跌多幾份"));
   const cross = sv("line", { y1: mt, y2: mt + PH, style: "stroke:var(--ink-2);stroke-width:1;opacity:.5", visibility: "hidden" });
   const hit = sv("rect", { x: ml, y: mt, width: pw, height: PH, class: "hit", tabindex: 0, "aria-label": "逐年平均：左右方向鍵逐年查看" });
   svg.append(cross, hit);
@@ -807,13 +818,14 @@ function cotNormal(S) {
   if (!NT) return null;
   const inst = Object.fromEntries(S.insts.map((x) => [x.id, x]));
   // 規格 HS1：問句標題、一句結論（normal.years 逐年平均的正負號數年數）、常駐「不是同一群人」、主圖；原本的說明、逐年表、6 組環境、現在、輪動全部收進進階
-  const c = card({ title: "沒有股災的平常日子，大戶通常站哪一邊？", span: 12,
-    sub: "每條線是一個市場：每一年「平常日子」的平均。線在 0 上面＝那一年平常是賭漲的多，在 0 下面＝賭跌的多。" });
-  const yr0 = NT.years;
+  // 驗收第 1 輪：圖與年數用的 years[].markets[].avg 是「整年所有週」的平均（大跌的週也算），不是只算平常週——標題、副標、那一句都照這個寫
+  const yr0 = NT.years, R0 = S.crisis_rules;
+  const c = card({ title: `${yr0[0].y} 年以來，大戶通常站哪一邊？`, span: 12,
+    sub: `每條線是一個市場：每一年的平均（灰底＝那一年碰上美股大盤跌${R0 ? ` ${R0.crisis_dd}% 以上` : ""}的大跌時期）。線在 0 上面＝那一年平均是賭漲的多，在 0 下面＝賭跌的多。` });
   const cnt = S.markets.map((m) => { const v = yr0.map((y) => y.markets[m.id].avg).filter(fin); return { m, n: v.length, up: v.filter((x) => x > 0).length }; })
     .filter((x) => x.n).sort((a, b) => b.up - a.up);
   const nYears = yr0.length;
-  const take = cnt.length ? plainTakeaway(`${yr0[0].y}～${yr0[nYears - 1].y} 這 ${nYears} 年裡，平常日子平均是賭漲的多的年數：${cnt.map((x) => `${x.m.name} ${x.up} 年`).join("、")}。`, S.data_until) : null;
+  const take = cnt.length ? plainTakeaway(`${yr0[0].y}～${yr0[nYears - 1].y} 這 ${nYears} 年裡，年平均是賭漲的多的年數：${cnt.map((x) => `${x.m.name} ${x.up} 年`).join("、")}。`, S.data_until) : null;
   const plot = h("div", { class: "chart cot-plot" });
   const yr = NT.years;
   const yrows = yr.map((y) => h("tr", {},
@@ -831,7 +843,7 @@ function cotNormal(S) {
     h("td", {}, x.up.map((t) => `${inst[t.id].name} ${fmtSigned(t.d, 1)}`).join("、")),
     h("td", {}, x.down.map((t) => `${inst[t.id].name} ${fmtSigned(t.d, 1)}`).join("、"))));
   c.body.append(...[take,
-    plainKeep(`這張用的是另一群人（大型投機客，${S.long.first.slice(0, 4)} 起），和最上面那張（對沖基金，${S.first.slice(0, 4)} 起）不是同一群，不要互相比數字。`),
+    plainKeep(`這張算的是範圍更大的一群人（所有大額的投機交易人，${S.long.first.slice(0, 4)} 起），和最上面那張（對沖基金，${S.first.slice(0, 4)} 起）不是同一群，不要互相比數字。`),
     cotSegLegend(S, true), plot,
     plainAdvanced("進階：「平常」怎麼算、每年的數字、利率和股市不同環境下的分組、現在的環境、每年變化最大的標的",
     h("p", { class: "cot-old-sub" }, `平時＝不在任何 S&P 500 跌 ${S.crisis_rules.corr_dd}% 以上的段（高點→低點）內的週。這一張全部用大型投機客口徑（CFTC 舊口徑「非商業」，${S.long.first} 起），因為只有它涵蓋 2000 年以前；和 2006 起的對沖基金口徑不是同一群人（相關見上方合成線）。`),
@@ -1188,10 +1200,10 @@ TABS.cot = lazyTab("cot", (root) => {
 
   // (b) 標的熱度（規格 HS1）：問句標題、一句結論（原則 2：先講實際方向）、常駐「極端不代表接下來會漲跌」；定義與會議看法對照收進進階
   const c2 = card({ title: "和過去 3 年比，大戶現在對哪些東西特別偏向賭漲或賭跌？", span: 12,
-    sub: "點越靠右＝和自己過去 3 年比越偏賭漲，越靠左＝越偏賭跌；名字下面的小字是現在實際賭漲還是賭跌的多。" });
+    sub: "點的位置＝和自己過去 3 年比的分數（越靠右越偏賭漲，或賭跌比平常少）；點的顏色和名字下的小字＝現在實際賭漲還是賭跌的多。" });
   c2.body.append(...[cotHeatTake(S), plainKeep(cotKeepTest(T)), cvzHeatBlock(S),   // 圖＋「看全部」＋「這張圖怎麼讀」＋「看數字」（原表 cotHeat）：23v-viz.js
     plainAdvanced("進階：名詞定義、和研究會議看法的對照",
-      h("p", { class: "cot-old-sub" }, "淨部位＝多單 − 空單（不含價差部位）；3 年百分位 ≥ 90＝3 年來最偏賭漲的位置（圖上金色點；「看數字」的表裡加實線框）、≤ 10＝3 年來最偏賭跌的位置（青色點；表裡加虛線框）。資產管理（Asset Manager）只有金融期貨有。"),
+      h("p", { class: "cot-old-sub" }, "淨部位＝多單 − 空單（不含價差部位）；3 年百分位（圖上的分數）≥ 90＝3 年來最偏賭漲的位置（圖上加大圈；「看數字」的表裡加實線框）、≤ 10＝3 年來最偏賭跌的位置（圖上加大圈；表裡加虛線框）；圖上點的顏色是現在實際的方向（金＝賭漲的多、青＝賭跌的多）。資產管理（Asset Manager）只有金融期貨有。"),
       h("p", { class: "note" }, "會議看法對照（只引用檢定，不是建議）：", ...emNums(S.meeting)))].filter(Boolean));
   g.append(c2.el);
   if (typeof hfaggCard === "function") g.append(hfaggCard());   // 對沖基金業整體：Form PF 合計（27-hfagg.js，錨點 #hfagg）
@@ -1207,9 +1219,11 @@ TABS.cot = lazyTab("cot", (root) => {
   const CS = S.crisis_summary;
   const crTake = CS && CS.n && CS.markets ? plainTakeaway(`${CS.n} 次中型下跌${R ? `（跌 ${R.corr_dd}～${R.crisis_dd}%）` : ""}裡，從大跌前一個月到最低那週，大戶的部位往賭跌那邊移的次數：`
     + COT_ORDER.filter((id) => CS.markets[id]).map((id) => [id, CS.markets[id]]).sort((a, b) => b[1].n_down - a[1].n_down)
-      .map(([id, x]) => `${(S.markets.find((m) => m.id === id) || {}).name || id} ${x.n_down} 次`).join("、") + "。", S.data_until) : null;
+      .map(([id, x]) => `${(S.markets.find((m) => m.id === id) || {}).name || id} ${x.n_down} 次${id === "fx" ? "（往賭外幣跌、美元漲那邊移）" : ""}`).join("、") + "。", S.data_until) : null;
   c3.body.append(...[crTake, plainKeep("這是大戶期貨部位的變化，不是價格漲跌。"),
-    plainKeep(`只有 ${(S.crisis || []).length} 次，不能拿來預測下一次。`)].filter(Boolean));
+    plainKeep(`只有 ${(S.crisis || []).length} 次，不能拿來預測下一次。`),
+    // 驗收第 1 輪：圖上「＊」的意思會改變怎麼比，常駐（原本的完整說明仍在「這張圖怎麼讀」裡）
+    (S.crisis || []).some((c) => c.basis === "long") ? plainKeep(`＊＝${S.first.slice(0, 4)} 年以前的大跌，算的是另一群人（所有大額的投機交易人），不要和沒有＊的那幾段比大小。`) : null].filter(Boolean));
   if (R) {
     const cr = S.crisis.filter((c) => c.group === "crisis"), co = S.crisis.filter((c) => c.group === "correction");
     // 2026-11-28（規格 S）：先一張圖（16 段四大市場的起點 → 終點），兩張原表（3 段危機、13 段修正）收進圖下面的「看數字」
@@ -1234,7 +1248,7 @@ TABS.cot = lazyTab("cot", (root) => {
   const tested = T.cells.filter((c) => c.p != null).map((c) => c.n);
   const nRange = tested.length ? `${Math.min(...tested)}～${Math.max(...tested)}` : "0";
   const c4 = card({ title: "大戶都擠到同一邊之後，價格會照他們賭的方向走，還是反過來？", span: 12,
-    sub: "「擠到同一邊」＝和自己過去 3 年比，排到最高（第 90 以上）或最低（第 10 以下）的那一週；之後看 1 個月、3 個月的價格。" });
+    sub: "「擠到同一邊」＝和自己過去 3 年比，分數最高（90 以上）或最低（10 以下）的那一週；之後看 1 個月、3 個月的價格。" });
   c4.body.append(...[cotTestTake(S),
     T.n_raw05 != null && T.expect05 != null ? h("p", { class: "cot-answer-sub" }, `不嚴格算的話有 ${T.n_raw05} 種看起來有效，但純靠運氣本來就會出現大約 ${T.expect05} 種。`) : null,
     plainAdvanced("進階：統計細節（p 值圖、校正方法、事前登記的判準與登記後的改動）",

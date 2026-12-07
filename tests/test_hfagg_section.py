@@ -166,7 +166,9 @@ def judge_cot(res):
         f.append(f"規格 HS1：預設只攤開股市／債市／匯市，其餘四列在預設關閉的「進階」：{d0.get('where')}、進階關著 {d0.get('advClosed')}（{d0.get('nAdv')} 個，摘要 {d0.get('advSum')!r}）")
     if d0.get("title") != "全美國的對沖基金，把錢押在哪些市場？賭漲多還是賭跌多？" or not (d0.get("take") or "").startswith("現在：") or "每 100 元本金" not in (d0.get("take") or ""):
         f.append(f"標題要是問題、標題下要有「現在：每 100 元本金…」一句：{d0.get('title')!r}／{d0.get('take')!r}")
-    if d0.get("keep") != [["超過 100 是因為借錢放大（槓桿），而且賭漲和賭跌常是同一筆交易的兩邊。", True]]:
+    # 驗收第 1 輪：第一句補上「不代表看漲或看跌」（hfagg.json limits 第 3 句），第二句說明和最上面 CFTC 那幾張範圍不同
+    if d0.get("keep") != [["超過 100 是因為借錢放大（槓桿）；賭漲和賭跌常是同一筆交易的兩邊，所以不代表看漲或看跌。", True],
+                          ["這張算的是大型對沖基金申報的全部部位（股票、債券本身和各種合約都算）；最上面幾張只算美國期貨的一小塊，所以方向可能和上面不一樣，兩個都對，只是算的範圍不同。", True]]:
         f.append(f"常駐一行「超過 100 是因為借錢放大…」不對：{d0.get('keep')}")
     rows = {r["m"]: r for r in X.get("rows") or []}
     if list(rows) != SIX:

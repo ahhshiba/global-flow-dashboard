@@ -47,6 +47,8 @@ const hfP = (v, d = 1) => (fin(v) ? `${hfRound(v, d)}%` : "—");
 const hfScaled = (v, div, d) => (fin(v) ? hfN(Number((v / div).toPrecision(12)), d) : "—");   // 除法後先收掉浮點尾巴再進位
 const hfT = (v) => (fin(v) ? `${hfScaled(v, 1e12, 2)} 兆美元` : "—");
 const hfB = (v) => hfScaled(v, 1e9, 0);
+/* 「2026Q2」→「2026 年第 2 季」（預設畫面用；進階裡的表照原樣） */
+const hfQPlain = (q) => String(q || "").replace(/^(\d{4})Q([1-4])$/, "$1 年第 $2 季");
 const hfQ = (d) => `${d.slice(0, 4)}Q${Math.floor((Number(d.slice(5, 7)) + 2) / 3)}`;
 const hfX = (d) => Number(d.slice(0, 4)) + (Number(d.slice(5, 7)) - 1.5) / 12;
 const hfUnavailable = (why) => h("p", { class: "empty hf-na" }, "資料暫時取不到", why ? `（${why}）` : "", "。");
@@ -148,14 +150,14 @@ function hfNoCommodityRow(m) {
 function hfRow(S, m) {
   if (m.no_data) return hfNoCommodityRow(m);
   const x = m.latest;
-  const lines = [{ name: m.id === "cash" ? "未設質現金" : "賭漲（多方）", values: m.long, color: HF_COL.long }];
-  if (m.short) lines.push({ name: "賭跌（空方）", values: m.short, color: HF_COL.short });
+  const lines = [{ name: m.id === "cash" ? "未設質現金" : "賭漲（漲了會賺）", values: m.long, color: HF_COL.long }];
+  if (m.short) lines.push({ name: "賭跌（跌了會賺）", values: m.short, color: HF_COL.short });
   const title = m.id === "cash" ? "現金（未設質現金，回推）" : m.name;
   const vals = h("div", { class: "hf-vals" },
     h("span", { class: "hf-v" }, h("span", { class: "lab" }, m.id === "cash" ? "持有" : "賭漲"), h("b", { class: "num" }, hfP(x.long))),
     h("span", { class: "hf-v" }, h("span", { class: "lab" }, "賭跌"), h("b", { class: "num" }, m.short ? hfP(x.short) : "不適用")),
     h("span", { class: "hf-v" }, h("span", { class: "lab" }, "賭漲減賭跌"), h("b", { class: "num" }, m.net ? hfP(x.net) : "不適用")),
-    h("span", { class: "hf-when" }, `每 100 元本金押了多少（占淨資產 %）；${x.q}`));
+    h("span", { class: "hf-when" }, `每 100 元本金押了幾元（%）；${hfQPlain(x.q)}`));
   const top = fin(x.top10) ? `這一類押最多的 10 檔基金占 ${hfP(x.top10)}。` : "";
   const row = h("section", { class: "hf-row", "data-m": m.id, "aria-label": title },
     h("h4", { class: "hf-rt" }, title), vals,
@@ -167,7 +169,7 @@ function hfRow(S, m) {
     row.append(moreBox(m.id === "bonds" ? "展開：美國政府債／外國主權債／信用（＋其中的美國公債）" : "展開：股票現貨／股票衍生品",
       ...m.parts.map((p) => h("div", { class: "hf-part" },
         h("h5", {}, p.name, h("span", { class: "sub" }, ` 賭漲 ${hfP(p.long[i])}、賭跌 ${hfP(p.short[i])}、賭漲減賭跌 ${hfP(p.net[i])}（${x.q}）`)),
-        hfPlot(S.dates, [{ name: "賭漲（多方）", values: p.long, color: HF_COL.long }, { name: "賭跌（空方）", values: p.short, color: HF_COL.short }], { label: `${p.name}占淨資產`, yTitle: "每 100 元本金（%）" }),
+        hfPlot(S.dates, [{ name: "賭漲（漲了會賺）", values: p.long, color: HF_COL.long }, { name: "賭跌（跌了會賺）", values: p.short, color: HF_COL.short }], { label: `${p.name}占淨資產`, yTitle: "每 100 元本金（%）" }),
         h("p", { class: "hf-seen" }, ...emNums(p.seen))))));
   }
   const codes = m.id === "cash" ? m.prov_codes : (m.prov_codes || []).concat(...(m.parts || []).map((p) => Object.values(p.codes || {})));
@@ -256,21 +258,22 @@ function hfCohort(S) {
   return box;
 }
 
-/* 一句結論：預設攤開的三個市場，每 100 元本金賭漲、賭跌各押幾元（latest.long／short 就是占淨資產 %） */
+/* 一句結論：預設攤開的三個市場，每 100 元本金賭漲、賭跌各押幾元（latest.long／short 就是占淨資產 %）。
+   驗收第 1 輪：不再下「都是賭漲的多」的結論——資料限制自己寫了「多和空常是同一筆交易的兩腳，不代表看多或看空」（hfagg.json limits），所以只報兩個數字 */
 function hfTake(S) {
   const ms = HF_MAIN.map((id) => S.markets.find((m) => m.id === id)).filter((m) => m && m.latest && fin(m.latest.long) && fin(m.latest.short));
   if (!ms.length) return null;
   const r0 = (v) => hfRound(v, 0);
-  const all = ms.every((m) => m.latest.long > m.latest.short) ? "都是賭漲的多" : ms.every((m) => m.latest.long < m.latest.short) ? "都是賭跌的多" : null;
-  return plainTakeaway(`${ms[0].latest.q} 每 100 元本金：` + ms.map((m) => `${m.name}賭漲 ${r0(m.latest.long)} 元、賭跌 ${r0(m.latest.short)} 元`).join("；")
-    + (all ? `。${ms.length === 3 ? "三個" : `${ms.length} 個`}市場${all}。` : "。"), ms[0].latest.date);
+  return plainTakeaway(`${hfQPlain(ms[0].latest.q)}，每 100 元本金：` + ms.map((m) => `${m.name}賭漲 ${r0(m.latest.long)} 元、賭跌 ${r0(m.latest.short)} 元`).join("；") + "。", ms[0].latest.date);
 }
+const HF_KEEP_LEV = "超過 100 是因為借錢放大（槓桿）；賭漲和賭跌常是同一筆交易的兩邊，所以不代表看漲或看跌。";
+const HF_KEEP_SCOPE = "這張算的是大型對沖基金申報的全部部位（股票、債券本身和各種合約都算）；最上面幾張只算美國期貨的一小塊，所以方向可能和上面不一樣，兩個都對，只是算的範圍不同。";
 function hfDraw(body, S) {
   if (!S || !S.ok) { body.replaceChildren(hfUnavailable(S && S.why)); return; }
   const i = S.dates.length - 1, rs = S.recon_summary;
   const main = S.markets.filter((m) => HF_MAIN.includes(m.id)), rest = S.markets.filter((m) => !HF_MAIN.includes(m.id));
   // 規格 HS1：預設＝一句結論、一行常駐、五大市場一覽、股市／債市／匯市三列；其餘原樣收進「進階」（內容不刪）
-  const kids = [hfTake(S), plainKeep("超過 100 是因為借錢放大（槓桿），而且賭漲和賭跌常是同一筆交易的兩邊。"),
+  const kids = [hfTake(S), plainKeep(HF_KEEP_LEV), plainKeep(HF_KEEP_SCOPE),
     cvzHfOverview(S),   // 2026-11-28（規格 S）：五大市場多空一覽（23v-viz.js）
     h("div", { class: "hf-rows" }, main.map((m) => hfRow(S, m))),
     plainAdvanced("進階：其他市場（商品、現金、利率衍生品、其他）、資料限制、聯準會的表、依策略和規模分群、11 家機構歸群、對帳",

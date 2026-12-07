@@ -59,7 +59,7 @@ YNAME = {"usd": "賭漲減賭跌（億美元）", "z": "和自己平常比（z �
 YSHORT = {"usd": "賭漲減賭跌（億美元）", "z": "和平常比", "pos": "占全部合約（%）"}                         # 分開看的小圖放不下整句，用短的
 XNAME = "年份"
 AXIS_UNIT = {"usd": "億美元", "z": "z 分數", "pos": "%"}
-BOND_USD, FF_USD = "債券（美債期貨）", "聯邦基金期貨另計"
+BOND_USD, FF_USD = "債券（美債期貨）", "短期利率期貨另外算"
 MODE_BTN = {"usd": "金額（億美元）", "z": "和自己平常比（z 分數）", "pos": "占全部合約的比例（%）"}
 MODE_BTN_NARROW = {"usd": "金額（億美元）", "z": "和自己平常比", "pos": "占全部合約的比例"}       # 手機（≤560px）：括號裡的補充不顯示，只有金額帶單位
 PAD_FREE = 2.5                 # 「這個位置放不放得下字」：頁面在字框四周留 2px，這裡多留一點，才不會把頁面認定放不下的位置當成放得下
@@ -564,7 +564,7 @@ def say_text(D, m):
         return f"現在和自己過去 3 年平均差不多（{fmt(v)}）{real}" if zero else f"現在比自己過去 3 年平均偏{up if v > 0 else dn}（{fmt(v)}）{real}"
     side = up if v > 0 else dn
     absv = usd_num(abs(v)).lstrip("+") if D.mode == "usd" else tofixed(abs(v), 1)
-    s = "現在賭漲賭跌差不多一樣多" if zero else f"現在{side}的多 {absv} 億美元" if D.mode == "usd" else f"現在{side}的多，每 100 口合約裡多 {absv} 口"
+    s = "現在賭漲賭跌差不多一樣多" if zero else f"現在{side}的多 {absv} 億美元" if D.mode == "usd" else f"現在{side}的多，每 100 份合約裡多 {absv} 份"
     if fin(p):
         sv = 0 if zero else (1 if v > 0 else -1)
         sp = 0 if r_half(abs(p), d) == 0 else (1 if p > 0 else -1)
@@ -1098,7 +1098,7 @@ def check_snap(f, tag, S, sn, view, mode, basis, yrs, solo="all", events=False, 
         e(f"事件開關 {sn['evBtn']}（應「顯示重大事件（{len(D.evs)} 個）」、{'開' if events else '關'}）")
     # 圖例（規格 HS1）：〔放不進圖上的 0 線說明〕＋〔一張圖一條線時：塗色兩格〕＋灰色直帶＋〔升降息打開時：三格〕；不列市場名（市場名在各圖標題列）
     fills_on = view == "split" or solo != "all"
-    want_lg = ([f"粗橫線：{ZERO[mode]}"] if zero_missing else []) + (["0 線上面塗色＝賭漲的多", "0 線下面塗色＝賭跌的多"] if fills_on else []) \
+    want_lg = ([f"粗橫線：{ZERO[mode]}"] if zero_missing else []) + (["0 線上面塗色＝賭漲的多（外匯：賭外幣漲、美元跌）", "0 線下面塗色＝賭跌的多（外匯：賭外幣跌、美元漲）"] if fills_on else []) \
         + ["灰色＝股市大跌的時期（大跌前一個月 → 最低那週）"] + (["美國央行（圖最下面那條色帶）：", "升息時期", "降息時期"] if fed else [])
     if sn["legend"] != want_lg:
         e(f"圖例 {sn['legend']}（應 {want_lg}）")
@@ -1135,7 +1135,7 @@ def check_cells(f, tag, D, cells, when, view, shown, iso):
         if iso is None and c.get("say") != say_text(D, c["m"]):
             f.append(f"{tag}：{D.name[c['m']]}標題列那一句 {c.get('say')!r}（應 {say_text(D, c['m'])!r}）")
         # 聯邦基金另計收在預設關閉的點開處（摘要「聯邦基金期貨另計（點開）」）
-        want_ff = ["聯邦基金期貨另計（點開）", False, True] if D.ff and c["m"] == "bond" else None
+        want_ff = ["短期利率期貨另外算（點開）", False, True] if D.ff and c["m"] == "bond" else None
         if c.get("ff") != want_ff:
             f.append(f"{tag}：聯邦基金另計的點開處 {c.get('ff')}（應 {want_ff}）")
         # 「聯邦基金期貨另計：… 億美元（約 1.31 兆美元）」：括號那段整段不斷行（放不下就整段換到下一行，不斷在「兆／美元」中間）

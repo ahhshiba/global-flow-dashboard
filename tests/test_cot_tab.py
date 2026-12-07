@@ -76,7 +76,7 @@ T.PROBE = (T.PROBE.replace('"#news"', '"#cot"')
                     "seen: tab ? Array.prototype.filter.call(tab.querySelectorAll('.cot-seen'), function (e) { return !e.closest('details:not(.plain-adv)') && e.getClientRects().length; }).length : 0, "
                     "advClosed0: window.__advClosed0 || [], advNow: tab ? tab.querySelectorAll('details.plain-adv').length : 0, "
                     "normalFirst: (function () { var c = tab ? Array.prototype.map.call(tab.querySelectorAll('.card'), function (x) { var t = x.querySelector('h2,h3'); return t ? t.textContent : ''; }) : []; "
-                    "  var a = c.findIndex(function (t) { return t.indexOf('沒有股災的平常日子') >= 0; }), b = c.findIndex(function (t) { return t.indexOf('股市大跌的時候') >= 0; }); return a >= 0 && b > a; })(), "
+                    "  var a = c.findIndex(function (t) { return /^\\d{4} 年以來，大戶通常站哪一邊/.test(t); }), b = c.findIndex(function (t) { return t.indexOf('股市大跌的時候') >= 0; }); return a >= 0 && b > a; })(), "
                     "overlap: !!(tab && tab.textContent.indexOf('兩個口徑在重疊期') >= 0)")
            .replace('tab.querySelectorAll(".ne-event").length', 'tab.querySelectorAll(".cot-chart").length')
            .replace('!!tab.querySelector(".ne-notes")', '!!tab.querySelector(".cot-limits")')
