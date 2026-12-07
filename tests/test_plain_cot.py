@@ -13,6 +13,7 @@
   原則 4  「進階」至少 6 個、全部預設關閉、摘要以「進階：」開頭；點開後裡面有內容。收進去的內容和改動前逐字相同：
          基準＝tests/fixtures/plain_cot_baseline.json.gz（改動前 d513fca 的頁面抓下來的原文），只在資料日期一樣時比（資料更新後跳過並印出）。
   原則 5  第一張圖塗色用的賭漲／賭跌雙色不是漲跌紅綠（--up／--down）。
+  頁首    「現在：…」那一句逐字等於由 docs/data/cot.json 算出來的句子（四大市場最新一週方向＋3 年排最高／最低的標的，套原則 2）。
   其他    每句「現在：…」都不含程式字；第一屏（1280×900、390×844）看得到第一張圖的開頭；390 寬不橫捲；沒有 JS 錯誤。
 
 用法：python3 tests/test_plain_cot.py [--root 專案根目錄]（先 python3 gfd.py build && python3 gfd.py build --public）
@@ -44,6 +45,52 @@ KEEP_TEST0 = "賭得特別多（3 年來最極端）不代表接下來會漲或�
 KEEP_CMP = "四個市場的金額不能互相比大小，只能各自和過去比。"
 TERMS = ["淨部位", "淨多單", "淨空單", "做多", "做空", "未平倉", "占未平倉", "z 分數", "3 年百分位", "擁擠", "口徑", "對沖基金", "大型投機客", "名目金額", "保證金",
          "基差交易", "殖利率", "聯邦基金", "危機段", "修正段", "升息循環", "降息循環", "Form PF", "資產管理"]
+# 頁首那一句（cotHeadTake）的期望值：由 docs/data/cot.json 算，規則和 web/js/23-cot.js 一樣但另外寫一份（改壞 JS 時才抓得到）
+HEAD_ORDER = ["equity", "bond", "fx", "commodity"]
+HEAD_BET = {"fx": ("賭美元跌", "賭美元漲"), "bond": ("賭漲", "賭跌"), "equity": ("賭漲", "賭跌"), "commodity": ("賭漲", "賭跌")}
+PLAIN_NAME = {"es": "美股大盤（S&P 500）", "nq": "美股科技股（那斯達克 100）", "rty": "美股小型股（羅素 2000）", "nk": "日股（日經 225）", "vix": "恐慌指數（VIX）",
+              "ust2": "2 年期美國公債", "ust5": "5 年期美國公債", "ust10": "10 年期美國公債", "tbond": "美國長期公債（15 年以上）", "ultra": "美國超長期公債（25 年以上）",
+              "ff": "美國短期利率（30 天聯邦基金）", "eur": "歐元", "jpy": "日圓", "gbp": "英鎊", "chf": "瑞士法郎", "aud": "澳幣", "cad": "加幣", "mxn": "墨西哥披索",
+              "dxy": "美元指數", "wti": "美國原油（WTI）", "ng": "天然氣", "gold": "黃金", "silver": "白銀", "copper": "銅", "corn": "玉米", "soy": "黃豆", "wheat": "小麥"}
+
+
+def _fin(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(v) != float("inf")
+
+
+def rank_word(x):
+    hi, ext = x["pct"] >= 50, x["pct"] >= 90 or x["pct"] <= 10
+    if float(f"{abs(x['npct']):.1f}") == 0:
+        return f"賭漲賭跌差不多一樣多（3 年裡排第 {x['pct']:.0f}）"
+    long_now = x["npct"] > 0
+    same, side = hi == long_now, "賭漲" if long_now else "賭跌"
+    if ext:
+        return f"{side}的多，而且是 3 年來{side}最多" if same else f"仍是{side}的多，只是 3 年來{side}最少"
+    return f"{side}的多，比 3 年來多數時候多" if same else f"{side}的多，比 3 年來多數時候少"
+
+
+def head_want(c):
+    names = {m["id"]: m["name"] for m in c["markets"]}
+    groups = {}
+    for mid in HEAD_ORDER:
+        if mid not in names:
+            continue
+        ust = ((c.get("usd") or {}).get("bond_split") or {}).get("tff", {}).get("ust")
+        v = (ust if mid == "bond" and ust else c["weekly"]["usd"].get(mid) or [None])[-1]
+        if not _fin(v):
+            continue
+        say = "賭漲賭跌差不多" if float(f"{abs(v):.1f}") == 0 else ("%s的多" % HEAD_BET[mid][0 if v > 0 else 1])
+        groups.setdefault(say, []).append(names[mid])
+    s = ("最新一週" + "，".join("、".join(ns) + say for say, ns in groups.items()) + "。") if groups else ""
+    ranked = sorted([x for x in c["now"] if _fin(x.get("pct")) and _fin(x.get("npct"))], key=lambda x: -x["pct"])
+    inst = {i["id"]: i["name"] for i in c["insts"]}
+    nm = lambda i: PLAIN_NAME.get(i) or inst.get(i) or i   # noqa: E731
+    if len(ranked) >= 2:
+        a, b = ranked[0], ranked[-1]
+        s += f"和過去 3 年比：{nm(a['id'])}{rank_word(a)}；{nm(b['id'])}{rank_word(b)}。"
+    return s
+
+
 BAD_WORDS = re.compile(r"擁擠做多|擁擠做空|(?<!不代表)在賭[漲跌]")   # 「排得高不代表在賭漲」是正確的提醒
 
 PROBE = r"""<script>
@@ -142,6 +189,7 @@ PROBE = r"""<script>
       var cs = getComputedStyle(e);
       return { t: e.textContent, shown: shown(e), det: !!e.closest("details"), lim: !!e.closest(LIMFOLD_SEL), fold: !!e.closest(".lim-fold"), gray: cs.color === ink2, bg: cs.backgroundColor, bl: cs.borderLeftWidth };
     });
+    out.head = txt(tab.querySelector(".cot-head-x .plain-take .plain-take-t"));
     out.takes = Array.prototype.map.call(tab.querySelectorAll(".plain-take"), function (e) { return { t: e.textContent, shown: shown(e), det: !!e.closest("details"), asof: txt(e.querySelector(".plain-asof")) }; });
     out.adv = Array.prototype.map.call(tab.querySelectorAll("details.plain-adv"), function (d) { return { sum: d.firstElementChild.textContent, open: d.open }; });
     // 原則 5：塗色雙色不是漲跌紅綠
@@ -208,6 +256,9 @@ def judge(res, w, theme, fx):
             f.append(f"cotRankWord 同方向極端／接近 0／缺值不對：{P.get('same')!r}／{P.get('sameLo')!r}／{P.get('zero')!r}／{P.get('nul')!r}")
         if P.get("headNull") is not None:
             f.append(f"資料全缺時頁首結論應該整行不顯示：{P.get('headNull')!r}")
+    # 頁首結論逐字對資料
+    if res.get("head") != fx.get("_head_want"):
+        f.append(f"頁首結論和資料算的不一樣：{res.get('head')!r} ≠ {fx.get('_head_want')!r}")
     # 原則 3：四句常駐
     want = [KEEP_US, KEEP_BASIS, KEEP_TEST0 if res.get("nsig") == 0 else None, KEEP_CMP]
     keeps = res.get("keep") or []
@@ -283,6 +334,7 @@ def main():
         print("SKIP：沒有建好的 dashboard.html 或 docs/index.html（先 python3 gfd.py build && python3 gfd.py build --public）")
         return 2
     fx = json.loads(gzip.decompress(FIX.read_bytes()).decode("utf-8"))
+    fx["_head_want"] = head_want(json.loads((root / "docs" / "data" / "cot.json").read_text(encoding="utf-8")))
     sels = sorted({s for v in fx["w"].values() for s in v["sel"]})
     probe = PROBE.replace("__SELS__", json.dumps(sels, ensure_ascii=False)).replace("__TERMS__", json.dumps(TERMS, ensure_ascii=False))
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="gfd_plain_"))
