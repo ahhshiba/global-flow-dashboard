@@ -36,6 +36,7 @@ SIGN_*、CORR_GRADE_TABLE、TREND_SHARE、NOW_MIN_INST、FEW_INST、CORR_SHOW、
   I 推論 4：13F 合計自己加總（家數 ≥ 5 的年份）、每個指標的最新值與日期、自己歷史的百分位、和四個高點前參考日的比較（參考日以前最後一筆、距離上限）、
     走向（年底對年底上升年數、75% 規則、歷史最高／最低）、筆數與家數範圍
   J 規則產生的句子：推論 1 的事實句與推論句、跌 50% 的事實句、推論 3／4 的事實句、三個總表答案、每段圖的「看到什麼」——用自己的數字照同樣句型重組後逐字比
+    每段部位圖的四條線：數列＝該市場窗口內的值；2026-12-07 加：每條線自己的日期＝該市場窗口內有值的那幾天、頂層 dates＝各線日期的聯集（排序）
   K 正負號：日圓期貨（CFTC 代碼 097741）的原始市場名稱是 JAPANESE YEN（淨多＝做多日圓）；美元指數（098662）在外匯市場合成裡方向是 −1（做多外幣為正）；
     N-PORT 與 Form PF 的匯市淨曝險正負號沒有出處＝待人工核對
   V 圖用資料 viz（2026-11-29 加；先 commit 清單再跑；沿用既有誤差：整數／日期／旗標 exact、照抄的浮點值 copy、相關與斜率等統計量 corr）
@@ -1474,6 +1475,11 @@ def audit(book, site, up, root=None, log=print, registration_check=True):
             sx = S.get(f"cot_{ln['id']}") or {}
             want = [v for d, v in zip(sx.get("dates", []), sx.get("vals", [])) if w0 <= d <= w1]
             C("部位圖的數列＝cot long.weekly.pos 窗口內", ln["vals"], want, subject=f"圖｜{s['name']}｜{ln['name']}")
+            # 2026-12-07：每條線自己的日期也要對（原本只比數值；四條線共用最後一個市場的日期時，數值全對、位置卻錯）
+            C("部位圖這條線的日期＝這個市場窗口內有值的那幾天", ln.get("dates"), [d for d in sx.get("dates", []) if w0 <= d <= w1], subject=f"圖｜{s['name']}｜{ln['name']}")
+        if lines:
+            C("部位圖頂層 dates＝各線日期的聯集（排序）", (ch.get("cot") or {}).get("dates"),
+              sorted({d for ln in lines for d in (S.get(f"cot_{ln['id']}") or {}).get("dates", []) if w0 <= d <= w1}), subject=f"圖｜{s['name']}")
         a = (day(s["start"]) - dt.timedelta(days=450)).isoformat()
         b = (day(s["trough_date"]) + dt.timedelta(days=450)).isoformat()
         pf = [sid for sid in ("pf_eq_net", "pf_eq_long", "pf_cash") if S.get(sid) and sum(1 for d in S[sid]["dates"] if a <= d <= b) >= 3]
@@ -1848,6 +1854,23 @@ def selftest(ok):
         c["d"] = round(c["d"], 1)
         _, bad = run(s10)
         ok(any(r["item"] == "變化量 d" and "長債" in r["subject"] for r in bad), "逐標的格子改回進位後的值（長債 2018 丁）→ 不符")
+        s10b = jnorm(site)
+        cc = next(iter(s10b["moves"]["charts"].values()))["cot"]
+        cc["lines"][0]["dates"] = list(cc["lines"][0]["dates"][1:]) + ["2099-01-05"]      # 數值不動、日期整條往後挪一筆（數值全對、位置卻錯）
+        _, bad = run(s10b)
+        ok(any(r["item"] == "部位圖這條線的日期＝這個市場窗口內有值的那幾天" for r in bad), f"每段部位圖一條線的日期挪一筆（數值不動）→ 不符（{len(bad)} 筆）")
+        s10c = jnorm(site)
+        for ch_ in s10c["moves"]["charts"].values():
+            for ln_ in ch_["cot"]["lines"]:
+                ln_.pop("dates", None)
+        _, bad = run(s10c)
+        ok(sum(1 for r in bad if r["item"] == "部位圖這條線的日期＝這個市場窗口內有值的那幾天") == sum(len(c_["cot"]["lines"]) for c_ in site["moves"]["charts"].values()),
+           "每段部位圖的線沒有自己的 dates（舊檔的形狀）→ 每條線都不符")
+        s10d = jnorm(site)
+        cd = next(iter(s10d["moves"]["charts"].values()))["cot"]
+        cd["dates"] = list(cd["dates"][:-1])                                               # 頂層 dates 少最後一天（每條線自己的都沒動）
+        _, bad = run(s10d)
+        ok([r["item"] for r in bad] == ["部位圖頂層 dates＝各線日期的聯集（排序）"], f"每段部位圖頂層 dates 少一天（各線不動）→ 只有頂層那一筆不符（{len(bad)} 筆）")
         s11 = jnorm(site)
         rid, x = next(iter(s11["viz"]["bh_need"]["rows"].items()))
         x["need"] = x["n"] if x["need"] is None else x["need"] + 1
