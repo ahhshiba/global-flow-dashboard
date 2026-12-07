@@ -930,12 +930,26 @@ def update(log=print, fetcher=None, now=None):
     for d in days:
         if d < now.date().isoformat() and fx.cached("margin", _ymd(d)) is None:
             need.append(("margin", _ymd(d)))
+    LAST_UNKNOWN.clear()
     for kind, ymd in need[:UPDATE_MAX]:
         try:
             fx.get(kind, ymd)
         except LimitReached:      # 連線重試也算請求：用完就停，剩下的下次再補
             break
+        except FormatError as e:  # 不認得的回應（2026-12-07）：get 不寫快取、不當資料；記下來跳過這一天，後面的日子照抓（下次更新會再問這一天）
+            LAST_UNKNOWN.append(f"{'三大法人' if kind == 'bfi' else '融資'} {_iso(ymd)}：{e}")
+            log(f"[twmarket] 警告：證交所回應認不得，這一天先跳過：{LAST_UNKNOWN[-1]}")
     return fx.n
+
+
+LAST_UNKNOWN = []      # 最近一次日常更新裡認不得的回應（「三大法人 YYYY-MM-DD：原因」），build 寫進 quality.unknown_responses
+
+
+def note_unknown(site, unknown):
+    """有認不得的回應才在品質紀錄多一個鍵（沒有就不加，site.json 和原本逐位元組相同）。"""
+    if unknown:
+        site["quality"]["unknown_responses"] = list(unknown)
+    return site
 
 
 OFFLINE_ENV = "GFD_TWMARKET_OFFLINE"
@@ -947,6 +961,7 @@ def build(log=print, out_dir=None, fetcher=None, offline=None):
     out_dir = pathlib.Path(out_dir or OUT_DIR)
     err = None
     offline = bool(os.environ.get(OFFLINE_ENV)) if offline is None else offline
+    LAST_UNKNOWN.clear()
     if not offline:
         try:
             n = update(log=log, fetcher=fetcher)
@@ -955,6 +970,9 @@ def build(log=print, out_dir=None, fetcher=None, offline=None):
             err = exc
             log(f"[twmarket] 警告：證交所日常更新失敗，這次用快取：{exc!r}")
     site, ctx = make_site(fx=fetcher)
+    note_unknown(site, LAST_UNKNOWN)
+    if LAST_UNKNOWN and err is None:        # 照樣記一筆失敗（排程狀態看得到）：多半是證交所改了「沒有資料」的說法，要更新 NODATA_RE
+        err = FormatError("證交所有認不得的回應，那幾天先跳過：" + "；".join(LAST_UNKNOWN[:5]))
     out_dir.mkdir(parents=True, exist_ok=True)
     text = json.dumps(site, ensure_ascii=False, separators=(",", ":"))
     dest = out_dir / "site.json"
@@ -1506,6 +1524,82 @@ def selftest():
             pass
         ok(len(cnt2) <= UPDATE_MAX, f"日常更新最多 {UPDATE_MAX} 次請求（這次 {len(cnt2)}）")
         ok(not any("20260318" in u for u in cnt2), "早上的日常更新不問今天（還沒公布）")
+        # (8b) 日常更新遇到平日休市與認不得的回應（2026-12-07；上線以來還沒遇過平日休市，第一次是 2027-01-01）
+        HOL, ODD = "2027-01-01", "2026-12-31"
+        nodata_b = json.dumps(dict(stat="很抱歉，沒有符合條件的資料!"), ensure_ascii=False).encode("utf-8")
+        odd_b = json.dumps(dict(stat="系統維護中，請稍後再試"), ensure_ascii=False).encode("utf-8")
+        seen, stamps = [], []
+
+        def g8(u, odd=()):
+            seen.append(u)
+            stamps.append(clock[0])
+            iso = _iso((urllib.parse.parse_qs(urllib.parse.urlparse(u).query).get("dayDate") or urllib.parse.parse_qs(urllib.parse.urlparse(u).query)["date"])[0])
+            if iso == HOL:
+                return 200, nodata_b
+            if iso in odd:
+                return 200, odd_b
+            return 200, (_fake_bfi(iso, 5, "split") if "BFI82U" in u else _fake_margin(iso, 5))
+        now8 = dt.datetime(2027, 1, 5, 18, 0, tzinfo=TPE)
+        win = [x for x in (dt.date(2026, 12, 22) + dt.timedelta(days=i) for i in range(15)) if x.weekday() < 5]
+
+        def f8(cache, getter_, today_=now8.date()):
+            return Fetcher(cache=tmp / cache, getter=getter_, sleep=sleep, clock=lambda: clock[0], today=today_, max_requests=UPDATE_MAX, log=lambda *a: None)
+        for name in ("c8a", "c8b"):                                    # 先放好 12-30 以前的快取，只剩年底年初幾天要抓
+            pre = Fetcher(cache=tmp / name, getter=g8, sleep=sleep, clock=lambda: clock[0], today=now8.date(), log=lambda *a: None)
+            for x in win:
+                if x.isoformat() <= "2026-12-30":
+                    pre.get("bfi", _ymd(x.isoformat()))
+                    pre.get("margin", _ymd(x.isoformat()))
+        seen.clear()
+        stamps.clear()
+        fa = f8("c8a", g8)
+        n8 = update(log=lambda *a: None, fetcher=fa, now=now8)
+        after = ["2027-01-04", "2027-01-05"]
+        ok(n8 == 7 and not LAST_UNKNOWN and all(fa.cached("bfi", _ymd(x)) and fa.cached("bfi", _ymd(x))[0] == "ok" for x in after)
+           and all(fa.cached("margin", _ymd(x)) and fa.cached("margin", _ymd(x))[0] == "ok" for x in (ODD, "2027-01-04")),
+           f"休市日（{HOL}）回「沒有符合條件的資料」→ 不中斷：後面的日子（01-04、01-05 的三大法人、之後的融資）照抓（{n8} 次請求）")
+        bfi8, mg8, bad8 = load_cached(fa, [x.isoformat() for x in win])
+        ok(HOL not in bfi8 and HOL not in mg8 and not bad8 and fa.cached("bfi", _ymd(HOL)) is None and fa.cached("margin", _ymd(HOL)) is None,
+           "休市日：不當成資料（三大法人、融資都沒有那一天），近 5 天內也不當定案")
+        seen.clear()
+        n8b = update(log=lambda *a: None, fetcher=f8("c8a", g8), now=now8)
+        ok(n8b == 2 and all(_ymd(HOL) in u for u in seen), f"休市日：同一天再更新只重問休市那天（三大法人＋融資 {n8b} 次），其他日子不重抓")
+        seen.clear()
+        later = dt.datetime(2027, 1, 7, 18, 0, tzinfo=TPE)
+        update(log=lambda *a: None, fetcher=f8("c8a", g8, later.date()), now=later)
+        ok(not any(_ymd(HOL) in u for u in seen), "休市日：過了 5 天以後「沒有資料」當定案，不再重問")
+        seen.clear()
+        stamps.clear()
+        fb = f8("c8b", lambda u: g8(u, odd=(ODD,)))
+        try:
+            n8c = update(log=lambda *a: None, fetcher=fb, now=now8)
+            raised = None
+        except Exception as e:  # noqa: BLE001
+            n8c, raised = -1, e
+        ok(raised is None and n8c == 7 and LAST_UNKNOWN == [f"三大法人 {ODD}：證交所 stat＝'系統維護中，請稍後再試'", f"融資 {ODD}：證交所 stat＝'系統維護中，請稍後再試'"]
+           and all(fb.cached("bfi", _ymd(x)) and fb.cached("bfi", _ymd(x))[0] == "ok" for x in after),
+           f"認不得的回應（stat 不在 NODATA_RE 裡）：不拋錯、記下那一天，後面的日子照抓（{n8c} 次；{raised!r}）")
+        bfi8, mg8, _ = load_cached(fb, [x.isoformat() for x in win])
+        ok(not (tmp / "c8b" / "bfi" / "2026" / f"{_ymd(ODD)}.json").exists() and fb.cached("bfi", _ymd(ODD)) is None and ODD not in bfi8 and ODD not in mg8,
+           "認不得的回應：不寫快取、絕不當成資料")
+        s8 = note_unknown(dict(quality=dict(days=1)), LAST_UNKNOWN)
+        ok(s8["quality"]["unknown_responses"] == LAST_UNKNOWN and note_unknown(dict(quality=dict(days=1)), []) == dict(quality=dict(days=1)),
+           "認不得的回應寫進品質紀錄 quality.unknown_responses；沒有時不加這個鍵（site.json 不變）")
+        ok(all(b - a >= MIN_GAP - 1e-9 for a, b in zip(stamps, stamps[1:])), f"速率：跳過認不得的回應後，請求之間仍 ≥ {MIN_GAP} 秒（{len(stamps)} 次）")
+        seen.clear()
+        stamps.clear()
+        fz = Fetcher(cache=tmp / "c8z", getter=lambda u: (seen.append(u) or stamps.append(clock[0]) or (200, odd_b)), sleep=sleep, clock=lambda: clock[0],
+                     today=now8.date(), max_requests=UPDATE_MAX, log=lambda *a: None)
+        nz = update(log=lambda *a: None, fetcher=fz, now=now8)
+        ok(nz == UPDATE_MAX == len(seen) and len(LAST_UNKNOWN) == UPDATE_MAX and not (tmp / "c8z" / "bfi").exists() and not (tmp / "c8z" / "margin").exists()
+           and all(b - a >= MIN_GAP - 1e-9 for a, b in zip(stamps, stamps[1:])),
+           f"每個回應都認不得：仍最多 {UPDATE_MAX} 次請求、間隔照速率限制、一份都不寫快取（{len(seen)} 次）")
+        try:
+            update(log=lambda *a: None, fetcher=Fetcher(cache=tmp / "c8y", getter=lambda u: (200, html_page), sleep=sleep, clock=lambda: clock[0],
+                                                       today=now8.date(), max_requests=UPDATE_MAX, log=lambda *a: None, wall=lambda: now8), now=now8)
+            ok(False, "封鎖頁在日常更新裡仍要整批停下")
+        except Blocked:
+            ok(True, "封鎖頁在日常更新裡仍整批停下（只有認不得的 stat 改成跳過）")
         # (9) 不寫正式 data/（整個自我測試前後比對 data/twmarket/ 與 data/raw/twmarket/ 的檔案清單與修改時間）
         ok(before == snap() or _backfill_running(), "自我測試沒有寫正式 data/twmarket/、data/raw/twmarket/")
         md = markdown(site)

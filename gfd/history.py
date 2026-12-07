@@ -57,8 +57,19 @@ def _src_label(src):
 
 
 def fetch_series(log):
-    old = _load("series.json", {}).get("values", {})
-    values, cov, pink = {}, [], None
+    old_raw = _load("series.json", {})
+    old = old_raw.get("values", {})
+    # 每條序列最後一次抓成功的時間（2026-12-07）：沿用舊資料時也沿用舊時間，analysis.Grid 用它判斷月份是不是抓的時候已經走完。
+    # 舊檔沒有這個欄位時，沿用的序列先用舊檔的抓取時間（和原本「當成都已更新」相同）
+    old_f = old_raw.get("fetched") if isinstance(old_raw.get("fetched"), dict) else {}
+    now_s = dt.datetime.now().isoformat(timespec="seconds")
+    values, cov, pink, fetched = {}, [], None, {}
+
+    def keep_old(sid):
+        values[sid] = old[sid]
+        at = old_f.get(sid) or (None if old_f else old_raw.get("fetched_at"))
+        if at:
+            fetched[sid] = at
 
     def pink_cols(sheet):
         nonlocal pink
@@ -101,11 +112,12 @@ def fetch_series(log):
             if not vals:
                 raise RuntimeError("起始月之後沒有資料")
             values[s["id"]] = vals
+            fetched[s["id"]] = now_s
             cov.append(dict(id=s["id"], name=s["name"], source=_src_label(src), status="ok",
                             start=min(vals), end=max(vals), n=len(vals), spliced_at=spliced))
         except Exception as e:  # noqa: BLE001 - 單一序列失敗不影響其他
             if s["id"] in old:
-                values[s["id"]] = old[s["id"]]
+                keep_old(s["id"])
             cov.append(dict(id=s["id"], name=s["name"], source=_src_label(src),
                             status="stale" if s["id"] in old else "error", error=_err(e)))
         log(f"  {cov[-1]['status']:>5}  {s['id']:<14} {cov[-1].get('start', '')}→{cov[-1].get('end', '')}"
@@ -121,18 +133,19 @@ def fetch_series(log):
                 if not vals:
                     raise RuntimeError("沒有資料")
                 values[sid] = vals
+                fetched[sid] = now_s
                 cov.append(dict(id=sid, name=name, source=f"Yahoo Finance {ticker}", status="ok",
                                 start=min(vals), end=max(vals), n=len(vals)))
             except Exception as e:  # noqa: BLE001
                 if sid in old:
-                    values[sid] = old[sid]
+                    keep_old(sid)
                 cov.append(dict(id=sid, name=name, source=f"Yahoo Finance {ticker}",
                                 status="stale" if sid in old else "error", error=_err(e)))
             log(f"  {cov[-1]['status']:>5}  {sid:<18} {cov[-1].get('start', '')}→{cov[-1].get('end', '')}")
             time.sleep(0.35)
 
     _save("series.json", dict(fetched_at=dt.datetime.now().isoformat(timespec="seconds"),
-                              pink_url=(pink or {}).get("url"), values=values))
+                              pink_url=(pink or {}).get("url"), values=values, fetched=fetched))
     return cov
 
 

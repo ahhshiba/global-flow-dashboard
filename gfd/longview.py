@@ -2780,6 +2780,46 @@ def _selftest_months(chk):
     chk(lambda: month_range("1999-11", "2000-02") == ["1999-11", "1999-12", "2000-01", "2000-02"] and month_add("2000-01", -1) == "1999-12" and month_add("1999-12", 14) == "2001-02",
         "月份加減")
     chk(lambda: last_complete_month(dt.date(2026, 12, 4)) == "2026-11" and last_complete_month(dt.date(2027, 1, 1)) == "2026-12", "最新完整月＝上個月")
+    # 2026-12-07 查核：last_complete_month 只是日曆上的上限，每條日線還要自己證明走完那個月（month_end 的最後一個月規則）。以下鎖住這個行為
+    def cal(a, b, hol=()):
+        out, d = [], dt.date.fromisoformat(a)
+        while d <= dt.date.fromisoformat(b):
+            if d.weekday() < 5 and d.isoformat() not in hol:
+                out.append(d.isoformat())
+            d += dt.timedelta(days=1)
+        return out
+
+    def ends(days, today):
+        """日線 days（收盤＝第幾天）、今天 today → {月: 月底那一天}。"""
+        return {m: d for m, (_v, d) in month_end(days, [float(i) for i in range(len(days))], last_complete_month(dt.date.fromisoformat(today))).items()}
+    full = cal("2026-08-03", "2026-12-04")
+    want = {"2026-08": "2026-08-31", "2026-09": "2026-09-30", "2026-10": "2026-10-30", "2026-11": "2026-11-30"}
+    chk(lambda: ends(full, "2026-12-07") == want, "日線走到 12 月：8～11 月都輸出，月底＝各月最後一個交易日（10-31 是週六 → 10-30）")
+    for k in (1, 5, 8):
+        chk(lambda k=k: ends([d for d in full if d <= "2026-11-30"][:-k], "2026-12-01") == {m: want[m] for m in ("2026-08", "2026-09", "2026-10")},
+            f"日線落後 {k} 個交易日（今天 12-01）→ 11 月不輸出、停在 10 月，8～10 月和日線完整時相同")
+    chk(lambda: ends(cal("2026-05-01", "2026-05-29"), "2026-06-01") == {"2026-05": "2026-05-29"} and ends(cal("2026-05-01", "2026-05-28"), "2026-06-01") == {},
+        "月底是週末（05-31 週日）：日線到 05-29（最後一個平日）就算走完；只到 05-28 不算")
+    tw_hol = ("2026-09-28", "2026-09-29", "2026-09-30")
+    sep = cal("2026-09-01", "2026-10-02", tw_hol)
+    chk(lambda: ends([d for d in sep if d <= "2026-09-25"], "2026-10-02") == {} and ends(sep, "2026-10-05")["2026-09"] == "2026-09-25",
+        "連假跨月（09-28～09-30 休市）：日線到 09-25 時先不輸出 9 月（不用休市表推算）；10 月的交易日一進來，9 月月底＝09-25")
+    chk(lambda: ends(cal("2024-03-01", "2024-03-28"), "2024-04-01") == {} and ends(cal("2024-03-01", "2024-04-01", ("2024-03-29",)), "2024-04-02")["2024-03"] == "2024-03-28",
+        "月底最後一個平日休市（2024-03-29 耶穌受難日）：日線到 03-28 先不輸出；4 月的資料進來才輸出 03-28")
+    yr = cal("2026-12-01", "2027-01-05", ("2027-01-01",))
+    chk(lambda: ends([d for d in yr if d <= "2026-12-31"], "2027-01-02") == {"2026-12": "2026-12-31"}
+        and ends([d for d in yr if d <= "2026-12-30"], "2027-01-02") == {} and "2027-01" not in ends(yr, "2027-01-31"),
+        "跨年：日線到 12-31 → 12 月輸出；只到 12-30（落後 1 天）→ 不輸出；1 月（當月）不輸出")
+    chk(lambda: all("2026-12" not in ends(cal("2026-11-02", t), t) for t in ("2026-12-04", "2026-12-31")),
+        "當月永遠不輸出（日線已經走到月底那天也一樣）")
+    lng = cal("2016-01-04", "2026-12-04")
+    chk(lambda: ends(lng, "2026-12-07") == {m: max(d for d in lng if d[:7] == m) for m in month_range("2016-01", "2026-11")},
+        "歷史月份全部輸出，月底＝那個月最後一個交易日（2016-01～2026-11，逐月對照）")
+    lasts = {}
+    for d in [x for x in full if x <= "2026-11-30"][:-3]:
+        lasts[d[:7]] = d
+    chk(lambda: not _cal_done(lasts, "2026-11") and _cal_done(lasts, "2026-10") and _cal_done({**lasts, "2026-11": "2026-11-30"}, "2026-11"),
+        "外資逐日加總與融資用的交易日曆：落後 3 天時 11 月沒走完、10 月走完；到 11-30 才算走完")
 
 
 def _selftest_parse(chk):
