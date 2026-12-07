@@ -183,7 +183,8 @@ function cvzHeatBlock(S) {
   const dirs = h("ul", { class: "cvz-note cvz-dirs" }, S.markets.map((m) => h("li", {}, h("b", {}, m.name), `：${m.dir}`)));
   return cvzBlock({ id: "cot-heat", plot, how: "每一列是一個標的，圓點＝這週的淨部位占未平倉比在過去 3 年排第幾（0＝3 年來最空、50＝中間、100＝3 年來最多）。紅點＝擁擠做多（≥ 90）、藍點＝擁擠做空（≤ 10）、灰點＝在中間；同一市場內由擁擠排到冷門。擁擠不代表接下來會反轉或延續（見下方檢定）。",
     legend: cvzLegend([["dot", CVZ_HOT, "擁擠做多（≥ 90）"], ["dot", CVZ_COLD, "擁擠做空（≤ 10）"], ["ring", CVZ_MID, "在中間（10～90）"]]),
-    notes: [dirs], seen, table: cotHeat(S), tableLabel: "看數字：27 個標的的淨部位、百分位、近 13 週、資產管理" });
+    // 摘要照表格實際的欄位順序寫；「金額」欄只有資料帶金額時才有（cotHeatHasUsd，23-cot.js），沒有就不寫（2026-12-07 第二輪）
+    notes: [dirs], seen, table: cotHeat(S), tableLabel: `看數字：${S.now.length} 個標的的淨部位、${cotHeatHasUsd(S) ? "金額、" : ""}百分位、近 13 週、資產管理` });
 }
 
 /* ═══ 2. 危機與修正：每一段「段前 4 週 → 段內低點」的淨部位占未平倉比（空心圓 → 實心圓）═══ */

@@ -10,6 +10,8 @@
   4. 看得見：主線顏色與線寬、直帶與被選直帶、外資長條正負兩色、排行長條；亮暗兩個主題各量一次再互相比；
   5. ② 排行：一列一段、預設全部 25 列、順序＝名次；每列的名次、年份、段名、數字、跌幅、長條長度（∝ 蒸發市值）、「進行中」逐列對 JSON；
      切換「占全球 GDP」：順序、長條長度、數字跟著換，再切回；
+     表頭的行數（2026-12-07 第二輪）：依占全球 GDP 排時第一格「蒸發市值名次」最多折兩行（原本三行），其餘每一格一行；表頭的字不互相疊、不超出表頭；
+     兩種排法的右邊兩格表頭與每一列的欄位位置相同（放寬的只有表頭第一欄，沒有擠到別的欄）；切到占全球 GDP 時整頁不橫捲；
   6. 互動：點一列展開小卡（6 個數字、最多 3 個事件、「更多」預設關），八張圖的那條直帶變成被選的顏色；「在時間軸上看」把八張圖切到高點前 1 年～谷底後 2 年；
      滑鼠移到一張圖：八張圖同一個月出現直線、左上角的數字一起換成那個月的值，移開回到最新；鍵盤左右鍵也會動；
      點 ③ 圖上的直帶、點名次圓圈＝選那一段；加線（打開一條、記在瀏覽器、再關掉）；小卡「更多」裡的段內事件與事件虛線；其他事件表與「在時間軸上看」；
@@ -102,9 +104,25 @@ PROBE = r"""<script>
   function panels(id) { return $$(".lng-panel", plot(id)); }
   function rkRows() { return $$("#tab-long .lng-rank > .lng-rk-r"); }
   function order() { return rkRows().map(function (r) { return r.getAttribute("data-id"); }); }
+  // 一個元素裡的字實際佔的範圍與行數（用字的外框量，不是格子的外框：字比格子寬時會溢出去）
+  function inkOf(el) {
+    var r = document.createRange(); r.selectNodeContents(el);
+    var tops = [], l = Infinity, rt = -Infinity, bx = el.getBoundingClientRect();
+    Array.prototype.forEach.call(r.getClientRects(), function (b) {
+      if (!(b.width > 0)) return;
+      if (!tops.some(function (t) { return Math.abs(t - b.top) < 3; })) tops.push(b.top);
+      l = Math.min(l, b.left); rt = Math.max(rt, b.right);
+    });
+    return { t: el.textContent, lines: tops.length, l: l, r: rt, boxL: bx.left, boxR: bx.right, h: bx.height };
+  }
   function rank() {
-    var l = $("#tab-long .lng-rank");
+    var l = $("#tab-long .lng-rank"), hdEl = l ? $(".lng-rk-hd", l) : null, b0 = l ? $(".lng-rk-r > .lng-rk-b", l) : null;
     return { sort: l ? l.getAttribute("data-sort") : null, hd: l ? $$(".lng-rk-hd > span", l).map(txt) : null, cap: l ? $$(".lng-rk-cap", l).map(txt) : null,
+      // 表頭每一格的字佔幾行、左右到哪裡；表頭自己的左右；第一列每一欄的左右（看欄位有沒有被擠到）；整頁寬
+      hdG: hdEl ? $$(":scope > span", hdEl).map(inkOf) : null,
+      hdBox: hdEl ? (function () { var b = hdEl.getBoundingClientRect(); return { l: b.left, r: b.right, h: b.height }; })() : null,
+      cols: b0 ? [".lng-rk-n", ".lng-rk-t", ".lng-rk-bar", ".lng-rk-v", ".lng-rk-dd"].map(function (c) { var e = $(c, b0), b = e ? e.getBoundingClientRect() : null; return b ? [c, b.left, b.right] : [c, null, null]; }) : null,
+      page: { sw: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth), cw: document.documentElement.clientWidth },
       rows: rkRows().map(function (r) {
         var b = $(".lng-rk-b", r), i = $(".lng-rk-bar i", r), v = $(".lng-rk-v", r);
         return { id: r.getAttribute("data-id"), n: txt($(".lng-rk-n", b)), y: txt($(".lng-rk-y", b)), nm: txt($(".lng-rk-nm", b)), v: txt(v), vk: v ? v.getAttribute("data-f") : null,
@@ -960,6 +978,7 @@ def check_rank(f, tag, rk, exp, key="loss", sel_id=None):
     want_cap = ["依占全球 GDP 由大到小排。最左欄仍是蒸發市值名次（和圖上直帶的編號相同），所以不連號。"] if key == "gdp" else []
     if rk.get("hd") != want_hd or rk.get("cap") != want_cap:
         f.append(f"{tag}：排行表頭／說明 {rk.get('hd')} {rk.get('cap')} ≠ {want_hd} {want_cap}")
+    check_rank_head(f, tag, rk, key)
     for r in rows:
         if re.match(r"^\d{4}", r.get("nm") or "") or (r.get("nm") or "").endswith("（進行中）"):
             f.append(f"{tag}：段名不該再帶開頭的年份或結尾的「（進行中）」：{r['nm']}")
@@ -983,6 +1002,53 @@ def check_rank(f, tag, rk, exp, key="loss", sel_id=None):
     px = [(b, p_) for _, b, _, p_ in bars if b and p_]
     if px and any(abs(p_ / px[0][1] - b / px[0][0]) > 0.02 for b, p_ in px if b > 5):
         f.append(f"{tag}：畫出來的長條像素寬度和數字不成比例")
+
+
+HD_SEG_OFF = 12      # 表頭「這一段」和下面段名欄左緣最多差幾 px（表頭的字 11.5px：一個字寬）
+HD_LINES_GDP = 2     # 依占全球 GDP 排時表頭第一格「蒸發市值名次」最多折幾行（2026-12-07 第二輪：原本在兩個字寬的名次欄裡折成三行）
+
+
+def check_rank_head(f, tag, rk, key):
+    """排行表頭的版面：第一格的行數（蒸發市值排＝1 行；占全球 GDP 排＝最多 HD_LINES_GDP 行），其餘每格 1 行；
+    每一格的字都在表頭的左右邊界內、相鄰兩格的字不相疊；整頁不橫捲。"""
+    G, box, page = rk.get("hdG") or [], rk.get("hdBox") or {}, rk.get("page") or {}
+    if len(G) != 4 or not box:
+        f.append(f"{tag}：量不到排行表頭的四格（{len(G)} 格）")
+        return
+    first_max = HD_LINES_GDP if key == "gdp" else 1
+    if not (1 <= G[0]["lines"] <= first_max):
+        f.append(f"{tag}：表頭第一格「{G[0]['t']}」折成 {G[0]['lines']} 行（最多 {first_max} 行）")
+    more = [(g["t"], g["lines"]) for g in G[1:] if g["lines"] != 1]
+    if more:
+        f.append(f"{tag}：表頭其餘各格應該各一行：{more}")
+    out = [(g["t"], round(g["l"], 1), round(g["r"], 1)) for g in G if g["l"] < box["l"] - 0.5 or g["r"] > box["r"] + 0.5]
+    if out:
+        f.append(f"{tag}：表頭的字超出表頭的左右邊界（{round(box['l'], 1)}～{round(box['r'], 1)}）：{out}")
+    lap = [(a["t"], round(a["r"], 1), b["t"], round(b["l"], 1)) for a, b in zip(G, G[1:]) if a["r"] > b["l"] - 2]
+    if lap:
+        f.append(f"{tag}：表頭相鄰兩格的字疊在一起或貼在一起（前一格的右緣、後一格的左緣，至少要隔 2px）：{lap}")
+    if page.get("sw", 0) > page.get("cw", 0) + 1:
+        f.append(f"{tag}：整頁橫捲了（頁寬 {page.get('sw')}／{page.get('cw')}）")
+
+
+def check_rank_cols(f, a, b):
+    """兩種排法（蒸發市值／占全球 GDP）之間：表頭右邊兩格的字右緣、每一列四欄的左右位置都要相同——放寬的只有表頭第一欄，別的欄沒有被擠到。"""
+    ga, gb, ca, cb = a.get("hdG") or [], b.get("hdG") or [], a.get("cols"), b.get("cols")
+    if len(ga) != 4 or len(gb) != 4 or not ca or not cb:
+        f.append("② 排行：兩種排法的表頭或第一列量不到，無法比欄位位置")
+        return
+    moved = [(x["t"], y["t"], round(x["r"], 1), round(y["r"], 1)) for x, y in list(zip(ga, gb))[2:] if abs(x["r"] - y["r"]) > 0.6]
+    if moved:
+        f.append(f"② 排行：切到占全球 GDP 後，表頭右邊兩格的位置變了（蒸發市值排的右緣 → 占全球 GDP 排的右緣）：{moved}")
+    off = [(x[0], [round(v, 1) for v in x[1:]], [round(v, 1) for v in y[1:]]) for x, y in zip(ca, cb)
+           if None in x[1:] or None in y[1:] or abs(x[1] - y[1]) > 0.6 or abs(x[2] - y[2]) > 0.6]
+    if off:
+        f.append(f"② 排行：切到占全球 GDP 後，每一列的欄位位置變了（欄, 蒸發市值排的左右, 占全球 GDP 排的左右）：{off}")
+    # 「這一段」那一格（彈性欄）讓出寬度給第一格之後，仍要對著下面的段名欄：左緣和段名欄的左緣差不超過一個表頭字寬（HD_SEG_OFF）
+    for name, g, c in (("蒸發市值", ga, ca), ("占全球 GDP", gb, cb)):
+        seg, col = g[1], next((x for x in c if x[0] == ".lng-rk-t"), None)
+        if not col or col[1] is None or abs(seg["l"] - col[1]) > HD_SEG_OFF:
+            f.append(f"② 排行（依{name}排）：表頭「這一段」沒有對著下面的段名欄（字的左緣 {round(seg['l'], 1)}、段名欄左緣 {col and col[1] and round(col[1], 1)}，最多差 {HD_SEG_OFF}px）")
 
 
 def check_card(f, tag, d, p, exp):
@@ -1205,6 +1271,7 @@ def judge(res, exp, cfg, width):
     if res.get("addOff") != [next(s["key"] for s in ap["series"] if s["main"])]:
         f.append(f"加線再關掉後只剩主線：{res.get('addOff')}")
     check_rank(f, "② 排行（占全球 GDP）", res.get("rankGdp") or {}, exp, key="gdp")
+    check_rank_cols(f, res.get("rank0") or {}, res.get("rankGdp") or {})
     sgdp = res.get("sortGdp") or {}
     if sgdp.get("pressed") != ["false", "true"] or sgdp.get("stored") != "gdp" or sgdp.get("focus") != "gdp":
         f.append(f"長條切換：鈕的狀態、記住的值、焦點：{sgdp}")

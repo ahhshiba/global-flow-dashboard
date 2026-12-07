@@ -27,6 +27,10 @@ gfd/cot_usd.py 的規模表或換算寫錯、site.json 跟著錯時，兩邊都�
   (e) 限制說明（網站資料的 usd.caveats／usd.rules）裡寫死的事實，從原始檔與價格快取自己算一遍再對：羅素 2000 換交易所那幾週
       「沒算進來的那一邊」有多少（例子裡的數字、其餘各週都不到 12 億美元、同時掛牌的月份）、外匯現貨匯率各幣別從哪個月起有、
       2008-08-19 那一週留空的是外匯與股票。
+  (f) 2026-12-07 第二輪：限制說明裡「對沖基金口徑的羅素 2000 只算迷你合約，不含大合約…」那一句是寫死的（gfd/cot_usd.py 的 RTY_BIG_NOTE／RTY_BIG_DAY），
+      句子裡的每個數字從原始檔重算：芝商所大合約（239741）與洲際交易所大合約（239777）在金融期貨報告裡的槓桿基金淨口數 × 500 美元 × 部位日的羅素 2000 收盤，
+      各自絕對值最大的那一週（日期與金額）、有資料的起訖、芝商所那段是不是每一週都有部位；對沖基金口徑真的沒算、大型投機客口徑真的有算芝商所那個；
+      網站資料涵蓋那段期間時，usd.caveats 必須恰好有這一句。
 
 用法：python3 tests/test_cot_usd_anchor.py [--root 專案根目錄] [--require]（只讀檔，不連網，不寫任何檔案）
 結束碼：0 全部相符，或資料不在而跳過（乾淨 checkout 沒有 data/；會印出「跳過」與原因）；1 有不符；加 --require 時資料不在回 2。
@@ -217,8 +221,8 @@ def one_lot(code, day, px):
         return times(100 if day <= "2008-09-16" else 50, "^RUT")         # CME E-mini 羅素：2008 以前 100 美元（原始檔最後一列 2008-09-16），2017-08 重新掛牌後 50 美元
     if code == "23977A":
         return times(100 if day < "2016-12-06" else 50, "^RUT")          # ICE 羅素 mini：2016-12 起 50 美元
-    if code == "239741":
-        return times(500, "^RUT")
+    if code in ("239741", "239777"):
+        return times(500, "^RUT")                     # 大合約：芝商所 239741（到 2008-09）、洲際交易所 239777（2008-09～12），都是指數 × 500 美元
     if code == "240743":
         n = px.at("^N225", day)
         y = px.at("JPY=X", day)
@@ -301,6 +305,25 @@ def read_hedge(cot):
                 day = "20%s-%s-%s" % (d[:2], d[2:4], d[4:])
                 oi, lg, sh = (_num(row[col[k]]) for k in ("Open_Interest_All",) + who[kind])
                 out[kind][(row[col["CFTC_Contract_Market_Code"]].strip(), day)] = (lg - sh) if oi and lg is not None and sh is not None else None
+    return out
+
+
+BIG_RTY = {"239741": "芝商所", "239777": "洲際交易所"}       # 羅素 2000 的大合約（指數 × 500 美元）：對沖基金口徑不算（HEDGE 的 rty 只有迷你合約）
+
+
+def read_big_rty(cot):
+    """金融期貨報告裡羅素 2000 大合約的槓桿基金淨口數：{代碼: {部位日: 淨口數或 None}}。另外讀一遍原始檔，不經 read_hedge（它只收 HEDGE 表裡的代碼）。"""
+    out = {c: {} for c in BIG_RTY}
+    for name in ["fin_fut_txt_2006_2016.zip"] + sorted(p.name for p in cot.glob("fut_fin_txt_*.zip")):
+        p = cot / name
+        if not p.exists():
+            continue
+        for col, row in _rows(p, "CFTC_Contract_Market_Code", set(BIG_RTY)):
+            d = row[col["As_of_Date_In_Form_YYMMDD"]].strip()
+            if len(d) != 6 or not d.isdigit():
+                continue
+            oi, lg, sh = (_num(row[col[k]]) for k in ("Open_Interest_All", "Lev_Money_Positions_Long_All", "Lev_Money_Positions_Short_All"))
+            out[row[col["CFTC_Contract_Market_Code"]].strip()]["20%s-%s-%s" % (d[:2], d[2:4], d[4:])] = (lg - sh) if oi and lg is not None and sh is not None else None
     return out
 
 
@@ -431,6 +454,7 @@ def main():
         px = read_closes(root)
         hedge_raw = read_hedge(cot)
         spec_raw = read_spec(cot)
+        big_raw = read_big_rty(cot)
     except NoData as e:
         return skip(str(e))
 
@@ -449,6 +473,8 @@ def main():
         ("13874A", "2020-03-17", 50 * 2529.19, 0.002, "E-mini S&P 500：2020-03-17 收 2,529.19 → 126,459.5 美元"),
         ("209742", "2020-03-17", 20 * 7473.95, 0.002, "E-mini 那斯達克 100：2020-03-17 收 7,473.95 → 149,479 美元"),
         ("239742", "2020-03-17", 50 * 1106.51, 0.002, "E-mini 羅素 2000：2020-03-17 收 1,106.51 → 55,325.5 美元"),
+        ("239741", "2008-03-11", 500 * 673.81, 0.002, "羅素 2000 大合約（芝商所）：2008-03-11 羅素 2000 收 673.81 → 336,905 美元"),
+        ("239777", "2008-10-28", 500 * 482.55, 0.002, "羅素 2000 大合約（洲際交易所）：2008-10-28 收 482.55 → 241,275 美元"),
         ("1170E1", "2020-03-17", 1000 * 75.91, 0.002, "VIX 期貨（用現貨指數）：2020-03-17 VIX 收 75.91 → 75,910 美元"),
         ("240743", "2020-03-17", 500 * 17011.53 / 107.0, 0.03, "日經（日圓計價）：17,011.53 × 500 日圓 ÷ 約 107 → 約 7.9 萬美元"),
         ("099741", "2015-08-25", 125000 * 1.15, 0.02, "歐元：2015-08-25 約 1.15 美元 → 約 14.4 萬美元"),
@@ -612,6 +638,63 @@ def main():
             empty[tag] = sorted(mk for mk, _mn, _ids in GROUPS if tot[mk][day] is None)
     ok(len(empty) == 2 and all(v == ["equity", "fx"] for v in empty.values()) and any("2008-08-19" in t and "外匯與股票（日經要換匯）留空" in t for t in rules),
        f"2008-08-19 那一週兩個口徑留空的都是外匯與股票（債券、商品有金額），規則說明也這樣寫（{empty}）")
+
+    # (f) 羅素 2000 大合約那一句（寫死的句子）：每個數字從原始檔重算
+    print("(f) 限制說明裡「羅素 2000 只算迷你合約，不含大合約」那一句（從原始檔重算）")
+    KEY = "只算迷你合約，不含大合約"
+    T = site["weekly"]["dates"]
+    big_note = [t for t in cav if KEY in t]
+    cme = {d: n for d, n in big_raw["239741"].items() if T[0] <= d <= T[-1]}
+    ice = {d: n for d, n in big_raw["239777"].items() if T[0] <= d <= T[-1]}
+    if not cme and not ice:
+        ok(not big_note, f"原始檔在網站資料的期間（{T[0]}～{T[-1]}）裡沒有羅素 2000 大合約的列，限制說明就不該有這一句（現在 {len(big_note)} 句）")
+    else:
+        ok(len(big_note) == 1, f"原始檔在網站資料的期間裡有羅素 2000 大合約（芝商所 {len(cme)} 週、洲際交易所 {len(ice)} 週），限制說明要恰好有一句講它（現在 {len(big_note)} 句）")
+        note_b = big_note[0] if big_note else ""
+        ok(note_b.startswith("對沖基金口徑的羅素 2000 只算迷你合約，不含大合約（指數 × 500 美元）"), "那一句開頭寫明：對沖基金口徑、只算迷你合約、大合約是指數 × 500 美元")
+
+        def biggest(code, rows):
+            """絕對值最大的一週：(部位日, 淨口數, 那天的收盤, 美元)；有一週算不出來就回 None。"""
+            amt = {}
+            for d, n in rows.items():
+                v = one_lot(code, d, px)
+                if n is None or v is None:
+                    return None
+                amt[d] = n * v
+            d = max(sorted(amt), key=lambda k: abs(amt[k]))
+            return d, rows[d], one_lot(code, d, px) / 500, amt[d]
+        at = {}
+        for code, rows, where in (("239741", cme, "芝商所"), ("239777", ice, "洲際交易所")):
+            days = sorted(rows)
+            top = biggest(code, rows) if rows else None
+            if not top:
+                ok(False, f"{where}的大合約（{code}）：原始檔裡沒有列，或有一週算不出金額（缺淨口數或羅素 2000 的收盤）")
+                continue
+            d, n, close, usd = top
+            if code == "239741":
+                span = f"芝商所的大合約在 {days[0][:7]}～{days[-1][:7]} 每一週都有部位"
+                inside = [x for x in T if days[0] <= x <= days[-1]]
+                every = inside == days and all(rows[x] for x in days)
+                ok(every and span in note_b, f"芝商所的大合約（{code}）：原始檔 {days[0]}～{days[-1]} 共 {len(days)} 列、網站資料同一段 {len(inside)} 週、淨口數是 0 的 {sum(1 for x in days if not rows[x])} 週"
+                   f"——限制說明寫「{span}」")
+            else:
+                span = f"洲際交易所之後的大合約（{days[0]}～{days[-1]}）"
+                ok(span in note_b, f"洲際交易所的大合約（{code}）：原始檔 {days[0]}～{days[-1]} 共 {len(days)} 列——限制說明寫「{span}」")
+            want = f"最大的一週約 {usd / YI:+.1f} 億美元（{d}）"
+            at[code] = (note_b.find(span), note_b.find(want))
+            ok(want in note_b, f"{where}的大合約：絕對值最大的一週 {d}，淨 {n:+,} 口 × 500 美元 × 羅素 2000 收盤 {close:,.2f}＝{usd / YI:+.2f} 億美元——限制說明寫「{want}」")
+            # 「沒有算」：對沖基金口徑那一週的股票合計（這支重算的，和網站逐週相符已在 (b) 對過）不含這一筆
+            t = tot_h["equity"].get(d)
+            ok(t is not None and abs(usd) > TOL * YI and not any(c == code for c, _a, _b in HEDGE["rty"]),
+               f"對沖基金口徑 {d} 股票合計 {shown(t)} 億美元不含這一筆（加進去會是 {shown(t + usd) if t is not None else None}）")
+        # 句子裡兩段的順序：芝商所的期間 → 它的最大週 → 洲際交易所的期間 → 它的最大週（兩個「最大的一週」不能對調）
+        seq = [at.get("239741", (-1, -1))[0], at.get("239741", (-1, -1))[1], at.get("239777", (-1, -1))[0], at.get("239777", (-1, -1))[1]]
+        ok(all(x >= 0 for x in seq) and seq == sorted(seq) and note_b.count("最大的一週約") == 2, "句子裡先講芝商所那段與它最大的一週，再講洲際交易所那段與它最大的一週（各一個數字）")
+        # 「大型投機客口徑有算芝商所的大合約」：這支的大型投機客口徑把 239741 算進羅素（SPEC），逐週和網站相符（(b)）；而且那幾週它真的有部位
+        d0 = (biggest("239741", cme) or [None])[0]
+        n_spec = spec_raw.get(("239741", d0)) if d0 else None
+        ok(any(c == "239741" for c, _a, _b in SPEC["rty"]) and bool(n_spec) and note_b.endswith("大型投機客口徑有算芝商所的大合約。"),
+           f"大型投機客口徑有算芝商所的大合約（{d0} 那一週它在舊格式報告的非商業淨 {n_spec if n_spec is None else format(n_spec, '+,')} 口，算在羅素裡、逐週和網站相符）——限制說明最後一句這樣寫")
 
     print(("全部相符" if not fails else f"有 {len(fails)} 項不符") + f"（{site_p}）")
     return 1 if fails else 0
