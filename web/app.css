@@ -1366,8 +1366,8 @@ table.data.tw-anom td.tw-news { padding-top: 0; font-size: 12.5px; line-height: 
 .cot-plot { min-width: 0; margin-top: 8px; }
 .cot-chart { display: block; width: 100%; }
 .cot-chart .cot-crisis { fill: var(--ink-2); opacity: .09; }
-.cot-chart .cot-fed-up { fill: var(--s9); opacity: .75; }
-.cot-chart .cot-fed-down { fill: var(--s10); opacity: .75; }
+.cot-chart .cot-fed-up { fill: var(--s5); opacity: .75; }      /* 2026-12-07 規格 HS1：金／青留給「賭漲／賭跌」方向雙色，升降息改粉／灰（預設不顯示） */
+.cot-chart .cot-fed-down { fill: var(--s12); opacity: .75; }
 .cot-mark { cursor: pointer; outline: none; }
 .cot-mark:focus-visible rect { stroke: var(--accent); stroke-width: 1.5; }
 .cot-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 6px 0 2px; font-size: 12.5px; color: var(--ink-2); }
@@ -1375,8 +1375,8 @@ table.data.tw-anom td.tw-news { padding-top: 0; font-size: 12.5px; line-height: 
 .cot-legend i { display: inline-block; width: 12px; height: 4px; border-radius: 2px; flex: none; align-self: center; }
 .cot-legend .sub { color: var(--muted); }
 .cot-legend .cot-sw-crisis { height: 10px; background: var(--ink-2); opacity: .2; }
-.cot-legend .cot-sw-up { height: 6px; background: var(--s9); opacity: .75; }
-.cot-legend .cot-sw-down { height: 6px; background: var(--s10); opacity: .75; }
+.cot-legend .cot-sw-up { height: 6px; background: var(--s5); opacity: .75; }
+.cot-legend .cot-sw-down { height: 6px; background: var(--s12); opacity: .75; }
 /* 四大市場熱錢合成線（2026-12-06 規格 Y）：綜整一張圖（可只看一個市場）／分開四張小圖；做法同時間軸的小倍數圖 */
 .cot-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; }
 .cot-wrap { margin-top: 12px; }
@@ -1482,6 +1482,66 @@ table.data.tw-anom td.tw-news { padding-top: 0; font-size: 12.5px; line-height: 
   .cot-how table.data.cot-usd-sizes td.cot-usd-mk { display: inline; margin-left: 8px; font-size: 12px; color: var(--muted); }
   .cot-how table.data.cot-usd-sizes td[data-th]::before { content: attr(data-th) "："; color: var(--muted); }
   .cot-how table.data.cot-usd-sizes td.cot-usd-sz { margin-top: 2px; }
+}
+/* ── 2026-12-07 規格 HS1「高中生看得懂」：共用元件（web/js/12-plain.js）與熱錢部位分頁 ── */
+.plain-take { margin: 2px 0 8px; font-size: 15.5px; line-height: 1.6; color: var(--ink); }
+.plain-take-k { margin-right: 2px; }
+.plain-asof { margin-left: 8px; }
+.card p.plain-take { max-width: none; }
+.plain-take-k { font-weight: 700; color: var(--ink); }
+.plain-take-t { min-width: 0; font-weight: 500; }
+.plain-asof { font-size: 12px; font-weight: 400; color: var(--muted); white-space: nowrap; }
+.plain-keep, .card p.plain-keep { margin: 2px 0; max-width: none; font-size: 12.5px; line-height: 1.6; color: var(--ink-2); }
+.plain-term { text-decoration: underline dotted var(--muted); text-underline-offset: 3px; }
+details.plain-adv { margin: 12px 0 2px; border-top: 1px solid var(--line); padding-top: 8px; }
+details.plain-adv > summary { cursor: pointer; width: fit-content; color: var(--accent); font-size: 13.5px; line-height: 1.6; list-style: none; }
+details.plain-adv > summary::-webkit-details-marker { display: none; }
+details.plain-adv > summary::before { content: "▸ "; display: inline-block; transition: transform var(--dur-fast) var(--ease-out); }
+details.plain-adv[open] > summary::before { transform: rotate(90deg); }
+.plain-adv-b { margin-top: 8px; }
+/* 方向雙色（賭漲＝金、賭跌＝青）：只在熱錢部位分頁裡；紅綠只留給價格 */
+.cot-tab { --cot-up: var(--s9); --cot-dn: var(--s10); }
+.cot-head-x { margin-top: 8px; }
+.cot-head-x .plain-take { font-size: 16px; }
+.tab-head p.tab-lead.cot-def { margin-top: 4px; font-size: 14px; font-weight: 400; color: var(--ink-2); line-height: 1.6; }
+.cot-tab > .toc { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; padding-bottom: 2px; }
+.cot-tab > .toc .chip, .cot-tab > .toc .lab { flex: none; white-space: nowrap; }
+.cot-tab > .tab-head p, .cot-head-x p { max-width: 72em; }
+.cot-head-x p.plain-take { margin: 6px 0 4px; line-height: 1.6; }
+.cot-head-x p.plain-keep { margin: 0; line-height: 1.6; }
+.cot-mp path.cot-fill { stroke: none; pointer-events: none; }
+.cot-mp path.cot-fill-up { fill: var(--cot-up); opacity: .22; }
+.cot-mp path.cot-fill-dn { fill: var(--cot-dn); opacity: .22; }
+.cot-legend .cot-sw-fup { height: 10px; background: var(--cot-up); opacity: .45; }
+.cot-legend .cot-sw-fdn { height: 10px; background: var(--cot-dn); opacity: .45; }
+.chart svg text.cot-bandlab { font: 10px var(--f-body); fill: var(--ink-2); pointer-events: none; }
+.cot-cell-say { flex-basis: 100%; font-size: 13px; line-height: 1.55; color: var(--ink); }
+.cot-cell-row { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; min-width: 0; flex-basis: 100%; }
+.cot-cell-scale { font-size: 12px; color: var(--muted); white-space: nowrap; }
+details.cot-ff { flex-basis: 100%; font-size: 12px; color: var(--ink-2); }
+details.cot-ff > summary { cursor: pointer; width: fit-content; color: var(--accent); }
+.cot-ctl-adv { margin-bottom: 8px; }
+.cot-adv-x > * + * { margin-top: 8px; }
+.cot-adv-tg { display: flex; flex-wrap: wrap; gap: 6px; }
+.card p.cot-answer-sub, .card p.cot-old-sub { max-width: none; font-size: 13px; line-height: 1.6; color: var(--ink-2); }
+.cot-grade { margin-right: 6px; }
+.cot-usd-note { font-size: 12.5px; line-height: 1.6; color: var(--ink-2); }
+.cot-tab .cvz-axname { margin: 2px 0 6px; font-size: 12.5px; color: var(--ink-2); }
+.cot-tab .chart svg.cvz-svg text.cvz-axend { font-size: 10.5px; fill: var(--ink-2); }
+@media (max-width: 560px) {
+  .cot-tab > .tab-head h2 { font-size: 21px; }
+  .cot-tab > .tab-head p.tab-lead.cot-def { font-size: 13px; }
+  .cot-head-x p.plain-take { font-size: 14.5px; line-height: 1.55; }
+  .cot-tab .card-h h3 { font-size: 16px; }
+  .cot-c1-b { display: flex; flex-direction: column; }
+  .cot-c1-b > * { order: 2; min-width: 0; }
+  .cot-c1-b > .cot-plot { order: 1; }
+  .cot-c1-b > .cot-ctl-main { margin-top: 10px; }
+  .cot-c1-b > .cot-plot { margin-top: 0; }
+  .cot-c1-b .cot-wrap { margin-top: 0; }
+  .cot-cell-row > .cot-cell-n { order: 1; }
+  .cot-cell-row > .cot-cell-up { order: 2; }
+  .cot-cell-row > .cot-cell-scale { order: 3; }
 }
 .cot-limits ul { margin: 4px 0 6px; padding-left: 1.2em; font-weight: 400; }
 .cot-limits li { margin: 2px 0; }

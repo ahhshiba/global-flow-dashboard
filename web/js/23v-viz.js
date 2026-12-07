@@ -11,9 +11,19 @@ const cvzPctTick = (v) => (v === 0 ? "0%" : fmtSigned(v, Number.isInteger(v) ? 0
 const CVZ_HOT = "var(--div-pos)", CVZ_COLD = "var(--div-neg)", CVZ_MID = "var(--muted)";   // 中間的點畫成空心灰圈（不和藍點搶色）；紅／藍只給兩端
 
 /* ── 組裝：標題 → 怎麼讀 → 圖 → 圖例 → 常駐說明 → 看到什麼 → 看數字 ── */
+/* o.fold（2026-12-07，規格 HS1「以收合為主」）：圖前不放說明；「怎麼讀這張圖」、圖下的說明（notes）、「看到什麼」一起收進預設關閉的「這張圖怎麼讀」，
+   內容一字不改；o.keep＝要常駐在圖下的節點（會改變結論的一句話），o.extra＝圖下另外的點開處（例：「看全部」） */
 function cvzBlock(o) {
   const det = o.table ? moreBox(o.tableLabel || "看數字", o.table) : null;
   if (det) det.setAttribute("data-viz-table", o.id);
+  if (o.fold) {
+    const how = moreBox("這張圖怎麼讀", h("p", { class: "cvz-how" }, h("b", {}, "怎麼讀這張圖："), ...[].concat(o.how)), ...(o.notes || []),
+      o.seenNodes ? o.seenNodes : null, o.seen ? h("p", { class: "cvz-seen" }, h("b", {}, "看到什麼："), ...emNums(o.seen)) : null);
+    how.classList.add("cvz-howbox");
+    return h("div", { class: "cvz cvz-fold", "data-viz": o.id },
+      o.title ? h("h4", { class: "cot-h4 cvz-h" }, o.title) : null,
+      o.legend || null, o.plot, o.axname ? h("p", { class: "cvz-axname" }, o.axname) : null, ...(o.keep || []), ...(o.extra || []), how, det);
+  }
   return h("div", { class: "cvz", "data-viz": o.id },
     o.title ? h("h4", { class: "cot-h4 cvz-h" }, o.title) : null,
     h("p", { class: "cvz-how" }, h("b", {}, "怎麼讀這張圖："), ...[].concat(o.how)),
@@ -49,7 +59,9 @@ function cvzThin(ticks, pxPer) { const k = Math.max(1, Math.ceil(40 / Math.max(1
       rowH、labelW、padL、padR、zero（0 線）、under(g,geo)、draw(g,row,ctx)、tip(rowIndex)、unit（刻度後綴）── */
 function cvzPanels(host, S) {
   const W = Math.max(280, host.clientWidth || 640), n = S.panels.length;
-  const mr = 12, gap = 14, HEADH = 26, PHEAD = n > 1 ? 26 : 6, PAX = 22, padL = S.padL ?? 8, padR = S.padR ?? 8;
+  // S.axEnds＝[左端, 右端] 兩端的白話（刻度下一行）、S.axTitle＝橫軸名稱（再下一行置中）：每一格各寫一次（2026-12-07，規格 HS1：軸名寫在軸上）
+  const AXE = S.axEnds ? 16 : 0, AXT = S.axTitle ? 16 : 0;
+  const mr = 12, gap = 14, HEADH = 26, PHEAD = n > 1 ? 26 : 6, PAX = 22 + AXE + AXT, padL = S.padL ?? 8, padR = S.padR ?? 8;
   const LW0 = S.labelW || 170, minPanel = S.minPanel || 150;
   const LW = W < 560 ? Math.min(LW0, Math.round(W * 0.42)) : LW0;
   const wide = n === 1 || (W - LW - mr - (n - 1) * gap) / n >= minPanel;
@@ -103,6 +115,11 @@ function cvzPanels(host, S) {
       gB.append(sv("text", { x: X(v), y: geo.y1 + 15, "text-anchor": "middle", class: "cvz-ax" }, fmt(v)));
     }
     if (S.zero && lo < 0 && hi > 0 && !ticks.includes(0)) gB.append(sv("line", { x1: X(0), x2: X(0), y1: geo.y0, y2: geo.y1, class: "cvz-zero" }));
+    if (S.axEnds) {
+      gB.append(sv("text", { x: geo.x0, y: geo.y1 + 15 + AXE, "text-anchor": "start", class: "cvz-axend" }, cvzFit(S.axEnds[0], inner / 2 - 4, 10.5)));
+      gB.append(sv("text", { x: geo.x1, y: geo.y1 + 15 + AXE, "text-anchor": "end", class: "cvz-axend" }, cvzFit(S.axEnds[1], inner / 2 - 4, 10.5)));
+    }
+    if (S.axTitle) gB.append(sv("text", { x: (geo.x0 + geo.x1) / 2, y: geo.y1 + 15 + AXE + AXT, "text-anchor": "middle", class: "cvz-axt" }, cvzFit(S.axTitle, inner, 11)));
     S.rows.forEach((r, i) => { if (!r.head) S.draw(gB, r, { X, cy: geo.y0 + ry[i] + rh[i] / 2, panel: p, pi: k, i, rh: rh[i], geo }); });
     svg.append(gB);
     if (!wide) {
@@ -141,26 +158,33 @@ function cvzPanels(host, S) {
   host.replaceChildren(svg);
 }
 
-/* ═══ 1. 標的熱度：27 個標的的 3 年百分位（依市場分組，組內由擁擠到冷門）═══ */
-function cvzHeatBlock(S) {
+/* ═══ 1. 標的熱度：每個標的的 3 年百分位（依市場分組，組內由高到低）═══
+   2026-12-07（規格 HS1）：標的名用白話（原名在滑過提示與「看數字」的表）；名字下面一行小字＝現在實際賭漲還是賭跌的多（now[].npct 的正負號，
+   原則 2：排第 99 的美國長期公債仍是賭跌的多）；兩端用方向雙色（不用紅藍）；橫軸寫名稱與兩端的意思。
+   預設只畫極端的列（第 90 以上、第 10 以下），全部 27 列在「看全部」點開處；「怎麼讀」「看到什麼」收進「這張圖怎麼讀」 */
+const CVZ_UP = "var(--cot-up, var(--s9))", CVZ_DN = "var(--cot-dn, var(--s10))";
+function cvzHeatSpec(S, id, only) {
   const inst = Object.fromEntries(S.insts.map((x) => [x.id, x]));
   const rows = [];
-  for (const m of S.markets) {
+  for (const m of COT_ORDER.map((k) => S.markets.find((x) => x.id === k)).filter(Boolean)) {
+    const xs = S.now.filter((r) => r.m === m.id && (!only || (fin(r.pct) && (r.pct >= 90 || r.pct <= 10))))
+      .slice().sort((a, b) => (fin(b.pct) ? b.pct : -1) - (fin(a.pct) ? a.pct : -1));
+    if (!xs.length) continue;
     rows.push({ head: m.name });
-    const xs = S.now.filter((r) => r.m === m.id).slice().sort((a, b) => (fin(b.pct) ? b.pct : -1) - (fin(a.pct) ? a.pct : -1));
-    for (const x of xs) rows.push({ label: inst[x.id].name, x });
+    for (const x of xs) rows.push({ label: cotPlainName(S, x.id), sub: `現在${cotExtTag(x)}`, x });
   }
   const spec = {
-    id: "cot-heat", aria: `27 個標的的 3 年百分位（部位日 ${S.data_until}），依市場分組`, rows, panels: [{ id: "pct" }], lo: 0, hi: 100, padL: 30, padR: 30, labelW: 178, rowH: 23,
+    id, aria: `${only ? "3 年來最極端的標的" : `${S.now.length} 個標的`}：在過去 3 年裡排第幾（部位日 ${S.data_until}），依市場分組`, rows, panels: [{ id: "pct" }], lo: 0, hi: 100, padL: 30, padR: 30, labelW: 196, rowH: 34, rowHn: 34,
     ticks: (inner) => (inner >= 260 ? [0, 10, 50, 90, 100] : [0, 50, 100]),
+    axEnds: ["← 3 年來最偏賭跌", "3 年來最偏賭漲 →"], axTitle: "在過去 3 年裡排第幾（0～100）",
     under(g, geo) {
-      g.append(sv("rect", { x: geo.X(0), y: geo.y0, width: geo.X(10) - geo.X(0), height: geo.y1 - geo.y0, class: "cvz-zone", style: `fill:${CVZ_COLD}` }));
-      g.append(sv("rect", { x: geo.X(90), y: geo.y0, width: geo.X(100) - geo.X(90), height: geo.y1 - geo.y0, class: "cvz-zone", style: `fill:${CVZ_HOT}` }));
+      g.append(sv("rect", { x: geo.X(0), y: geo.y0, width: geo.X(10) - geo.X(0), height: geo.y1 - geo.y0, class: "cvz-zone", style: `fill:${CVZ_DN}` }));
+      g.append(sv("rect", { x: geo.X(90), y: geo.y0, width: geo.X(100) - geo.X(90), height: geo.y1 - geo.y0, class: "cvz-zone", style: `fill:${CVZ_UP}` }));
     },
     draw(g, row, c) {
       const x = row.x;
       if (!fin(x.pct)) { g.append(sv("text", { x: c.X(50), y: c.cy + 4, "text-anchor": "middle", class: "cvz-ax" }, "沒有 3 年百分位（歷史還不夠）")); return; }
-      const col = x.pct >= 90 ? CVZ_HOT : x.pct <= 10 ? CVZ_COLD : CVZ_MID, ext = x.pct >= 90 || x.pct <= 10;
+      const col = x.pct >= 90 ? CVZ_UP : x.pct <= 10 ? CVZ_DN : CVZ_MID, ext = x.pct >= 90 || x.pct <= 10;
       g.append(sv("line", { x1: c.X(50), x2: c.X(x.pct), y1: c.cy, y2: c.cy, class: "cvz-mark cvz-stem", style: `stroke:${ext ? col : "var(--line-strong)"}` }));
       g.append(sv("circle", { cx: c.X(x.pct), cy: c.cy, r: ext ? 5 : 4, class: "cvz-mark cvz-dot", "data-ext": ext ? (x.pct >= 90 ? "hot" : "cold") : "",
         style: ext ? `fill:${col};stroke:var(--surface)` : `fill:var(--surface);stroke:${CVZ_MID}` }));
@@ -168,22 +192,38 @@ function cvzHeatBlock(S) {
     },
     tip(i) {
       const x = rows[i].x, it = inst[x.id];
-      return cvzTipHTML(it.name, `${it.who}・${x.date}`, [
-        [fin(x.pct) ? (x.pct >= 90 ? CVZ_HOT : x.pct <= 10 ? CVZ_COLD : CVZ_MID) : null, "3 年百分位", fin(x.pct) ? fmtNum(x.pct, 0) : "—"],
+      return cvzTipHTML(`${cotPlainName(S, x.id)}（原名：${it.name}）`, `${it.who}・${x.date}`, [
+        [fin(x.pct) ? (x.pct >= 90 ? CVZ_UP : x.pct <= 10 ? CVZ_DN : CVZ_MID) : null, "在過去 3 年裡排第幾（3 年百分位）", fin(x.pct) ? fmtNum(x.pct, 0) : "—"],
+        [null, "現在實際", cotExtTag(x)],
         [null, "淨部位占未平倉", `${fmtSigned(x.npct, 1, "%")}（${fmtSigned(x.net, 0)} 口）`],
         [null, "近 13 週（個百分點）", fin(x.chg13) ? fmtSigned(x.chg13, 1) : "—"],
         [null, "資產管理占未平倉", fin(x.am) ? fmtSigned(x.am, 1, "%") : "—"]]);
     },
   };
+  return { spec, n: rows.filter((r) => !r.head).length };
+}
+function cvzHeatBlock(S) {
+  const inst = Object.fromEntries(S.insts.map((x) => [x.id, x]));
+  const main = cvzHeatSpec(S, "cot-heat", true), full = cvzHeatSpec(S, "cot-heat-all", false);
+  const useMain = main.n > 0 ? main : full;
   const plot = h("div", { class: "chart cvz-plot" });
-  mount(plot, () => cvzPanels(plot, spec));
+  mount(plot, () => cvzPanels(plot, useMain.spec));
+  let extra = [];
+  if (useMain === main) {
+    const plotAll = h("div", { class: "chart cvz-plot" });
+    mount(plotAll, () => cvzPanels(plotAll, full.spec));
+    const box = moreBox(`看全部 ${S.now.length} 個標的（含中間的）`, plotAll);
+    box.classList.add("cvz-heat-all");
+    extra = [box];
+  }
   const ranked = S.now.filter((x) => fin(x.pct)).slice().sort((a, b) => b.pct - a.pct);
-  const list = (arr) => (arr.length ? arr.map((x) => `${inst[x.id].name} ${fmtNum(x.pct, 0)}`).join("、") : "沒有");
-  const seen = `擁擠做多（3 年百分位 ≥ 90）：${list(ranked.filter((x) => x.pct >= 90))}；擁擠做空（≤ 10）：${list(ranked.filter((x) => x.pct <= 10).reverse())}；其餘標的在 10～90 之間。`;
+  const list = (arr) => (arr.length ? arr.map((x) => `${inst[x.id].name} ${fmtNum(x.pct, 0)}（${cotExtTag(x)}）`).join("、") : "沒有");
+  const seen = `3 年來最偏賭漲（3 年百分位 ≥ 90）：${list(ranked.filter((x) => x.pct >= 90))}；3 年來最偏賭跌（≤ 10）：${list(ranked.filter((x) => x.pct <= 10).reverse())}；其餘標的在 10～90 之間。`;
   const dirs = h("ul", { class: "cvz-note cvz-dirs" }, S.markets.map((m) => h("li", {}, h("b", {}, m.name), `：${m.dir}`)));
-  return cvzBlock({ id: "cot-heat", plot, how: "每一列是一個標的，圓點＝這週的淨部位占未平倉比在過去 3 年排第幾（0＝3 年來最空、50＝中間、100＝3 年來最多）。紅點＝擁擠做多（≥ 90）、藍點＝擁擠做空（≤ 10）、灰點＝在中間；同一市場內由擁擠排到冷門。擁擠不代表接下來會反轉或延續（見下方檢定）。",
-    legend: cvzLegend([["dot", CVZ_HOT, "擁擠做多（≥ 90）"], ["dot", CVZ_COLD, "擁擠做空（≤ 10）"], ["ring", CVZ_MID, "在中間（10～90）"]]),
-    notes: [dirs], seen, table: cotHeat(S), tableLabel: "看數字：27 個標的的淨部位、百分位、近 13 週、資產管理" });
+  return cvzBlock({ id: "cot-heat", plot, fold: true, extra,
+    how: "每一列是一個標的，圓點＝這週的淨部位占未平倉比在過去 3 年排第幾（0＝3 年來最空、50＝中間、100＝3 年來最多）。金色點＝3 年來最偏賭漲的位置（≥ 90）、青色點＝3 年來最偏賭跌的位置（≤ 10）、灰點＝在中間；同一市場內由高排到低。排得高不代表在賭漲：名字下面的小字才是現在實際賭漲還是賭跌的多。極端不代表接下來會反轉或延續（見下方檢定）。",
+    legend: cvzLegend([["dot", CVZ_UP, "3 年來最偏賭漲的位置（第 90 以上）"], ["dot", CVZ_DN, "3 年來最偏賭跌的位置（第 10 以下）"], ["ring", CVZ_MID, "在中間（第 10～90）"]]),
+    notes: [dirs], seen, table: cotHeat(S), tableLabel: `看數字：${S.now.length} 個標的的淨部位、百分位、近 13 週、資產管理` });
 }
 
 /* ═══ 2. 危機與修正：每一段「段前 4 週 → 段內低點」的淨部位占未平倉比（空心圓 → 實心圓）═══ */
@@ -197,6 +237,7 @@ function cvzCrisisBlock(S, R, tables) {
   const t = linTicks(lo, hi, 5);
   const spec = {
     id: "cot-crisis", aria: `16 段危機與修正：四大市場淨部位占未平倉比，段前 4 週到段內低點`, rows, lo: t.min, hi: t.max, ticks: t.ticks, zero: true, padL: 6, padR: 6, labelW: 208, rowH: 21, rowHn: 19, minPanel: 150,
+    axEnds: ["←賭跌的多", "賭漲的多→"], axTitle: "賭漲減賭跌（%）",
     tickFmt: cvzPctTick,
     panels: S.markets.map((m) => ({ id: m.id, name: m.name, color: COT_COLOR[m.id] })),
     draw(g, row, c) {
@@ -218,9 +259,10 @@ function cvzCrisisBlock(S, R, tables) {
   const CS = S.crisis_summary, CC = S.crisis_compare;
   const seen = [CS && CS.text && CS.text[0], CC && CC.text && CC.text[0]].filter(Boolean).join(" ");
   const hasLong = S.crisis.some((c) => c.basis === "long");
-  return cvzBlock({ id: "cot-crisis", plot, title: "一張圖看 16 段：部位從哪裡走到哪裡",
+  return cvzBlock({ id: "cot-crisis", plot, fold: true,
+    axname: "橫軸：每 100 口合約裡，賭漲比賭跌多幾口（%）；0 的左邊＝賭跌的多、右邊＝賭漲的多。四個小圖用同一把尺。",
     how: "每一列是一段（上面 3 段是全球性危機、下面是修正）；四個小圖＝四大市場、用同一把尺（淨部位占未平倉 %）。空心圓＝段前 4 週，實心圓＝段內低點那週，連線＝這段怎麼變；跨過 0 線＝由淨空轉淨多（或反過來）。這是期貨部位的變化，不是價格漲跌。",
-    legend: cvzLegend([["ring", "var(--ink-2)", "段前 4 週（起算）"], ["dot", "var(--ink-2)", "段內低點那週"], ...S.markets.map((m) => ["line", COT_COLOR[m.id], m.name])]),
+    legend: cvzLegend([["ring", "var(--ink-2)", "○ 大跌前一個月（段前 4 週）"], ["dot", "var(--ink-2)", "● 跌到最低那週"], ...S.markets.map((m) => ["line", COT_COLOR[m.id], m.name])]),
     notes: hasLong ? [h("p", { class: "cvz-note" }, "＊＝2006-06 以前的段，用大型投機客口徑（CFTC 舊口徑「非商業」）；其餘用對沖基金口徑。兩個口徑不是同一群人，口徑不同的段不要直接比大小。")] : [],
     seen, table: tables, tableLabel: "看數字：每段的起點 → 終點、標籤、同一窗價格" });
 }

@@ -116,6 +116,8 @@
     if (root.querySelector(".loading") && tries < 300) { setTimeout(() => place(root, id, tries + 1), 100); return; }
     const head = id === "profiles" ? (root.querySelector(":scope > .prof-inst") || root.firstElementChild) : root.firstElementChild;   // 機構檔案：插在機構選擇列後面
     const b = id === "profiles" ? oneLine(id) : bar(id);
+    // 2026-12-07 規格 HS1（高中生看得懂）：熱錢部位分頁的稽核橫條移到分頁最下面，第一屏留給問題、結論與第一張圖。改前：一律插在頁首後面
+    if (id === "cot") { root.append(b); return; }
     if (head && head.nextSibling) root.insertBefore(b, head.nextSibling); else root.prepend(b);
   }
   function attach(id) {

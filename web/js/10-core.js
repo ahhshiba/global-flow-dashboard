@@ -914,7 +914,8 @@ function addToc(root) {
     ...cards.map((c, i) => h("button", { class: "chip", type: "button",
       onclick: () => { const list = tocCards(root); const t = list[i] || list[list.length - 1]; if (t) jumpTo(t); } }, cardLabel(c))));
   const head = root.querySelector(":scope > .tab-head");
-  if (head) head.after(nav); else root.prepend(nav);
+  const g1 = root.querySelector(":scope > .cot-g1");   // 熱錢部位（規格 HS1）：目錄放在第一張圖後面，第一屏留給問題、結論與第一張圖
+  if (g1) g1.after(nav); else if (head) head.after(nav); else root.prepend(nav);
 }
 function findingsList(tab) {
   const items = (A.findings || []).filter((f) => !tab || f.tab === tab);
