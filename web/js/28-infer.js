@@ -24,6 +24,8 @@ const INF_TONE = { "站得住": "ok", "有一點跡象": "meh", "看不出來": 
 const infGrade = (g) => h("span", { class: `pill pill-${INF_TONE[g] || "bad"} inf-grade` }, g || "—");
 const infList = (items, cls) => h("ul", { class: `tw-notes ${cls || ""}` }, (items || []).map((t) => h("li", {}, ...emNums(t))));
 const INF_COL = ["var(--s1)", "var(--s2)", "var(--s3)", "var(--s4)"];
+/* 每段折線：每個市場（與 Form PF 的每個量）固定自己的顏色，不照「第幾條」編號——資料少一條線、或有線先不畫時，其餘的線不換色（2026-12-07） */
+const INF_SEG_COL = { equity: "var(--s1)", bond: "var(--s2)", fx: "var(--s3)", commodity: "var(--s4)", pf_eq_net: "var(--s1)", pf_eq_long: "var(--s2)", pf_cash: "var(--s3)" };
 /* ROUND_HALF_UP：對 JSON 數字的最短十進位字串做 .x5 進位（不用 toFixed，二進位誤差會讓 4.85 變 4.8） */
 function infRound(v, d) {
   if (!fin(v)) return "—";
@@ -45,7 +47,9 @@ function infRound(v, d) {
 }
 const infX = (d) => { const t = Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)); const y0 = Date.UTC(+d.slice(0, 4), 0, 1); return +d.slice(0, 4) + (t - y0) / (365.25 * 86400000); };
 
-/* 簡單折線：橫軸時間、縱軸比例。series＝[{name, dates, vals, color}]；marks＝[{name, date}] 畫成直線 */
+/* 簡單折線：橫軸時間、縱軸比例。series＝[{name, dates, vals, color, key}]；marks＝[{name, date}] 畫成直線。
+   每條線用自己的 dates 定位（橫軸是時間，不是第幾筆）：同一張圖的線日期不必相同。
+   十字線走「所有線日期的聯集」；某一天某條線沒有值，讀數顯示「—」，不借鄰近那一筆（2026-12-07）。 */
 function infChart(host, series, marks, o = {}) {
   const all = series.flatMap((s) => s.vals.filter(fin));
   const xsAll = series.flatMap((s) => s.dates.map(infX));
@@ -77,18 +81,19 @@ function infChart(host, series, marks, o = {}) {
   series.forEach((s, k) => {
     let d = "", pen = false;
     s.vals.forEach((v, i) => { if (!fin(v) || s.dates[i] == null) { pen = false; return; } d += `${pen ? "L" : "M"}${X(infX(s.dates[i])).toFixed(1)},${Y(v).toFixed(1)}`; pen = true; });   // 沒有日期的點不畫（第二道防線；呼叫端已經先濾掉筆數對不上的線）
-    if (d) svg.append(sv("path", { d, class: "inf-line", style: `stroke:${s.color || INF_COL[k % 4]}` }));
+    if (d) svg.append(sv("path", { d, class: "inf-line", "data-key": s.key || s.name, style: `stroke:${s.color || INF_COL[k % 4]}` }));
   });
-  const ref = series[0];
+  const days = [...new Set(series.flatMap((s) => s.dates))].filter((d) => d != null).sort();
+  const dayX = days.map((d) => X(infX(d)));
   const hit = sv("rect", { x: ml, y: mt, width: pw, height: ph, class: "hit", tabindex: 0, "aria-label": `${o.label || "折線"}：左右方向鍵逐點查看` });
   const cross = sv("line", { y1: mt, y2: mt + ph, class: "hf-cross", visibility: "hidden" });
   svg.append(cross, hit);
-  let cur = ref.dates.length - 1;
+  let cur = days.length - 1;
   const at = (i, cx, cy) => {
-    cur = Math.max(0, Math.min(ref.dates.length - 1, i));
-    const x = X(infX(ref.dates[cur]));
+    cur = Math.max(0, Math.min(days.length - 1, i));
+    const x = dayX[cur];
     cross.setAttribute("x1", x); cross.setAttribute("x2", x); cross.setAttribute("visibility", "visible");
-    const day = ref.dates[cur];
+    const day = days[cur];
     const html = `<div class="tip-h">${esc(day)}</div>` + series.map((s, k) => {
       const j = s.dates.indexOf(day);
       return tipRow(s.color || INF_COL[k % 4], s.name, j >= 0 && fin(s.vals[j]) ? `${infRound(s.vals[j], 1)}%` : "—");
@@ -97,7 +102,7 @@ function infChart(host, series, marks, o = {}) {
     showTip(html, cx ?? b.left + (x / W) * b.width, cy ?? b.top + 20);
   };
   const nearest = (cx) => { const b = svg.getBoundingClientRect(); const px = ((cx - b.left) / b.width) * W; let best = 0;
-    ref.dates.forEach((d, i) => { if (Math.abs(X(infX(d)) - px) < Math.abs(X(infX(ref.dates[best])) - px)) best = i; }); return best; };
+    dayX.forEach((x, i) => { if (Math.abs(x - px) < Math.abs(dayX[best] - px)) best = i; }); return best; };
   const off = () => { cross.setAttribute("visibility", "hidden"); hideTip(); };
   hit.addEventListener("pointermove", (e) => at(nearest(e.clientX), e.clientX, e.clientY));
   hit.addEventListener("pointerdown", (e) => at(nearest(e.clientX), e.clientX, e.clientY));
@@ -152,12 +157,12 @@ function infSegCharts(M) {
       onclick: () => { cur = id; store.set("inf:seg", id); draw(); } }, segs[id].name)));
     const C = M.charts[cur];
     const kids = [];
-    if (C && C.cot && C.cot.dates.length) {
-      // 2026-12-07 修：點「1997 國際炒家狙擊港幣」會丟 TypeError（infX 讀到 undefined）、整張圖畫不出來。
-      // 根因在資料檔：四條線共用的 C.cot.dates 其實只是最後一條線（商品）的日期（gfd/infer.py 的 seg_charts 每個市場各自濾掉缺值、日期卻只留最後一個市場的），
-      // 某一週只有商品缺值時，其他三條線的數值會比日期多一筆（1997 那一段：25 筆數值、24 個日期）。
-      // 這裡的做法：每條線用自己的日期（資料檔之後若每條線各帶 dates 就直接用）；數值筆數和日期筆數對不上的線不知道該對到哪一天，硬畫會錯位，先不畫並寫明。顏色照原本的順序，不因為少畫而換色。
-      const all = C.cot.lines.map((l, k) => ({ name: l.name, dates: l.dates || C.cot.dates, vals: l.vals, color: INF_COL[k % 4] }));
+    // 2026-12-07：每條線用資料檔裡自己的 dates（gfd/infer.py 的 seg_charts；各市場缺的週不同，日期不一定相同）。
+    // 原本四條線共用一個 dates、而且那只是最後一條線（商品）的：1997 那一段股債匯 25 筆對 24 天，點了會丟 TypeError；2003 SARS 筆數相等但股債匯有一點被畫在差 4 天的位置。
+    // 某條線少一天時那一天不補點（線直接連到下一筆），滑過那一天它的讀數是「—」；不另外加說明句（頁面以少字為主）。
+    // 防線（留著）：舊資料檔的線沒有自己的 dates 時退回頂層的；數值筆數和日期筆數對不上的線不知道該對到哪一天，硬畫會錯位，先不畫並寫明。
+    const all = C && C.cot ? (C.cot.lines || []).map((l, k) => ({ key: l.id, name: l.name, dates: l.dates || C.cot.dates || [], vals: l.vals || [], color: INF_SEG_COL[l.id] || INF_COL[k % 4] })) : [];
+    if (all.some((s) => s.dates.length)) {
       const ok = all.filter((s) => s.vals.length === s.dates.length), bad = all.filter((s) => s.vals.length !== s.dates.length);
       kids.push(h("p", { class: "inf-seen" }, h("b", {}, "看到什麼："), ...emNums(C.cot.seen)),
         ok.length ? infPlot(ok, C.cot.marks, { label: `${segs[cur].name}：${C.cot.basis}${C.cot.unit}` }) : null,
@@ -166,7 +171,7 @@ function infSegCharts(M) {
     }
     if (C && C.pf) {
       kids.push(h("p", { class: "inf-seen" }, h("b", {}, "看到什麼："), ...emNums(C.pf.seen)),
-        infPlot(C.pf.lines.map((l) => ({ name: l.name, dates: l.dates, vals: l.vals })), C.pf.marks, { label: `${segs[cur].name}：Form PF ${C.pf.unit}` }),
+        infPlot(C.pf.lines.map((l, k) => ({ key: l.id, name: l.name, dates: l.dates, vals: l.vals, color: INF_SEG_COL[l.id] || INF_COL[k % 4] })), C.pf.marks, { label: `${segs[cur].name}：Form PF ${C.pf.unit}` }),
         h("p", { class: "note" }, `縱軸：Form PF 合計${C.pf.unit}（季資料）；分母淨資產大跌時自己也在跌。`));
     }
     const list = kids.filter(Boolean);

@@ -1333,14 +1333,15 @@ def seg_charts(src, R, cot):
         seg = segs[sm["id"]]
         w0, w1 = seg["win"]
         lines = []
-        dates = None
         for m, nm in (("equity", "股票"), ("bond", "債券"), ("fx", "外匯"), ("commodity", "商品")):
             S = src.get(f"cot_{m}")
             if not S:
                 continue
             ix = [k for k, d in enumerate(S["dates"]) if w0 <= d <= w1]
-            dates = [S["dates"][k] for k in ix]
-            lines.append(dict(id=m, name=nm, vals=[S["vals"][k] for k in ix]))
+            # 2026-12-07：每條線帶自己的日期（和 vals 等長）。原本四條線共用一個 dates、而且只留最後一個市場（商品）的：
+            # 各市場缺的週不同（_ser 各自濾掉缺值）時，別的線會多一筆（1997 那段 25 筆對 24 天）或被畫在差幾天的位置（2003 SARS）。
+            lines.append(dict(id=m, name=nm, dates=[S["dates"][k] for k in ix], vals=[S["vals"][k] for k in ix]))
+        dates = sorted({d for ln in lines for d in ln["dates"]})      # 頂層 dates＝四條線日期的聯集（排序）；不是任何一條線的日期，線的位置一律用線自己的 dates
         cells = {r["id"]: r["cells"][sm["id"]] for r in R["rows"] if r["id"] in ("cot_equity", "cot_bond", "cot_fx", "cot_commodity")}
         mv = [(r[4:], c["d"]) for r, c in cells.items() if c and c.get("d") is not None]
         big = max(mv, key=lambda t: abs(t[1])) if mv else None
@@ -1348,7 +1349,7 @@ def seg_charts(src, R, cot):
         nm = dict(equity="股票", bond="債券", fx="外匯", commodity="商品")
         seen = (f"段前（{seg['pre_rep']}）到低點（{seg['trough_rep']}）：大型投機客的四個市場裡變最多的是{nm[big[0]]}（{_fmt_d('pp', big[1])}）"
                 + (f"；S&P 500 同期 {_fmt_d('%', spx.get('d'))}" if spx and spx.get("d") is not None else "") + "。") if big else "這一段沒有對得上的部位日。"
-        ch = dict(cot=dict(dates=dates or [], lines=lines, marks=[dict(name="段前", date=seg["pre_rep"]), dict(name="低點", date=seg["trough_rep"])]
+        ch = dict(cot=dict(dates=dates, lines=lines, marks=[dict(name="段前", date=seg["pre_rep"]), dict(name="低點", date=seg["trough_rep"])]
                            + ([dict(name="段後", date=seg["after"]["date"])] if (seg.get("after") or {}).get("weeks", 0) > 0 else []),
                            seen=seen, unit="淨部位占未平倉比（%）", basis="大型投機客（舊口徑）"))
         # Form PF（季）：段開始前 450 天到低點後 450 天內至少 3 筆才畫
@@ -1371,6 +1372,36 @@ def seg_charts(src, R, cot):
                     if (c and c.get("d") is not None) or (cc and cc.get("d") is not None) else "Form PF：低點附近沒有一季（離低點超過 62 天）。")
             ch["pf"] = dict(lines=pf, seen=seen, unit="占淨資產（%）", marks=[dict(name="低點", date=seg["trough_date"])])
         out[sm["id"]] = ch
+    return out
+
+
+def seg_chart_problems(charts, cot):
+    """段落圖（期貨部位那張）的形狀檢查，回傳問題清單（空＝沒問題）：每條線 len(vals)==len(dates)、日期嚴格遞增且都在該段的窗口內、
+    頂層 dates＝各線日期的聯集（排序）。--selftest 與 --report 都會跑（2026-12-07：原本四條線共用最後一個市場的日期，沒有任何檢查看得出來）。"""
+    out = []
+    segs = {s["id"]: s for s in (cot or {}).get("crisis") or []}
+    for sid, ch in (charts or {}).items():
+        C = (ch or {}).get("cot")
+        if not C:
+            continue
+        w0, w1 = segs[sid]["win"] if sid in segs else ("", "9999-99-99")
+        if sid not in segs:
+            out.append(f"{sid}：data/cot/site.json 的 crisis 沒有這一段")
+        for ln in C.get("lines") or []:
+            ds, vs, who = ln.get("dates"), ln.get("vals") or [], f"{sid}／{ln.get('name')}"
+            if not isinstance(ds, list):
+                out.append(f"{who}：這條線沒有自己的 dates")
+                continue
+            if len(ds) != len(vs):
+                out.append(f"{who}：數值 {len(vs)} 筆、日期 {len(ds)} 個，筆數對不上")
+            if any(b <= a for a, b in zip(ds, ds[1:])):
+                out.append(f"{who}：日期沒有嚴格遞增")
+            if any(not (w0 <= d <= w1) for d in ds):
+                out.append(f"{who}：有日期不在窗口 {w0}～{w1} 內")
+            if any(not _fin(v) for v in vs):
+                out.append(f"{who}：有不是數字的值")
+        if C.get("dates") != sorted({d for ln in C.get("lines") or [] for d in (ln.get("dates") or [])}):
+            out.append(f"{sid}：頂層 dates 不是各線日期的聯集（排序）")
     return out
 
 
@@ -1905,6 +1936,42 @@ def selftest():
     ok(r_g["sum"]["crisis"]["kn"] == "3/3" and r_g["sum"]["crisis"]["dir"] == "↑", "逐標的格子讀 crisis[].insts 的 d")
     ok(M["dd70"]["n"] == 0 and M["dd70"].get("answer") == "沒有樣本，無法推論" and "不外插" in M["dd70"]["text"], "跌 70%：沒有樣本時寫「沒有樣本，無法推論」、不外插")
     ok(len(M["dd50"]["segs"]) == 2 and {s["id"] for s in M["dd50"]["segs"]} == {"c1", "c2"}, "跌 50%：只列跌幅 ≥ 45% 的段")
+    # 段落圖（2026-12-07）：每條線帶自己的日期。原本四條線共用最後一個市場（商品）的日期，各市場缺的週不同就會錯位或筆數對不上
+    nl = sum(len(c["cot"]["lines"]) for c in M["charts"].values())
+    pr = seg_chart_problems(M["charts"], meta["cot"])
+    ok(nl == 4 * len(M["segs"]) and not pr, f"段落圖：{len(M['charts'])} 段 {nl} 條線，每條線數值與日期等長、日期遞增且在窗口內、頂層 dates＝各線日期的聯集（{pr[:2]}）")
+    c3 = next(s_ for s_ in meta["cot"]["crisis"] if s_["id"] == "c3")
+    Wc = [d for d in src["cot_equity"]["dates"] if c3["win"][0] <= d <= c3["win"][1]]
+    gap = dict(equity=Wc[5], bond=Wc[5], fx=Wc[5], commodity=Wc[6])       # 仿 2003 SARS：股債匯缺同一週、商品缺另一週（筆數相等、日期不同）
+    def drop(S, days):
+        keep = [(d, v) for d, v in zip(S["dates"], S["vals"]) if d not in days]
+        return dict(S, dates=[d for d, _ in keep], vals=[v for _, v in keep])
+    srcg = dict(src, **{f"cot_{m}": drop(src[f"cot_{m}"], {g}) for m, g in gap.items()})
+    Rg = infer_moves(src, prices, meta["cot"])
+    Cg = seg_charts(srcg, Rg, meta["cot"])
+    Lg = {ln["id"]: ln for ln in Cg["c3"]["cot"]["lines"]}
+    ok(all(Lg[m]["dates"] == [d for d in Wc if d != g] and len(Lg[m]["vals"]) == len(Wc) - 1 for m, g in gap.items())
+       and Lg["equity"]["dates"] != Lg["commodity"]["dates"] and Cg["c3"]["cot"]["dates"] == Wc and not seg_chart_problems(Cg, meta["cot"]),
+       f"段落圖：各市場缺的週不同時，每條線的日期是自己的（股票缺 {gap['equity']}、商品缺 {gap['commodity']}，筆數都是 {len(Wc) - 1}）、頂層 dates 是聯集（{len(Wc)} 天）")
+    srch = dict(src, cot_commodity=drop(src["cot_commodity"], {Wc[6]}))      # 仿 1997：只有商品缺一週
+    Ch = seg_charts(srch, Rg, meta["cot"])
+    Lh = {ln["id"]: ln for ln in Ch["c3"]["cot"]["lines"]}
+    ok(len(Lh["equity"]["vals"]) == len(Lh["equity"]["dates"]) == len(Wc) and len(Lh["commodity"]["vals"]) == len(Lh["commodity"]["dates"]) == len(Wc) - 1
+       and not seg_chart_problems(Ch, meta["cot"]), f"段落圖：只有商品缺一週時，股票 {len(Wc)} 筆對 {len(Wc)} 天、商品 {len(Wc) - 1} 筆對 {len(Wc) - 1} 天")
+    def broke(fn):
+        X = json.loads(json.dumps(Cg))
+        fn(X["c3"]["cot"])
+        return seg_chart_problems(X, meta["cot"])
+    # 每一種改壞都要被「對應的那一項」抓到（只看有沒有任何問題不夠：頂層聯集那一項會順便抓到別種錯）
+    caught = [("線沒有自己的 dates（舊檔的形狀）", "沒有自己的 dates", broke(lambda c: [ln.pop("dates") for ln in c["lines"]])),
+              ("數值比日期多一筆", "筆數對不上", broke(lambda c: c["lines"][0]["vals"].append(1.0))),
+              ("四條線共用商品的日期（原本的錯）", "頂層 dates 不是各線日期的聯集", broke(lambda c: [ln.update(dates=list(c["lines"][3]["dates"])) for ln in c["lines"]])),
+              ("日期順序顛倒", "沒有嚴格遞增", broke(lambda c: c["lines"][1]["dates"].reverse())),
+              ("日期在窗口外", "不在窗口", broke(lambda c: c["lines"][2]["dates"].__setitem__(0, "1990-01-02"))),
+              ("有一筆不是數字", "不是數字", broke(lambda c: c["lines"][0]["vals"].__setitem__(0, None))),
+              ("頂層 dates 只是最後一條線的", "頂層 dates 不是各線日期的聯集", broke(lambda c: c.update(dates=list(c["lines"][3]["dates"]))))]
+    hit = [(n, any(w in x for x in pb)) for n, w, pb in caught]
+    ok(all(h for _, h in hit), "段落圖的形狀檢查抓得到：" + "、".join(f"{n}{'' if h else '（沒抓到）'}" for n, h in hit))
     src2, prices2, meta2 = _fixture(dd_extra=70.0)
     M2 = build_site(src=src2, prices=prices2, meta=meta2)["moves"]
     ok(M2["dd70"]["n"] == 1 and "answer" not in M2["dd70"], "跌 70%：有 ≥ 65% 的段時照實列出")
@@ -2017,6 +2084,11 @@ def main(argv=None):
         return 0
     if a.report:
         site = build(log=print)
+        pr = seg_chart_problems(site["moves"]["charts"], _load(SRC["cot"]))
+        print(f"[infer] 段落圖形狀檢查：{len(site['moves']['charts'])} 段、{sum(len((c.get('cot') or {}).get('lines') or []) for c in site['moves']['charts'].values())} 條線，"
+              + ("每條線數值與日期等長、日期遞增且在窗口內" if not pr else f"有 {len(pr)} 個問題：{pr[:5]}"))
+        if pr:
+            return 1
         for k in ("moves", "lead", "now"):
             s = site[k]["summary"]
             print(f"- {s['question']}｜{s['grade']}｜{s['n']}｜{s['answer']}")
