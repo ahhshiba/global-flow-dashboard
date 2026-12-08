@@ -120,9 +120,10 @@ function hfPlot(dates, lines, o) {
   mount(box, () => hfChart(box, dates, lines, o));
   return wrap;
 }
-const hfDefLine = (S, codes) => {
+/* lead：放在點開處最前面的節點（驗收第 2 輪：股市／債市／匯市三列的原文 note 從預設畫面搬進這裡，內容一字不變） */
+const hfDefLine = (S, codes, lead) => {
   const ds = (codes || []).filter((c) => S.defs[c]);
-  return ds.length ? moreBox(`代碼與原文定義（${ds.length} 個）`, h("ul", { class: "hf-defs" }, ds.map((c) => h("li", {},
+  return ds.length ? moreBox(`代碼與原文定義（${ds.length} 個）`, lead || null, h("ul", { class: "hf-defs" }, ds.map((c) => h("li", {},
     h("code", {}, c), "：", S.defs[c].name, h("span", { class: "sub" }, S.defs[c].notes, `（單位 ${S.defs[c].unit}；最後更新 ${S.defs[c].last_update}；`,
       h("a", { href: S.defs[c].url, rel: "noopener", target: "_blank" }, "API"), "）"))))) : null;
 };
@@ -147,8 +148,11 @@ function hfNoCommodityRow(m) {
       , h("a", { href: "#cot", class: "hf-cftc", onclick: hfGotoCftcCommodity }, "看同頁 CFTC「標的熱度」的商品期貨（Managed Money）"),
       "；商品曝險合在「其他（含商品，拆不開）」那一列。"));
 }
+/* 預設攤開的三列（股市／債市／匯市）預設只留一句白話；hfagg.json 的原文 note 收進該列的「代碼與原文定義」點開處（驗收第 2 輪） */
+const HF_PLAIN_NOTE = { equity: "股市＝股票本身，加上跟著股價漲跌的合約。", bonds: "債市＝美國和外國政府的債券，加上公司債這類借錢給別人的債券。", fx: "匯市＝換外幣的合約和外幣存款。" };
 function hfRow(S, m) {
   if (m.no_data) return hfNoCommodityRow(m);
+  const plainNote = HF_MAIN.includes(m.id) && HF_PLAIN_NOTE[m.id] && m.note ? HF_PLAIN_NOTE[m.id] : null;
   const x = m.latest;
   const lines = [{ name: m.id === "cash" ? "未設質現金" : "賭漲（漲了會賺）", values: m.long, color: HF_COL.long }];
   if (m.short) lines.push({ name: "賭跌（跌了會賺）", values: m.short, color: HF_COL.short });
@@ -161,7 +165,8 @@ function hfRow(S, m) {
   const top = fin(x.top10) ? `這一類押最多的 10 檔基金占 ${hfP(x.top10)}。` : "";
   const row = h("section", { class: "hf-row", "data-m": m.id, "aria-label": title },
     h("h4", { class: "hf-rt" }, title), vals,
-    m.note && (m.id === "other" || m.id === "cash" || m.id === "ird") ? h("p", { class: "ces-warn hf-warn" }, m.note) : (m.note ? h("p", { class: "note" }, m.note) : null),
+    plainNote ? h("p", { class: "note hf-plain-note" }, plainNote)
+      : m.note && (m.id === "other" || m.id === "cash" || m.id === "ird") ? h("p", { class: "ces-warn hf-warn" }, m.note) : (m.note ? h("p", { class: "note" }, m.note) : null),
     hfPlot(S.dates, lines, { label: `${title}占淨資產`, yTitle: "每 100 元本金（%）" }),
     moreBox("這一列的歷史變化（看到什麼）", h("p", { class: "hf-seen" }, h("b", {}, "看到什麼："), ...emNums(m.seen + (m.seen_net ? " " + m.seen_net : "") + (top ? " " + top : "")))));
   if (m.parts && m.parts.length) {
@@ -173,7 +178,7 @@ function hfRow(S, m) {
         h("p", { class: "hf-seen" }, ...emNums(p.seen))))));
   }
   const codes = m.id === "cash" ? m.prov_codes : (m.prov_codes || []).concat(...(m.parts || []).map((p) => Object.values(p.codes || {})));
-  row.append(hfDefLine(S, codes));
+  row.append(hfDefLine(S, codes, plainNote ? h("p", { class: "note hf-orig-note" }, m.note) : null));
   return row;
 }
 

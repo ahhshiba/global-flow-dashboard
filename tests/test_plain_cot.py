@@ -135,14 +135,16 @@ def normal_want(c):
         if v:
             cnt.append((m["name"], sum(1 for x in v if x > 0)))
     cnt.sort(key=lambda t: -t[1])
-    return f"{Y[0]['y']}～{Y[-1]['y']} 這 {len(Y)} 年裡，年平均是賭漲的多的年數：" + "、".join(f"{n} {u} 年" for n, u in cnt) + "。"
+    # 驗收第 2 輪：開頭「這 N 年來：」（不叫「現在：」）；最後一年沒過完（partial）註明只算到哪一天
+    part = f"；{Y[-1]['y']} 年只算到 {Y[-1]['end']}" if Y[-1].get("partial") and Y[-1].get("end") else ""
+    return f"（{Y[0]['y']}～{Y[-1]['y']}{part}）年平均是賭漲的多的年數：" + "、".join(f"{n} {u} 年" for n, u in cnt) + "。"
 
 
 def crisis_want(c):
     CS, R, names = c["crisis_summary"], c["crisis_rules"], {m["id"]: m["name"] for m in c["markets"]}
     ids = sorted([i for i in HEAD_ORDER if i in CS["markets"]], key=lambda i: -CS["markets"][i]["n_down"])
     js = jsnum
-    return (f"{CS['n']} 次中型下跌（跌 {js(R['corr_dd'])}～{js(R['crisis_dd'])}%）裡，從大跌前一個月到最低那週，大戶的部位往賭跌那邊移的次數："
+    return (f"（每次跌 {js(R['corr_dd'])}～{js(R['crisis_dd'])}%）從大跌前一個月到最低那週，大戶的部位往賭跌那邊移的次數："
             + "、".join(f"{names.get(i, i)} {CS['markets'][i]['n_down']} 次" + ("（往賭外幣跌、美元漲那邊移）" if i == "fx" else "") for i in ids) + "。")
 
 
@@ -220,6 +222,11 @@ PROBE = r"""<script>
       var a = plainTakeaway("甲", "2026/12/01"), b = plainTakeaway("甲", null), c = plainTakeaway("甲", "2026Q2"), d = plainTakeaway("甲", "2026-12");
       ok("plainTakeaway 日期格式不對就不寫「資料到」", a && b && c && !a.querySelector(".plain-asof") && !b.querySelector(".plain-asof") && !c.querySelector(".plain-asof") && txt(d.querySelector(".plain-asof")) === "資料到 2026-12");
     });
+    tryit("take-lead", function () {
+      var a = plainTakeaway("甲", "2026-12-01", "這 32 年來："), b = plainTakeaway("甲", "2026-12-01", "null："), c = plainTakeaway("甲", "2026-12-01", "");
+      ok("plainTakeaway 第三個參數換開頭（講歷史的卡）；開頭缺或有程式字就退回「現在：」", a && txt(a.querySelector(".plain-take-k")) === "這 32 年來：" && a.textContent === "這 32 年來：甲資料到 2026-12-01"
+        && b && txt(b.querySelector(".plain-take-k")) === "現在：" && c && txt(c.querySelector(".plain-take-k")) === "現在：", [a && a.textContent, b && b.textContent, c && c.textContent].join("｜"));
+    });
     tryit("take-nodes", function () {
       var e = plainTakeaway(["甲", h("b", {}, "乙")], "2026-12-01");
       ok("plainTakeaway 可以收節點", e && txt(e.querySelector(".plain-take-t")) === "甲乙" && e.querySelector(".plain-take-t > b"));
@@ -286,9 +293,24 @@ PROBE = r"""<script>
     });
     out.head = txt(tab.querySelector(".cot-head-x .plain-take .plain-take-t"));
     out.takes = Array.prototype.map.call(tab.querySelectorAll(".plain-take"), function (e) { var cd = e.closest(".card"), h3 = cd && cd.querySelector(".card-h h3");
-      return { t: e.textContent, tt: txt(e.querySelector(".plain-take-t")), card: h3 ? h3.textContent : "頁首", shown: shown(e), det: !!e.closest("details"), asof: txt(e.querySelector(".plain-asof")) }; });
+      return { t: e.textContent, k: txt(e.querySelector(".plain-take-k")), tt: txt(e.querySelector(".plain-take-t")), card: h3 ? h3.textContent : "頁首", shown: shown(e), det: !!e.closest("details"), asof: txt(e.querySelector(".plain-asof")) }; });
     // 標的熱度的圓點：顏色＝現在實際方向（data-dir 由 npct 的正負號來），要和第一張圖的賭漲／賭跌雙色一樣
     out.heatDots = Array.prototype.map.call(tab.querySelectorAll('svg[data-viz-svg="cot-heat"] circle.cvz-dot'), function (c) { return [c.getAttribute("data-dir"), getComputedStyle(c).fill]; });
+    // 驗收第 2 輪：標的熱度橫軸兩端的字（每個寬度）都要有「比平常」，而且沒有被截斷（不以…結尾）
+    out.heatEnds = Array.prototype.map.call(tab.querySelectorAll('svg[data-viz-svg="cot-heat"] text.cvz-axend'), function (t) { return t.textContent; });
+    // 驗收第 2 輪：平時走向縱軸名與刻度單位一致（刻度帶 %，軸名也寫 %）；對沖基金橫條圖、標的熱度的軸名不可被截斷
+    var yc = tab.querySelector("svg.cot-year-chart");
+    out.yearAx = yc ? { name: txt(yc.querySelector("text.cot-yname")), ticks: Array.prototype.map.call(yc.querySelectorAll("text"), function (t) { return t.textContent; }).filter(function (t) { return /^[−+-]?[\d.]+%$/.test(t); }) } : null;
+    out.axCut = Array.prototype.map.call(tab.querySelectorAll('svg[data-viz-svg="hf-overview"] text.cvz-axt, svg[data-viz-svg="cot-heat"] text.cvz-axt'), function (t) { return t.textContent; });
+    // 驗收第 2 輪：寬螢幕「本頁」目錄的每顆按鈕都在視窗裡看得到（不藏在右邊要橫捲的地方）
+    var toc = tab.querySelector(":scope > .toc");
+    out.toc = toc ? Array.prototype.map.call(toc.querySelectorAll(".chip"), function (b) { var r = b.getBoundingClientRect(), t = toc.getBoundingClientRect(); return [b.textContent, Math.round(r.left), Math.round(r.right), Math.round(t.left), Math.round(t.right)]; }) : null;
+    // 驗收第 2 輪：對沖基金預設三列的原文 note 搬進該列「代碼與原文定義」點開處（預設關），預設只留一句白話
+    out.hfNotes = {}; Array.prototype.forEach.call(tab.querySelectorAll(".hf-rows:not(.hf-rows-more) > .hf-row[data-m]"), function (r) {
+      var pn = r.querySelector(":scope > p.hf-plain-note"), on = r.querySelector("p.hf-orig-note"), d = on && on.closest("details");
+      out.hfNotes[r.getAttribute("data-m")] = { plain: txt(pn), plainShown: shown(pn), orig: txt(on), inDefs: !!(d && d.classList.contains("more") && /^代碼與原文定義（\d+ 個）$/.test(d.firstElementChild.textContent) && d.parentElement.closest(".hf-row") === r),
+        closed: !!(d && !d.open), first: !!(d && d.querySelector(".more-b") && d.querySelector(".more-b").firstElementChild === on),
+        defaultNotes: Array.prototype.filter.call(r.querySelectorAll("p"), function (p) { return !p.closest("details") && shown(p); }).map(function (p) { return p.textContent; }) }; });
     out.heatCol = { up: colorOf("var(--cot-up)"), dn: colorOf("var(--cot-dn)") };
     out.ansSub = Array.prototype.map.call(tab.querySelectorAll("p.cot-answer-sub"), function (e) { return [e.textContent, shown(e), !!e.closest("details")]; });
     out.hfVals = {}; Array.prototype.forEach.call(tab.querySelectorAll(".hf-rows:not(.hf-rows-more) > .hf-row[data-m]"), function (r) {
@@ -368,9 +390,33 @@ def judge(res, w, theme, fx):
         hit = [t for t in takes if t.get("card", "").startswith(key)]
         if not hit or hit[0].get("tt") != want_t:
             f.append(f"「{key}…」那張卡的結論和資料算的不一樣：{(hit[0].get('tt') if hit else None)!r} ≠ {want_t!r}")
+        want_k = fx["_takes_lead"].get(key, "現在：")      # 驗收第 2 輪：講歷史統計的卡開頭不叫「現在：」
+        if hit and hit[0].get("k") != want_k:
+            f.append(f"「{key}…」那張卡的開頭 {hit[0].get('k')!r}（應 {want_k!r}）")
     dots = res.get("heatDots") or []
     if sorted(d[0] for d in dots) != fx["_heat_dirs"]:
         f.append(f"標的熱度圓點的方向和資料（npct 正負號）不一樣：{sorted(d[0] for d in dots)} ≠ {fx['_heat_dirs']}")
+    he = res.get("heatEnds") or []
+    if len(he) < 2 or any("比平常" not in t or t.endswith("…") for t in he):
+        f.append(f"標的熱度橫軸兩端要寫「比平常…」且不截斷（避免 99 分被讀成在賭漲）：{he}")
+    if w >= 1000:
+        tc = res.get("toc") or []
+        hid = [c[0] for c in tc if c[1] < c[3] - 1 or c[2] > c[4] + 1]
+        if len(tc) < 5 or hid:
+            f.append(f"寬螢幕「本頁」目錄有按鈕藏在看不到的地方（要換行或縮短）：{hid or tc}")
+    if res.get("hq") == fx["_hf_q"]:
+        hn = res.get("hfNotes") or {}
+        for mid, (plain, orig) in fx["_hf_notes"].items():
+            g = hn.get(mid) or {}
+            if g.get("plain") != plain or not g.get("plainShown") or g.get("orig") != orig or not g.get("inDefs") or not g.get("closed") or not g.get("first") \
+                    or any(orig in t for t in g.get("defaultNotes") or []):
+                f.append(f"對沖基金「{mid}」：預設要只有白話「{plain}」，原文要一字不差地在該列「代碼與原文定義」點開處（預設關、放最前面）：{g}")
+    ya = res.get("yearAx") or {}
+    if not ya or "%" not in (ya.get("name") or "") or "份" in (ya.get("name") or "").split("（")[0] or len(ya.get("ticks") or []) < 3:
+        f.append(f"平時走向縱軸名要和刻度單位一致（刻度 %、軸名也寫 %）：{ya}")
+    ac = res.get("axCut") or []
+    if len(ac) < 2 or any(t.endswith("…") for t in ac):
+        f.append(f"對沖基金／標的熱度的橫軸名被截斷了（窄版要換短句）：{ac}")
     hc = res.get("heatCol") or {}
     bad = [d for d in dots if d[0] in ("up", "dn") and d[1] != hc.get(d[0])]
     if bad or not dots:
@@ -409,7 +455,7 @@ def judge(res, w, theme, fx):
     if len(takes) < 5:
         f.append(f"「現在：…」少於 5 句：{len(takes)}")
     for t in takes:
-        if re.search(r"\b(null|undefined|NaN)\b|Infinity", t["t"]) or not t["t"].startswith("現在：") or not t["shown"] or t["det"] or not re.fullmatch(r"資料到 \d{4}-\d{2}(-\d{2})?", t["asof"] or ""):
+        if re.search(r"\b(null|undefined|NaN)\b|Infinity", t["t"]) or not re.match(r"(現在|這 \d+ 年來|過去 \d+ 次中型下跌)：", t["t"]) or not t["shown"] or t["det"] or not re.fullmatch(r"資料到 \d{4}-\d{2}(-\d{2})?", t["asof"] or ""):
             f.append(f"「現在：…」不對（程式字／看不到／在收合裡／沒有資料日期）：{t}")
     # 原則 5
     F = res.get("fills") or {}
@@ -465,8 +511,11 @@ def main():
     fx["_head_want"] = head_want(cj)
     hf_take, fx["_hf_vals"] = hf_want(hj)
     fx["_hf_q"] = hj.get("latest_q")
+    HF_PLAIN = {"equity": "股市＝股票本身，加上跟著股價漲跌的合約。", "bonds": "債市＝美國和外國政府的債券，加上公司債這類借錢給別人的債券。", "fx": "匯市＝換外幣的合約和外幣存款。"}
+    fx["_hf_notes"] = {m["id"]: (HF_PLAIN[m["id"]], m["note"]) for m in hj["markets"] if m["id"] in HF_PLAIN and m.get("note")}
     fx["_takes_want"] = {"和過去 3 年比，大戶現在": heat_want(cj), "全美國的對沖基金": hf_take, f"{cj['normal']['years'][0]['y']} 年以來": normal_want(cj),
                          "股市大跌的時候": crisis_want(cj), "大戶都擠到同一邊之後": test_want(cj)}
+    fx["_takes_lead"] = {f"{cj['normal']['years'][0]['y']} 年以來": f"這 {len(cj['normal']['years'])} 年來：", "股市大跌的時候": f"過去 {cj['crisis_summary']['n']} 次中型下跌："}
     fx["_heat_dirs"] = sorted(("flat" if not _fin(x.get("npct")) or float(f"{abs(x['npct']):.1f}") == 0 else "up" if x["npct"] > 0 else "dn") for x in cj["now"]
                               if _fin(x.get("pct")) and (x["pct"] >= 90 or x["pct"] <= 10))
     T0 = cj["test"]

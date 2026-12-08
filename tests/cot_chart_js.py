@@ -182,7 +182,7 @@ COT_Y = r"""
       var o = { m: c.dataset.m,
       xbig: xb && shown(xb) ? xb.textContent : null, xbigLines: xb && shown(xb) ? lines(xb) : 0, swc: bgc(sw), nm: txt(q(".cot-cell-nm", c)), up: txt(q(".cot-cell-up", c)), d: txt(q(".cot-cell-d", c)),
       v: txt(q(".cot-cell-v", c)), big: txt(q(".cot-cell-big", c)), w: txt(q(".cot-cell-w", c)), x: x && shown(x) ? x.textContent : null, gap: g && shown(g) ? g.textContent : null,
-      say: txt(q(".cot-cell-say", c)), scale: txt(q(".cot-cell-scale", c)), ff: ff ? [txt(ff.firstElementChild), ffOpen, !!(x && ff.contains(x))] : null,
+      say: txt(q(".cot-cell-say", c)), scale: txt(q(".cot-cell-scale", c)), ff: ff ? [txt(ff.firstElementChild), ffOpen, !!(x && ff.contains(x)), txt(q(".cot-ff-lead", ff))] : null,
       sw: sw ? sw.style.background : "", inPanel: !!c.closest(".cot-panel"), vis: c.getClientRects().length > 0 };
       if (ff) ff.open = ffOpen; return o; }); }
     function crossOf(s) { var l = q("line.cot-x", s); return { vis: l.getAttribute("visibility"), x: num(l, "x1"),
@@ -602,6 +602,26 @@ def r_half(x, d):
     return float(tofixed(x, d))
 
 
+def ff_sum(v):
+    """債券小圖收起來的短期利率期貨摘要（第 2 輪驗收）：方向與金額由 bond_split.{口徑}.ff 最後一筆組出。
+    正負號照後端：ff（30 天聯邦基金）orient=1、債券市場「做多…為正」，利率期貨價格＝100 − 利率 → 正＝賭短期利率跌。"""
+    if not fin(v):
+        return FF_USD + "（點開）"
+    if Decimal(tofixed(abs(v), 1)) == 0:
+        return "另外，短期利率期貨現在賭漲賭跌差不多一樣多（點開）"
+    return f"另外，短期利率期貨現在{'賭短期利率跌' if v > 0 else '賭短期利率漲'}的多 {usd_num(abs(v)).lstrip('+')} 億美元（點開）"
+
+
+def ff_lead(tot, date):
+    """點開後的首句：和美債期貨分開算；兩者合計＝weekly.usd.bond（大型投機客口徑用 long.weekly.usd.bond）最後一筆的方向與金額。"""
+    s = "這是賭未來幾個月短期利率的合約，和上面的美債期貨分開算"
+    if not fin(tot):
+        return s + "。"
+    if Decimal(tofixed(abs(tot), 1)) == 0:
+        return f"{s}；加起來看，債券這一類 {date} 賭漲賭跌差不多一樣多。"
+    return f"{s}；加起來看，債券這一類 {date} 是{BET['bond'][0] if tot > 0 else BET['bond'][1]}的多 {usd_num(abs(tot)).lstrip('+')} 億美元。"
+
+
 def say_text(D, m):
     """小圖標題列那一句（23-cot.js 的 cotSay）：最新一週和往前第 13 週兩個既有的值。全部由資料算，規格寫死的只有句型。"""
     vals, n = D.src[m], D.n
@@ -697,6 +717,7 @@ class Data:
             sp = S["usd"]["bond_split"][basis]
             self.src = dict(W8["usd"], bond=sp["ust"])
             self.ff = sp["ff"]
+            self.bond_tot = W8["usd"]["bond"]      # 債券合計（美債期貨＋聯邦基金）：短期利率期貨點開處的首句用
             self.cname["bond"] = BOND_USD
         else:
             self.src = W8["comp" if mode == "z" else "pos"]
@@ -1189,7 +1210,8 @@ def check_cells(f, tag, D, cells, when, view, shown, iso):
         if iso is None and c.get("say") != say_text(D, c["m"]):
             f.append(f"{tag}：{D.name[c['m']]}標題列那一句 {c.get('say')!r}（應 {say_text(D, c['m'])!r}）")
         # 聯邦基金另計收在預設關閉的點開處（摘要「聯邦基金期貨另計（點開）」）
-        want_ff = ["短期利率期貨另外算（點開）", False, True] if D.ff and c["m"] == "bond" else None
+        # 驗收第 2 輪：摘要由資料組出方向與金額（最後一週，十字線不改它）；點開首句講和美債期貨分開算、兩者合計
+        want_ff = [ff_sum(D.ff[-1]), False, True, ff_lead(D.bond_tot[-1], D.dates[-1])] if D.ff and c["m"] == "bond" else None
         if c.get("ff") != want_ff:
             f.append(f"{tag}：聯邦基金另計的點開處 {c.get('ff')}（應 {want_ff}）")
         # 「聯邦基金期貨另計：… 億美元（約 1.31 兆美元）」：括號那段整段不斷行（放不下就整段換到下一行，不斷在「兆／美元」中間）

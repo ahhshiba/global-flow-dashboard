@@ -1506,6 +1506,8 @@ details.plain-adv[open] > summary::before { transform: rotate(90deg); }
 .tab-head p.tab-lead.cot-def { margin-top: 4px; font-size: 14px; font-weight: 400; color: var(--ink-2); line-height: 1.6; }
 .cot-tab > .toc { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; padding-bottom: 2px; }
 .cot-tab > .toc .chip, .cot-tab > .toc .lab { flex: none; white-space: nowrap; }
+/* 驗收第 2 輪：寬螢幕（1280）一排放不下 7 顆會把後面的按鈕藏在右邊、看不出能捲 → 寬螢幕換行；手機（≤ 720）維持一排可橫滑 */
+@media (min-width: 721px) { .cot-tab > .toc { flex-wrap: wrap; overflow-x: visible; } }
 .cot-tab > .tab-head p, .cot-head-x p { max-width: 72em; }
 .cot-head-x p.plain-take { margin: 6px 0 4px; line-height: 1.6; }
 .cot-head-x p.plain-keep { margin: 0; line-height: 1.6; }

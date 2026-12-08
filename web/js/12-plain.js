@@ -4,7 +4,7 @@
    本檔在 10-core.js 之後、各分頁之前載入（gfd/build.py 照檔名排序串接）；全域名稱一律 plain 開頭，CSS class 一律 .plain- 開頭。
    這一批只有「熱錢部位」分頁（23-cot.js、23v-viz.js、27-hfagg.js）在用；其他分頁之後再接。
 
-   - plainTakeaway(text | nodes, asOf)：卡片標題正下方一行「現在：…」＋灰色小字「資料到 YYYY-MM-DD」。內容缺（空字串、null、
+   - plainTakeaway(text | nodes, asOf, lead)：卡片標題正下方一行「現在：…」（lead 可換開頭，講歷史的卡用）＋灰色小字「資料到 YYYY-MM-DD」。內容缺（空字串、null、
      或句子裡出現 null／undefined／NaN 這種程式字）時整行不顯示（回傳 null，h() 會略過）。
    - plainKeep(text)：常駐一行灰字（會改變結論的限制）。不是橘色框、class 不落入 89-limfold.js 的 LIMFOLD_SEL，不會被自動收合。
    - plainAdvanced(summaryText, ...children)：預設關閉的「進階」點開處；摘要是呼叫端寫好的完整短句（不從內文截字）。
@@ -61,12 +61,15 @@ function plainTermNode(name, seen) {
 const PLAIN_BAD = /\b(null|undefined|NaN)\b|Infinity/;
 const plainText = (x) => [].concat(x).map((n) => (n == null || n === false ? "" : n.nodeType ? n.textContent : String(n))).join("");
 
-function plainTakeaway(content, asOf) {
+/* lead：開頭那幾個字（預設「現在：」）。講歷史統計的卡（例：平時走向、危機）不可以叫「現在」，改寫「這 32 年來：」「過去 13 次中型下跌：」（驗收第 2 輪）；
+   lead 本身缺或有程式字就退回「現在：」不用——呼叫端應自己組好 */
+function plainTakeaway(content, asOf, lead) {
   if (content == null || content === false) return null;
   const t = plainText(content).trim();
   if (!t || PLAIN_BAD.test(t)) return null;
   const when = typeof asOf === "string" && /^\d{4}-\d{2}(-\d{2})?$/.test(asOf) ? asOf : null;
-  return h("p", { class: "plain-take" }, h("span", { class: "plain-take-k" }, "現在："),
+  const k = typeof lead === "string" && lead.trim() && !PLAIN_BAD.test(lead) ? lead : "現在：";
+  return h("p", { class: "plain-take" }, h("span", { class: "plain-take-k" }, k),
     h("span", { class: "plain-take-t" }, ...[].concat(content)),
     when ? h("span", { class: "plain-asof" }, `資料到 ${when}`) : null);
 }

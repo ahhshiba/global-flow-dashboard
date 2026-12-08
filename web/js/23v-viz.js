@@ -120,8 +120,10 @@ function cvzPanels(host, S) {
     // axEnds／axTitle 也可以是函式（給這一格的內寬，回傳要寫的字）：窄的時候換短句，不靠截斷
     const axE = typeof S.axEnds === "function" ? S.axEnds(inner) : S.axEnds, axT = typeof S.axTitle === "function" ? S.axTitle(inner) : S.axTitle;
     if (axE) {
-      gB.append(sv("text", { x: geo.x0, y: geo.y1 + 15 + AXE, "text-anchor": "start", class: "cvz-axend" }, cvzFit(axE[0], inner / 2 - 4, 10.5)));
-      gB.append(sv("text", { x: geo.x1, y: geo.y1 + 15 + AXE, "text-anchor": "end", class: "cvz-axend" }, cvzFit(axE[1], inner / 2 - 4, 10.5)));
+      // S.axEndsOut：兩端的字可以伸進左右留白（padL／padR），窄螢幕放得下完整短句（驗收第 2 輪：標的熱度 390 寬要寫得出「比平常」）
+      const ex0 = S.axEndsOut ? geo.x0 - padL : geo.x0, ex1 = S.axEndsOut ? geo.x1 + padR : geo.x1, ew = (ex1 - ex0) / 2 - 4;
+      gB.append(sv("text", { x: ex0, y: geo.y1 + 15 + AXE, "text-anchor": "start", class: "cvz-axend" }, cvzFit(axE[0], ew, 10.5)));
+      gB.append(sv("text", { x: ex1, y: geo.y1 + 15 + AXE, "text-anchor": "end", class: "cvz-axend" }, cvzFit(axE[1], ew, 10.5)));
     }
     if (axT) gB.append(sv("text", { x: (geo.x0 + geo.x1) / 2, y: geo.y1 + 15 + AXE + AXT, "text-anchor": "middle", class: "cvz-axt" }, cvzFit(axT, inner, 11)));
     S.rows.forEach((r, i) => { if (!r.head) S.draw(gB, r, { X, cy: geo.y0 + ry[i] + rh[i] / 2, panel: p, pi: k, i, rh: rh[i], geo }); });
@@ -181,7 +183,8 @@ function cvzHeatSpec(S, id, only) {
     id, aria: `${only ? "3 年來最極端的標的" : `${S.now.length} 個標的`}：和自己過去 3 年比的分數（部位日 ${S.data_until}），依市場分組`, rows, panels: [{ id: "pct" }], lo: 0, hi: 100, padL: 30, padR: 30, labelW: 196, rowH: 34, rowHn: 34,
     ticks: (inner) => (inner >= 260 ? [0, 10, 50, 90, 100] : [0, 50, 100]),
     // 驗收第 1 輪：兩端不再塗方向色、兩端的字不寫「最偏賭漲」（排第 99 的長期公債其實是賭跌的多）；窄的時候用短句
-    axEnds: (inner) => (inner >= 300 ? ["← 比平常偏賭跌", "比平常偏賭漲 →"] : ["←偏賭跌", "偏賭漲→"]),
+    // 驗收第 2 輪：窄版也要有「比平常」（只寫「偏賭漲」會讓排第 99、實際賭跌的多的標的被讀成在賭漲）
+    axEnds: (inner) => (inner >= 300 ? ["← 比平常偏賭跌", "比平常偏賭漲 →"] : ["←比平常偏跌", "比平常偏漲→"]), axEndsOut: true,
     axTitle: (inner) => (inner >= 300 ? "和自己過去 3 年比的分數（0＝3 年來最偏賭跌，100＝最偏賭漲或賭跌最少）" : "3 年比分數（0～100）"),
     under(g, geo) {
       g.append(sv("rect", { x: geo.X(0), y: geo.y0, width: geo.X(10) - geo.X(0), height: geo.y1 - geo.y0, class: "cvz-zone", style: `fill:${CVZ_MID}` }));
@@ -488,7 +491,8 @@ function cvzHfOverview(S) {
   const mx = Math.max(...ms.map((m) => Math.max(m.latest.long, m.latest.short))), t = linTicks(0, mx, 4);
   const spec = {
     id: "hf-overview", aria: `${S.latest_q} 對沖基金業整體：${ms.map(cvzHfName).join("、")}每 100 元本金賭漲、賭跌各押多少`, rows, panels: [{ id: "all" }], lo: 0, hi: t.max, ticks: t.ticks, labelW: 118, padL: 4, padR: 96, rowH: 44,
-    axTitle: "每 100 元本金押了幾元（%）",
+    // 驗收第 2 輪：390 寬時整句放不下會被截成「每 100 元本金押…」，窄版換短句（不靠截斷）
+    axTitle: (inner) => (inner >= 200 ? "每 100 元本金押了幾元（%）" : "每 100 元押幾元"),
     tickFmt: (v) => `${fmtAxis(v)}%`,
     draw(g, row, c) {
       const x = row.m.latest;

@@ -11,7 +11,7 @@ web/js/24-profiles.js 的 profSeeWatch(root) 用 MutationObserver 看著機構�
 檢查：
   1. 乙：#tab-profiles 之外沒有任何 .prof-seefold（每切一個分頁量一次，最後再量整頁一次）；#tab-profiles 裡面有（確認收合真的啟動了）。
   2. 每個分頁「看到什麼：」的句數甲乙相同：分頁文字裡出現幾次、畫面上看得到幾次（不靠 class，直接掃文字節點）兩個數字都要一樣；
-     而且熱錢部位、推論兩個分頁畫面上至少各有一句（不然這個比對是空的）。
+     而且推論分頁畫面上至少有一句（不然這個比對是空的；熱錢部位在規格 HS1 後預設畫面沒有「看到什麼」，改由第 3 項守）。
   3. 乙的最後直接放兩句新的「<p><b>看到什麼：</b>…</p>」：放進 #tab-cot 的不可以被收、放進 #tab-profiles 的要被收（先 profSeeFlush）。
   4. 兩次載入都沒有 JS 錯誤。
 
@@ -32,7 +32,9 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_news_tab as T     # noqa: E402    （借 find_chrome、run_chrome、_Quiet、ROOT；不用它的探針）
 
 WIDTHS = (390, 1280)
-MUST_HAVE = {"cot": "熱錢部位", "infer": "推論"}        # 這兩個分頁畫面上一定有「看到什麼：」（沒有的話比對是空的）
+# 這個分頁畫面上一定有「看到什麼：」（沒有的話比對是空的）。合併 HS1 時拿掉熱錢部位：規格 HS1 把該分頁的「看到什麼」全部收進點開處（以收合為主），
+# 預設畫面本來就沒有；熱錢部位仍由第 3 項（直接放兩句進 #tab-cot，不可以被收）守著
+MUST_HAVE = {"infer": "推論"}
 LEAD = "看到什麼："
 
 PROBE = r"""<script>
