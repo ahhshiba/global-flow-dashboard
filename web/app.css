@@ -1874,6 +1874,8 @@ table.data td .sub { overflow-wrap: anywhere; }
 .aud-tbl td { vertical-align: top; font-size: 12.5px; overflow-wrap: anywhere; }
 .aud-tbl td.aud-note { min-width: 14em; color: var(--ink-2); }
 .aud-tbl tr.aud-fail td:first-child { color: var(--up); font-weight: 600; }
+/* 熱錢部位分頁：紅綠只留給價格漲跌（原則 5，驗收第 3 輪），稽核的「不符」改用警示色 */
+.cot-tab .aud-bad, .cot-tab .aud-warn-t .aud-bad, .cot-tab .aud-tbl tr.aud-fail td:first-child { color: var(--warn-ink); }
 .aud-cats td, .aud-cats th { font-size: 13px; }
 .aud-tbl tr.aud-review td:first-child { color: var(--warn-ink); font-weight: 600; }
 

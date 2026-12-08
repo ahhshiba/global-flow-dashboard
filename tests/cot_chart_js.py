@@ -634,7 +634,9 @@ def say_text(D, m):
     fmt = (lambda x: usd_num(x)) if D.mode == "usd" else (lambda x: fsigned(x, d, "%" if D.mode == "pos" else ""))
     if D.mode == "z":
         a = D.act[m][n - 1] if D.act.get(m) else None
-        real = "" if not fin(a) else "；實際上賭漲賭跌差不多一樣多" if r_half(abs(a), d) == 0 else f"；實際上仍是{up if a > 0 else dn}的多"
+        # 驗收第 3 輪：「仍是」只在 z 方向和實際方向相反時寫；同方向或 z≈0 寫「實際上是」
+        contra = fin(a) and not zero and (v > 0) != (a > 0)
+        real = "" if not fin(a) else "；實際上賭漲賭跌差不多一樣多" if r_half(abs(a), d) == 0 else f"；實際上{'仍是' if contra else '是'}{up if a > 0 else dn}的多"
         return f"現在和自己過去 3 年平均差不多（{fmt(v)}）{real}" if zero else f"現在比自己過去 3 年平均偏{up if v > 0 else dn}（{fmt(v)}）{real}"
     side = up if v > 0 else dn
     absv = usd_num(abs(v)).lstrip("+") if D.mode == "usd" else tofixed(abs(v), 1)

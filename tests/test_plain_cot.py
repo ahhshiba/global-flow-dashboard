@@ -145,7 +145,9 @@ def crisis_want(c):
     ids = sorted([i for i in HEAD_ORDER if i in CS["markets"]], key=lambda i: -CS["markets"][i]["n_down"])
     js = jsnum
     return (f"（每次跌 {js(R['corr_dd'])}～{js(R['crisis_dd'])}%）從大跌前一個月到最低那週，大戶的部位往賭跌那邊移的次數："
-            + "、".join(f"{names.get(i, i)} {CS['markets'][i]['n_down']} 次" + ("（往賭外幣跌、美元漲那邊移）" if i == "fx" else "") for i in ids) + "。")
+            + "、".join(f"{names.get(i, i)} {CS['markets'][i]['n_down']} 次" + ("（往賭外幣跌、美元漲那邊移）" if i == "fx" else "") for i in ids) + "。"
+            # 驗收第 3 輪：同一句交代大危機的次數（crisis[] 裡 group＝crisis）
+            + (f"另外 {nb} 次大危機（跌 {js(R['crisis_dd'])}% 以上）不算在這裡，畫在下圖最上面那一組。" if (nb := sum(1 for x in c["crisis"] if x.get("group") == "crisis")) else ""))
 
 
 def test_want(c):
@@ -279,6 +281,38 @@ PROBE = r"""<script>
     } catch (e) { R.err = e.message; }
     return R;
   }
+  // 驗收第 3 輪：30 天聯邦基金的白話名是「美國短期利率」，方向要照利率講（正＝賭短期利率跌）。造副本把它推到 3 年分數 ≥ 90
+  function p3() {
+    var R = {};
+    try {
+      [["up", 95, 3.1], ["contra", 96, -2.2], ["low", 4, -1.5]].forEach(function (cs) {
+        var S4 = JSON.parse(JSON.stringify(GFD.cot)), ff = S4.now.filter(function (x) { return x.id === "ff"; })[0];
+        if (!ff) { R.err = "資料沒有 ff"; return; }
+        S4.now.forEach(function (x) { if (fin(x.pct)) x.pct = 50; });
+        ff.pct = cs[1]; ff.npct = cs[2];
+        var spec = cvzHeatSpec(S4, "x-ff", false).spec, row = spec.rows.filter(function (r) { return r.x && r.x.id === "ff"; })[0];
+        R[cs[0]] = { head: txt(cotHeadTake(S4)), heat: txt(cotHeatTake(S4)), sub: row ? row.sub : null, name: cotPlainName(S4, "ff") };
+      });
+      var real = GFD.cot.now.filter(function (x) { return x.id === "ff"; })[0];
+      if (real) { var sp = cvzHeatSpec(GFD.cot, "x-ff2", false).spec, rr = sp.rows.filter(function (r) { return r.x && r.x.id === "ff"; })[0]; R.realSub = rr ? rr.sub : null; R.realTag = cotExtTag(real); }
+    } catch (e) { R.err = e.message; }
+    return R;
+  }
+  // 驗收第 3 輪（原則 5）：紅綠只代表價格漲跌。分頁裡（含收合處）所有元素的文字色、底色、填色、線色都不可以是 --up／--down 算出來的顏色
+  function redGreen() {
+    var tab = document.getElementById("tab-cot"), red = colorOf("var(--up)"), green = colorOf("var(--down)"), bad = [], n = 0;
+    Array.prototype.forEach.call(tab.querySelectorAll("*"), function (e) {
+      if (e.closest(".lim-fold > summary")) return;
+      var cs = getComputedStyle(e); n++;
+      var hit = ["color", "backgroundColor", "fill", "stroke", "borderTopColor", "borderBottomColor"].filter(function (k) {
+        var v = cs[k]; if (k === "color" && !(e.childNodes && Array.prototype.some.call(e.childNodes, function (c) { return c.nodeType === 3 && c.textContent.trim(); }))) return false;
+        if ((k === "borderTopColor" || k === "borderBottomColor") && parseFloat(cs[k === "borderTopColor" ? "borderTopWidth" : "borderBottomWidth"]) === 0) return false;
+        return v === red || v === green; });
+      var cn = function (x) { return x ? x.tagName.toLowerCase() + "." + String(x.className && x.className.baseVal !== undefined ? x.className.baseVal : x.className || "").replace(/\s+/g, ".") : ""; };
+      if (hit.length) bad.push(cn(e.parentElement) + " > " + cn(e) + "：" + hit.join("/") + "：" + (e.textContent || "").slice(0, 30));
+    });
+    return { n: n, bad: bad.slice(0, 8), nbad: bad.length, red: red, green: green };
+  }
   function finish() {
     var tab = document.getElementById("tab-cot"), out = { errs: errs, hidden: tab ? tab.hidden : null, ih: innerHeight, iw: innerWidth,
       sw: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth), cw: document.documentElement.clientWidth,
@@ -320,7 +354,7 @@ PROBE = r"""<script>
     // 原則 5：塗色雙色不是漲跌紅綠
     var fu = tab.querySelector("path.cot-fill-up"), fd = tab.querySelector("path.cot-fill-dn");
     out.fills = { up: fu ? getComputedStyle(fu).fill : null, dn: fd ? getComputedStyle(fd).fill : null, red: colorOf("var(--up)"), green: colorOf("var(--down)") };
-    out.unit = unit(); out.p2 = p2();
+    out.unit = unit(); out.p2 = p2(); out.p3 = p3(); out.rg = redGreen();
     // 基準比對用的原文（textContent 不受 details 開關影響）
     out.sel = {}; SELS.forEach(function (s) { out.sel[s] = Array.prototype.map.call(tab.querySelectorAll(s), function (e) { return e.textContent; }); });
     out.notes = Array.prototype.map.call(tab.querySelectorAll(".note"), function (e) { return e.textContent; });
@@ -381,6 +415,25 @@ def judge(res, w, theme, fx):
             f.append(f"cotRankWord 同方向極端／接近 0／缺值不對：{P.get('same')!r}／{P.get('sameLo')!r}／{P.get('zero')!r}／{P.get('nul')!r}")
         if P.get("headNull") is not None:
             f.append(f"資料全缺時頁首結論應該整行不顯示：{P.get('headNull')!r}")
+    # 驗收第 3 輪：30 天聯邦基金（白話「美國短期利率」）的方向詞照利率講（正＝賭短期利率跌；gfd/cot.py ff orient=1、價格＝100 − 利率）
+    P3 = res.get("p3") or {}
+    if P3.get("err"):
+        f.append(f"短期利率副本跑出例外：{P3['err']}")
+    else:
+        nm = PLAIN_NAME["ff"]
+        need = {"up": (f"{nm}賭短期利率跌的多，而且是 3 年來賭短期利率跌最多", f"{nm}（賭短期利率跌的多，而且賭短期利率跌 3 年來最多）", "現在賭短期利率跌的多"),
+                "contra": (f"{nm}仍是賭短期利率漲的多，只是 3 年來賭短期利率漲最少", f"{nm}（仍是賭短期利率漲的多，只是賭短期利率漲 3 年來最少）", "現在仍是賭短期利率漲的多"),
+                "low": (f"{nm}賭短期利率漲的多，而且是 3 年來賭短期利率漲最多", f"{nm}（賭短期利率漲的多，而且賭短期利率漲 3 年來最多）", "現在賭短期利率漲的多")}
+        for k, (hd, ht, sub) in need.items():
+            g = P3.get(k) or {}
+            if hd not in (g.get("head") or "") or ht not in (g.get("heat") or "") or g.get("sub") != sub:
+                f.append(f"短期利率副本（{k}）方向詞要照利率講：頁首 {g.get('head')!r}、熱度 {g.get('heat')!r}、小字 {g.get('sub')!r}（應含 {hd!r}／{ht!r}／小字 {sub!r}）")
+        rf = fx["_ff_real"]
+        if rf and (P3.get("realTag") != rf or P3.get("realSub") != "現在" + rf):
+            f.append(f"真資料的短期利率小字 {P3.get('realSub')!r}／{P3.get('realTag')!r}（應「現在{rf}」）")
+    RG = res.get("rg") or {}
+    if not RG.get("n") or RG.get("nbad") or not RG.get("red") or RG.get("red") == RG.get("green"):
+        f.append(f"熱錢部位分頁不可以用漲跌紅綠（--up／--down）：{RG.get('nbad')} 個元素：{RG.get('bad')}")
     # 頁首結論逐字對資料
     if res.get("head") != fx.get("_head_want"):
         f.append(f"頁首結論和資料算的不一樣：{res.get('head')!r} ≠ {fx.get('_head_want')!r}")
@@ -521,6 +574,14 @@ def main():
     T0 = cj["test"]
     fx["_ans_want"] = f"不嚴格算的話有 {jsnum(T0['n_raw05'])} 種看起來有效，但純靠運氣本來就會出現大約 {jsnum(T0['expect05'])} 種。"
     fx["_keeps_want"] = keeps_want(cj)
+    ffr = next((x for x in cj["now"] if x["id"] == "ff"), None)
+    fx["_ff_real"] = None
+    if ffr and _fin(ffr.get("npct")) and _fin(ffr.get("pct")):
+        if float(f"{abs(ffr['npct']):.1f}") == 0:
+            fx["_ff_real"] = "賭漲賭跌差不多"
+        else:
+            side = "賭短期利率跌" if ffr["npct"] > 0 else "賭短期利率漲"
+            fx["_ff_real"] = f"{side}的多" if (ffr["pct"] >= 50) == (ffr["npct"] > 0) else f"仍是{side}的多"
     # 改動前的點開處摘要裡，有規定要改用詞的（只列這裡，其餘仍逐字比）：標的熱度「看數字」摘要（白話、原名在括號；有金額欄才寫金額）
     has_usd = bool(cj.get("usd")) and bool(cj["weekly"].get("usd")) and any("usd" in x for x in cj["now"])
     fx["_sum_renamed"] = {f"看數字：{len(cj['now'])} 個標的的淨部位、百分位、近 13 週、資產管理":

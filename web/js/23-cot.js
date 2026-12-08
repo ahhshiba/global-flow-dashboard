@@ -89,20 +89,24 @@ function cotHeadTake(S) {
   }
   return plainTakeaway(s || null, S.data_until);
 }
+/* 單一標的「賭漲／賭跌」的說法（驗收第 3 輪）：多數標的照合約價格的方向；30 天聯邦基金的白話名是「美國短期利率」，
+   要照利率講——價格＝100 − 利率（後端 gfd/cot.py 的 ff orient=1、債券「做多為正」），所以多單比空單多（正）＝賭短期利率跌 */
+const COT_INST_BET = { ff: ["賭短期利率跌", "賭短期利率漲"] };
+const cotInstBet = (x) => COT_INST_BET[x && x.id] || ["賭漲", "賭跌"];
 /* 「和自己過去 3 年比」的白話（原則 2：百分位高 ≠ 在賭漲，一律先講現在實際是賭漲還是賭跌的多＝now[].npct 的正負號，再講和 3 年比的位置；排第 90 以上但實際賭跌的多＝「仍是賭跌的多，只是 3 年來賭跌最少」） */
 function cotRankWord(x) {
   if (!fin(x.pct) || !fin(x.npct)) return null;
   const hi = x.pct >= 50, ext = x.pct >= 90 || x.pct <= 10, z = Number(Math.abs(x.npct).toFixed(1)) === 0;
   if (z) return `賭漲賭跌差不多一樣多（和自己 3 年比的分數 ${fmtNum(x.pct, 0)}）`;
-  const longNow = x.npct > 0, same = hi === longNow, side = longNow ? "賭漲" : "賭跌";
+  const longNow = x.npct > 0, same = hi === longNow, side = cotInstBet(x)[longNow ? 0 : 1];
   if (ext) return same ? `${side}的多，而且是 3 年來${side}最多` : `仍是${side}的多，只是 3 年來${side}最少`;
   return same ? `${side}的多，比 3 年來多數時候多` : `${side}的多，比 3 年來多數時候少`;
 }
 /* 標的熱度的一句結論：排第 90 以上、第 10 以下的標的（now[].pct），每個後面標現在實際賭漲還是賭跌的多（now[].npct 的正負號；原則 2） */
 function cotExtTag(x) {
   if (!fin(x.npct) || Number(Math.abs(x.npct).toFixed(1)) === 0) return "賭漲賭跌差不多";
-  const longNow = x.npct > 0;
-  return (x.pct >= 50) === longNow ? `${longNow ? "賭漲" : "賭跌"}的多` : `仍是${longNow ? "賭漲" : "賭跌"}的多`;
+  const longNow = x.npct > 0, side = cotInstBet(x)[longNow ? 0 : 1];
+  return (x.pct >= 50) === longNow ? `${side}的多` : `仍是${side}的多`;
 }
 function cotHeatTake(S) {
   const xs = S.now.filter((x) => fin(x.pct));
@@ -121,7 +125,7 @@ function cotHeatTake(S) {
 /* 標的熱度那一句用的完整說法：現在實際的方向（now[].npct 的正負號）＋和自己 3 年比在哪一端（pct ≥ 90／≤ 10） */
 function cotExtLong(x) {
   if (!fin(x.npct) || Number(Math.abs(x.npct).toFixed(1)) === 0) return "賭漲賭跌差不多";
-  const side = x.npct > 0 ? "賭漲" : "賭跌";
+  const side = cotInstBet(x)[x.npct > 0 ? 0 : 1];
   return (x.pct >= 50) === (x.npct > 0) ? `${side}的多，而且${side} 3 年來最多` : `仍是${side}的多，只是${side} 3 年來最少`;
 }
 /* 檢定的一句結論＋等級：0 組通過＝「看不出來」；只用 test 的 m、n_sig */
@@ -174,7 +178,9 @@ function cotSay(l, mode, n, act) {
   const fmt = (x) => (mode === "usd" ? cotUsdNum(x) : fmtSigned(x, d, mode === "pos" ? "%" : ""));
   if (mode === "z") {
     const a = act && fin(act[n - 1]) ? act[n - 1] : null;
-    const real = a == null ? "" : r(Math.abs(a)) === 0 ? "；實際上賭漲賭跌差不多一樣多" : `；實際上仍是${a > 0 ? up : dn}的多`;
+    // 「仍是」只在 z 的方向和實際方向相反時才寫（驗收第 3 輪）；同方向（或 z 差不多是 0）只寫「實際上是」
+    const contra = a != null && !zero && (v > 0) !== (a > 0);
+    const real = a == null ? "" : r(Math.abs(a)) === 0 ? "；實際上賭漲賭跌差不多一樣多" : `；實際上${contra ? "仍是" : "是"}${a > 0 ? up : dn}的多`;
     return zero ? `現在和自己過去 3 年平均差不多（${fmt(v)}）${real}` : `現在比自己過去 3 年平均偏${v > 0 ? up : dn}（${fmt(v)}）${real}`;
   }
   const unit = mode === "usd" ? " 億美元" : "";
@@ -750,7 +756,7 @@ function cotCrisisDetail(S) {
     h("thead", {}, h("tr", {}, h("th", {}, "標的"), ...(S.crisis || []).map((c) => h("th", { class: "n" },
       c.name.replace(/^(\d{4}(?:–\d{2})?) /, "$1\n") + (c.basis ? `\n（${c.basis === "long" ? "大型投機客" : "對沖基金"}）` : ""))))),
     h("tbody", {}, inst.map((x) => h("tr", {}, h("td", {}, x.name),
-      ...(S.crisis || []).map((c) => { const v = c.insts[x.id]; return h("td", { class: "n" }, v ? h("span", { class: dirClass(v.d) }, fmtSigned(v.d, 1)) : "—"); }))))));
+      ...(S.crisis || []).map((c) => { const v = c.insts[x.id]; return h("td", { class: "n" }, v ? h("span", { class: "cot-d" }, fmtSigned(v.d, 1)) : "—"); }))))));
 }
 
 /* 危機組三段並排：一律大型投機客口徑（三段都有），2006 起的段在小字附對沖基金口徑 */
@@ -1243,9 +1249,12 @@ TABS.cot = lazyTab("cot", (root) => {
     sub: "每一列是一次大跌：○＝大跌前一個月，●＝跌到最低那週；○ 到 ● 往右＝往賭漲那邊移、往左＝往賭跌那邊移。" });
   const CS = S.crisis_summary;
   // 驗收第 2 輪：講的是過去幾次的統計，開頭寫「過去 13 次中型下跌：」而不是「現在：」
+  const nBig = (S.crisis || []).filter((c) => c.group === "crisis").length;
   const crTake = CS && CS.n && CS.markets ? plainTakeaway(`${R ? `（每次跌 ${R.corr_dd}～${R.crisis_dd}%）` : ""}從大跌前一個月到最低那週，大戶的部位往賭跌那邊移的次數：`
     + COT_ORDER.filter((id) => CS.markets[id]).map((id) => [id, CS.markets[id]]).sort((a, b) => b[1].n_down - a[1].n_down)
-      .map(([id, x]) => `${(S.markets.find((m) => m.id === id) || {}).name || id} ${x.n_down} 次${id === "fx" ? "（往賭外幣跌、美元漲那邊移）" : ""}`).join("、") + "。", S.data_until, `過去 ${CS.n} 次中型下跌：`) : null;
+      .map(([id, x]) => `${(S.markets.find((m) => m.id === id) || {}).name || id} ${x.n_down} 次${id === "fx" ? "（往賭外幣跌、美元漲那邊移）" : ""}`).join("、") + "。"
+      // 驗收第 3 輪：同一句也交代大危機有幾次（S.crisis 裡 group＝crisis 的段數），它們不在這個次數裡
+      + (nBig ? `另外 ${nBig} 次大危機${R ? `（跌 ${R.crisis_dd}% 以上）` : ""}不算在這裡，畫在下圖最上面那一組。` : ""), S.data_until, `過去 ${CS.n} 次中型下跌：`) : null;
   c3.body.append(...[crTake, plainKeep("這是大戶期貨部位的變化，不是價格漲跌。"),
     plainKeep(`只有 ${(S.crisis || []).length} 次，不能拿來預測下一次。`),
     // 驗收第 1 輪：圖上「＊」的意思會改變怎麼比，常駐（原本的完整說明仍在「這張圖怎麼讀」裡）
