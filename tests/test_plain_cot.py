@@ -24,6 +24,7 @@
 import argparse
 import functools
 import gzip
+import hashlib
 import http.server
 import json
 import pathlib
@@ -39,6 +40,14 @@ import test_news_tab as T     # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FIX = ROOT / "tests" / "fixtures" / "plain_cot_baseline.json.gz"
+
+
+def data_sha():
+    """收合內容來自的兩個資料檔的指紋；和基準抓取時不同就跳過逐字比對（只在資料日期相同時比還不夠：同一週內 p 值、落後天數每天會變）。"""
+    h = hashlib.sha256()
+    for n in ("cot.json", "hfagg.json"):
+        h.update((ROOT / "docs" / "data" / n).read_bytes())
+    return h.hexdigest()[:16]
 SIZES = ((1280, 900), (390, 844))
 THEMES = ("light", "dark")
 KEEP_US = "只看得到美國期貨這一塊，不是全部的錢。"
@@ -523,7 +532,9 @@ def judge(res, w, theme, fx):
     # 收合的內容逐字等於改動前
     base = fx["w"].get(str(w))
     note = ""
-    if res.get("du") != fx["data_until"] or res.get("hq") != fx["hf_latest_q"]:
+    if fx.get("data_sha") and fx["data_sha"] != data_sha():
+        note = "cot.json／hfagg.json 內容和抓基準時不同（排程每天會重算檢定 p 值、更新「距今幾天」），跳過逐字比對"
+    elif res.get("du") != fx["data_until"] or res.get("hq") != fx["hf_latest_q"]:
         note = f"資料日期 {res.get('du')}／{res.get('hq')} 和基準 {fx['data_until']}／{fx['hf_latest_q']} 不同，跳過逐字比對"
     elif base:
         for s, texts in base["sel"].items():
