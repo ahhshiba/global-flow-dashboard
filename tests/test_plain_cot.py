@@ -437,6 +437,7 @@ def judge(res, w, theme, fx):
             f.append(f"改動前卡片下方的說明不見了（要在某個 .note 裡一字不差）：{miss}")
         left = list(res.get("sums") or [])
         for s in base["summaries"]:
+            s = fx["_sum_renamed"].get(s, s)      # 規定要改的用詞（第二輪合併：標的熱度「看數字」摘要改白話＋金額）
             if s in left:
                 left.remove(s)
             else:
@@ -471,6 +472,10 @@ def main():
     T0 = cj["test"]
     fx["_ans_want"] = f"不嚴格算的話有 {jsnum(T0['n_raw05'])} 種看起來有效，但純靠運氣本來就會出現大約 {jsnum(T0['expect05'])} 種。"
     fx["_keeps_want"] = keeps_want(cj)
+    # 改動前的點開處摘要裡，有規定要改用詞的（只列這裡，其餘仍逐字比）：標的熱度「看數字」摘要（白話、原名在括號；有金額欄才寫金額）
+    has_usd = bool(cj.get("usd")) and bool(cj["weekly"].get("usd")) and any("usd" in x for x in cj["now"])
+    fx["_sum_renamed"] = {f"看數字：{len(cj['now'])} 個標的的淨部位、百分位、近 13 週、資產管理":
+                          f"看數字：{len(cj['now'])} 個標的的賭漲減賭跌（淨部位）、{'金額（億美元）、' if has_usd else ''}和自己 3 年比（百分位）、近 13 週變化、大型基金（資產管理）"}
     sels = sorted({s for v in fx["w"].values() for s in v["sel"]})
     probe = PROBE.replace("__SELS__", json.dumps(sels, ensure_ascii=False)).replace("__TERMS__", json.dumps(TERMS, ensure_ascii=False))
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="gfd_plain_"))

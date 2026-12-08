@@ -674,9 +674,13 @@ function cotHeatUsdNote(S) {
   const hit = ((S.usd && S.usd.rules) || []).flatMap((t) => t.split("。")).find((t) => t.includes("標的熱度表") && t.includes("金額"));
   return COT_HEAT_USD + (hit ? `${hit.trim()}。` : "");
 }
+/* 標的熱度表有沒有「金額」欄（資料有金額鍵、而且 now[] 帶 usd）：表格與它外面那個「看數字：…」摘要（23v-viz.js 的 cvzHeatBlock）用同一個判斷 */
+const cotHeatHasUsd = (S) => cotHasUsd(S) && S.now.some((x) => x.usd !== undefined);
+/* 「看數字：…」摘要：照表格欄位順序（淨部位 → 金額 → 3 年百分位 → 近 13 週 → 資產管理），白話在前、表頭原名在括號（HS1）；金額欄有才寫（第二輪） */
+const cotHeatTableLabel = (S) => `看數字：${S.now.length} 個標的的賭漲減賭跌（淨部位）、${cotHeatHasUsd(S) ? "金額（億美元）、" : ""}和自己 3 年比（百分位）、近 13 週變化、大型基金（資產管理）`;
 function cotHeat(S) {
   const inst = Object.fromEntries(S.insts.map((x) => [x.id, x]));
-  const usd = cotHasUsd(S) && S.now.some((x) => x.usd !== undefined), cols = usd ? 6 : 5;
+  const usd = cotHeatHasUsd(S), cols = usd ? 6 : 5;
   const rows = [];
   for (const m of S.markets) {
     rows.push(h("tr", { class: "cot-grp" }, h("th", { colspan: cols, scope: "colgroup" }, m.name, h("span", { class: "sub" }, `　${m.dir}`))));

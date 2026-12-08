@@ -73,33 +73,53 @@ function npChart(qs, label) {
   return h("div", { class: "np-chart-wrap" }, svg, leg);
 }
 
-/* 圖（S2 組）：這一季各市場多空——每個市場一列，以 0 為中線：右邊紅＝多、左邊藍＝空（名目 ÷ 淨資產，沿用表裡的 npPct，可以超過 100%），最右是淨（多−空）。
-   列和表同一份（含美元指數期貨、現金類、其他）；刻度取各列多空的最大值。 */
-function npMarketViz(q) {
+/* 這一季的類別列（圖和表同一份）：四大市場＋美元指數期貨（有部位才另列）＋現金類＋其他 */
+function npMarketList(q) {
   const ux = q.markets.usdx;
   const extra = (ux && (ux.long || ux.short) ? [["usdx", "美元指數期貨（另列）"]] : []).concat([["cash", "現金類"], ["other", "其他"]]);
-  const list = NP_MK.concat(extra).filter(([k]) => q.markets[k]);
+  return NP_MK.concat(extra).filter(([k]) => q.markets[k]);
+}
+const npNet = (m) => (fin(m.long_pct) ? npSigned(m.long_pct - m.short_pct, 1) : "—");
+/* 2026-12-07 第二輪（擁有者：「最新占比 0% 的細小類別拿掉」，比照總資產配置卡）：這一季畫面上顯示為 0 的類別列不列出（profZero，24-profiles.js）。
+   看的是表裡那一列會顯示的五個字——多的占比與金額、空的占比與金額、淨——每一個都是 0 才算（「多 0%（$9M）」這種有金額的照列）。
+   只是不列出：上面那句名目合計、數字方塊、季別堆疊圖、這張圖的刻度都照舊用全部類別算，不重算；拿掉了哪些寫在「看數字」裡（.np-zero）。 */
+const npRowZero = (m) => profZero(npPct(m.long_pct), npUsd(m.long), npPct(m.short_pct), npUsd(m.short), npNet(m));
+const npZeroNote = (q) => {
+  const gone = npMarketList(q).filter(([k]) => npRowZero(q.markets[k])).map(([, zh]) => zh);
+  return gone.length ? h("p", { class: "note prof-tight np-zero" }, `這一季顯示為 0 的不列出（合計與其他數字不變）：${gone.join("、")}。`) : null;
+};
+
+/* 債券的國家（一行字）：占比顯示為 0% 的國家不列出，括號裡交代拿掉了哪些（2026-12-07 第二輪，profZero）；其他國家的占比不重算 */
+function npBondCountries(list) {
+  const zero = (c) => profZero(npPct(c.share)), keep = list.filter((c) => !zero(c)), gone = list.filter(zero).map((c) => c.country);
+  return h("p", { class: "np-bc" }, "國家：" + (keep.length ? keep.map((c) => `${c.country} ${npPct(c.share)}`).join("、") : "每一國都顯示為 0%"),
+    gone.length && keep.length ? h("span", { class: "np-zero-bc" }, `（顯示為 0% 的不列出：${gone.join("、")}）`) : null);
+}
+
+/* 圖（S2 組）：這一季各市場多空——每個市場一列，以 0 為中線：右邊紅＝多、左邊藍＝空（名目 ÷ 淨資產，沿用表裡的 npPct，可以超過 100%），最右是淨（多−空）。
+   列和表同一份（含美元指數期貨、現金類、其他；顯示為 0 的不列，見 npRowZero）；刻度取各列多空的最大值。 */
+function npMarketViz(q) {
+  const list = npMarketList(q);
   const mx = Math.max(0.01, ...list.flatMap(([k]) => [q.markets[k].long_pct, q.markets[k].short_pct]).filter(fin));
-  const body = list.map(([k, zh]) => {
-    const m = q.markets[k], net = fin(m.long_pct) ? npSigned(m.long_pct - m.short_pct, 1) : "—";
+  const body = list.filter(([k]) => !npRowZero(q.markets[k])).map(([k, zh]) => {
+    const m = q.markets[k], net = npNet(m);
     return vizRow({ label: zh, aria: `${zh}：多 ${npPct(m.long_pct)}、空 ${npPct(m.short_pct)}、淨 ${net}`,
       cells: [vizDivCell([[{ v: -(m.short_pct || 0), text: npPct(m.short_pct), color: VIZ.dn, side: "neg" }, { v: m.long_pct || 0, text: npPct(m.long_pct), color: VIZ.up }]], mx, { vw: 50 }),
         h("div", { class: "viz-tot" }, h("b", {}, net), h("span", { class: "viz-sub" }, "淨"))],
       tip: () => vizTipHtml(zh, [{ c: VIZ.up, n: "多", v: `${npPct(m.long_pct)}（${npUsd(m.long)}）` }, { c: VIZ.dn, n: "空", v: `${npPct(m.short_pct)}（${npUsd(m.short)}）` }, { c: "var(--ink-2)", n: "淨（多−空）", v: net }], "名目 ÷ 淨資產") });
   });
-  return vizRove(h("div", { class: "viz viz-chart viz-dec viz-np", "data-viz": "np-mk", "data-series": 2, role: "group", "aria-label": `${q.q} 各市場多空占淨資產` }, ...body));
+  return vizRove(h("div", { class: "viz viz-chart viz-dec viz-np", "data-viz": "np-mk", "data-series": 2, role: "group", "aria-label": `${q.q} 各市場多空占淨資產` },
+    ...(body.length ? body : [h("p", { class: "muted" }, "這一季每個類別都顯示為 0。")])));
 }
 
 function npMarketTable(q) {
-  const ux = q.markets.usdx;
-  const extra = (ux && (ux.long || ux.short) ? [["usdx", "美元指數期貨（另列）"]] : []).concat([["cash", "現金類"], ["other", "其他"]]);
-  const rows = NP_MK.concat(extra).filter(([k]) => q.markets[k]).map(([k, zh]) => {
+  const rows = npMarketList(q).filter(([k]) => !npRowZero(q.markets[k])).map(([k, zh]) => {
     const m = q.markets[k];
-    return h("tr", {}, h("td", {}, zh), h("td", { class: "n" }, npPct(m.long_pct), h("span", { class: "sub" }, npUsd(m.long))),
+    return h("tr", { "data-k": k }, h("td", {}, zh), h("td", { class: "n" }, npPct(m.long_pct), h("span", { class: "sub" }, npUsd(m.long))),
       h("td", { class: "n" }, npPct(m.short_pct), h("span", { class: "sub" }, npUsd(m.short))),
-      h("td", { class: "n" }, fin(m.long_pct) ? npSigned(m.long_pct - m.short_pct, 1) : "—"));
+      h("td", { class: "n" }, npNet(m)));
   });
-  return h("div", { class: "tbl-wrap" }, h("table", { class: "data np-tbl" },
+  return h("div", { class: "tbl-wrap" }, h("table", { class: "data np-tbl np-mkt" },
     h("thead", {}, h("tr", {}, h("th", {}, "市場"), h("th", { class: "n" }, "多"), h("th", { class: "n" }, "空"), h("th", { class: "n" }, "淨"))), h("tbody", {}, rows)));
 }
 
@@ -112,13 +132,18 @@ function npTop(list, side) {
       h("td", { class: "n" }, npUsd(t.usd)), h("td", { class: "n" }, npPct(t.pct, 1)))))));
 }
 
+/* 幣別淨曝險：一個幣別一行。2026-12-07 第二輪：顯示為 0（「0.0%」「−0.0%」，profZero）的幣別不列出，列表下面一句交代拿掉了哪些（.np-zero-cur）；
+   長條的刻度照舊用全部幣別算（不重算）。 */
 function npCurrencies(list) {
   if (!list.length) return h("p", { class: "muted" }, "沒有外幣部位。");
   const mx = Math.max(...list.map((c) => Math.abs(c.pct || 0)), 0.001);
-  return h("div", { class: "np-bars" }, list.map((c) => h("div", { class: "np-bar" },
+  const zero = (c) => profZero(npSigned(c.pct, 1)), keep = list.filter((c) => !zero(c)), gone = list.filter(zero).map((c) => c.cur);
+  return [keep.length ? h("div", { class: "np-bars" }, keep.map((c) => h("div", { class: "np-bar" },
     h("span", { class: "np-bl" }, c.cur),
     h("span", { class: "np-bt" }, h("i", { class: (c.net || 0) >= 0 ? "pos" : "neg", style: `width:${(50 * Math.abs(c.pct || 0) / mx).toFixed(1)}%` })),
-    h("span", { class: "np-bv" }, npSigned(c.pct, 1)))));
+    h("span", { class: "np-bv" }, npSigned(c.pct, 1)))))
+    : h("p", { class: "muted" }, "每個幣別的淨曝險都顯示為 0.0%。"),
+    gone.length && keep.length ? h("p", { class: "note prof-tight np-zero-cur" }, `淨曝險顯示為 0.0% 的幣別不列出：${gone.join("、")}。`) : null];
 }
 
 function npFundList(I) {
@@ -188,7 +213,7 @@ function npDraw(host, D, key) {
       h("h4", { class: "sub-h" }, `${q.q} 四大市場多空（占淨資產）`),
       vizHow("每個市場一列，中線＝0：右邊紅＝多、左邊藍＝空，長度＝名目 ÷ 淨資產（可以超過 100%，期貨與交換用名目）；最右邊是淨（多−空）。名目不是風險。滑過看金額。"),
       vizLegend([{ label: "多（名目）", color: VIZ.up }, { label: "空（名目）", color: VIZ.dn }]),
-      npMarketViz(q), vizNumbers(npMarketTable(q)),
+      npMarketViz(q), vizNumbers(npMarketTable(q), npZeroNote(q)),
       h("h4", { class: "sub-h" }, "最大 10 筆多"), npTop(topL, "long"),
       h("h4", { class: "sub-h" }, "最大 10 筆空"), npTop(topS, "short"),
       h("h4", { class: "sub-h" }, "幣別淨曝險（做多＋、做空−，占淨資產）"), npCurrencies(curs || []),
@@ -196,7 +221,7 @@ function npDraw(host, D, key) {
       bonds ? moreBox("債券：國家與到期年數", h("p", {}, `債券市值 ${npUsd(bonds.value)}；市值加權到期 ${fin(bonds.maturity_years) ? bonds.maturity_years.toFixed(1) + " 年" : "—"}（到期年數不是存續期間）`,
         fin(bonds.duration_from_dv01) ? `；基金自報 DV01（利率升 1bp 的價值變化）${npUsd(bonds.dv01)}，換算${bonds.dur_side}存續期間約 ${Math.abs(bonds.duration_from_dv01).toFixed(1)} 年（${bonds.dur_side === "淨空" ? "利率上升會賺" : "利率上升會虧"}）` : "；基金沒有申報 DV01",
         bonds.dv01_sign_mismatch ? "。注意：DV01 的正負號和債券名目多空相反，可能是這檔基金的申報正負號習慣不同" : ""),
-        bonds.countries.length ? h("p", {}, "國家：" + bonds.countries.map((c) => `${c.country} ${npPct(c.share)}`).join("、")) : null) : null,
+        bonds.countries.length ? npBondCountries(bonds.countries) : null) : null,
       moreBox("怎麼算的", h("ul", {}, Object.values(D.rules).map((t) => h("li", {}, t)), h("li", {}, D.pre2019))),
       moreBox(`基金清單與依據（${I.funds.length} 檔）`, npFundList(I))));
   };

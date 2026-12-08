@@ -231,7 +231,8 @@ function cvzHeatBlock(S) {
   return cvzBlock({ id: "cot-heat", plot, fold: true, extra,
     how: "每一列是一個標的，圓點的位置＝這週的淨部位占未平倉比和自己過去 3 年比的分數（3 年百分位；0＝3 年來最偏賭跌、50＝中間、100＝3 年來最偏賭漲或賭跌最少）。圓點的顏色＝現在實際的方向：金色點＝現在賭漲的多、青色點＝現在賭跌的多；外面有大圈＝在最極端的一端（分數 ≥ 90 或 ≤ 10）；同一市場內由高排到低。分數高不代表在賭漲：要看顏色和名字下面的小字。極端不代表接下來會反轉或延續（見下方檢定）。",
     legend: cvzLegend([["dot", CVZ_UP, "金點＝現在賭漲的多"], ["dot", CVZ_DN, "青點＝現在賭跌的多"], ["ring", "var(--ink)", "大圈＝和自己 3 年比在最極端的一端（分數 90 以上或 10 以下）"]]),
-    notes: [dirs], seen, table: cotHeat(S), tableLabel: `看數字：${S.now.length} 個標的的淨部位、百分位、近 13 週、資產管理` });
+    notes: [dirs], seen, table: cotHeat(S), // 摘要照表格實際的欄位順序寫；「金額」欄只有資料帶金額時才有（cotHeatHasUsd，23-cot.js），沒有就不寫（2026-12-07 第二輪）；用詞白話、原名在括號（HS1）
+    tableLabel: cotHeatTableLabel(S) });
 }
 
 /* ═══ 2. 危機與修正：每一段「段前 4 週 → 段內低點」的淨部位占未平倉比（空心圓 → 實心圓）═══ */

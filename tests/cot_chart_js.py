@@ -34,6 +34,12 @@ Y 範圍四張圖相同、包住資料而且不多留；刻度文字＝格式化
   「這張圖怎麼讀」的 27 個標的：手機是每個標的一塊直排（沒有表頭、不橫捲、欄名來自 data-th），桌機是表格；文字逐格對資料（check_how_usd）。
   標的熱度表的「金額」欄（check_heat）：27 列逐格＝now[].usd（千分位、小數 1 位、正負號，null「—」）、排在淨部位後面、表下灰字＝算法＋usd.rules 的那一句、
   不落入 89-limfold.js 的選擇器、整頁不橫捲；沒有金額鍵的副本沒有這一欄也沒有灰字。
+2026-12-07（第二輪，補驗收者點出的缺口）：
+  「0＝…」盡量畫在圖上：sweep() 對每一張沒有畫「0＝…」的圖，沿著 0 線自己找一遍（不用頁面的找法：把每一段線切到 0 線上面／下面那一條橫帶裡，
+  看橫帶裡有沒有一段夠寬、沒有任何線經過的空白）。找得到＝0 線旁明明放得下、不壓線卻沒畫 → 失敗（check_sweep）。
+  「夠寬」取得比頁面嚴：字寬＋頁面的搜尋間隔 ZERO_STEP＋左右各 ZERO_PAD，橫帶的高度也比字高多留 10px，所以只要這裡找得到，頁面每 8px 試一次一定試得到其中一個位置
+  （把「沿 0 線每 8px 找空位」拿掉、只試左右兩端時，會在這裡失敗）。前提（字的高度、頁面量的字寬和這裡量的差不多）不成立時另外報錯，不會默默放過。
+  標的熱度「看數字」的摘要：有金額欄時寫「…（淨部位）、金額（億美元）、和自己 3 年比…」，沒有金額鍵的副本不寫「金額」（check_heat）。
 """
 import copy
 import datetime
@@ -63,6 +69,8 @@ BOND_USD, FF_USD = "債券（美債期貨）", "短期利率期貨另外算"
 MODE_BTN = {"usd": "金額（億美元）", "z": "和自己平常比（z 分數）", "pos": "占全部合約的比例（%）"}
 MODE_BTN_NARROW = {"usd": "金額（億美元）", "z": "和自己平常比", "pos": "占全部合約的比例"}       # 手機（≤560px）：括號裡的補充不顯示，只有金額帶單位
 PAD_FREE = 2.5                 # 「這個位置放不放得下字」：頁面在字框四周留 2px，這裡多留一點，才不會把頁面認定放不下的位置當成放得下
+ZERO_STEP, ZERO_PAD = 8, 3     # 沿 0 線找「0＝…」放不放得下：頁面每 8px 試一個位置（README「圖上的字不壓線」）；這裡要的空白＝字寬＋8＋左右各 3（再多 1px，邊界不算）
+ZERO_A, ZERO_D, ZERO_DW = (7, 15), 5, 2    # 上面那個算法成立的前提：「0＝…」的字基線以上 7～15px、以下 ≤ 5px（11px 字級）；頁面用畫布量的字寬和這裡用 getBBox 量的差 ≤ 2px
 
 
 def ctl(usd_ok=True):
@@ -269,19 +277,62 @@ COT_Y = r"""
     function boxOf(t, s) { var r = rel(t, s); return [r.x0, r.y0, r.x1, r.y1]; }
     function hitN(S, b) { var n = 0; for (var i = 0; i < S.length; i++) if (segBox(S[i][0], S[i][1], S[i][2], S[i][3], b)) n++; return n; }
     function olap(a, b) { return a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]; }
-    // 全部狀態掃一遍（兩種看法 × 兩個口徑 × 三種縱軸 × 三種期間 ×〔全部＋四個市場〕）：圖上的字（方向字、0＝…、空白處小字）的字框不可碰到任何一段線、不可互相疊、不可壓刻度
+    // 一段線落在橫帶 y0～y1 裡的那一截，橫向佔哪一段 x（不在橫帶裡＝null）
+    function clipX(g, y0, y1) {
+      var xa = g[0], ya = g[1], xb = g[2], yb = g[3];
+      if ((ya < y0 && yb < y0) || (ya > y1 && yb > y1)) return null;
+      if (ya === yb) return [Math.min(xa, xb), Math.max(xa, xb)];
+      var t0 = (y0 - ya) / (yb - ya), t1 = (y1 - ya) / (yb - ya), lo = Math.max(0, Math.min(t0, t1)), hi = Math.min(1, Math.max(t0, t1));
+      if (lo > hi) return null;
+      var p = xa + lo * (xb - xa), r = xa + hi * (xb - xa);
+      return [Math.min(p, r), Math.max(p, r)];
+    }
+    // 「0＝…」這幾個字實際多寬、基線上下各多高（放一個同 class 的字進圖裡量；另外記下頁面自己用畫布量的字寬，給 check_sweep 對前提）
+    var zmCache = {};
+    function zeroM(mode) {
+      if (zmCache[mode]) return zmCache[mode];
+      var g = svgs()[0], t = document.createElementNS("http://www.w3.org/2000/svg", "text"), s = CFG.zeroText[mode];
+      t.setAttribute("class", "cot-zero-t"); t.setAttribute("x", "0"); t.setAttribute("y", "0"); t.textContent = s; g.appendChild(t);
+      var b = t.getBBox(); g.removeChild(t);
+      return (zmCache[mode] = { w: b.width, a: -b.y, d: b.y + b.height, pw: typeof cotTextM === "function" ? cotTextM(s, 11, 600).w : null });
+    }
+    // 沿 0 線找空白（和頁面各寫各的）：0 線上面、下面各一條橫帶（比字高多 10px、跨過 0 線 2px），把每一段線切進橫帶、收成一段段被佔住的 x，
+    // 中間有沒有一段比「字寬＋搜尋間隔＋左右留白」還寬的空白（繪圖區左右各讓 4px）。回傳 [[上面或下面, 空白的左, 右]…]
+    function zeroRoom(S, zy, ml, pw, oy, ph, zm) {
+      var need = zm.w + CFG.zeroStep + 2 * CFG.zeroPad + 1, L = ml + 4, Rt = ml + pw - 4, hgt = zm.a + zm.d + 10, out = [];
+      [["上面", zy - hgt, zy + 2], ["下面", zy - 2, zy + hgt]].forEach(function (z) {
+        if (z[1] < oy || z[2] > oy + ph || Rt - L <= need) return;
+        var iv = [];
+        S.forEach(function (g) { var c = clipX(g, z[1], z[2]); if (c && c[1] >= L && c[0] <= Rt) iv.push(c); });
+        iv.sort(function (a, b) { return a[0] - b[0]; });
+        var cur = L, hit = null;
+        for (var i = 0; i < iv.length && !hit; i++) { if (iv[i][0] - cur > need) hit = [cur, iv[i][0]]; if (iv[i][1] > cur) cur = iv[i][1]; }
+        if (!hit && Rt - cur > need) hit = [cur, Rt];
+        if (hit) out.push([z[0], hit[0], hit[1]]);
+      });
+      return out;
+    }
+    // 全部狀態掃一遍（兩種看法 × 兩個口徑 × 三種縱軸 × 三種期間 ×〔全部＋四個市場〕）：圖上的字（方向字、0＝…、空白處小字）的字框不可碰到任何一段線、不可互相疊、不可壓刻度；
+    // 沒有畫「0＝…」的圖，0 線旁要真的沒有放得下、不壓線的位置（zeroRoom）
     function sweep() {
-      var out = { n: 0, dirs: 0, zeros: 0, gaps: 0, bad: [] };
+      var out = { n: 0, dirs: 0, zeros: 0, gaps: 0, bad: [], znone: 0, zmiss: [], zm: {} };
       ["all", "split"].forEach(function (view) { press("view", view);
         ["tff", "long"].forEach(function (basis) { press("basis", basis);
           CFG.modes.forEach(function (mode) { press("mode", mode);
             ["all", "10", "5"].forEach(function (yrs) { press("yrs", yrs);
               (view === "all" ? ["all"].concat(CFG.markets) : ["-"]).forEach(function (solo) {
                 if (view === "all") soloTo(solo);
-                svgs().forEach(function (s) {
+                svgs().forEach(function (s, si) {
                   var S = segsOf(s), k = [view, basis, mode, yrs, solo, s.dataset.m].join("/"), boxes = [], tk = qa("text.cot-tk", s).map(function (t) { return boxOf(t, s); });
                   var zy = num(q("line.cot-zero", s), "y1"), ml = +s.dataset.ml, pw = +s.dataset.pw, oy = +s.dataset.oy, ph = +s.dataset.ph;
                   out.n++;
+                  // 規格 HS1：四張小圖的「0＝…」只在第一張標一次（四張的 0 意思一樣），第二～四張刻意不畫，不算「退回圖例」——只查第一張（合併第二輪時調整）
+                  if (view === "split" && si > 0) { out.zskip = (out.zskip || 0) + 1; if (q("text.cot-zero-t", s)) out.bad.push(k + "：四張小圖的第 " + (si + 1) + " 張也畫了「0＝…」（只在第一張標一次）"); }
+                  else if (!q("text.cot-zero-t", s) && zy != null && !isNaN(zy)) {
+                    var zm = out.zm[mode] = zeroM(mode), rooms = zeroRoom(S, zy, ml, pw, oy, ph, zm);
+                    out.znone++;
+                    if (rooms.length) out.zmiss.push(k + "：0 線" + rooms.map(function (r) { return r[0] + " x " + r[1].toFixed(0) + "～" + r[2].toFixed(0); }).join("、") + " 沒有線經過（字寬 " + zm.w.toFixed(0) + "px）");
+                  }
                   qa("text.cot-dir, text.cot-zero-t, text.cot-gap", s).forEach(function (t) {
                     var b = boxOf(t, s), kind = t.classList.contains("cot-dir") ? "方向字" : t.classList.contains("cot-zero-t") ? "0 標籤" : "空白處小字", h = hitN(S, b);
                     if (kind === "方向字") out.dirs++; else if (kind === "0 標籤") out.zeros++; else out.gaps++;
@@ -344,7 +395,10 @@ COT_Y = r"""
         if (!t) return null;
         var was = det ? det.open : true; if (det) det.open = true;
         var nt = box.querySelector(".cot-heat-usd-note"), wrap = t.closest(".tbl-wrap"), ths = Array.prototype.slice.call(t.querySelectorAll("thead th"));
-        var o = { th: ths.map(function (x) { return x.textContent; }), usdCol: ths.findIndex(function (x) { return x.classList.contains("cot-heat-usd"); }),
+        // 「看數字：…」那一行摘要（表格外面那個 <details> 的 summary）：寫了哪幾欄、是不是收著、看不看得到
+        var sm = det ? det.querySelector(":scope > summary") : null;
+        var o = { sum: sm ? sm.textContent : null, sumShown: shown(sm), sumOpen0: was, sumLines: sm ? lines(sm) : null,
+          th: ths.map(function (x) { return x.textContent; }), usdCol: ths.findIndex(function (x) { return x.classList.contains("cot-heat-usd"); }),
           grp: Array.prototype.map.call(t.querySelectorAll("tbody tr.cot-grp th"), function (x) { return x.getAttribute("colspan"); }),
           rows: Array.prototype.map.call(t.querySelectorAll("tbody tr:not(.cot-grp)"), function (tr) { var c = tr.querySelector("td.cot-heat-usd"); return { id: tr.getAttribute("data-id"), n: tr.children.length, usd: c ? c.textContent : null, idx: c ? Array.prototype.indexOf.call(tr.children, c) : -1,
             vis: c ? shown(c) : false, nowrap: c ? lines(c) === 1 : null, right: c ? c.getBoundingClientRect().right : null }; }),
@@ -1215,7 +1269,8 @@ def config(S, persist=False):
     zf = max(D.first.values())
     texts = [["cot-zero-t", z] for z in ZERO.values()] + [["cot-dir", a] for a in dict.fromkeys(x for v in ARROW.values() for x in v)]
     out = dict(persist=persist, markets=D.markets, modes=["usd", "z", "pos"] if S.get("usd") else ["z", "pos"], sizeTexts=texts, hovTff=[T[max(1, zf - 20)], T[len(T) // 2 + 3], T[-9]], hovLong=[L[40], L[len(L) * 2 // 3]],
-               markK=3, markK2=len(D.segs), keyK=[2, len(D.segs) - 1], bandId=D.segs[5]["id"], evIdx=len(D.evs) // 2, limSel=lim_sel(), fmtVals=FMT_VALS)
+               markK=3, markK2=len(D.segs), keyK=[2, len(D.segs) - 1], bandId=D.segs[5]["id"], evIdx=len(D.evs) // 2, limSel=lim_sel(), fmtVals=FMT_VALS,
+               zeroText=ZERO, zeroStep=ZERO_STEP, zeroPad=ZERO_PAD)
     if S.get("usd"):
         U = Data(S, "tff", "all", "usd")
         nul = next((i for i in range(U.first["fx"] + 1, U.n) if not fin(U.src["fx"][i])), 5)                  # 中途算不出金額的一週（2008-08-19）
@@ -1332,6 +1387,10 @@ def check_heat(f, S, R, narrow, usd_ok=True, label="標的熱度表"):
         return
     if H["sw"] > H["cw"] + 1 or H["wrapOx"] not in ("auto", "scroll") or (H["wrapRight"] or 0) > H["iw"] + 1:
         e(f"點開「看數字」後整頁橫捲了（頁寬 {H['sw']}／{H['cw']}），或表格外框超出視窗（右緣 {H['wrapRight']}、overflow-x {H['wrapOx']}）")
+    # 「看數字：…」的摘要要照表格實際的欄位寫（2026-12-07 第二輪）：有金額欄 → 淨部位後面寫「金額」；沒有金額鍵 → 不寫「金額」。標的數＝資料的列數；預設收著、看得到
+    want_sum = f"看數字：{len(S['now'])} 個標的的賭漲減賭跌（淨部位）、{'金額（億美元）、' if usd_ok else ''}和自己 3 年比（百分位）、近 13 週變化、大型基金（資產管理）"  # HS1 白話、原名在括號
+    if H.get("sum") != want_sum or not H.get("sumShown") or H.get("sumOpen0") is not False:
+        e(f"「看數字」的摘要寫 {H.get('sum')!r}（應 {want_sum!r}；表格有{'' if usd_ok else '沒有'}金額欄）、看得到 {H.get('sumShown')}、一開始是打開的 {H.get('sumOpen0')}")
     if not usd_ok:
         if H["usdCol"] != -1 or len(H["th"]) != 5 or any(g != "5" for g in H["grp"]) or any(r["n"] != 5 or r["usd"] is not None for r in H["rows"]) or H["note"] is not None or any("億美元" in t for t in H["th"]):
             e(f"資料沒有金額鍵時不該有金額欄與說明：表頭 {H['th']}、說明 {H['note']!r}")
@@ -1575,7 +1634,8 @@ def check_all(res, S, width, theme=None):
 def check_sweep(f, R, mk, n_modes=3):
     """全部狀態掃一遍的結果：圖上的字（方向字、0＝…、空白處小字）沒有一個碰到線、互相疊、壓到刻度、超出繪圖區；
     「↑」整個在 0 線上面、「↓」整個在下面、「0＝…」緊貼 0 線、空白處小字不壓 0 線。
-    狀態數＝綜整 2 口徑 × 縱軸 × 3 期間 × 5（全部＋四個市場）張圖＋分開 2 × 縱軸 × 3 × 4 張小圖。"""
+    狀態數＝綜整 2 口徑 × 縱軸 × 3 期間 × 5（全部＋四個市場）張圖＋分開 2 × 縱軸 × 3 × 4 張小圖。
+    2026-12-07 第二輪：沒有畫「0＝…」的圖，0 線旁不可以有放得下、不壓線的空白（探針的 zeroRoom 自己沿 0 線找一遍；算法與前提見檔頭）。"""
     sw = R.get("sweep")
     want_n = 2 * n_modes * 3 * (1 + len(mk)) + 2 * n_modes * 3 * len(mk)
     if not sw or sw.get("n") != want_n:
@@ -1585,6 +1645,20 @@ def check_sweep(f, R, mk, n_modes=3):
         f.append(f"全部狀態掃一遍（{sw['n']} 張圖、方向字 {sw['dirs']} 個、0 標籤 {sw['zeros']} 個）：{len(sw['bad'])} 處圖上的字壓到線、互相疊、超出繪圖區或和 0 線的位置不對：{sw['bad'][:4]}")
     if sw["dirs"] < want_n // 4 or sw["zeros"] < want_n // 8:
         f.append(f"全部狀態掃一遍：圖上的方向字只有 {sw['dirs']} 個、0 標籤 {sw['zeros']} 個（{sw['n']} 張圖），少得不合理（整批沒畫？）")
+    # 「0＝…」盡量畫在圖上：沒畫的每一張圖，0 線旁都要真的找不到夠寬、沒有線經過的空白
+    # 規格 HS1：四張小圖只在第一張標「0＝…」，第二～四張（zskip）刻意不畫、不查空白
+    want_skip = 2 * n_modes * 3 * (len(mk) - 1)
+    if sw.get("znone") is None or sw["znone"] + sw["zeros"] + sw.get("zskip", 0) != sw["n"] or sw.get("zskip", 0) != want_skip:
+        f.append(f"全部狀態掃一遍：每張圖的「0＝…」不是畫在圖上、就是沒畫、或是四張小圖的第二～四張（刻意只標第一張），三種加起來應該等於圖數："
+                 f"畫了 {sw['zeros']}、沒畫 {sw.get('znone')}、小圖第二～四張 {sw.get('zskip', 0)}（應 {want_skip}）、共 {sw['n']} 張")
+        return
+    off = {m: z for m, z in (sw.get("zm") or {}).items()
+           if not (ZERO_A[0] <= z["a"] <= ZERO_A[1] and 0 <= z["d"] <= ZERO_D and z["w"] > 0 and (z["pw"] is None or abs(z["pw"] - z["w"]) <= ZERO_DW))}
+    if off:
+        f.append(f"全部狀態掃一遍：「0＝…」字的大小超出這個檢查的前提（基線以上 {ZERO_A[0]}～{ZERO_A[1]}px、以下 ≤ {ZERO_D}px、頁面量的字寬 pw 和這裡量的 w 差 ≤ {ZERO_DW}px）："
+                 f"{off}——字級或字型改了的話，tests/cot_chart_js.py 的 ZERO_A／ZERO_D／ZERO_DW 與 zeroRoom 的橫帶要跟著改")
+    if sw.get("zmiss"):
+        f.append(f"全部狀態掃一遍：{len(sw['zmiss'])}／{sw['znone']} 張沒有畫「0＝…」的圖，0 線旁明明有放得下、不壓線的空白（應該畫在圖上，不該退回圖例）：{sw['zmiss'][:4]}")
 
 
 def check_persist(res, S, width, seed, theme=None):

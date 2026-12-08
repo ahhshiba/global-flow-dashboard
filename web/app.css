@@ -2454,11 +2454,14 @@ button.linkish.viz-nm { color: var(--accent); }
 .lng-selnote .lng-see { margin-right: 8px; }
 .lng-rk-cap { margin: 0 0 6px; font-size: 12.5px; color: var(--ink-2); }
 .lng-rk-hd .lng-rk-hn { white-space: normal; line-height: 1.2; }
+/* 依占全球 GDP 排時表頭第一格是「蒸發市值名次」六個字，名次那一欄只有兩個字寬，會折成三行。只把「表頭這一列」的第一欄放寬到三個字
+   （表頭的字 11.5px，3.2em≈37px → 折成兩行），多出來的寬度由「這一段」那一欄（彈性欄）吸收；右邊兩欄與下面每一列的欄位都不動（2026-12-07 第二輪） */
+.lng-rank[data-sort="gdp"] .lng-rk-hd { --lng-rk-c1: 3.2em; }
 .lng-selnote .tool { margin-top: 4px; }
 /* ② 排行長條 */
 .lng-sort { margin-bottom: 8px; }
 .lng-rank { display: block; }
-.lng-rk-hd, .lng-rk-b { display: grid; grid-template-columns: 2.6em minmax(0, 1.5fr) minmax(70px, 1fr) 7.2em 4.6em; gap: 2px 12px; align-items: center; }
+.lng-rk-hd, .lng-rk-b { display: grid; grid-template-columns: var(--lng-rk-c1, 2.6em) minmax(0, 1.5fr) minmax(70px, 1fr) 7.2em 4.6em; gap: 2px 12px; align-items: center; }
 .lng-rk-hd { padding: 0 8px 4px; white-space: nowrap; font-size: 11.5px; color: var(--muted); border-bottom: 1px solid var(--line-strong); }
 .lng-rk-hd .lng-rk-hv { grid-column: 3 / span 2; text-align: right; }
 .lng-rk-hd .lng-rk-hd-dd { text-align: right; }
@@ -2551,7 +2554,7 @@ details.lng-foot > summary { font-size: 14px; font-weight: 500; }
 .lng-nums-t th .sub { font-size: 11px; }
 @media (max-width: 720px) {
   /* 排行：一段兩行（名次｜年份＋段名／長條・數字・跌幅），不橫向捲動 */
-  .lng-rk-hd, .lng-rk-b { grid-template-columns: 2.1em minmax(0, 1fr) 6.4em 4.2em; gap: 3px 8px; }
+  .lng-rk-hd, .lng-rk-b { grid-template-columns: var(--lng-rk-c1, 2.1em) minmax(0, 1fr) 6.4em 4.2em; gap: 3px 8px; }
   .lng-rk-b { padding: 8px 4px; }
   .lng-rk-hd { padding: 0 4px 4px; }
   .lng-rk-hd > span:nth-child(2) { grid-column: 2; }

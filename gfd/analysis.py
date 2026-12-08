@@ -87,11 +87,28 @@ def lagcorr(x, y, k):
     return pcorr(x, y)
 
 
+FETCH_SETTLE_H = 6     # 抓取時間往前推 6 小時再看是哪個月：月初 00:00～06:00 抓的還拿不到美股上個月最後一天的收盤（台北 05:00 收盤）
+
+
+def fetch_month(at):
+    """series.json 的抓取時間（本機台北時間，ISO 字串）→ 那次抓到的資料「已經走完」的月份之後的第一個月（YYYY-MM）。讀不懂 → None。"""
+    try:
+        t = dt.datetime.fromisoformat(str(at))
+    except ValueError:
+        return None
+    if t.tzinfo is not None:
+        t = t.astimezone(TPE).replace(tzinfo=None)
+    return (t - dt.timedelta(hours=FETCH_SETTLE_H)).isoformat()[:7]
+
+
 class Grid:
-    def __init__(self, values):
+    def __init__(self, values, fetched=None, now=None):
+        """fetched＝{序列: 最後一次抓取成功的時間}（series.json 的 fetched；2026-12-07 起）。給了才檢查：月資料的某個月要「抓取時間已經在
+        那個月之後」才算有值——抓取失敗沿用舊資料跨過月底時，舊資料裡那個月的數字是月中的，不是月底的，那一格當成沒有值；
+        這樣最後一個完整月一個值都沒有時，最後一個完整月往前退。沒有 fetched（重播、橫斷面帳本、舊的 series.json）→ 和原本相同。"""
         ends = [max(v) for v in values.values() if v]
         self.months = month_range(C.START_MONTH, max(ends))
-        now = dt.datetime.now(TPE)
+        now = now or dt.datetime.now(TPE)
         cur = f"{now.year:04d}-{now.month:02d}"
         complete = [i for i, m in enumerate(self.months) if m < cur]
         self.end = complete[-1] if complete else len(self.months) - 1  # 最後一個完整月
@@ -103,6 +120,14 @@ class Grid:
                 if m in self.pos and v is not None:
                     a[self.pos[m]] = v
             self.arr[sid] = a
+        self.unsettled = []        # [(序列, 月)]：抓取時那個月還沒走完、之後又沒抓成功 → 那一格當成沒有值
+        for sid, at in (fetched or {}).items():
+            fm = fetch_month(at)
+            if sid in self.arr and fm is not None and fm < cur and fm in self.pos and np.isfinite(self.arr[sid][self.pos[fm]]):
+                self.arr[sid][self.pos[fm]] = np.nan
+                self.unsettled.append((sid, fm))
+        while self.unsettled and self.end > 0 and not any(np.isfinite(a[self.end]) for a in self.arr.values()):
+            self.end -= 1
 
     def done(self, a):
         """只保留完整月份（研究用，避免當月未收完的資料）。"""
@@ -682,7 +707,10 @@ def run(log=print):
     if not sraw or not sraw.get("values"):
         raise SystemExit("找不到 data/raw/series.json，請先執行：python3 gfd.py history")
     vals = VT.augment(sraw["values"], st, log=log)           # 有觸發訊號用到 VIX 期限結構／VRP 才加原料（預設原樣）
-    g = Grid(vals)
+    g = Grid(vals, fetched=sraw.get("fetched"))
+    if g.unsettled:
+        log(f"[analysis] 注意：{len(g.unsettled)} 條月資料上次抓成功時那個月還沒走完（之後沒有再抓成功），那個月先當成沒有值："
+            + "、".join(f"{s} {m}" for s, m in g.unsettled[:12]) + f"；最後一個完整月 {g.months[g.end]}")
     series = build_series(g, vals)
     comp = composite(g)
     pr = pairs(g, series)
@@ -935,3 +963,113 @@ def run(log=print):
     log(f"[analysis] {len(series)} 條序列、{len(pr)} 組配對、{len(out['findings'])} 則重點 → {OUT} "
         f"({OUT.stat().st_size / 1024:.0f} KB)")
     return out
+
+
+def selftest():
+    """月格的「最後一個完整月」（2026-12-07）：合成資料、暫存目錄、不連網。python3 -m gfd.analysis --selftest"""
+    import tempfile
+    from . import history as H
+    fails = []
+
+    def ok(cond, msg):
+        print(("  OK   " if cond else "  FAIL ") + msg)
+        if not cond:
+            fails.append(msg)
+    months = month_range("2024-01", "2026-12")
+    vals = {"a": {m: 100.0 + i for i, m in enumerate(months)},                    # Yahoo 月線：有當月
+            "b": {m: 50.0 - 0.5 * i for i, m in enumerate(months)},
+            "c": {m: 30.0 + 0.1 * i for i, m in enumerate(months) if m <= "2026-10"}}   # 央行月平均：晚一個月才公布
+    now = dt.datetime(2026, 12, 7, 9, 0, tzinfo=TPE)
+
+    def same(g, h):
+        return g.months == h.months and g.end == h.end and all(np.array_equal(g.arr[k], h.arr[k], equal_nan=True) for k in g.arr)
+
+    def hist_same(g, h, upto):
+        """upto（含）以前的每一格都相同。"""
+        i = g.pos[upto]
+        return all(np.array_equal(g.arr[k][:i + 1], h.arr[k][:i + 1], equal_nan=True) for k in g.arr)
+    g0 = Grid(vals, now=now)
+    ok(g0.months[g0.end] == "2026-11" and not g0.unsettled, "沒有抓取時間（重播、舊的 series.json）→ 和原本相同：最後一個完整月＝上個月")
+    fresh = {k: "2026-12-07T07:30:05" for k in vals}
+    ok(same(Grid(vals, fetched=fresh, now=now), g0), "每條序列今天都抓成功 → 和沒有抓取時間時逐格相同（歷史月份 0 變動）")
+    one = dict(fresh, a="2026-11-26T07:30:04")
+    g1 = Grid(vals, fetched=one, now=now)
+    ok(g1.months[g1.end] == "2026-11" and np.isnan(g1.arr["a"][g1.pos["2026-11"]]) and g1.unsettled == [("a", "2026-11")]
+       and np.array_equal(g1.arr["b"], g0.arr["b"], equal_nan=True) and hist_same(g1, g0, "2026-10"),
+       "一條序列 11-26 之後就沒抓成功（沿用舊資料跨過月底）→ 只有它的 11 月當成沒有值，其他序列、10 月以前都不變")
+    allold = {k: "2026-11-26T07:30:04" for k in vals}
+    g2 = Grid(vals, fetched=allold, now=now)
+    ok(g2.months[g2.end] == "2026-10" and hist_same(g2, g0, "2026-10"),
+       "全部序列都停在 11-26（整個抓取失敗，例：斷網）→ 最後一個完整月退回 10 月，10 月以前不變")
+    for lag, want in ((1, "2026-11"), (5, "2026-10"), (8, "2026-10")):
+        at = (dt.datetime(2026, 12, 3, 7, 30) - dt.timedelta(days=lag)).isoformat()
+        g = Grid(vals, fetched={k: at for k in vals}, now=dt.datetime(2026, 12, 3, 9, 0, tzinfo=TPE))
+        ok(g.months[g.end] == want and hist_same(g, g0, "2026-10"), f"今天 12-03、所有序列最後抓成功是 {lag} 天前（{at[:10]}）→ 最後一個完整月 {want}")
+    g3 = Grid(vals, fetched={k: "2026-12-01T03:00:00" for k in vals}, now=now)
+    g4 = Grid(vals, fetched={k: "2026-12-01T07:30:00" for k in vals}, now=now)
+    ok(g3.months[g3.end] == "2026-10" and same(g4, g0), "12-01 03:00 抓的（美股 11-30 還沒收盤）不算走完 11 月；12-01 07:30 的排程抓的算")
+    ny = {k: {m: v for m, v in d.items()} for k, d in vals.items()}
+    for k in ("a", "b"):
+        ny[k]["2027-01"] = 1.0
+    jan = dt.datetime(2027, 1, 4, 9, 0, tzinfo=TPE)
+    g5 = Grid(ny, fetched={k: "2026-12-30T18:30:00" for k in ny}, now=jan)
+    g6 = Grid(ny, fetched={k: "2027-01-04T07:30:00" for k in ny}, now=jan)
+    ok(g5.months[g5.end] == "2026-11" and g6.months[g6.end] == "2026-12", "跨年：12-30 之後沒抓成功 → 12 月不算；1 月 4 日抓到 → 12 月算，1 月（當月）不算")
+    ok(all(Grid(vals, fetched=f, now=now).months[Grid(vals, fetched=f, now=now).end] < "2026-12" for f in (None, fresh, one, allold)),
+       "當月（12 月）永遠不算完整，即使有值、今天剛抓過")
+    g7 = Grid(dict(vals, v_extra={"2026-11": 1.0, "2026-12": 2.0}), fetched=one, now=now)
+    ok(g7.arr["v_extra"][g7.pos["2026-11"]] == 1.0, "抓取時間表裡沒有的序列（例：VIX 期限結構原料）照原樣")
+    ok(fetch_month("2026-12-01T05:59:59") == "2026-11" and fetch_month("2026-12-01T06:00:00") == "2026-12" and fetch_month("壞掉") is None
+       and fetch_month("2026-11-30T22:00:00+00:00") == "2026-12", "抓取時間 → 月份（往前推 6 小時；帶時區的換成台北時間；讀不懂當成沒有）")
+    # history.fetch_series：成功的序列記這次的時間、失敗沿用舊資料時也沿用舊時間
+    saved = (H.RAW, H.S, H.time, H.C)
+    try:
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix="gfd_analysis_"))
+        H.RAW = tmp
+
+        class FakeS:
+            fail = set()
+
+            @staticmethod
+            def yahoo_monthly(sym, start, adjusted=True):
+                if sym in FakeS.fail:
+                    raise OSError("假的連線失敗")
+                return {"2026-11": 1.0, "2026-12": 2.0}
+
+        class FakeC:
+            START_MONTH = "2026-01"
+            SERIES = [dict(id="x", name="X", src=("yahoo", "X")), dict(id="y", name="Y", src=("yahoo", "Y"))]
+            LEADERS = {}
+
+        class FakeT:
+            @staticmethod
+            def sleep(s):
+                pass
+        H.S, H.C, H.time = FakeS, FakeC, FakeT
+        (tmp / "series.json").write_text(json.dumps(dict(fetched_at="2026-11-26T07:30:04", values={"x": {"2026-11": 9.0}, "y": {"2026-11": 8.0}})), encoding="utf-8")
+        FakeS.fail = {"X"}
+        H.fetch_series(lambda *a: None)
+        s1 = json.loads((tmp / "series.json").read_text(encoding="utf-8"))
+        ok(s1["values"]["x"] == {"2026-11": 9.0} and s1["fetched"]["x"] == "2026-11-26T07:30:04" and s1["fetched"]["y"] != "2026-11-26T07:30:04"
+           and s1["fetched"]["y"] == s1["fetched_at"],
+           "抓取：失敗沿用舊資料的序列記舊檔的抓取時間（舊檔沒有逐條時間時），成功的記這一次")
+        H.fetch_series(lambda *a: None)
+        s2 = json.loads((tmp / "series.json").read_text(encoding="utf-8"))
+        ok(s2["fetched"]["x"] == "2026-11-26T07:30:04" and s2["fetched_at"] != "2026-11-26T07:30:04",
+           "抓取：連續失敗時沿用的是那條序列自己上一次成功的時間，不是整個檔案的時間")
+        FakeS.fail = set()
+        H.fetch_series(lambda *a: None)
+        s3 = json.loads((tmp / "series.json").read_text(encoding="utf-8"))
+        ok(s3["fetched"]["x"] == s3["fetched_at"] and s3["values"]["x"] == {"2026-11": 1.0, "2026-12": 2.0}, "抓取：恢復成功後換成新的時間與資料")
+    finally:
+        H.RAW, H.S, H.time, H.C = saved
+    print("ANALYSIS SELFTEST " + ("PASSED" if not fails else f"FAILED（{len(fails)}）"))
+    return not fails
+
+
+if __name__ == "__main__":
+    import sys
+    if sys.argv[1:] == ["--selftest"]:
+        sys.exit(0 if selftest() else 1)
+    print("用法：python3 -m gfd.analysis --selftest（正式整理請用 python3 gfd.py analyze）")
+    sys.exit(2)

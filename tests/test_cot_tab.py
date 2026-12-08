@@ -13,6 +13,8 @@
 2026-12-07（規格 HS1「高中生看得懂」）：預設看法改四張小圖（新鍵 gfd:cot:look；舊鍵 gfd:cot:view／gfd:cot:mode 被忽略）、問句標題、每張小圖一句結論、
 0 線上下塗賭漲／賭跌色、聯準會色帶預設關（新鍵 gfd:cot:fed）、縱軸／口徑／事件／升降息收進預設關閉的「進階」；其他卡的長表、限制、統計細節收進
 details.plain-adv（這裡的限制框檢查允許外層是它）。共用元件與原則 2／3／4 的檢查在 tests/test_plain_cot.py。
+2026-12-07（第二輪）：沒有畫「0＝…」的圖，0 線旁不可以有放得下、不壓線的空白（全部狀態掃一遍時另外沿 0 線找一遍；每一格印出畫了幾張／沒畫幾張）；
+標的熱度「看數字」的摘要寫出「金額」（沒有金額鍵的副本不寫）。
 2026-11-26（規格 G）：危機／修正分開（1995 起 16 段：危機 3、修正 13）、表格上方「不是價格漲跌」（2026-12-05 起收在限制點開處）、每格「起點 → 終點」＋標籤、同窗價格、
 危機三段並排、2008 段內分期（雷曼／QE1 事件線）、口徑切換（對沖基金 2006 起／大型投機客 1995 起）與重疊期相關、平時走向卡（逐年圖 4 條線＋「看到什麼」、逐年表、6 組環境、輪動表）。
 2026-11-25（規格 F）：危機段 10 段都有折線圖（四市場＋S&P 500 副圖、三條直線）、4～6 句常駐敘述、跨危機總結點狀圖、滑過有值、淨部位／z 切換。探針沿用 tests/test_news_tab.py。
@@ -247,7 +249,10 @@ def main():
                             n_no += 1
                     results.append((name, f))
                     n_snap = sum(1 for v in R.values() if isinstance(v, dict) and "svgs" in v) + len(R.get("solo") or {})
-                    print(("  PASS " if not f else "  FAIL ") + f"{name}：合成線快照 {n_snap} 張＋重載 3 次" + (f"＋沒有金額鍵的副本 {n_no} 次" if n_no else "") + f"、表格 {res['tables']}、檢查文字 {res['checked']} 個、"
+                    sw = R.get("sweep") or {}
+                    print(("  PASS " if not f else "  FAIL ") + f"{name}：合成線快照 {n_snap} 張＋重載 3 次" + (f"＋沒有金額鍵的副本 {n_no} 次" if n_no else "")
+                          + f"、全部狀態 {sw.get('n')} 張圖「0＝…」畫在圖上 {sw.get('zeros')} 張／沒畫 {sw.get('znone')} 張（其中 0 線旁其實放得下的 {len(sw.get('zmiss') or [])} 張）"
+                          + f"、表格 {res['tables']}、檢查文字 {res['checked']} 個、"
                           f"最低對比 一般 {res['minMain']:.2f}／全部 {res['minAny']:.2f}、頁寬 {res['sw']}／{res['cw']}、背景亮度 {res['bodyL']:.3f}"
                           + ("" if not f else f"  ← （{len(f)} 項）" + "；".join(f[:8])))
                     if theme == "dark" and res["bodyL"] > 0.2:
