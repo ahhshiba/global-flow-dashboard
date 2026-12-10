@@ -955,10 +955,11 @@ def check_chart(f, tag, ch, exp, group, sel_id=None, add=None):
                 f.append(f"{pid}：名次圓圈要在每條直帶正上方、數字＝名次：{sorted(got_l.items())[:3]} ≠ {sorted(want_l.items())[:3]}")
         elif cp["labs"]:
             f.append(f"{pid}：只有最上面那張圖標名次（這張有 {len(cp['labs'])} 個）")
-        last = k == len(want) - 1
-        if bool(cp["yrs"]) != last:
-            f.append(f"{pid}：年份只標在每組最下面那張圖（這張 {len(cp['yrs'])} 個）")
-        if last and i0 == 0 and i1 == exp["n"] - 1:
+        # 2026-12-10 擁有者「都要加時間在橫軸」：每張小圖都有自己的年份（以前只標在每組最下面那張）；
+        # 標籤疊字、裁切與事件編號的碰撞由 tests/test_xaxis_time.py 檢查
+        if len(cp["yrs"]) < 2:
+            f.append(f"{pid}：每張小圖都要標年份（這張 {len(cp['yrs'])} 個）")
+        if i0 == 0 and i1 == exp["n"] - 1:
             ys = [int(y) for y in cp["yrs"]]
             if not ys or any(y % 5 for y in ys):
                 f.append(f"{pid}：全期的年份刻度要是 5 的倍數：{ys}")

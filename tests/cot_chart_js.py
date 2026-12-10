@@ -1027,8 +1027,15 @@ def check_snap(f, tag, S, sn, view, mode, basis, yrs, solo="all", events=False, 
                     ee(f"橫軸名稱沒有置中：字框中心 {(xr['x0'] + xr['x1']) / 2:.1f}（繪圖區中心 {ml + pw / 2:.1f}）")
                 if any(overlap(xr, r, 1.5) for r in s["yearR"]) or (xr["y0"] + xr["y1"]) / 2 <= yb - 3:
                     ee(f"橫軸名稱壓到年份刻度（應在年份正下方）：字框 {xr}、年份底 {yb:.1f}")
-        elif s["fed"] or s["fedT"] or s["years"] or s["xname"]:
-            ee("聯準會色帶、年份與橫軸名稱只該在最下面那張圖")
+        else:
+            # 2026-12-10 擁有者「都要加時間在橫軸」：上面幾張小圖也標年份（同一組刻度、在那一年 1 月 1 日）；聯準會色帶與橫軸名稱仍只在最下面那張
+            if s["fed"] or s["fedT"] or s["xname"]:
+                ee("聯準會色帶與橫軸名稱只該在最下面那張圖")
+            yrs_ = s["years"]
+            if len(yrs_) < 2 or any(not near(x, X(day(f"{y}-01-01"))) for y, x in yrs_) or any(not (D.d0 <= day(f"{y}-01-01") <= D.last) for y, x in yrs_):
+                ee(f"上面幾張小圖的年份刻度缺少或不在那一年 1 月 1 日的位置：{yrs_[:4]}")
+            elif any(r["y0"] < oy + ph or r["y1"] > s["H"] + 0.5 for r in s["yearR"]):
+                ee(f"上面幾張小圖的年份要在圖框下方、不被裁掉：{s['yearR'][:2]}（圖框底 {oy + ph}、圖高 {s['H']}）")
         if s["cross"]["vis"] != "hidden" or any(d["vis"] != "hidden" for d in s["cross"]["dots"]):
             ee("沒有滑過時不該有十字線")
         # 規格 HS1：一張圖一條線（四張小圖、或只看一個市場）時，線和 0 線之間塗淡色：0 線上面用賭漲色、下面用賭跌色；四條線疊在一起時不塗
