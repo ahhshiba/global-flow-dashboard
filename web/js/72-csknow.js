@@ -51,7 +51,7 @@ function ckChart(M) {
     const vk = linTicks(0, Math.max(...vix.pts.map((q) => q[1])), 3), y2o = mt + H1 + gap, Y2 = (v) => y2o + (1 - v / (vk.max || 1)) * H2;
     for (const v of tk.ticks) svg.append(sv("line", { x1: ml, x2: ml + pw, y1: Y1(v), y2: Y1(v), class: "ck-grid" }), sv("text", { x: ml - 5, y: Y1(v) + 3.5, "text-anchor": "end" }, fmtNum(v, 0)));
     for (const v of vk.ticks) svg.append(sv("line", { x1: ml, x2: ml + pw, y1: Y2(v), y2: Y2(v), class: "ck-grid" }), sv("text", { x: ml - 5, y: Y2(v) + 3.5, "text-anchor": "end" }, fmtNum(v, 0)));
-    for (const y of [2007, 2008, 2009]) { const xx = X(`${y}-01-01`); svg.append(sv("text", { x: xx, y: H - 6, "text-anchor": "middle" }, String(y))); }
+    for (const y of [2007, 2008, 2009]) { const xx = X(`${y}-01-01`); svg.append(xtText(xx, H - 6, String(y), W)); }
     (M.signals || []).forEach((s, k) => {
       const xx = X(s.date);
       svg.append(sv("line", { x1: xx, x2: xx, y1: mt - 4, y2: y2o + H2, class: "ck-mark" }),

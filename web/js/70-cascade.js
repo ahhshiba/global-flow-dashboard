@@ -42,7 +42,7 @@ function cascadeTimeline(host, rows, maxDays) {
     if (X(d) - lastX < 44 && d !== maxDays) continue;
     lastX = X(d);
     svg.append(sv("line", { x1: X(d), x2: X(d), y1: mt - 8, y2: H - 12, style: "stroke:var(--grid)" }));
-    svg.append(sv("text", { x: X(d), y: mt - 12, "text-anchor": "middle" },
+    svg.append(sv("text", { x: X(d), y: mt - 12, "text-anchor": "middle", class: "xtime" },
       d === 10 ? "2 週" : d === 21 ? "1 個月" : d === 42 ? "2 個月" : `第 ${d} 天`));
   }
   let y = mt + 8;

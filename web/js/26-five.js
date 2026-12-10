@@ -49,8 +49,18 @@ function fiveChart(series, opts = {}) {
     for (const v of t.ticks) svg.append(sv("line", { x1: ml, x2: ml + pw, y1: Y(v), y2: Y(v), class: v === 0 ? "five-zero" : "five-grid" }),
       sv("text", { x: ml - 4, y: Y(v) + 3.5, "text-anchor": "end", class: "five-yt" }, lab(v)));
     const span = Math.max(1, x1 - x0), step = Math.max(1, Math.ceil(span / Math.max(2, Math.floor(pw / 46))));
-    for (let x = Math.ceil(x0 - 1e-9); x <= x1 + 1e-9; x += step) svg.append(sv("text", { x: X(x), y: H - 5, "text-anchor": "middle" }, String(x)));
-    if (x1 - x0 < 1) svg.append(sv("text", { x: ml + pw / 2, y: H - 5, "text-anchor": "middle" }, all[0].lab || ""));
+    const yrs = [];
+    for (let x = Math.ceil(x0 - 1e-9); x <= x1 + 1e-9; x += step) yrs.push(x);
+    // 2026-12-10「都要加時間在橫軸」：期間短到放不下兩個年份（例：N-PORT 只有 5 季）就改標各點的季別（2025Q2…），太擠就隔幾個標一個
+    const ptLab = (p) => p.q || String(p.lab || "").replace(/[（(].*$/, "").trim();
+    const pq = [...new Map(all.filter((p) => ptLab(p)).sort((a, b) => a.x - b.x).map((p) => [p.x, ptLab(p)])).entries()];
+    if (yrs.length < 2 && pq.length >= 2) {
+      const every = Math.max(1, Math.ceil(pq.length / Math.max(2, Math.floor(pw / 58))));
+      pq.forEach(([x, t], i) => { if (i % every === 0) svg.append(xtText(X(x), H - 5, t, W)); });
+    } else {
+      for (const x of yrs) svg.append(xtText(X(x), H - 5, String(x), W));
+      if (x1 - x0 < 1) svg.append(sv("text", { x: ml + pw / 2, y: H - 5, "text-anchor": "middle" }, all[0].lab || ""));
+    }
     const gap = opts.gap || 1.01;
     for (const s of series) {
       let d = "", prev = null;

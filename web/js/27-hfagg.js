@@ -76,7 +76,7 @@ function hfChart(host, dates, lines, o = {}) {
   const y0 = Math.floor(xs[0]) + 1, y1 = Math.floor(xs[n - 1]), step = W < 560 ? 4 : 2;
   for (let y = y0; y <= y1; y++) {
     if ((y - y0) % step) continue;
-    svg.append(sv("text", { x: X(y), y: H - 6 - xT, "text-anchor": "middle" }, String(y)));
+    svg.append(xtText(X(y), H - 6 - xT, String(y), W));
   }
   if (o.yTitle) {
     svg.append(sv("text", { transform: `translate(11,${(mt + ph / 2).toFixed(1)}) rotate(-90)`, "text-anchor": "middle", class: "hf-axt" }, o.yTitle),

@@ -461,7 +461,7 @@ function ivzEvent(D) {
         const svg = ivzSvg(W, H, `${E.name}：高點前後的變化`);
         for (const v of t.ticks) { svg.append(sv("line", { x1: ml, x2: ml + pw, y1: Y(v), y2: Y(v), class: v === 0 ? "ivz-zero" : "ivz-grid" })); svg.append(ivzT(ml - 4, Y(v) + 3.5, fmtAxis(v), { "text-anchor": "end" })); }
         svg.append(sv("line", { x1: X(0), x2: X(0), y1: mt, y2: mt + ph, class: "ivz-peak" }), ivzT(X(0) + 3, mt + 9, "高點", { class: "lbl" }));
-        svg.append(ivzT(ml, H - 5, `−${E.back}`, { class: "lbl" }), ivzT(ml + pw, H - 5, `+${E.fwd} ${FU[E.freq]}`, { class: "lbl", "text-anchor": "end" }));
+        svg.append(ivzT(ml, H - 5, `−${E.back}`, { class: "lbl xtime" }), ivzT(ml + pw, H - 5, `+${E.fwd} ${FU[E.freq]}`, { class: "lbl xtime", "text-anchor": "end" }));
         const path = (pts) => pts.map((p, i) => `${i ? "L" : "M"}${X(p[0]).toFixed(1)},${Y(p[3]).toFixed(1)}`).join("");
         for (const p of peaks) { const x = E.per[p.id]; if (x && p.group !== "crisis") svg.append(sv("path", { d: path(x.pts), class: "ivz-bgline" })); }
         for (const p of crisis) {
@@ -601,12 +601,15 @@ function ivzNowMeters(D) {
           host.replaceChildren(svg);
         }),
         S ? ivzBox((host) => {
-          const W = Math.max(90, host.clientWidth || 120), H = 30, m = 3;
+          // 2026-12-10「都要加時間在橫軸」：折線下面標頭尾年份（同一年就標到月）；折線本身仍是 30px 高
+          const W = Math.max(90, host.clientWidth || 120), LH = 30, H = LH + 16, m = 3;
           const vs = S.vals, n = vs.length, lo = Math.min(...vs), hi = Math.max(...vs);
-          const X = (i) => m + (i / Math.max(1, n - 1)) * (W - 2 * m), Y = (v) => m + (1 - (v - lo) / ((hi - lo) || 1)) * (H - 2 * m);
+          const X = (i) => m + (i / Math.max(1, n - 1)) * (W - 2 * m), Y = (v) => m + (1 - (v - lo) / ((hi - lo) || 1)) * (LH - 2 * m);
           const svg = ivzSvg(W, H, `${r.name} 的整段走勢（${S.dates[0]}～${S.dates[n - 1]}）`, "ivz-spark");
           svg.append(sv("path", { d: vs.map((v, i) => `${i ? "L" : "M"}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(""), class: "ivz-sparkline" }));
           svg.append(sv("circle", { cx: X(n - 1), cy: Y(vs[n - 1]), r: 3, class: "ivz-now" }));
+          const same = S.dates[0].slice(0, 4) === S.dates[n - 1].slice(0, 4), cut = same ? 7 : 4;
+          svg.append(ivzT(m, H - 4, S.dates[0].slice(0, cut), { class: "lbl xtime" }), ivzT(W - m, H - 4, S.dates[n - 1].slice(0, cut), { class: "lbl xtime", "text-anchor": "end" }));
           ivzHit(svg, { x: 0, y: 0, width: W, height: H }, ivzTipH(`${S.dates[0].slice(0, 4)}～${S.dates[n - 1]}`) + tipRow("var(--muted)", "最低～最高", `${itN(S.lo, 1)}～${itN(S.hi, 1)}`)
             + tipRow("var(--ink)", "現在", esc(r.cur_txt)) + (S.freq === "w" ? ivzTipL(`週資料每 4 週畫一點（百分位用全部 ${S.n_full} 週）`) : ""));
           host.replaceChildren(svg);
@@ -701,7 +704,7 @@ function ivzCases(C) {
         svg.append(sv("rect", { x: ax0, y: mt, width: Math.max(0, ax1 - ax0), height: ph, class: "ivz-addband" }), ivzT(ax0 + 2, mt - 6, `加碼（${L0.add[0].slice(0, 4)}～${L0.add[1].slice(0, 4)} 年底）`, { class: "lbl" }));
         svg.append(sv("rect", { x: wx0, y: mt, width: Math.max(0, wx1 - wx0), height: ph, class: "ivz-winband" }), ivzT(wx1, mt - 6, "之後 12 個月", { class: "lbl", "text-anchor": "end" }));
         for (const v of t.ticks) { svg.append(sv("line", { x1: ml, x2: ml + pw, y1: Y(v), y2: Y(v), class: v === 0 ? "ivz-zero" : "ivz-grid" })); svg.append(ivzT(ml - 4, Y(v) + 3.5, fmtAxis(v), { "text-anchor": "end" })); }
-        for (let y = Math.ceil(xa); y <= xb; y++) svg.append(ivzT(X(y), H - 6, String(y), { "text-anchor": "middle" }));
+        for (let y = Math.ceil(xa); y <= xb; y++) svg.append(xtText(X(y), H - 6, String(y), W, { lo: ml - 2 }));
         cs.lines.forEach((l, k) => {
           svg.append(sv("path", { d: l.pts.map((p, i) => `${i ? "L" : "M"}${X(infX(p[0])).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(""), class: "ivz-fgline", style: `stroke:${cols[k]}` }));
           const e = l.pts[l.pts.length - 1];

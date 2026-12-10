@@ -67,7 +67,7 @@ function itBars(host, bars, o = {}) {
       svg.append(sv("rect", { x: X(i) - bw / 2, y: Y(Math.max(0, b.v)), width: bw, height: Math.max(1, Math.abs(Y(b.v) - Y(0))), rx: 1.5,
         class: "it-bar" + (b.hi ? " it-bar-hi" : ""), style: `fill:${b.v >= 0 ? "var(--div-pos)" : "var(--div-neg)"}` }));
     }
-    if (i % every === 0 || b.hi) svg.append(sv("text", { x: X(i), y: H - mb + 14, "text-anchor": "middle", class: b.hi ? "it-tick-hi" : "" }, String(b.x)));
+    if (i % every === 0 || b.hi) svg.append(sv("text", { x: X(i), y: H - mb + (o.timeX ? 17 : 14), "text-anchor": "middle", class: [b.hi ? "it-tick-hi" : "", o.timeX ? "xtime" : ""].join(" ").trim() }, String(b.x)));
     const hit = sv("rect", { x: X(i) - pw / n / 2, y: mt, width: pw / n, height: ph, class: "hit" });
     hit.addEventListener("pointermove", (e) => showTip(`<div class="tip-h">${esc(o.xName || "")} ${esc(String(b.x))}</div><div>${esc(o.yName || "相關")} <b class="mono">${itS(b.v, 3)}</b>${b.n != null ? `　n = ${b.n}` : ""}</div>`, e.clientX, e.clientY));
     hit.addEventListener("pointerleave", hideTip);
@@ -176,7 +176,7 @@ function itDrawB(host, S) {
   const fig5a = ivzFig("5a", { title: "歷年 IC（主要檢定：等權、12 個月）",
     how: `每根長條是一年：8 個產業「主動加碼排名」和「之後 12 個月相對 S&P 500 報酬排名」的等級相關（+1＝完全一致、−1＝完全相反）。黑色橫線是 ${M.n} 年的平均。`
       + "下面那一條：灰色帶＝每年把產業標籤隨機打亂時「平均 IC」的第 5～95 百分位，黑點＝實際的平均 IC；黑點在灰帶裡＝和隨機分不開。灰帶是平均的範圍，不是單一年的範圍，不要拿單一年的長條和它比。",
-    body: h("div", {}, itPlot(M.years.map((y, i) => ({ x: y, v: M.ic[i], n: 8 })), { label: "主要檢定的歷年 rank IC（橫軸是 13F 的年份，縱軸是等級相關）", xName: "13F 年份", yName: "rank IC", min: 0.3, mean: M.mean, meanName: "平均" }),
+    body: h("div", {}, itPlot(M.years.map((y, i) => ({ x: y, v: M.ic[i], n: 8 })), { label: "主要檢定的歷年 rank IC（橫軸是 13F 的年份，縱軸是等級相關）", timeX: true, xName: "13F 年份", yName: "rank IC", min: 0.3, mean: M.mean, meanName: "平均" }),
       h("p", { class: "ivz-sub" }, "平均 IC vs 隨機打亂（第 5～95 百分位）"), ivzMeanStrip(M, "主要檢定的平均 IC")),
     after: h("p", { class: "it-seen" }, h("b", {}, "看到什麼："), ...emNums(seen), h("span", { class: "sub" }, "（橫軸是 13F 的年底，報酬是隔年 3 月起 12 個月）")),
     table: ivzTable(["13F 年份", "rank IC"], M.years.map((y, i) => [String(y), itS(M.ic[i], 3)])) });

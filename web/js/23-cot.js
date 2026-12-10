@@ -271,6 +271,7 @@ function cotTicks(lo, hi, max) {
    金額模式（規格 W）：債券那條線畫「美債期貨（不含聯邦基金）」＝S.usd.bond_split.{口徑}.ust，聯邦基金那一週的金額另外寫在讀數旁
    （債券合計的正負號常由聯邦基金決定，標成「債券」會讓人誤以為對沖基金在做多美債）。
    測試用的座標：每張 svg 的 data-ml／data-pw（X）、data-oy／data-ph／data-y0／data-y1（Y）、data-d0／data-d1（期間頭尾的日數）。 */
+const COT_YA = 21;        // 四張小圖裡不是最下面那幾張：圖下方留給年份的高度
 function cotChart(host, S, st, info) {
   const bk = st.basis === "long" && S.long ? "long" : "tff";
   const W8 = bk === "long" ? S.long.weekly : S.weekly, dates = W8.dates, n = dates.length;
@@ -405,7 +406,7 @@ function cotChart(host, S, st, info) {
   let zeroOut = false;      // 有哪張圖的「0＝…」在 0 線旁找不到不壓線的位置（例：綜整圖四條線都貼著 0）：改寫在圖下方的圖例，不壓在線上
   panels.forEach((p, k) => {
     const first = k === 0, end = k === panels.length - 1, top = first ? laneH : 0, oy = top + PT, t = p.t;
-    const H = oy + PH + (end ? AX : 4);
+    const H = oy + PH + (end ? AX : COT_YA);    // 2026-12-10「都要加時間在橫軸」：四張小圖每張都標年份（聯準會色帶、橫軸名稱仍只在最下面那張）
     const Y = (v) => oy + (1 - (v - t.min) / ((t.max - t.min) || 1)) * PH;
     const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: first ? "group" : "img", class: `cot-chart cot-mp${p.lines.length > 1 ? " cot-many" : split ? "" : " cot-one"}`,
       "data-m": p.id, "data-ml": ml, "data-pw": pw, "data-oy": oy, "data-ph": PH, "data-y0": t.min, "data-y1": t.max, "data-d0": d0, "data-d1": last,
@@ -526,8 +527,12 @@ function cotChart(host, S, st, info) {
         const a = Math.max(X(fa), ml), b = Math.min(X(fb), ml + pw);
         svg.append(sv("rect", { x: a, y: fy, width: Math.max(2, b - a), height: 8, class: `cot-fed cot-fed-${f.dir}` }));
       }
-      for (const x of xt) if (x.x <= ml + pw - 6) svg.append(sv("text", { x: x.x, y: fy + 24, "text-anchor": "middle", class: "cot-yr" }, String(x.y)));
+      for (const x of xt) if (x.x <= ml + pw - 6) svg.append(sv("text", { x: x.x, y: fy + 24, "text-anchor": "middle", class: "cot-yr xtime" }, String(x.y)));
       svg.append(sv("text", { x: ml + pw / 2, y: fy + 42, "text-anchor": "middle", class: "cot-xname" }, COT_XNAME));
+    } else {
+      // 不是最下面那張：圖框底線＋年份（和最下面那張同一組刻度，四張上下對齊）
+      svg.append(sv("line", { x1: ml, x2: ml + pw, y1: oy + PH, y2: oy + PH, class: "cot-axis" }));
+      for (const x of xt) if (x.x <= ml + pw - 6) svg.append(sv("text", { x: x.x, y: oy + PH + 15, "text-anchor": "middle", class: "cot-yr xtime" }, String(x.y)));
     }
     const xl = sv("line", { x1: 0, x2: 0, y1: oy, y2: oy + PH, class: "cot-x", visibility: "hidden" });
     const dots = p.lines.map((l) => sv("circle", { r: 3.2, class: "cot-dot", style: `fill:${l.color}`, visibility: "hidden" }));
@@ -817,7 +822,7 @@ function cotYearChart(host, S) {
     if (d) svg.append(sv("path", { d, style: `fill:none;stroke:${l.color};stroke-width:1.8;stroke-linejoin:round` }));
   }
   const step = narrow ? 5 : 2;
-  Y.forEach((y, i) => { if (y.y % step === 0) svg.append(sv("text", { x: X(i), y: mt + PH + 16, "text-anchor": "middle" }, String(y.y))); });
+  Y.forEach((y, i) => { if (y.y % step === 0) svg.append(xtText(X(i), mt + PH + 16, String(y.y), W)); });
   svg.append(sv("text", { x: ml + pw / 2, y: H - 4, "text-anchor": "middle", class: "cot-xname" }, "年份"));
   svg.append(sv("text", { transform: `translate(13,${(mt + PH / 2).toFixed(1)}) rotate(-90)`, "text-anchor": "middle", class: "cot-yname" }, COT_YEAR_YNAME));
   const cross = sv("line", { y1: mt, y2: mt + PH, style: "stroke:var(--ink-2);stroke-width:1;opacity:.5", visibility: "hidden" });
@@ -987,7 +992,7 @@ function cotSegChart(host, S, c, mode) {
   for (const [i, m] of months.slice(1)) {
     const mo = Number(m.slice(5, 7));
     if ((mo - 1) % step) continue;
-    svg.append(sv("text", { x: X(i), y: H - 6, "text-anchor": "middle" }, mo === 1 || step >= 12 ? m.slice(0, 4) : m.slice(2).replace("-", "/")));
+    svg.append(xtText(X(i), H - 6, mo === 1 || step >= 12 ? m.slice(0, 4) : m.slice(2).replace("-", "/"), W));
   }
   const cross = sv("line", { y1: mt, y2: sy0 + SH, style: "stroke:var(--ink-2);stroke-width:1;opacity:.5", visibility: "hidden" });
   const hit = sv("rect", { x: ml, y: mt, width: pw, height: sy0 + SH - mt, class: "hit", tabindex: 0, "aria-label": `${c.name}：左右方向鍵逐週查看` });

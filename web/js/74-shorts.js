@@ -48,7 +48,7 @@ function shChart(host, D, I) {
     if (y % step) continue;
     const j = months.indexOf(`${y}-01`);
     if (j < 0) continue;
-    svg.append(sv("text", { x: X(j), y: H - 6, "text-anchor": "middle" }, String(y)));
+    svg.append(xtText(X(j), H - 6, String(y), W));
   }
   const hit = sv("rect", { x: ml, y: mt, width: pw, height: PH, class: "hit", tabindex: 0, "aria-label": "滑過或用左右方向鍵看每個月的檔數" });
   let cur = n - 1;

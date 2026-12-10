@@ -132,32 +132,45 @@ function i13Coverage(D) {
 function i13Yearly(S) {
   const Y = (S.yearly || []).filter((y) => y.year >= 2005);
   if (Y.length < 2) return null;
-  const W = 640, H = 220, ml = 44, mr = 12, mt = 12, mb = 26, pw = W - ml - mr, ph = H - mt - mb;
-  const top = Math.max(...Y.map((y) => Math.max(y.n_adds, y.n_cuts)));
-  const t = linTicks(0, top, 4);
-  const X = (k) => ml + (k / (Y.length - 1)) * pw, V = (v) => mt + (1 - v / (t.max || 1)) * ph;
-  const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "每年至少 3 家同時加碼與同時減碼的檔數" });
-  for (const v of t.ticks) {
-    svg.append(sv("line", { x1: ml, x2: ml + pw, y1: V(v), y2: V(v), style: "stroke:var(--grid);stroke-width:1" }),
-      sv("text", { x: ml - 6, y: V(v) + 3.5, "text-anchor": "end" }, fmtNum(v, 0)));
-  }
-  Y.forEach((y, k) => {
-    if (y.n_cuts > y.n_adds) {        // 底色限制在圖框內（頭尾兩年只畫半格；年份少時整格會超出圖框）
-      const hw = pw / (Y.length - 1) / 2, a0 = Math.max(ml, X(k) - hw), a1 = Math.min(ml + pw, X(k) + hw);
-      svg.append(sv("rect", { x: a0, y: mt, width: a1 - a0, height: ph, style: "fill:var(--accent-soft)" }));
+  // 2026-12-10：改成依容器寬度畫（以前固定 640 寬再縮放，手機上字只剩一半大）；年份標籤依寬度隔幾年標一個，最後一年離前一個太近就不標
+  const plot = h("div", { class: "chart i13-chart" });
+  const draw = () => {
+    const W = Math.max(280, plot.clientWidth || 640), H = W < 560 ? 200 : 220, ml = 44, mr = 12, mt = 12, mb = 26, pw = W - ml - mr, ph = H - mt - mb;
+    const top = Math.max(...Y.map((y) => Math.max(y.n_adds, y.n_cuts)));
+    const t = linTicks(0, top, 4);
+    const X = (k) => ml + (k / (Y.length - 1)) * pw, V = (v) => mt + (1 - v / (t.max || 1)) * ph;
+    const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", "aria-label": "每年至少 3 家同時加碼與同時減碼的檔數" });
+    for (const v of t.ticks) {
+      svg.append(sv("line", { x1: ml, x2: ml + pw, y1: V(v), y2: V(v), style: "stroke:var(--grid);stroke-width:1" }),
+        sv("text", { x: ml - 6, y: V(v) + 3.5, "text-anchor": "end" }, fmtNum(v, 0)));
     }
-    if (k % (Y.length > 14 ? 5 : 2) === 0 || k === Y.length - 1) svg.append(sv("text", { x: X(k), y: H - 8, "text-anchor": "middle" }, String(y.year) + (y.not_q4 ? "*" : "")));
-  });
-  for (const [key, color, dash] of [["n_adds", "var(--s1)", null], ["n_cuts", "var(--s2)", "5 3"]]) {
-    svg.append(sv("path", { d: Y.map((y, k) => `${k ? "L" : "M"}${X(k).toFixed(1)},${V(y[key]).toFixed(1)}`).join(""),
-      style: `fill:none;stroke:${color};stroke-width:2;stroke-linejoin:round${dash ? ";stroke-dasharray:" + dash : ""}` }));
-    Y.forEach((y, k) => svg.append(sv("circle", { cx: X(k), cy: V(y[key]), r: 2.6, style: `fill:${color}` }, null)));
-  }
+    const every = [1, 2, 5, 10].find((e) => (pw / (Y.length - 1)) * e >= 44) || 10;
+    let lastX = -Infinity;
+    Y.forEach((y, k) => {
+      if (y.n_cuts > y.n_adds) {        // 底色限制在圖框內（頭尾兩年只畫半格；年份少時整格會超出圖框）
+        const hw = pw / (Y.length - 1) / 2, a0 = Math.max(ml, X(k) - hw), a1 = Math.min(ml + pw, X(k) + hw);
+        svg.append(sv("rect", { x: a0, y: mt, width: a1 - a0, height: ph, style: "fill:var(--accent-soft)" }));
+      }
+      const isLast = k === Y.length - 1;
+      if (k % every === 0 || (isLast && X(k) - lastX >= 44)) {
+        svg.append(xtText(X(k), H - 8, String(y.year) + (y.not_q4 ? "*" : ""), W));
+        lastX = X(k);
+      }
+    });
+    for (const [key, color, dash] of [["n_adds", "var(--s1)", null], ["n_cuts", "var(--s2)", "5 3"]]) {
+      svg.append(sv("path", { d: Y.map((y, k) => `${k ? "L" : "M"}${X(k).toFixed(1)},${V(y[key]).toFixed(1)}`).join(""),
+        style: `fill:none;stroke:${color};stroke-width:2;stroke-linejoin:round${dash ? ";stroke-dasharray:" + dash : ""}` }));
+      Y.forEach((y, k) => svg.append(sv("circle", { cx: X(k), cy: V(y[key]), r: 2.6, style: `fill:${color}` }, null)));
+    }
+    plot.replaceChildren(svg);
+  };
+  draw();
+  mount(plot, draw);
   const turns = Y.filter((y) => y.n_cuts > y.n_adds && !y.not_q4).map((y) => `${y.year}（減 ${y.n_cuts}／加 ${y.n_adds}）`);
   return h("div", { class: "i13-yearly" },
     h("div", { class: "i13-legend" }, h("span", { class: "i13-lg i13-lg-add" }, "≥ 3 家同時加碼（檔）"), h("span", { class: "i13-lg i13-lg-cut" }, "≥ 3 家同時減碼（檔）"),
       h("span", { class: "i13-lg i13-lg-band" }, "減碼多於加碼的年份")),
-    h("div", { class: "chart i13-chart" }, svg),
+    plot,
     h("p", { class: "i13-lead" }, turns.length ? ["集體減碼多於加碼的年份：", h("b", {}, turns.join("、")), "。"] : "沒有減碼多於加碼的年份。"),
     h("p", { class: "note" }, "有資料的機構數與持股檔數逐年變多，所以檔數本身會變大；同一年看兩條線誰高。" + (Y.some((y) => y.not_q4) ? "標 * 的年份還沒有年底申報，是最近一季比前一年底。" : "")));
 }

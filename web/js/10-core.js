@@ -219,6 +219,17 @@ function logTicks(lo, hi) {
   if (out.length > 9) return out.filter((v) => /^1/.test(String(v)) || /^5/.test(String(v)));
   return out;
 }
+/* 橫軸時間標籤（2026-12-10 擁有者「都要加時間在橫軸」）：class xtime（tests/test_xaxis_time.py 用它找標籤）。
+   置中放在刻度上；字寬估計會超出圖的左右邊（viewBox 0～W）時改成靠邊對齊（x 不動，只換 text-anchor），不會被裁掉。
+   px＝字級（估寬用，多抓 1px）；attrs 可以帶 class、style 等，class 會接在 xtime 後面；
+   attrs.lo＝左邊界（例：繪圖區左緣 ml）：置中會伸進縱軸刻度數字那一欄時，改成從刻度往右寫 */
+function xtText(x, y, label, W, attrs = {}, px = 11) {
+  const { lo = 1, ...rest } = attrs;
+  const half = vzW(label, px + 1) / 2;
+  const anchor = x + half > W - 1 ? "end" : x - half < lo ? "start" : "middle";
+  const cls = ["xtime", rest.class].filter(Boolean).join(" ");
+  return sv("text", Object.assign({}, rest, { x: Math.max(1, Math.min(W - 1, x)), y, "text-anchor": anchor, class: cls }), label);
+}
 function bandsAt(label) { return EVENT_BANDS.filter((b) => label >= b.start && label <= b.end).map((b) => b.name); }
 
 /* ── 折線圖（單一 Y 軸；指數化或原始值） ── */
@@ -255,7 +266,7 @@ function lineChart(host, o) {
   const Y = (v) => (useLog
     ? mt + (1 - (Math.log(v) - Math.log(y0)) / (Math.log(y1) - Math.log(y0))) * ph
     : mt + (1 - (v - y0) / (y1 - y0 || 1)) * ph);
-  const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", "aria-label": o.label || "折線圖" });
+  const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", class: "line-chart", "aria-label": o.label || "折線圖" });
 
   for (const t of ticks) {
     const y = Y(t);
@@ -269,7 +280,7 @@ function lineChart(host, o) {
   const maxTicks = Math.max(2, Math.floor(pw / 72));
   if (byDay && span < 0.3) {
     const step = Math.max(1, Math.ceil((i1 - i0) / maxTicks));
-    for (let i = i0; i <= i1; i += step) svg.append(sv("text", { x: X(xs[i]), y: H - 6, "text-anchor": "middle" }, labels[i].slice(5)));
+    for (let i = i0; i <= i1; i += step) svg.append(xtText(X(xs[i]), H - 6, labels[i].slice(5), W));
   } else if (span < 2.5 && String(labels[i1] || "").length >= 7) {
     const every = [1, 2, 3, 6].find((e) => (span * 12) / e <= maxTicks) || 6;
     let prev = null;
@@ -280,7 +291,7 @@ function lineChart(host, o) {
       prev = ym;
       if (isFirst && byDay) continue;  // 區間第一個月通常不是從月初開始
       if ((Number(ym.slice(5, 7)) - 1) % every) continue;
-      svg.append(sv("text", { x: X(xs[i]), y: H - 6, "text-anchor": "middle" }, ym));
+      svg.append(xtText(X(xs[i]), H - 6, ym, W));
     }
   } else {
     const maxT = Math.max(2, Math.floor(pw / 62));
@@ -289,7 +300,7 @@ function lineChart(host, o) {
       if (y % step) continue;
       const x = X(y);
       svg.append(sv("line", { x1: x, x2: x, y1: mt + ph, y2: mt + ph + 4, style: "stroke:var(--line-strong)" }));
-      svg.append(sv("text", { x, y: H - 6, "text-anchor": "middle" }, String(y)));
+      svg.append(xtText(x, H - 6, String(y), W));
     }
   }
   svg.append(sv("line", { x1: ml, x2: ml + pw, y1: mt + ph, y2: mt + ph, style: "stroke:var(--line-strong);stroke-width:1" }));

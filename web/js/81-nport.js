@@ -66,7 +66,7 @@ function npChart(qs, label) {
     }
   });
   const every = Math.max(1, Math.ceil(qs.length / 8));
-  qs.forEach((q, i) => { if (i % every === 0 || i === qs.length - 1) svg.append(sv("text", { x: X(i), y: H - 10, "text-anchor": "middle", class: "lbl" }, q.q)); });
+  qs.forEach((q, i) => { if (i % every === 0 || i === qs.length - 1) svg.append(xtText(X(i), H - 10, q.q, W, { class: "lbl" })); });
   svg.append(sv("text", { x: ml + 4, y: mt + 10, class: "lbl" }, "多 ↑"), sv("text", { x: ml + 4, y: mt + ph - 4, class: "lbl" }, "空 ↓"));
   const leg = h("div", { class: "np-legend" }, NP_MK.map(([k, zh]) => h("span", {}, h("i", { style: `background:${NP_COLOR[k]}` }), zh)),
     h("span", { class: "sub" }, "深色＝多、淡色＝空（往下）；高度＝名目 ÷ 淨資產"));

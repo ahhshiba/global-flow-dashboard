@@ -173,7 +173,7 @@ function profMix(P, x, browser) {
     const cols = { fx: "var(--s7)", bond: "var(--s10)", equity: "var(--s1)", commodity: "var(--s8)" };
     const ser = [];
     for (const k of ["bond", "equity", "fx", "commodity"]) for (const [i, side] of [[0, "多"], [1, "空"]]) {
-      ser.push({ key: `${k}${i}`, label: `${MIX_ZH[k]}${side}`, color: cols[k], dash: i ? "5 3" : null, pts: V.nport_series.map((q) => ({ x: q.x, v: q.m[k][i] })) });
+      ser.push({ key: `${k}${i}`, label: `${MIX_ZH[k]}${side}`, color: cols[k], dash: i ? "5 3" : null, pts: V.nport_series.map((q) => ({ x: q.x, v: q.m[k][i], q: q.q })) });
     }
     c.body.append(profSeeFold(h("p", { class: "prof-see-line" }, h("b", {}, "N-PORT 公開基金，看到什麼："), ...emNums(V.nport_see || ""))),
       profLines(null, ser, { label: `${x.label} N-PORT 四大市場多空名目占淨資產`, step: 0.25, cap: null }),

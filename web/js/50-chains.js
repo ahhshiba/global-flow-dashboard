@@ -32,7 +32,7 @@ function profileChart(host, profile, unit) {
     svg.append(sv("rect", { x: X(i) - bw / 2, y, width: bw, height: Math.max(1, Math.abs(Y(p.mean) - Y(0))), rx: 2,
       style: `fill:${p.mean >= 0 ? "var(--up)" : "var(--down)"}` }));
     // 右下角留給軸標題「事件後第 N 個月」（約 84px），太靠近的刻度數字不畫，免得兩者疊在一起（手機上會撞到）
-    if (i % 2 === 0 && X(i) < ml + pw - 96) svg.append(sv("text", { x: X(i), y: H - 8, "text-anchor": "middle" }, String(p.m)));
+    if (i % 2 === 0 && X(i) < ml + pw - 96) svg.append(sv("text", { x: X(i), y: H - 8, "text-anchor": "middle", class: "xtime" }, String(p.m)));
     const hit = sv("rect", { x: X(i) - pw / (profile.length * 2), y: mt, width: pw / profile.length, height: ph, class: "hit" });
     hit.addEventListener("pointermove", (e) => showTip(
       `<div class="tip-h">事件後第 ${p.m} 個月</div><div>平均 <b class="mono">${chUnit(p.mean, unit)}</b>　n = ${p.n}</div>`, e.clientX, e.clientY));

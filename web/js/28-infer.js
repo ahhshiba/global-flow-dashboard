@@ -70,7 +70,7 @@ function infChart(host, series, marks, o = {}) {
   const span = xb - xa, step = span > 6 ? 2 : span > 1.6 ? 1 : 0.25;
   for (let x = Math.ceil(xa / step) * step; x <= xb + 1e-9; x += step) {
     const yy = Math.floor(x + 1e-9), q = Math.round((x - yy) * 4);
-    svg.append(sv("text", { x: X(x), y: H - 6, "text-anchor": "middle" }, step < 1 ? (q ? `${yy}Q${q + 1}` : String(yy)) : String(yy)));
+    svg.append(xtText(X(x), H - 6, step < 1 ? (q ? `${yy}Q${q + 1}` : String(yy)) : String(yy), W));
   }
   (marks || []).forEach((m, k) => {
     const x = X(infX(m.date));

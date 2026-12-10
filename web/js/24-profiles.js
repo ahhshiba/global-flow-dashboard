@@ -80,7 +80,7 @@ function profMini(host, pts, fmt, label) {
   svg.append(sv("path", { d, class: "prof-line" }));
   for (const p of ok) svg.append(sv("circle", { cx: X(p.x), cy: Y(p.v), r: 2.2, class: p.hollow ? "prof-dot hollow" : "prof-dot" }));
   svg.append(sv("text", { x: ml, y: 10, class: "prof-ax" }, `最高 ${fmt(hi)}`),
-    sv("text", { x: ml, y: H - 3, class: "prof-ax" }, String(x0)), sv("text", { x: ml + pw, y: H - 3, "text-anchor": "end", class: "prof-ax" }, String(x1)));
+    sv("text", { x: ml, y: H - 3, class: "prof-ax xtime" }, String(x0)), sv("text", { x: ml + pw, y: H - 3, "text-anchor": "end", class: "prof-ax xtime" }, String(x1)));
   host.replaceChildren(svg);
 }
 function profMiniBox(title, value, desc, pts, fmt) {
@@ -352,11 +352,19 @@ function profLines(host, series, opts = {}) {
     const t = linTicks(0, opts.cap === null ? (top || 1) : Math.min(opts.cap || 1, top), 4);   // cap：縱軸上限（預設 100%；null＝不設限，例：名目可超過 100%、金額）
     const yfmt = opts.yfmt || ((v) => `${Math.round(100 * v)}%`), stp = opts.step || 1;
     const X = (x) => ml + ((x - x0) / ((x1 - x0) || 1)) * pw, Y = (v) => mt + (1 - v / (t.max || 1)) * ph;
+    // 點帶季別（p.q，例：N-PORT）時，說明與橫軸用季別（2025Q2）而不是小數年份（2025.25）
+    const pq = [...new Map(all.filter((p) => p.q).sort((a, b) => a.x - b.x).map((p) => [p.x, p.q])).entries()];
+    const xName = (x) => (pq.find((e) => e[0] === x) || [0, String(x)])[1];
     const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", class: "prof-lines",
-      "aria-label": `${opts.label || "折線"}：${x0}～${x1}；顯示 ${vis.map((s) => s.label).join("、") || "（全部關掉）"}` });
+      "aria-label": `${opts.label || "折線"}：${xName(x0)}～${xName(x1)}；顯示 ${vis.map((s) => s.label).join("、") || "（全部關掉）"}` });
     for (const v of t.ticks) svg.append(sv("line", { x1: ml, x2: ml + pw, y1: Y(v), y2: Y(v), class: "prof-grid" }), sv("text", { x: ml - 5, y: Y(v) + 3.5, "text-anchor": "end" }, yfmt(v)));
     const step = Math.max(1, Math.ceil((x1 - x0) / Math.max(2, Math.floor(pw / 56))));
-    for (let x = Math.ceil(x0 - 1e-9); x <= x1 + 1e-9; x += step) svg.append(sv("text", { x: X(x), y: H - 6, "text-anchor": "middle" }, String(x)));
+    const yrs = [];
+    for (let x = Math.ceil(x0 - 1e-9); x <= x1 + 1e-9; x += step) yrs.push(x);
+    if (yrs.length < 2 && pq.length >= 2) {      // 2026-12-10：期間短到放不下兩個年份（只有幾季）就標季別，太擠就隔幾個標一個
+      const every = Math.max(1, Math.ceil(pq.length / Math.max(2, Math.floor(pw / 58))));
+      pq.forEach(([x, q], i) => { if (i % every === 0) svg.append(xtText(X(x), H - 6, q, W)); });
+    } else for (const x of yrs) svg.append(xtText(X(x), H - 6, String(x), W));
     for (const s of vis) {
       let d = "", prev = null;
       for (const p of s.pts) { if (!fin(p.v)) { prev = null; continue; } d += `${prev != null && Math.abs(p.x - prev - stp) < 1e-6 ? "L" : "M"}${X(p.x).toFixed(1)},${Y(p.v).toFixed(1)}`; prev = p.x; }

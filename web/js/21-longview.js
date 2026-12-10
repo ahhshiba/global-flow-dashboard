@@ -173,8 +173,8 @@ function lngStack(host, cfg) {
     "aria-label": `${cfg.label}：${M[n0]}～${M[n1]}。左右方向鍵逐月查看，每張圖左上角的數字會換成那個月。` });
   const views = [];
   panels.forEach((p, k) => {
-    const last = k === panels.length - 1, top = k === 0 ? laneH : 0;
-    const H = top + PT + PH + (last ? AX : 4);
+    const top = k === 0 ? laneH : 0;
+    const H = top + PT + PH + AX;           // 2026-12-10 擁有者「都要加時間在橫軸」：每張小圖都有自己的年份（以前只有每組最下面那張）
     const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, height: H, class: "lng-svg", role: "img", "data-panel": p.id,
       "aria-label": `${p.label}${p.nm ? `：${p.nm}` : ""}${p.live.length > 1 ? `，另加 ${p.live.filter((s) => !s.main).map((s) => s.name).join("、")}` : ""}` });
     const g = sv("g", { transform: top ? `translate(0,${top})` : null });
@@ -261,13 +261,11 @@ function lngStack(host, cfg) {
     if (p.down) g.append(sv("text", { x: ml + 5, y: PT + PH - 5, class: "lng-dir" }, `↓ ${p.down}`));
     if (p.empty) g.append(sv("text", { x: ml + 8, y: PT + PH / 2, class: "lng-gap-t" }, "這段期間沒有資料"));
     if (evl) g.append(sv("line", { x1: X(evl.t), x2: X(evl.t), y1: PT, y2: PT + PH, class: "lng-ev-line", "data-id": evl.id }));
-    if (last) {
-      g.append(sv("line", { x1: ml, x2: ml + pw, y1: PT + PH, y2: PT + PH, class: "lng-axis" }));
-      for (const t of xt) {
-        const x = X(t.t);
-        g.append(sv("line", { x1: x, x2: x, y1: PT + PH, y2: PT + PH + 4, class: "lng-axis" }));
-        if (t.label && x <= ml + pw - 8) g.append(sv("text", { x, y: PT + PH + 16, "text-anchor": "middle", class: "lng-yr" }, t.label));
-      }
+    g.append(sv("line", { x1: ml, x2: ml + pw, y1: PT + PH, y2: PT + PH, class: "lng-axis" }));
+    for (const t of xt) {
+      const x = X(t.t);
+      g.append(sv("line", { x1: x, x2: x, y1: PT + PH, y2: PT + PH + 4, class: "lng-axis" }));
+      if (t.label && x <= ml + pw - 8) g.append(sv("text", { x, y: PT + PH + 16, "text-anchor": "middle", class: "lng-yr xtime" }, t.label));
     }
     const xl = sv("line", { x1: 0, x2: 0, y1: PT, y2: PT + PH, class: "lng-x", visibility: "hidden" });
     g.append(xl);

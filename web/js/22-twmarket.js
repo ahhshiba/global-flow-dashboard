@@ -34,7 +34,7 @@ function twPanels(host, S, years, info) {
   ];
   const W = Math.max(300, host.clientWidth || 640);
   const narrow = W < 560;
-  const PH = narrow ? 96 : 120, GAP = 26, LANE = 13;
+  const PH = narrow ? 96 : 120, GAP = 40, LANE = 13;      // GAP：列與列之間（2026-12-10 起上一列的年份也放在這裡，26 → 40）
   const lanes = ["lib", "news", "anomaly"];
   const mt = lanes.length * LANE + 8, mb = 22;
   // 各列的 y 範圍
@@ -84,10 +84,10 @@ function twPanels(host, S, years, info) {
     }
     if (r.empty) svg.append(sv("text", { x: ml + 8, y: t0 + PH / 2 }, "這段期間沒有資料"));
   });
-  // x 軸
+  // x 軸：刻度位置一次算好（1.5 年內標月份、更長標年份）；最下面一列畫在軸下，其他三列各自標在自己的圖下面（2026-12-10「都要加時間在橫軸」）
   const span = (xs[n - 1] - xs[i0]) / 365.25;
   const yb = H - mb + 4;
-  svg.append(sv("line", { x1: ml, x2: ml + pw, y1: H - mb - 12, y2: H - mb - 12, style: "stroke:var(--line-strong);stroke-width:1" }));
+  const xt = [];
   if (span <= 1.5) {
     const every = narrow ? 3 : 2;
     let prev = null;
@@ -97,7 +97,7 @@ function twPanels(host, S, years, info) {
       const first = prev === null;
       prev = ym;
       if (first || (Number(ym.slice(5)) - 1) % every) continue;
-      svg.append(sv("text", { x: X(xs[i]), y: yb, "text-anchor": "middle" }, ym));
+      xt.push({ x: X(xs[i]), t: ym, tick: false });
     }
   } else {
     const step = narrow ? (span > 5 ? 2 : 1) : 1;
@@ -105,10 +105,19 @@ function twPanels(host, S, years, info) {
       if (y % step) continue;
       const x = X(twDay(`${y}-01-01`));
       if (x < ml || x > ml + pw) continue;
-      svg.append(sv("line", { x1: x, x2: x, y1: H - mb - 12, y2: H - mb - 8, style: "stroke:var(--line-strong)" }));
-      svg.append(sv("text", { x, y: yb, "text-anchor": "middle" }, String(y)));
+      xt.push({ x, t: String(y), tick: true });
     }
   }
+  svg.append(sv("line", { x1: ml, x2: ml + pw, y1: H - mb - 12, y2: H - mb - 12, style: "stroke:var(--line-strong);stroke-width:1" }));
+  for (const t of xt) {
+    if (t.tick) svg.append(sv("line", { x1: t.x, x2: t.x, y1: H - mb - 12, y2: H - mb - 8, style: "stroke:var(--line-strong)" }));
+    svg.append(sv("text", { x: t.x, y: yb, "text-anchor": "middle", class: "xtime" }, t.t));
+  }
+  rows.forEach((r, k) => {
+    if (k === rows.length - 1) return;
+    const yl = top(k) + PH + 14;
+    for (const t of xt) svg.append(sv("text", { x: t.x, y: yl, "text-anchor": "middle", class: "xtime tw-yr" }, t.t));
+  });
   svg.append(sel);
   // 十字準線（四列一起）
   const cross = sv("line", { y1: mt, y2: H - mb - 12, style: "stroke:var(--ink-2);stroke-width:1;opacity:.45", visibility: "hidden" });
