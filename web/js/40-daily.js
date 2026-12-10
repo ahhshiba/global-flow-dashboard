@@ -41,7 +41,7 @@ TABS.daily = lazyTab("daily", (root) => {
         h("small", {}, `${q.source === "鉅亨網" ? "" : q.source + " "}${q.asof.slice(5)}${q.stale ? " 休市" : ""}`)),
       h("span", { class: "n" }, isBp ? q.close.toFixed(3) + "%" : fmtNum(q.close)),
       h("span", { class: `n ${dirClass(q.chg)}` }, `${arrow(q.chg)}${fmtSigned(q.chg, isBp ? 1 : 2, isBp ? "bp" : "%")}`),
-      sparkline(q.spark, { w: 64, h: 20, color: q.chg >= 0 ? "var(--up)" : "var(--down)" }));
+      sparkline(q.spark, { w: 64, h: 20, color: q.chg >= 0 ? "var(--up)" : "var(--down)", t0: `${q.spark.length - 1} 交易日前`, t1: q.asof.slice(5) }));     // 走勢＝最近 30 筆收盤（到 asof）
   }
 
   function newsItem(n) {

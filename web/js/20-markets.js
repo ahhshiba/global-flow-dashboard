@@ -413,7 +413,7 @@ function leadersCard() {
         h("td", { class: "n" }, fin(st.cagr) ? fmtSigned(st.cagr, 1, "%") : "—"),
         h("td", { class: "n" }, fin(st.mdd) ? `${st.mdd.toFixed(0)}%` : "—"),
         h("td", { class: "n" }, fmtNum(it.beta, 2)), h("td", { class: "n" }, fmtNum(it.corr, 2)),
-        h("td", {}, sparkline(it.values.slice(-37), { w: 110, h: 24, color: "var(--s1)" })));
+        h("td", {}, sparkline(it.values.slice(-37), { w: 110, h: 24, color: "var(--s1)", t0: MONTHS[MONTHS.length - 37], t1: MONTHS[MONTHS.length - 1] })));
     });
     tblWrap.replaceChildren(h("table", { class: "data" }, h("thead", {}, h("tr", {}, head.map((t, i) => h("th", { class: i ? "n" : null }, t)))), h("tbody", {}, rows)));
   }

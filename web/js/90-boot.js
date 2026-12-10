@@ -238,7 +238,7 @@ try { gfdRunAlert(); } catch (e) { console.error(e); }
       h("span", { class: "c-lab" }, "市場氣候"),
       h("span", { class: "c-state" }, CM.state),
       h("span", { class: "c-val" }, fmtSigned(CM.latest, 2)),
-      sparkline(CM.values.slice(-36), { w: 72, h: 20, color: "currentColor" })));
+      sparkline(CM.values.slice(-36), { w: 72, h: 20, color: "currentColor", t0: MONTHS[MONTHS.length - 36].slice(0, 4), t1: MONTHS[MONTHS.length - 1].slice(0, 4) })));
   }
 
   // 報頭時間戳

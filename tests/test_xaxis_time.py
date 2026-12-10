@@ -11,7 +11,7 @@
   6. 涵蓋：每個分頁上預期的時間軸圖（下面 PAGES 的選擇器）至少有那麼多張，而且每一張都要過 1～4——渲染程式拿掉標籤會被抓到；
      另外分頁上任何帶 text.xtime 的 SVG 也一律要過 1～4。
 不是時間軸的圖（長條排名、值對值的散佈圖、啞鈴圖、領先落後的 k 軸、殖利率曲線的天期軸）不在範圍內；表格與數字磚裡 20～26px 高、
-aria-hidden 的迷你走勢（沒有座標軸的裝飾）也不在範圍內。清單見 PAGES 下面的註解。
+清單見 PAGES 下面的註解。數字磚、表格、鉅亨每日報價列的迷你走勢（svg.spark-t）2026-12-10 起也算，頭尾各要有時間。
 只用標準庫＋一個無頭 Chromium；沿用 tests/test_news_tab.py 的找瀏覽器與探針注入方式。
 
 用法：python3 tests/test_xaxis_time.py [--root 專案根目錄] [--only 分頁,分頁] [--jobs N]（先 python3 gfd.py build && python3 gfd.py build --public）
@@ -40,7 +40,7 @@ ROOT = T.ROOT
 # 額外條件 rows＝這張 SVG 裡至少要有幾排不同高度的標籤（一張 SVG 裡疊好幾列的小倍數）
 LC = "svg.line-chart"
 PAGES = [
-    ("overview", "overview", {}, [(LC, 1, {})]),
+    ("overview", "overview", {}, [(LC, 1, {}), ("svg.spark-t", 4, {})]),
     ("long", "long", {}, [("svg.lng-svg", 8, {})]),
     ("cot", "cot", {}, [("svg.cot-mp", 4, {}), ("svg.cot-year-chart", 1, {}), ("svg.cot-seg-chart", 16, {}), ("svg.hf-chart", 12, {})]),
     ("profiles", "profiles", {}, [("svg.five-svg", 4, {}), ("svg.prof-lines", 2, {}), ("svg.prof-mini", 5, {})]),
@@ -58,25 +58,25 @@ PAGES = [
     ("playbook", "playbook", {}, []),
     ("news", "news", {}, []),
     ("glossary", "glossary", {}, []),
-    ("fx", "fx", {}, [(LC, 8, {})]),
-    ("bond", "bond", {}, [(LC, 7, {})]),
-    ("equity", "equity", {}, [(LC, 4, {})]),
+    ("fx", "fx", {}, [(LC, 8, {}), ("svg.spark-t", 2, {})]),
+    ("bond", "bond", {}, [(LC, 7, {}), ("svg.spark-t", 2, {})]),
+    ("equity", "equity", {}, [(LC, 4, {}), ("svg.spark-t", 4, {})]),
     ("twmarket", "twmarket", {}, [("svg.tw-chart", 1, {"rows": 4})]),
-    ("commodity", "commodity", {}, [(LC, 13, {})]),
-    ("flow", "flow", {}, [(LC, 3, {})]),
+    ("commodity", "commodity", {}, [(LC, 13, {}), ("svg.spark-t", 2, {})]),
+    ("flow", "flow", {}, [(LC, 3, {}), ("svg.spark-t", 2, {})]),
     ("vol", "vol", {}, [(LC, 2, {})]),
-    ("daily", "daily", {}, []),
+    ("daily", "daily", {}, [(".qrow svg.spark-t", 30, {"w": 1280})]),     # 窄螢幕（≤ 某寬）報價列本來就不畫走勢
 ]
 # 不在範圍內（不是時間軸）：
 #   vzRowsChart（19v-viz.js，總覽／VIX／債市／台股／時事／事件研究的分組長條）、scvChart（49v-viz.js，沙盤推演與預測帳本的長條）、
 #   lagChart（10-core.js）與 itBars 的 k 軸（29-infer-tests.js）、28v-infer-viz.js 的 2b 領先落後小圖（橫軸是落後期數 k）、
 #   殖利率曲線形狀（20-markets.js，橫軸是天期）、cvzPanels／cvzTestChart（23v-viz.js：熱圖、分組長條、p 值排名）、cotCrSumChart（點狀圖）、
 #   28v-infer-viz.js 的 0／1a／1b／1c／2a／2c／3b／4a 百分位軌道／5a 平均 IC／5b（值對值或分組）、24v-viz.js 的啞鈴圖、
-#   sparkline()（10-core.js：數字磚、表格、鉅亨每日報價列裡 20～26px 高、aria-hidden 的裝飾小走勢，沒有座標軸；期間寫在旁邊的文字）。
+#   （迷你走勢 sparkline() 原本列在這裡；2026-12-10 擁有者決定也要標時間，改列進上面各頁的 svg.spark-t）
 
 TIME_RE = (r"^(?:(?:1[89]|20)\d{2}(?:年|\*|Q[1-4]|[-/.](?:0?[1-9]|1[0-2])(?:[-/.]\d{1,2})?)?"
            r"|\d{2}/(?:0[1-9]|1[0-2])|(?:0[1-9]|1[0-2])-\d{2}"
-           r"|[−+-]?\d{1,3}(?:\s*(?:季|週|年|天|日|個月|個交易日))?|第\s*\d+\s*天|\d+\s*(?:週|個月))$")
+           r"|[−+-]?\d{1,3}(?:\s*(?:季|週|年|天|日|個月|個交易日))?|第\s*\d+\s*天|\d+\s*(?:週|個月)|\d+\s*交易日前)$")
 
 PROBE = r"""<script>
 (function () {
@@ -160,6 +160,10 @@ PROBE = r"""<script>
 """
 
 
+GAP = 2.0          # 兩個字之間至少要空這麼多 px，貼住也算重疊
+MIN_BOX_H = 8.0    # 時間標籤縮放後的字框高下限（px）
+
+
 def _ov(a, b, pad=0.0):
     """兩個字框 [x0, y0, x1, y1] 有沒有重疊（交集兩個方向都超過 pad px 才算）"""
     return min(a[2], b[2]) - max(a[0], b[0]) > pad and min(a[3], b[3]) - max(a[1], b[1]) > pad
@@ -184,6 +188,9 @@ def _tval(t):
     m = re.match(r"^(\d{2})-(\d{2})$", t)
     if m:
         return int(m.group(1)) * 31 + int(m.group(2))
+    m = re.match(r"^(\d+)\s*交易日前$", t)
+    if m:
+        return -int(m.group(1))
     m = re.match(r"^第\s*(\d+)\s*天$", t)
     if m:
         return int(m.group(1))
@@ -204,19 +211,26 @@ def judge_svg(s, rows=0):
     if bad:
         f.append(f"標籤不是年／月／日期／相對時間：{bad[:4]}")
     lo, hi = s["plot"]
+    if lo is None or hi is None:          # 圖內沒有可量的線（例如內層 svg 縮放）→ 用整張圖寬
+        lo, hi = 0, W
     out = [x["t"] for x in labs if not (lo - 2 <= (x["b"][0] + x["b"][2]) / 2 <= hi + 2)]
     if out:
         f.append(f"標籤不在圖的橫向範圍內（{lo:.0f}～{hi:.0f}px）：{out[:4]}")
     clip = [(x["t"], x["b"]) for x in labs if x["b"][0] < -0.5 or x["b"][1] < -0.5 or x["b"][2] > W + 0.5 or x["b"][3] > Hh + 0.5]
     if clip:
         f.append(f"標籤被 SVG 邊框裁掉（圖 {W}×{Hh}）：{clip[:3]}")
+    # 縮放後實際字高：字框高 < 8px 就是太小看不清（例：固定寬的圖在手機上縮成 0.45 倍）
+    tiny = [(x["t"], round(x["b"][3] - x["b"][1], 1)) for x in labs if x["b"][3] - x["b"][1] < MIN_BOX_H]
+    if tiny:
+        f.append(f"標籤縮放後太小（字框高 < {MIN_BOX_H}px）：{tiny[:3]}")
+    # 互相「貼住」也算重疊：左右間隔要至少 GAP px
     for i, a in enumerate(labs):
         for b in labs[i + 1:]:
-            if _ov(a["b"], b["b"], 0.5):
-                f.append(f"標籤互相重疊：「{a['t']}」{a['b']}／「{b['t']}」{b['b']}")
+            if _ovxy(a["b"], b["b"], -GAP, 0.5):
+                f.append(f"標籤互相重疊或貼住（間隔 < {GAP}px）：「{a['t']}」{a['b']}／「{b['t']}」{b['b']}")
                 break
-    # 和別的字：字框上下各含 2～3px 的行距空白，所以上下要疊超過 3px 才算壓到（左右超過 1px）
-    hit = [(a["t"], o["t"]) for a in labs for o in s["others"] if _ovxy(a["b"], o["b"], 1.0, 3.0)]
+    # 和別的字（含 y 軸刻度數字）：字框上下各含 2～3px 的行距空白，所以上下要疊超過 3px 才算同一排；同一排左右間隔要至少 GAP px
+    hit = [(a["t"], o["t"]) for a in labs for o in s["others"] if _ovxy(a["b"], o["b"], -GAP, 3.0)]
     if hit:
         f.append(f"標籤壓到圖上別的字：{hit[:3]}")
     hitb = [a["t"] for a in labs for b in s["badges"] if _ov(a["b"], b, 0.5)]
@@ -249,7 +263,7 @@ def judge(res, page):
     rowsOf = {}
     for q, need, extra in sels:
         got = res["sel"].get(q, [])
-        if len(got) < need:
+        if len(got) < need and not (extra.get("w") and extra["w"] != res["w"]):
             fails.append(f"預期至少 {need} 張「{q}」時間軸圖，只找到 {len(got)} 張")
         for i in got:
             rowsOf[i] = max(rowsOf.get(i, 0), extra.get("rows", 0))

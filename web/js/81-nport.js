@@ -34,7 +34,10 @@ function npLimits(D, I) {
 
 /* 季別堆疊圖：0 以上＝多（四大市場疊起來），0 以下＝空；占淨資產 % */
 function npChart(qs, label) {
-  const W = 720, H = 260, ml = 48, mr = 10, mt = 12, mb = 30, pw = W - ml - mr, ph = H - mt - mb;
+  // 2026-12-10：依容器寬度畫（以前固定 720 寬再縮放，手機上季別字只剩約 5px）；季別標籤依寬度隔幾季標一個
+  const plot = h("div", { class: "np-plot" });
+  const draw = () => {
+  const W = Math.max(280, Math.min(760, plot.clientWidth || 720)), H = W < 560 ? 220 : 260, ml = 48, mr = 10, mt = 12, mb = 30, pw = W - ml - mr, ph = H - mt - mb;
   const up = qs.map((q) => NP_MK.reduce((s, [k]) => s + (q.markets[k].long_pct || 0), 0));
   const dn = qs.map((q) => NP_MK.reduce((s, [k]) => s + (q.markets[k].short_pct || 0), 0));
   const top = Math.max(0.05, ...up), bot = Math.max(0.05, ...dn);
@@ -42,7 +45,7 @@ function npChart(qs, label) {
   const V = (v) => mt + ((t.max - v * 100) / (t.max - t.min || 1)) * ph;
   const bw = Math.max(3, Math.min(34, (pw / qs.length) * 0.7));
   const X = (i) => ml + ((i + 0.5) / qs.length) * pw;
-  const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, class: "np-chart", role: "img", "aria-label": label });
+  const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, height: H, class: "np-chart", role: "img", "aria-label": label });
   for (const v of t.ticks) {
     svg.append(sv("line", { x1: ml, x2: ml + pw, y1: V(v / 100), y2: V(v / 100), style: `stroke:var(--grid);stroke-width:${v === 0 ? 1.5 : 1}` }),
       sv("text", { x: ml - 6, y: V(v / 100) + 3.5, "text-anchor": "end", class: "lbl" }, `${fmtNum(v, 0)}%`));
@@ -65,12 +68,21 @@ function npChart(qs, label) {
       }
     }
   });
-  const every = Math.max(1, Math.ceil(qs.length / 8));
-  qs.forEach((q, i) => { if (i % every === 0 || i === qs.length - 1) svg.append(xtText(X(i), H - 10, q.q, W, { class: "lbl" })); });
+  const step = pw / qs.length, every = Math.max(1, Math.ceil(58 / step));
+  let lastX = -Infinity;
+  qs.forEach((q, i) => {
+    const isLast = i === qs.length - 1;
+    // 最後一季靠右邊會改成右對齊（字往左移約半個字寬），所以要離前一個更遠才標
+    if ((!isLast && i % every === 0) || (isLast && X(i) - lastX >= 84)) { svg.append(xtText(X(i), H - 10, q.q, W, { class: "lbl" })); lastX = X(i); }
+  });
   svg.append(sv("text", { x: ml + 4, y: mt + 10, class: "lbl" }, "多 ↑"), sv("text", { x: ml + 4, y: mt + ph - 4, class: "lbl" }, "空 ↓"));
+  plot.replaceChildren(svg);
+  };
+  draw();
+  mount(plot, draw);
   const leg = h("div", { class: "np-legend" }, NP_MK.map(([k, zh]) => h("span", {}, h("i", { style: `background:${NP_COLOR[k]}` }), zh)),
     h("span", { class: "sub" }, "深色＝多、淡色＝空（往下）；高度＝名目 ÷ 淨資產"));
-  return h("div", { class: "np-chart-wrap" }, svg, leg);
+  return h("div", { class: "np-chart-wrap" }, plot, leg);
 }
 
 /* 這一季的類別列（圖和表同一份）：四大市場＋美元指數期貨（有部位才另列）＋現金類＋其他 */

@@ -309,13 +309,14 @@ table.data .heatcell { text-align: center; font-family: var(--f-mono); font-size
 .qgroup { margin-top: 12px; }
 .qgroup:first-child { margin-top: 0; }
 .qgroup h4 { margin: 0 0 4px; font: 600 13px var(--f-disp); letter-spacing: 0.05em; color: var(--muted); }
-.qrow { display: grid; grid-template-columns: minmax(0, 1.4fr) auto 76px 64px; gap: 10px; align-items: center;
+.qrow { display: grid; grid-template-columns: minmax(0, 1.4fr) auto 76px 96px; gap: 10px; align-items: center;
   padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
 .qrow:last-child { border-bottom: 0; }
 .qrow .q-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .qrow .q-name small { color: var(--muted); font-size: 11px; margin-left: 5px; }
 .qrow .n { text-align: right; font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
 .qrow svg { width: 64px; height: 20px; display: block; }
+.qrow svg.spark-t { width: 96px; }
 .qrow.flagged { background: linear-gradient(90deg, var(--warn-soft), transparent 70%); }
 .qnote { display: inline-block; margin-left: 6px; font: 500 11px var(--f-body); color: var(--accent);
   background: var(--accent-soft); border-radius: 3px; padding: 0 4px; }
@@ -406,7 +407,7 @@ table.data tr.sel td { background: var(--accent-soft); }
   .brand h1 { font-size: 24px; }
   .gauge .g-val { font-size: 36px; }
   .qrow { grid-template-columns: minmax(0, 1fr) auto 70px; }
-  .qrow svg { display: none; }
+  .qrow svg, .qrow svg.spark-t { display: none; }
   .bar-row { grid-template-columns: 64px minmax(0, 1fr) 56px; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -2612,3 +2613,7 @@ details.lim-fold > .aud-bar, details.lim-fold > .sc-banner, details.lim-fold > .
 /* 摘要取自框開頭的粗體字時，框裡那個粗體字只藏畫面（89-limfold.js 加 .lim-fold-dup），文字還在 */
 details.lim-fold .lim-fold-dup { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (max-width: 720px) { details.lim-fold > summary { padding: 6px 0; } }
+
+/* 迷你走勢的頭尾時間（2026-12-10，10-core.js sparkline 的 t0／t1） */
+svg.spark-t { display: block; overflow: visible; }
+svg.spark-t text.spark-lab { font: 9.5px var(--f-mono); fill: var(--muted); }

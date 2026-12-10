@@ -56,7 +56,7 @@ function cfCard(CF) {
         h("td", { class: "n" }, fmtNum(L.capex, dig())),
         h("td", { class: `n ${dirClass(L.fcf)}` }, fmtNum(L.fcf, dig())),
         h("td", { class: "n" }, fin(it.ocf_cagr5) ? fmtSigned(it.ocf_cagr5, 1, "%") : "—"),
-        h("td", {}, sparkline(it.years.map((y) => y.ocf), { w: 110, h: 24, color: "var(--s1)" })));
+        h("td", {}, sparkline(it.years.map((y) => y.ocf), { w: 110, h: 24, color: "var(--s1)", t0: String(it.years[0].end).slice(0, 4), t1: String(it.years[it.years.length - 1].end).slice(0, 4) })));
     });
     tblWrap.replaceChildren(h("table", { class: "data" }, h("thead", {}, h("tr", {}, head.map((t, i) => h("th", { class: i ? "n" : null }, t)))), h("tbody", {}, rows)));
   }

@@ -108,6 +108,8 @@ function twPanels(host, S, years, info) {
       xt.push({ x, t: String(y), tick: true });
     }
   }
+  // 2026-12-10：太靠左的第一個時間標籤會黏到 y 軸刻度數字（「0」＋「2017」讀成「02017」）→ 不標
+  while (xt.length > 1 && xt[0].x - vzW(xt[0].t, 11.5) / 2 < ml - 4) xt.shift();
   svg.append(sv("line", { x1: ml, x2: ml + pw, y1: H - mb - 12, y2: H - mb - 12, style: "stroke:var(--line-strong);stroke-width:1" }));
   for (const t of xt) {
     if (t.tick) svg.append(sv("line", { x1: t.x, x2: t.x, y1: H - mb - 12, y2: H - mb - 8, style: "stroke:var(--line-strong)" }));

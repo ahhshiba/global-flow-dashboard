@@ -694,17 +694,31 @@ function chartCard(o) {
 }
 
 /* ── 走勢小圖 ── */
-function sparkline(values, { w = 160, h: hh = 26, color = "var(--accent)" } = {}) {
+/* t0／t1：頭尾時間（2026-12-10 擁有者：迷你走勢也要有時間）。有給就在線下面左右各標一個（9.5px 灰字，class xtime），
+   整張高度多 12px；線本身放在裡面那層 SVG（照舊拉伸填滿寬度），字放在外層、不會被拉變形 */
+function sparkline(values, { w = 160, h: hh = 26, color = "var(--accent)", t0 = null, t1 = null } = {}) {
   const pts = values.map((v, i) => [i, v]).filter((p) => fin(p[1]));
   const svg = sv("svg", { viewBox: `0 0 ${w} ${hh}`, preserveAspectRatio: "none", "aria-hidden": "true" });
+  if (t0 && t1 && pts.length >= 2) {
+    const outer = sv("svg", { class: "spark-t", width: w, role: "img", "aria-label": `走勢 ${t0}～${t1}`, style: `height:${hh + 14}px;overflow:visible` });
+    svg.setAttribute("style", `height:${hh}px;width:100%;margin:0`);
+    svg.setAttribute("width", "100%"); svg.setAttribute("height", hh);
+    outer.append(svg, sv("text", { x: "0", y: hh + 10.5, class: "xtime spark-lab" }, t0), sv("text", { x: "100%", y: hh + 10.5, "text-anchor": "end", class: "xtime spark-lab" }, t1));
+    fillSpark(svg, pts, values, w, hh, color);
+    return outer;
+  }
   if (pts.length < 2) return svg;
+  fillSpark(svg, pts, values, w, hh, color);
+  return svg;
+}
+const sparkDay = (n) => new Date(n * 864e5).toISOString().slice(0, 10);     // 日線明細的日期存「1970 起第幾天」
+function fillSpark(svg, pts, values, w, hh, color) {
   const lo = Math.min(...pts.map((p) => p[1])), hi = Math.max(...pts.map((p) => p[1]));
   const n = values.length - 1 || 1;
   const X = (i) => 1 + (i / n) * (w - 4), Y = (v) => 2 + (1 - (v - lo) / (hi - lo || 1)) * (hh - 4);
   const d = pts.map((p, k) => `${k ? "L" : "M"}${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join("");
   svg.append(sv("path", { d: `${d}L${X(pts[pts.length - 1][0])},${hh}L${X(pts[0][0])},${hh}Z`, style: `fill:color-mix(in srgb, ${color} 13%, transparent)` }));
   svg.append(sv("path", { d, style: `fill:none;stroke:${color};stroke-width:1.5;vector-effect:non-scaling-stroke` }));
-  return svg;
 }
 
 /* ── KPI 磚 ── */
@@ -764,7 +778,7 @@ function kpi(sid, name) {
       h("div", { class: `k-name${(A.observe || {})[sid] ? " has-watch" : ""}`, title: s.note }, name || s.name, watchBadge(sid)),
       h("div", { class: "k-val" }, isY ? fmtNum(st.value, 2) : fmtNum(st.value), unit ? h("span", { class: "k-unit" }, unit) : null),
       h("div", { class: "k-d" }, h("span", {}, h("span", { class: "muted" }, "1月 "), d(st.c1)), h("span", {}, h("span", { class: "muted" }, "12月 "), d(st.c12))),
-      sparkline(s.values.slice(-37), { color: "var(--accent)" }),
+      sparkline(s.values.slice(-37), { color: "var(--accent)", t0: MONTHS[MONTHS.length - 37], t1: MONTHS[MONTHS.length - 1] }),
       h("div", { class: "k-asof" }, `${st.last} 月資料・${pct}`));
   }
   const D = (GFD.detail || {})[sid];
@@ -778,7 +792,8 @@ function kpi(sid, name) {
     h("div", { class: "k-d" },
       h("span", {}, h("span", { class: "muted" }, "日 "), rate ? chg(L.dayChg, 1, "bp") : chg(L.dayChg, 2, "%")),
       h("span", {}, h("span", { class: "muted" }, "12月 "), fin(yc) ? (rate ? chg(yc, 0, "bp") : chg(yc, 1, "%")) : (rate ? chg(st.c12, 0, "bp") : chg(st.c12, 1, "%")))),
-    sparkline(D && D.d ? D.d[1].slice(-120) : s.values.slice(-37), { color: "var(--accent)" }),
+    sparkline(D && D.d ? D.d[1].slice(-120) : s.values.slice(-37), Object.assign({ color: "var(--accent)" },
+      D && D.d ? { t0: sparkDay(D.d[0].slice(-120)[0]).slice(0, 7), t1: sparkDay(D.d[0][D.d[0].length - 1]) } : { t0: MONTHS[MONTHS.length - 37], t1: MONTHS[MONTHS.length - 1] })),
     h("div", { class: "k-asof" }, `${L.date.slice(5)} 收盤${L.note ? "・" + L.note : ""}・${pct}`));
 }
 function kpiRow(items) { return h("div", { class: "kpis span-12" }, items.filter(([sid]) => A.series[sid]).map(([sid, name]) => kpi(sid, name))); }
