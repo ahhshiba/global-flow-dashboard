@@ -36,12 +36,18 @@ import test_news_tab as T     # noqa: E402
 
 ROOT = T.ROOT
 
-# 每頁：(名稱, 網址 hash, 事先寫進 localStorage 的設定, [(選擇器, 至少幾張, 額外條件)])
+# 每頁：(名稱, 網址 hash, 事先寫進 localStorage 的設定, [(選擇器, 至少幾張, 額外條件)][, ②½ 要選的那一段])
 # 額外條件 rows＝這張 SVG 裡至少要有幾排不同高度的標籤（一張 SVG 裡疊好幾列的小倍數）
 LC = "svg.line-chart"
 PAGES = [
     ("overview", "overview", {}, [(LC, 1, {}), ("svg.spark-t", 4, {})]),
     ("long", "long", {}, [("svg.lng-svg", 8, {}), ("svg.lng-zm-svg", 11, {})]),     # 2026-12-10：②½ 一段展開的 11 張小圖（預設第 1 名，每個標的都有資料）
+    # 2026-12-12：②½ 換別段再量一次（驗收抓到 2018、1997 的橫軸頭尾標籤被往內移後蓋住鄰居）；第 5 欄＝載入後在 ②½ 選單選這一段
+    ("long:2018", "long", {}, [("svg.lng-zm-svg", 11, {})], "ep2018-12"),
+    ("long:1997", "long", {}, [("svg.lng-zm-svg", 10, {})], "ep1997-11"),      # 外資 2004-04 才有月資料，這段沒有圖
+    ("long:2000", "long", {}, [("svg.lng-zm-svg", 10, {})], "ep2002-10"),
+    ("long:2026", "long", {}, [("svg.lng-zm-svg", 11, {})], "ep2026-11"),      # 進行中：谷底就是最後一個月
+    ("long:1990", "long", {}, [("svg.lng-zm-svg", 10, {})], "ep1990-09"),      # 高點在月份軸第一個月
     ("cot", "cot", {}, [("svg.cot-mp", 4, {}), ("svg.cot-year-chart", 1, {}), ("svg.cot-seg-chart", 16, {}), ("svg.hf-chart", 12, {})]),
     ("profiles", "profiles", {}, [("svg.five-svg", 4, {}), ("svg.prof-lines", 2, {}), ("svg.prof-mini", 5, {})]),
     ("profiles:bridgewater", "profiles", {"prof:inst": "bridgewater"}, [("svg.five-svg", 4, {}), ("svg.prof-lines", 1, {}), ("svg.np-chart", 1, {})]),
@@ -154,7 +160,24 @@ PROBE = r"""<script>
     if (ds.length && round < 6) setTimeout(function () { stable(function () { openAll(round + 1); }); }, 250);
     else setTimeout(function () { stable(finish); }, 400);
   }
-  window.addEventListener("load", function () { setTimeout(function () { stable(function () { openAll(0); }); }, 300); });
+  // 有指定 ②½ 那一段時：等選單出現、選那一段，再等畫完
+  function act(cb) {
+    if (!CFG.zm) return cb();
+    var t0 = Date.now();
+    (function w() {
+      var sl = document.querySelector("#lng-zoom .lng-zm-sel");
+      if (!sl || !sl.querySelector('option[value="' + CFG.zm + '"]')) { if (Date.now() - t0 > 20000) { errs.push("找不到 ②½ 選單的 " + CFG.zm); return cb(); } return setTimeout(w, 150); }
+      sl.value = CFG.zm; sl.dispatchEvent(new Event("change", { bubbles: true }));
+      var t1 = Date.now();
+      (function w2() {
+        var ld = document.querySelector("#lng-zoom .lng-zm-lead");
+        if (ld && ld.getAttribute("data-id") === CFG.zm) return stable(cb);
+        if (Date.now() - t1 > 15000) { errs.push("②½ 沒有換到 " + CFG.zm); return cb(); }
+        setTimeout(w2, 100);
+      })();
+    })();
+  }
+  window.addEventListener("load", function () { setTimeout(function () { stable(function () { act(function () { openAll(0); }); }); }, 300); });
 })();
 </script>
 """
@@ -255,7 +278,7 @@ def judge_svg(s, rows=0):
 
 
 def judge(res, page):
-    name, _, _, sels = page
+    name, _, _, sels = page[:4]
     fails = []
     if res["errs"]:
         fails.append(f"JS 錯誤：{res['errs'][:3]}")
@@ -327,8 +350,8 @@ def main():
         src_local, src_pub = local.read_text(encoding="utf-8"), pub.read_text(encoding="utf-8")
         jobs = []
         for k, page in enumerate(pages):
-            name, hsh, pre, sels = page
-            cfg = json.dumps({"hash": hsh, "pre": pre, "sels": [q for q, _, _ in sels], "re": TIME_RE}, ensure_ascii=False)
+            name, hsh, pre, sels = page[:4]
+            cfg = json.dumps({"hash": hsh, "pre": pre, "sels": [q for q, _, _ in sels], "re": TIME_RE, "zm": page[4] if len(page) > 4 else None}, ensure_ascii=False)
             for mode in modes:
                 for theme in themes:
                     probe = PROBE.replace("__CFG__", cfg)

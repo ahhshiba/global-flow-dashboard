@@ -13,9 +13,11 @@
      表頭的行數：不依名次排時第一格「GDP 名次」最多折兩行，其餘每一格一行；表頭的字不互相疊、不超出表頭；
      三種排法的右邊兩格表頭與每一列的欄位位置相同（放寬的只有表頭第一欄，沒有擠到別的欄）；整頁不橫捲；
   5b. 債市（2026-12-10 會議 T3／T4）：圖上方常駐灰字、標題列「殖利率（%）— 線往上＝債券價格跌」、「看價格方向」把縱軸上下顛倒並記住；
-     小卡「更多」的同期變動有美國 2 年、殖利率寫「殖利率升／降 x 個百分點（債券價格跌／漲）」；①③ 提示列「只看這一段」一鍵縮放；
+     小卡「更多」的同期變動有美國 2 年、殖利率寫「升／降 x 個百分點（債券價格跌／漲）」（名稱已有「殖利率」不再重複）；①③ 提示列「只看這一段」一鍵縮放；
   5c. ②½ 一段展開（T5）：在 ② 與 ③ 之間；預設第 1 名、和 ② 雙向同步；11 張小圖的一句、沒有資料的說明、折線點數／長條根數、高點低點標示、時間標籤；
-     最上面一句（漲最多、跌最多、殖利率）由這支測試自己從 site.json 算；1990 年以前的段每張都寫沒有資料；
+     ② 有日線同期變動的標的，那一句的數字必須和 ② 的同期變動（台灣加權＝小卡「台股同期」）是同一個數字（check_zm_daily，期望值照 ② 的寫法組）；
+     其他標的用月資料、標明是月底或月平均；兩種算法的灰字常駐；最上面一句（漲最多、跌最多、殖利率）用同一批數字；
+     1990 年以前的段只寫一句、不擺空框；小圖的字不互相蓋住、不超出圖（zmGeo）；另兩格把 25 段逐段展開全部檢查（CFG.zmAll）；
   6. 互動：點一列展開小卡（6 個數字、最多 3 個事件、「更多」預設關），八張圖的那條直帶變成被選的顏色；「在時間軸上看」把八張圖切到高點前 1 年～谷底後 2 年；
      滑鼠移到一張圖：八張圖同一個月出現直線、左上角的數字一起換成那個月的值，移開回到最新；鍵盤左右鍵也會動；
      點 ③ 圖上的直帶、點名次圓圈＝選那一段；加線（打開一條、記在瀏覽器、再關掉）；小卡「更多」裡的段內事件與事件虛線；其他事件表與「在時間軸上看」；
@@ -212,16 +214,28 @@ PROBE = r"""<script>
   }
   function evd() { return $("#tab-long .lng-evd"); }
   // ②½ 一段展開
+  // 一張小圖的字有沒有互相蓋住／超出圖：橫軸時間標籤兩兩之間、高點低點的字和縱軸數字之間、字要在 svg 裡面
+  function zmGeo(svg) {
+    var sb = svg.getBoundingClientRect(), bx = function (e) { var b = e.getBoundingClientRect(); return { l: b.left, r: b.right, t: b.top, b: b.bottom, s: txt(e) }; };
+    var hit = function (p, q, pad) { return p.l < q.r + pad && q.l < p.r + pad && p.t < q.b && q.t < p.b; };
+    var xs = $$("text.xtime", svg).map(bx), mk = $$("text.lng-zm-mt", svg).map(bx), tk = $$("text.lng-zm-tk", svg).map(bx), g = { xOver: [], mkOver: [], out: [] };
+    for (var i = 1; i < xs.length; i++) if (hit(xs[i - 1], xs[i], 3)) g.xOver.push(xs[i - 1].s + "|" + xs[i].s);
+    mk.forEach(function (m) { tk.forEach(function (k) { if (hit(m, k, 0)) g.mkOver.push(m.s + "|" + k.s); }); mk.forEach(function (m2) { if (m2 !== m && m.s < m2.s && hit(m, m2, 0)) g.mkOver.push(m.s + "|" + m2.s); }); });
+    xs.concat(mk, tk).forEach(function (e) { if (e.l < sb.left - 0.5 || e.r > sb.right + 0.5 || e.t < sb.top - 0.5) g.out.push(e.s); });
+    return g;
+  }
   function zm() {
     var c = document.getElementById("lng-zoom");
     if (!c) return null;
     var ld = $(".lng-zm-lead", c);
     return { h: txt($(".card-h h3", c)), sel: ($(".lng-zm-sel", c) || {}).value, opts: $$(".lng-zm-sel option", c).map(function (o) { return o.value; }),
-      sum: txt($(".lng-zm-sum", c)), leadId: ld ? ld.getAttribute("data-id") : null, why: txt($(".lng-zm-why", c)), go: !!$(".lng-zm-go", c),
+      sum: txt($(".lng-zm-sum", c)), leadId: ld ? ld.getAttribute("data-id") : null, why: txt($(".lng-zm-why", c)), how: txt($(".lng-zm-how", c)), go: !!$(".lng-zm-go", c),
+      none: txt($(".lng-zm-none", c)), perWrap: (function () { var e = $(".lng-zm-per", c); if (!e) return null; var r = e.getClientRects(); return r.length; })(),
       afterEvents: !!c.previousElementSibling && c.previousElementSibling.id === "lng-events", beforeTw: !!c.nextElementSibling && c.nextElementSibling.id === "lng-tw",
       cells: $$(".lng-zm-c", c).map(function (x) {
         var svg = $("svg.lng-zm-svg", x), pa = svg ? $("path.lng-zm-line", svg) : null;
-        return { t: x.getAttribute("data-t"), h: txt($(".lng-zm-h", x)), s: txt($(".lng-zm-s", x)), v: txt($(".lng-zm-v", x)), empty: !!$(".lng-zm-empty", x), svg: !!svg,
+        return { t: x.getAttribute("data-t"), h: txt($(".lng-zm-h", x)), s: txt($(".lng-zm-s", x)), ss: $$(".lng-zm-s", x).map(txt), v: txt($(".lng-zm-v", x)),
+          vh: ($(".lng-zm-v", x) || { getAttribute: function () { return null; } }).getAttribute("data-how"), empty: !!$(".lng-zm-empty", x), svg: !!svg, geo: svg ? zmGeo(svg) : null,
           yrs: svg ? $$("text.xtime", svg).map(txt) : [], marks: svg ? $$("text.lng-zm-mt", svg).map(txt) : [], nMark: svg ? $$("line.lng-zm-mark", svg).length : 0,
           pts: pa ? parseLine(pa.getAttribute("d") || "").length : null, bars: svg ? $$("path.lng-zm-bars", svg).map(function (b) { return parseBars(b.getAttribute("d") || "").length; }) : [] };
       }) };
@@ -559,6 +573,16 @@ PROBE = r"""<script>
       dirBond: $$('.lng-panel[data-panel="bond"] text.lng-dir', plot("markets")).map(txt) };
     next();
   }];
+  if (CFG.zmAll) steps = [function (next) {   // ②½ 每一段都展開一次（選單逐段換）：每一段的數字與小圖排版
+    var sl = $("#lng-zoom .lng-zm-sel"), ids = sl ? $$("option", sl).map(function (o) { return o.value; }) : [], k = 0;
+    out.zmAll = {};
+    (function one() {
+      if (k >= ids.length) return next();
+      var id = ids[k++];
+      sl.value = id; sl.dispatchEvent(new Event("change", { bubbles: true }));
+      waitFor("zm-" + id, function () { var z = zm(); return z && z.leadId === id; }, function () { out.zmAll[id] = zm(); one(); });
+    })();
+  }];
   if (CFG.sched) steps = [steps[0]];
   var finished = false;
   function finish() {
@@ -723,33 +747,68 @@ def move_want(m, v):
     if not fin(v):
         return "—"
     if m["unit"] == "bp":
-        return yield_txt(v / 100)
+        return yield_txt(v / 100)[len("殖利率"):]   # 名稱已經是「…殖利率」，不再重複（2026-12-12）
     return ("▲ " if v > 0 else "▼ " if v < 0 else "") + f"{sg(v, 2)}%"
 
 
 # ── ②½ 一段展開（和 lngZmTarget／lngZmLead 同一套規則；期望值由這支測試自己從 site.json 算） ──
-ZM_SRC = {"spx": ("equity", "spx", "pct", None), "twii": ("equity", "twii", "pct", None), "us2y": ("bond", "us2y", "yield", None), "us10y": ("bond", "us10y", "yield", None),
-          "dxy": ("fx", "dxy", "pct", ("美元走強", "美元走弱")), "usdtwd": ("fx", "usdtwd", "pct", ("新台幣貶", "新台幣升")), "brent": ("commodity", "brent", "pct", None),
-          "gold": ("commodity", "gold", "pct", None), "copper": ("commodity", "copper", "pct", None), "foreign": ("tw", "foreign", "flow", None), "margin": ("tw", "margin", "pct", None)}
+# (群組, 序列, 種類, 方向用語, ② 同期變動的鍵／"tw"＝② 的「台股同期」, 標題)
+ZM_SRC = {"spx": ("equity", "spx", "pct", None, "spx", None), "twii": ("equity", "twii", "pct", None, "tw", None),
+          "us2y": ("bond", "us2y", "yield", None, "us2y", None), "us10y": ("bond", "us10y", "yield", None, "tnx", None),
+          "dxy": ("fx", "dxy", "pct", ("美元走強", "美元走弱"), "dxy", None), "usdtwd": ("fx", "usdtwd", "pct", ("新台幣貶", "新台幣升"), None, None),
+          "brent": ("commodity", "brent", "pct", None, "oil", "原油"), "gold": ("commodity", "gold", "pct", None, "gold", None),
+          "copper": ("commodity", "copper", "pct", None, None, None), "foreign": ("tw", "foreign", "flow", None, None, None), "margin": ("tw", "margin", "pct", None, None, None)}
+ZM_DNAME = {"brent": "原油（WTI）"}   # ② 的原油是 WTI、圖是布蘭特：用日線數字時名稱要寫 WTI
+ZM_DAILY = "高點日→谷底日（日線）"
+ZM_MEND = "高點前一個月底→谷底那個月底（月資料）"
+ZM_MAVG = "高點前一個月→谷底那個月（月平均）"
+ZM_FLOW = "高點那個月～谷底那個月合計（月資料）"
+ZM_HOW = ("怎麼算：② 有日線同期變動的標的（S&P 500、台灣加權、美國 2 年與 10 年殖利率、美元指數、原油 WTI、黃金）用 ② 的同一個數字＝高點日→谷底日的收盤；"
+          "其他標的（美元兌新台幣、銅、外資、融資）只有月資料：月底資料用高點前一個月底→谷底那個月底，月平均資料用高點前一個月→谷底那個月。小圖一律畫月資料。")
+
+
+def zm_daily(p, tid):
+    """② 的日線同期變動（沒有就 None）：殖利率回百分點。"""
+    key = ZM_SRC[tid][4]
+    if key == "tw":
+        tw = p.get("tw") or {}
+        v = tw.get("chg_pct") if tw.get("ok") else None
+    elif key:
+        v = (p.get("moves") or {}).get(key)
+    else:
+        v = None
+    if not fin(v):
+        return None
+    return v / 100 if ZM_SRC[tid][2] == "yield" else v
 
 
 def zm_want(site, p):
-    """一段的 11 張小圖：[{id, name, has, first, txt, chg, kind, dir, i0, i1}]，順序＝ZM_IDS。"""
+    """一段的 11 張小圖：[{id, name, head, has, first, txt, chg, how, kind, dir, sname, i0, i1, note, why}]，順序＝ZM_IDS。"""
     months = site["months"]
     n = len(months)
     y0, m0 = int(site["start"][:4]), int(site["start"][5:7])
     mi = lambda ym: (int(ym[:4]) - y0) * 12 + int(ym[5:7]) - m0   # noqa: E731
     pk, tr = mi(p["peak_date"][:7]), mi(p["trough_date"][:7])
     i0, i1 = max(0, pk - ZM_PRE), min(n - 1, tr + ZM_POST)
+    a, b = pk - 1, tr
     has = lambda s_: any(fin(s_["values"][i]) for i in range(i0, i1 + 1))   # noqa: E731
+
+    def monthly(kind, s_):
+        v = s_["values"]
+        va = v[a] if 0 <= a < n else None
+        vb = v[b] if 0 <= b < n else None
+        if not fin(va) or not fin(vb) or (kind != "yield" and not va > 0):
+            return None
+        return vb - va if kind == "yield" else (vb / va - 1) * 100
     out = []
     for tid in ZM_IDS:
-        grp, sid, kind, dirs = ZM_SRC[tid]
+        grp, sid, kind, dirs, _, head = ZM_SRC[tid]
+        row = None
         if grp == "tw":
             row = next(r for r in site["tw"]["rows"] if r["id"] == sid)
             if sid == "margin":
                 cand = [x for x in (next((s_ for s_ in row["series"] if s_["id"] == k), None) for k in ("margin_twse", "margin_cbc")) if x]
-                s_ = cand[0] if has(cand[0]) or len(cand) < 2 else cand[1]
+                s_ = next((x for x in cand if monthly(kind, x) is not None), None) or next((x for x in cand if has(x)), None) or cand[0]
             else:
                 s_ = row["series"][0]
         else:
@@ -757,48 +816,56 @@ def zm_want(site, p):
         name = f"{s_['name']}殖利率" if kind == "yield" else f"融資餘額（{re.sub(r'（[^）]*）$', '', s_['name'])}）" if tid == "margin" else "外資買賣超" if tid == "foreign" else s_["name"]
         first = s_["first"][:4] if s_["first"].endswith("-01") else s_["first"]
         v = s_["values"]
-        a, b = pk - 1, tr
-        va = v[a] if 0 <= a < n else None
-        vb = v[b] if 0 <= b < n else None
-        o = dict(id=tid, name=name, has=has(s_), first=first, kind=kind, txt=None, chg=None, dir=None, i0=i0, i1=i1)
+        o = dict(id=tid, name=name, head=head or name, has=has(s_), first=first, kind=kind, txt=None, chg=None, how=None, dir=None, sname=None, i0=i0, i1=i1, note=None, why=None,
+                 series=s_["id"])
         if kind == "flow":
             ok = pk >= 0 and tr < n and all(fin(v[i]) for i in range(pk, tr + 1))
             if ok:
-                tot = 0
-                for i in range(pk, tr + 1):
-                    tot += v[i]
-                o["chg"] = tot
-                o["txt"] = f"高點那個月～谷底那個月：外資合計{'買超' if tot >= 0 else '賣超'} {twd(abs(tot))}"
-        elif fin(va) and fin(vb) and (kind == "yield" or va > 0):
-            o["chg"] = vb - va if kind == "yield" else (vb / va - 1) * 100
+                o["chg"] = sum(v[i] for i in range(pk, tr + 1))
+                o["how"] = "m"
+                o["txt"] = f"{ZM_FLOW}：外資{'買超' if o['chg'] >= 0 else '賣超'} {twd(abs(o['chg']))}"
+            ann = row.get("annual") or []
+            ya, yb = int(months[i0][:4]), int(months[i1][:4])
+            if not ok and any(ya <= x["y"] <= yb for x in ann):
+                o["note"] = (f"這段期間{'沒有完整的' if o['has'] else '沒有'}月資料（月資料從 {s_['first']} 起）；{ann[0]['y']}～{ann[-1]['y']} 年只有年度推估，"
+                             "在下面 ③ 外資那張圖（淡色寬條，滑過看數字）。")
+            out.append(o)
+            continue
+        dv = zm_daily(p, tid)
+        if dv is not None:
+            o.update(how="d", chg=dv, lab=ZM_DAILY, sname=ZM_DNAME.get(tid, name))
+        else:
+            c = monthly(kind, s_)
+            if c is not None:
+                o.update(how="m", chg=c, lab=ZM_MAVG if s_["basis"] == "月均" else ZM_MEND, sname=name)
+        if o["how"]:
+            d = 2 if o["how"] == "d" else 1
             if kind == "yield":
-                o["txt"] = f"高點→低點：{name}{yield_txt(o['chg'])[len('殖利率'):]}"
+                o["txt"] = f"{o['lab']}：{o['sname']}{yield_txt(o['chg'])[len('殖利率'):]}"
             else:
-                o["dir"] = dirs[0 if o["chg"] > 0 else 1] if dirs and _rnd(o["chg"], 1) != 0 else None
-                o["txt"] = f"高點→低點：{name} {sg(o['chg'], 1)}%" + (f"（{o['dir']}）" if o["dir"] else "")
+                o["dir"] = dirs[0 if o["chg"] > 0 else 1] if dirs and _rnd(abs(o["chg"]), d) != 0 else None
+                o["txt"] = f"{o['lab']}：{o['sname']} {sg(o['chg'], d)}%" + (f"（{o['dir']}）" if o["dir"] else "")
+        else:
+            o["why"] = f"這一段的變化算不出來：高點前一個月早於月資料的第一個月（{site['start']}）" if a < 0 else f"這一段的變化算不出來（資料從 {first} 起）"
         out.append(o)
     return out
 
 
 def zm_lead(site, p, items):
-    months = site["months"]
-    n = len(months)
-    y0, m0 = int(site["start"][:4]), int(site["start"][5:7])
-    pk = (int(p["peak_date"][:4]) - y0) * 12 + int(p["peak_date"][5:7]) - m0
-    tr = (int(p["trough_date"][:4]) - y0) * 12 + int(p["trough_date"][5:7]) - m0
-    if pk < 1 or tr >= n:
-        return f"這一段的高點在 {p['peak_date']}，時間軸的月資料從 {site['start']} 起，畫不出這一段。"
+    """最上面那句：數字就是各圖那一句的數字（日線兩位小數、月資料一位）。"""
+    dd = lambda o: 2 if o["how"] == "d" else 1   # noqa: E731
     pc = [o for o in items if o["kind"] == "pct" and o["chg"] is not None]
-    one = lambda o: f"{o['name']} {sg(o['chg'], 1)}%" + (f"（{o['dir']}）" if o["dir"] else "")   # noqa: E731
-    up = sorted([o for o in pc if _rnd(o["chg"], 1) != 0 and o["chg"] > 0], key=lambda o: -o["chg"])[:3]
-    dn = sorted([o for o in pc if _rnd(o["chg"], 1) != 0 and o["chg"] < 0], key=lambda o: o["chg"])[:3]
-    parts = [f"漲最多的是 {'、'.join(map(one, up))}" if up else "沒有一個上漲", f"跌最多的是 {'、'.join(map(one, dn))}" if dn else "沒有一個下跌"]
-    out = f"高點前一個月 {months[pk - 1]} → 谷底那個月 {months[tr]}：{'；'.join(parts)}。"
     yl = [o for o in items if o["kind"] == "yield" and o["chg"] is not None]
+    if not pc and not yl:
+        return "這一段算不出任何一個標的的變化。"
+    one = lambda o: f"{o['sname']} {sg(o['chg'], dd(o))}%" + (f"（{o['dir']}）" if o["dir"] else "")   # noqa: E731
+    up = sorted([o for o in pc if o["chg"] > 0 and _rnd(o["chg"], dd(o)) != 0], key=lambda o: -o["chg"])[:3]
+    dn = sorted([o for o in pc if o["chg"] < 0 and _rnd(o["chg"], dd(o)) != 0], key=lambda o: o["chg"])[:3]
+    parts = [f"漲最多的是 {'、'.join(map(one, up))}" if up else "沒有一個上漲", f"跌最多的是 {'、'.join(map(one, dn))}" if dn else "沒有一個下跌"]
+    out = f"高點→谷底：{'；'.join(parts)}。"
     if yl:
-        out += "殖利率：" + "；".join(f"{re.sub('殖利率$', '', o['name'])}{yield_txt(o['chg'])}" for o in yl) + "。"
+        out += "殖利率：" + "；".join(f"{re.sub('殖利率$', '', o['sname'])}{yield_txt(o['chg'])}" for o in yl) + "。"
     return out
-
 
 # ── 八張小圖畫什麼（和 lngMarketPanels／lngTwPanels 同一套規則） ──
 def build_panels(site):
@@ -1286,13 +1353,14 @@ def xcheck_want(x):
 ZM_TITLE = "這一段下跌期間，股、債、匯、商品和台股各自怎麼動？"
 
 
-def check_zm(f, tag, z, exp, pid):
+def check_zm(f, tag, z, exp, pid, items=None, lead=None, geo=True):
     """②½：位置（② 與 ③ 之間）、選單（名次順序）、結論一句、11 張小圖（各自一句、沒有資料的寫從哪一年起、有資料的畫線＋高點低點＋時間）。"""
     if not z:
         f.append(f"{tag}：找不到「{ZM_TITLE}」那張卡")
         return
     p = exp["eps"][pid]
-    items, lead = exp["zm"][pid]
+    if items is None:
+        items, lead = exp["zm"][pid]
     if z.get("h") != ZM_TITLE or not z.get("afterEvents") or not z.get("beforeTw"):
         f.append(f"{tag}：標題 {z.get('h')!r}、要放在 ② 下面、③ 上面（{z.get('afterEvents')}／{z.get('beforeTw')}）")
     if z.get("sel") != pid or z.get("leadId") != pid:
@@ -1303,32 +1371,50 @@ def check_zm(f, tag, z, exp, pid):
         f.append(f"{tag}：最上面的結論 {z.get('sum')!r} ≠ {lead!r}")
     if z.get("why") != "這裡只列各自漲跌多少，不代表彼此有因果關係。殖利率往上＝債券價格跌；美元兌新台幣數字變大＝新台幣貶值。":
         f.append(f"{tag}：要常駐一句「不代表因果」與方向說明：{z.get('why')!r}")
+    if z.get("how") != ZM_HOW:
+        f.append(f"{tag}：要常駐一句灰字說明兩種算法：{z.get('how')!r}")
+    if z.get("perWrap") not in (None, 1):
+        f.append(f"{tag}：「高點 … → 谷底 …」日期被折到兩行（{z.get('perWrap')} 段）")
     if bool(z.get("go")) != exp["on_axis"](p["peak_date"]):
         f.append(f"{tag}：「在 ① ③ 的時間軸上看這一段」鈕應{'有' if exp['on_axis'](p['peak_date']) else '沒有'}")
     cells = z.get("cells") or []
+    if not any(o["has"] for o in items):
+        want = f"這一段（{p['peak_date'][:7]}～{p['trough_date'][:7]}）在月資料開始（{exp['site']['start']}）之前，小圖畫不出來；上面那句是 ② 的日線數字。"
+        if cells or z.get("none") != want:
+            f.append(f"{tag}：整段在月資料之前要只寫一句、不擺空框：{z.get('none')!r}、框 {len(cells)} 個")
+        return
+    if z.get("none"):
+        f.append(f"{tag}：有資料的段不該出現「畫不出來」那句：{z.get('none')!r}")
     if [c["t"] for c in cells] != list(ZM_IDS):
         f.append(f"{tag}：小圖要依序是 {list(ZM_IDS)}：{[c['t'] for c in cells]}")
         return
     bad = []
     for c, o in zip(cells, items):
-        if not (c["h"] or "").startswith(o["name"]):
-            bad.append((o["id"], "名稱", c["h"], o["name"]))
+        if not (c["h"] or "").startswith(o["head"]):
+            bad.append((o["id"], "名稱", c["h"], o["head"]))
+        if o["txt"] and (c["v"] != o["txt"] or c["vh"] != o["how"]):
+            bad.append((o["id"], "一句", c["v"], o["txt"], c["vh"]))
         if not o["has"]:
-            if not c["empty"] or c["svg"] or c["s"] != f"這段期間沒有資料（資料從 {o['first']} 起）":
-                bad.append((o["id"], "沒有資料", c["s"], c["svg"]))
+            want = o["note"] or f"這段期間沒有月資料可畫（月資料從 {o['first']} 起）"
+            if not c["empty"] or c["svg"] or (c.get("ss") or [""])[-1] != want:
+                bad.append((o["id"], "沒有資料", c.get("ss"), c["svg"]))
             continue
         if not c["svg"] or c["empty"]:
             bad.append((o["id"], "有資料要畫圖", c["svg"]))
             continue
-        if o["txt"] and c["v"] != o["txt"]:
-            bad.append((o["id"], "一句", c["v"], o["txt"]))
-        if not o["txt"] and not (c["s"] or "").startswith("高點→低點：算不出來"):
-            bad.append((o["id"], "算不出來", c["s"]))
+        if not o["txt"] and not (c["s"] or "").startswith(o["note"] or o["why"]):
+            bad.append((o["id"], "算不出來", c["s"], o["note"] or o["why"]))
         if len(c["yrs"]) < 2:
             bad.append((o["id"], "橫軸時間", c["yrs"]))
-        if c["marks"] != ["高點", "低點"] or c["nMark"] != 2:
-            bad.append((o["id"], "高點低點標示", c["marks"], c["nMark"]))
-        n_fin = sum(1 for i in range(o["i0"], o["i1"] + 1) if fin(zm_values(exp["site"], o["id"], p)[i]))
+        in_win = lambda d_: o["i0"] <= exp["t_of"](d_) <= o["i1"] + 1   # noqa: E731
+        wm = [x for x, d_ in (("高點", p["peak_date"]), ("低點", p["trough_date"])) if in_win(d_)]
+        if c["marks"] != wm or c["nMark"] != len(wm):
+            bad.append((o["id"], "高點低點標示", c["marks"], c["nMark"], wm))
+        g = c.get("geo") or {}
+        if geo and (g.get("xOver") or g.get("mkOver") or g.get("out")):
+            bad.append((o["id"], "字互相蓋住或超出圖", g))
+        vals = zm_values(exp["site"], o["id"], p)
+        n_fin = sum(1 for i in range(o["i0"], o["i1"] + 1) if fin(vals[i]))
         if o["kind"] == "flow":
             if sum(c["bars"]) != n_fin:
                 bad.append((o["id"], "長條根數", c["bars"], n_fin))
@@ -1338,16 +1424,50 @@ def check_zm(f, tag, z, exp, pid):
         f.append(f"{tag}：小圖不對（{len(bad)} 張，例：{bad[:3]}）")
 
 
+def check_zm_daily(f, tag, z, p):
+    """② 有日線同期變動的標的：②½ 那一句的數字必須和 ② 的「同期變動」那一格（以及小卡的「台股同期」）是同一個數字、同樣寫法。
+    期望值直接從 ② 的欄位（events.moves、tw.chg_pct）照 ② 的寫法組出來，不經過 zm_want。"""
+    if not z:
+        return
+    cells = {c["t"]: c for c in z.get("cells") or []}
+    mv, tw = p.get("moves") or {}, p.get("tw") or {}
+    bad = []
+    for tid, key in (("spx", "spx"), ("us2y", "us2y"), ("us10y", "tnx"), ("dxy", "dxy"), ("brent", "oil"), ("gold", "gold"), ("twii", None)):
+        v = (tw.get("chg_pct") if tw.get("ok") else None) if key is None else mv.get(key)
+        if not fin(v):
+            continue
+        if key in ("us2y", "tnx"):
+            want = move_want(dict(unit="bp"), v)
+        elif key is None:
+            want = f"{sg(v, 2)}%"   # 小卡「台股同期」那格
+        else:
+            want = re.sub(r"^[▲▼] ", "", move_want(dict(unit="%"), v))
+        got = (cells.get(tid) or {}).get("v") if cells else None
+        in_sum = want in (z.get("sum") or "") if tid not in ("us2y", "us10y") else (want in (z.get("sum") or ""))
+        if cells and (not got or not got.startswith(ZM_DAILY) or want not in got):
+            bad.append((tid, "那一句", got, want))
+        if tid in ("us2y", "us10y") and want not in (z.get("sum") or ""):
+            bad.append((tid, "結論", want))
+        if not in_sum and tid not in ("us2y", "us10y"):
+            # 結論只列漲跌最多的前三個；被列出來的那一個要和 ② 同一個數字
+            nm = {"spx": "S&P 500", "twii": "台灣加權", "dxy": "美元指數", "brent": "原油（WTI）", "gold": "黃金"}[tid]
+            m_ = re.search(re.escape(nm) + r" ([+−±][0-9.,]+%)", z.get("sum") or "")
+            if m_ and m_.group(1) != want:
+                bad.append((tid, "結論", m_.group(1), want))
+    if bad:
+        f.append(f"{tag}：和 ② 的日線同期變動不是同一個數字（{len(bad)} 處，例：{bad[:3]}）")
+
+
 def zm_values(site, tid, p):
-    """②½ 那張小圖畫的序列（融資：證交所上市那條這段期間沒有資料時改用央行那條）。"""
-    grp, sid, _, _ = ZM_SRC[tid]
+    """②½ 那張小圖畫的序列（融資：證交所上市那條算不出這一段的變化時改用央行那條）。"""
+    grp, sid = ZM_SRC[tid][:2]
     if grp != "tw":
         return next(x for x in next(m for m in site["markets"] if m["id"] == grp)["series"] if x["id"] == sid)["values"]
     row = next(r for r in site["tw"]["rows"] if r["id"] == sid)
     if sid != "margin":
         return row["series"][0]["values"]
     it = next(o for o in zm_want(site, p) if o["id"] == "margin")
-    return next(s_ for s_ in row["series"] if f"融資餘額（{re.sub(r'（[^）]*）$', '', s_['name'])}）" == it["name"])["values"]
+    return next(s_ for s_ in row["series"] if s_["id"] == it["series"])["values"]
 
 
 def check_hover(f, res, exp, cfg):
@@ -1573,6 +1693,7 @@ def judge(res, exp, cfg, width):
         f.append(f"縮放後提示列要變「回到原本的期間」：{res.get('zoomBack')}")
     # ②½ 一段展開
     check_zm(f, "②½（預設＝第 1 名）", res.get("zm0"), exp, cfg["zmDef"])
+    check_zm_daily(f, "②½（預設＝第 1 名）", res.get("zm0"), exp["eps"][cfg["zmDef"]])
     check_zm(f, f"②½（② 選了 {sel['id']}）", res.get("zmSel"), exp, sel["id"])
     zp = res.get("zmPick") or {}
     if zp.get("card") != cfg["zmPick"] or zp.get("rowOn") != [cfg["zmPick"]]:
@@ -1956,6 +2077,25 @@ def main():
         for w, sc in sched_cases.items():
             jobs.append(cell(f"long http {w}px light 排程（今天＝{sc['today']}、第 {sc['week']} 週）", "http", "light", w, "sched",
                              mkprobe(dict(sc_cfg, sched=True), freeze=freeze_js(sc["date"])), "sched", lambda r, w_, sc=sc: judge_sched(r, sc_exp, sc)))
+        # ②½ 每一段都展開一次：每一段的數字都要和 ② 的日線同期變動相同、小圖的字不互相蓋住（2026-12-12 驗收退件後加）
+        def jz(r, w_):
+            f_ = []
+            if r.get("errs"):
+                f_.append(f"JS 錯誤：{r['errs'][:3]}")
+            if r.get("timeouts") or r.get("notReady") is not None or r.get("cut") is not None:
+                f_.append(f"沒有跑完：{r.get('notReady')!r}、{r.get('timeouts')}、cut={r.get('cut')}")
+            za = r.get("zmAll") or {}
+            ids = exp["ev"]["orders"][exp["rank_by"]]
+            if sorted(za) != sorted(ids):
+                f_.append(f"②½ 每一段展開：只跑到 {len(za)}／{len(ids)} 段")
+            for pid in ids:
+                if pid in za:
+                    it = zm_want(exp["site"], exp["eps"][pid])
+                    check_zm(f_, f"②½（{pid}）", za[pid], exp, pid, it, zm_lead(exp["site"], exp["eps"][pid], it))
+                    check_zm_daily(f_, f"②½（{pid}）", za[pid], exp["eps"][pid])
+            return f_
+        for w, theme in ((1280, "dark"), (390, "light")):
+            jobs.append(cell(f"long http {w}px {theme} ②½ 每一段展開", "http", theme, w, None, mkprobe(dict(cfg, zmAll=True)), "zmall", jz))
         for w in T.WIDTHS:
             jobs.append(cell(f"long http {w}px light 固定樣本", "http", "light", w, "fixture", mkprobe(fx_cfg), "fixture", lambda r, w_: judge(r, fx_exp, fx_cfg, w_)))
         jobs.append(cell("long http 1280px light 欄位值互不相同的資料", "http", "light", 1280, "decoupled", mkprobe(dc_cfg), "decoupled", lambda r, w_: judge(r, dc_exp, dc_cfg, w_)))

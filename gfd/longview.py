@@ -3502,6 +3502,13 @@ def _selftest_ust(tmp, chk):
         f"匯入：合格的年檔複製成正式快取、記下雜湊；筆數不夠的不匯入；檔名不是 yYYYY.csv 的不理（{n}，{sk}）")
     n, sk = import_ust_seed(c2, log=lambda *a: None, now=now)
     chk(lambda: n == 0 and sorted(f for f, w in sk if w == "已經匯入過") == ["y1990.csv", "y1991.csv"], "匯入：再跑一次不重寫")
+    # 種子檔比既有的正式快取舊、短（最後一天較早）：不能蓋掉（2026-12-12 驗收：拿掉「和舊快取比」這一步的突變原本測不到）
+    full = ust_path(c2, 1990).read_bytes()
+    days90 = [d for d in _bdays("1990-01-02", 262) if d[:4] == "1990"]
+    (c2 / UST_SEED / "y1990.csv").write_bytes(_ust_body([(d, 7.0, 8.0) for d in days90[:-20]]))
+    n, sk = import_ust_seed(c2, log=lambda *a: None, now=now)
+    chk(lambda: n == 0 and ust_path(c2, 1990).read_bytes() == full and any(f == "y1990.csv" and "比舊快取短" in w for f, w in sk),
+        f"匯入：種子檔比既有的快取短（最後一天較早）就不匯入、原本的快取一個位元組都不變（{n}，{sk}）")
 
     # ── 讀檔的提醒、太久沒更新 ──
     _u, w = load_ust(c2, dt.date(1993, 5, 1))
