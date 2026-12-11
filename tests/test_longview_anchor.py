@@ -11,7 +11,8 @@
 這裡的寫法刻意和 gfd/longview.py 不同（例：用工作清單代替遞迴找巢狀的段），只共用文件上寫明的規則：
   全球指數＝1988 年最後一個兩條線都有收盤的日子（含）以前用 MSCI World × k、之後用 MSCI ACWI（k＝接軌日 ACWI 收盤 ÷ World 收盤）；從 1980-01-01 起累計最高；
   一段＝收盤從到那天為止的最高收盤跌 10% 以上（含剛好），算到回到高點之前的最低收盤為止；高點全球市值＝世界銀行「高點前一年」的全球市值 × 高點收盤 ÷ 那一年最後一個收盤
-  （前一年沒有值時最多往前 2 年）；占全球 GDP＝蒸發市值 ÷ 高點前一年的全球 GDP；名次＝蒸發市值（四捨五入到十億美元 1 位）由大到小，同值高點日較早的在前。
+  （前一年沒有值時最多往前 2 年）；占全球 GDP＝蒸發市值 ÷ 高點前一年的全球 GDP；名次＝占全球 GDP（四捨五入到小數 2 位）由大到小，同值高點日較早的在前
+  （2026-12-10 會議：不用蒸發市值排名，改用占全球 GDP；每週討論的順序也跟著名次）。
 
 用法：python3 tests/test_longview_anchor.py [--root 專案根目錄]（只讀檔，不連網，不寫任何檔案）
 結束碼：0 全部相符、1 有不符、2 沒有測（缺少原始快取或 site.json，或快取讀不出來）。
@@ -205,8 +206,8 @@ def main():
     chk(len(mine) == len(eps_site) == E["n_ep"], f"段數不同：獨立重算 {len(mine)} 段、site.json {len(eps_site)} 段（n_ep={E['n_ep']}）")
     chk(set(site_by) == {m["key"] for m in mine},
         f"各段的（高點日, 谷底日）不同：只有獨立重算有 {sorted({m['key'] for m in mine} - set(site_by))}、只有 site.json 有 {sorted(set(site_by) - {m['key'] for m in mine})}")
-    # 名次：蒸發市值（四捨五入到十億美元 1 位）由大到小，同值高點日較早的在前
-    rank_key = lambda m: (-round(m["loss"], 1), m["peak"])  # noqa: E731
+    # 名次：占全球 GDP（四捨五入到小數 2 位）由大到小，同值高點日較早的在前（2026-12-10 起；之前是蒸發市值）
+    rank_key = lambda m: (-round(m["gdp_pct"], 2), m["peak"])  # noqa: E731
     rank = {m["key"]: i for i, m in enumerate(sorted(mine, key=rank_key), 1)}
     nonrev = lambda m: all(m[x] is not None for x in ("loss", "gdp_pct"))  # noqa: E731
     chk(all(nonrev(m) for m in mine), "有的段算不出蒸發市值或占 GDP（世界銀行快取缺年份？）")
@@ -224,7 +225,9 @@ def main():
         chk(abs(p["loss_bn"] - m["loss"]) <= 0.05 + 1e-9, f"{tag} 蒸發市值（十億美元）：site.json {p['loss_bn']}、獨立重算 {m['loss']:.3f}")
         chk(abs(p["gdp_pct"] - m["gdp_pct"]) <= 0.005 + 1e-9, f"{tag} 占全球 GDP（%）：site.json {p['gdp_pct']}、獨立重算 {m['gdp_pct']:.4f}")
         chk((p["base_year"], p["gdp_year"]) == (m["base_year"], m["gdp_year"]), f"{tag} 用的世界銀行年份：site.json {p['base_year']}／{p['gdp_year']}、獨立重算 {m['base_year']}／{m['gdp_year']}")
-        chk(p["rank"] == rank[m["key"]], f"{tag} 名次：site.json {p['rank']}、獨立重算 {rank[m['key']]}")
+        chk(p["rank"] == rank[m["key"]], f"{tag} 名次（依占全球 GDP）：site.json {p['rank']}、獨立重算 {rank[m['key']]}")
+        chk(p["week"] == (None if p["done"] else p["rank"] - sum(1 for q in eps_site if q["done"] and q["rank"] < p["rank"])),
+            f"{tag} 週次要跟著依占全球 GDP 的名次：site.json 週次 {p['week']}、名次 {p['rank']}")
     # 四種排序（獨立用 sorted()）
     by_key = {m["key"]: m for m in mine}
     id_of = {k_: site_by[k_]["id"] for k_ in site_by}

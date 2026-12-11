@@ -1,5 +1,5 @@
 # 「時間軸」分頁的每週討論設定（gfd/longview.py；2026-12-04 規格 U，2026-12-05 規格 V 改成以「段」為單位）。
-# 全球股市的每一段下跌依蒸發市值排名，每週討論一段：週次＝名次。改完重新跑 python3 gfd.py analyze（或 python3 -m gfd.longview --build）再 build。
+# 全球股市的每一段下跌依占全球 GDP 排名（2026-12-10 起；之前是蒸發市值），每週討論一段：週次＝名次。改完重新跑 python3 gfd.py analyze（或 python3 -m gfd.longview --build）再 build。
 #
 #   start  第 1 週的星期一 "YYYY-MM-DD"（一定要是星期一）。空字串＝還沒設定：網頁只顯示週次，不顯示每週日期。
 #          設了以後就不用再動：網頁會依當天的日期自己標出「本週」，不必每週來改這個檔。

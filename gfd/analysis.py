@@ -847,7 +847,7 @@ def run(log=print):
         tb = " ⏎ ".join(x for x in traceback.format_exc().strip().splitlines()[-6:] if x.strip())
         log(f"[twmarket] 警告：台股資金面失敗，這次略過（其他分析不受影響）：{exc!r}｜{tb}")
         SOFT_FAILS.append(("twmarket", exc))
-    # 時間軸（2026-12-04，gfd/longview.py）：四大市場 1990 年起的月資料、1980 年起重大事件依影響市值排序、台股 1990 年至今。
+    # 時間軸（2026-12-04，gfd/longview.py）：四大市場 1990 年起的月資料、1980 年起全球股市各段下跌依占全球 GDP 排序、台股 1990 年至今。
     # 自己取資料、自己存（原始快取 data/raw/longview/；過期才連網，每個來源最多一次請求；GFD_LONGVIEW_OFFLINE=1 不連網），
     # 寫 data/longview/site.json（不進 analysis.json，既有產出不變）。放在台股資金面之後（讀它的逐日三大法人與融資快取；不連證交所）。
     # 失敗只記警告、記進 SOFT_FAILS（網頁沿用上一次的檔）；來源太久沒更新成功也記進 SOFT_FAILS
