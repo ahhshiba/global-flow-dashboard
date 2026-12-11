@@ -41,7 +41,7 @@ ROOT = T.ROOT
 LC = "svg.line-chart"
 PAGES = [
     ("overview", "overview", {}, [(LC, 1, {}), ("svg.spark-t", 4, {})]),
-    ("long", "long", {}, [("svg.lng-svg", 8, {})]),
+    ("long", "long", {}, [("svg.lng-svg", 8, {}), ("svg.lng-zm-svg", 11, {})]),     # 2026-12-10：②½ 一段展開的 11 張小圖（預設第 1 名，每個標的都有資料）
     ("cot", "cot", {}, [("svg.cot-mp", 4, {}), ("svg.cot-year-chart", 1, {}), ("svg.cot-seg-chart", 16, {}), ("svg.hf-chart", 12, {})]),
     ("profiles", "profiles", {}, [("svg.five-svg", 4, {}), ("svg.prof-lines", 2, {}), ("svg.prof-mini", 5, {})]),
     ("profiles:bridgewater", "profiles", {"prof:inst": "bridgewater"}, [("svg.five-svg", 4, {}), ("svg.prof-lines", 1, {}), ("svg.np-chart", 1, {})]),

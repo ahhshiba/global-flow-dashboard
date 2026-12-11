@@ -3,22 +3,26 @@
 2026-12-05 規格 X：分頁改成「一眼看得懂」的版本（八張小倍數圖＋灰色直帶、排行長條＋小卡、說明收到最下面），這支測試跟著重寫。
 在 file／http 兩種模式、390／1280 寬、亮／暗色下檢查（期望值一律由這支測試自己從 site.json 算）：
   1. 版面：分頁標題與一句話說明、三張卡的標題；① 四張小圖（股、債、匯、商品）、③ 四張小圖（加權指數、外資、新台幣、融資），
-     每張圖只有一條主線（加線預設關）、八張圖的繪圖區左右邊界一樣（月份上下對齊）、只有每組最下面那張有年份；
+     股市預設 S&P 500＋台灣加權、債市預設美國 10 年＋2 年殖利率、其他只有主線（2026-12-10 會議），八張圖的繪圖區左右邊界一樣（月份上下對齊）、每張都有年份；
   2. 資料到圖：每張圖的折線每一點、外資每根長條（正負分色）、年度估計方塊（12 個月寬、高＝全年÷12），都用「格線＋刻度字」擬合出的刻度對回 site.json；
-     灰色直帶＝蒸發市值前 10 名的段，一個不多一個不少，x 起訖對得上高點／谷底日；名次標在每組最上面那張圖、數字＝名次、圓圈在直帶正上方；
+     灰色直帶＝名次（占全球 GDP）前 10 名的段，一個不多一個不少，x 起訖對得上高點／谷底日；名次標在每組最上面那張圖、數字＝名次、圓圈在直帶正上方；
   3. 標題列：每張圖左上角「市場名＋主線名＋最新月份＋數字＋口徑」逐字等於由 JSON 算的；方向（往上＝新台幣貶值）寫在圖上；
   4. 看得見：主線顏色與線寬、直帶與被選直帶、外資長條正負兩色、排行長條；亮暗兩個主題各量一次再互相比；
-  5. ② 排行：一列一段、預設全部 25 列、順序＝名次；每列的名次、年份、段名、數字、跌幅、長條長度（∝ 蒸發市值）、「進行中」逐列對 JSON；
-     切換「占全球 GDP」：順序、長條長度、數字跟著換，再切回；
-     表頭的行數（2026-12-07 第二輪）：依占全球 GDP 排時第一格「蒸發市值名次」最多折兩行（原本三行），其餘每一格一行；表頭的字不互相疊、不超出表頭；
-     兩種排法的右邊兩格表頭與每一列的欄位位置相同（放寬的只有表頭第一欄，沒有擠到別的欄）；切到占全球 GDP 時整頁不橫捲；
+  5. ② 排行：一列一段、預設全部 25 列、順序＝名次（占全球 GDP）；每列的名次、年份、段名、數字、跌幅、長條長度、「進行中」逐列對 JSON；
+     切換「蒸發市值」「跌幅（%）」：順序、長條長度、數字跟著換，再切回；排法下方兩行灰字（三種排法的缺點、排名用全球股市）；
+     表頭的行數：不依名次排時第一格「GDP 名次」最多折兩行，其餘每一格一行；表頭的字不互相疊、不超出表頭；
+     三種排法的右邊兩格表頭與每一列的欄位位置相同（放寬的只有表頭第一欄，沒有擠到別的欄）；整頁不橫捲；
+  5b. 債市（2026-12-10 會議 T3／T4）：圖上方常駐灰字、標題列「殖利率（%）— 線往上＝債券價格跌」、「看價格方向」把縱軸上下顛倒並記住；
+     小卡「更多」的同期變動有美國 2 年、殖利率寫「殖利率升／降 x 個百分點（債券價格跌／漲）」；①③ 提示列「只看這一段」一鍵縮放；
+  5c. ②½ 一段展開（T5）：在 ② 與 ③ 之間；預設第 1 名、和 ② 雙向同步；11 張小圖的一句、沒有資料的說明、折線點數／長條根數、高點低點標示、時間標籤；
+     最上面一句（漲最多、跌最多、殖利率）由這支測試自己從 site.json 算；1990 年以前的段每張都寫沒有資料；
   6. 互動：點一列展開小卡（6 個數字、最多 3 個事件、「更多」預設關），八張圖的那條直帶變成被選的顏色；「在時間軸上看」把八張圖切到高點前 1 年～谷底後 2 年；
      滑鼠移到一張圖：八張圖同一個月出現直線、左上角的數字一起換成那個月的值，移開回到最新；鍵盤左右鍵也會動；
      點 ③ 圖上的直帶、點名次圓圈＝選那一段；加線（打開一條、記在瀏覽器、再關掉）；小卡「更多」裡的段內事件與事件虛線；其他事件表與「在時間軸上看」；
      進行中、1990 年以前、沒有段內事件的段點開後的說明；取消選取後圖上的標示消失；
   7. 最下面「資料來源、規則與限制」預設關閉，裡面的限制與規則逐句等於 JSON；所有點開處打開之後整頁仍不橫向捲動；
   8. 沒有 JS 錯誤、沒有字面 null／undefined／NaN、390 寬整頁不橫向捲動、文字對比 ≥ 4.5；
-  9. 另外幾輪：記住設定（排序、期間、加線）、排程（凍結 new Date()；恰好一列「本週」、「已討論」＝設定的段）、固定樣本（tests/fixtures/longview_site.json.gz）、
+  9. 另外幾輪：記住設定（排法 lng:rank、期間、加線、看價格方向）、排程（凍結 new Date()；恰好一列「本週」、「已討論」＝設定的段）、固定樣本（tests/fixtures/longview_site.json.gz）、
      欄位值互不相同的資料、資料載入失敗（找不到／內容壞掉：寫「資料載入失敗」、有「再試一次」、按了之後畫回來）。
 等待一律等「畫面屬於目標狀態」；停滯超過 1.2 秒就直接呼叫圖的 _render()（無頭虛擬時間下 requestAnimationFrame 偶爾不觸發），並印出補畫次數。
 只用標準庫＋一個無頭 Chromium；找瀏覽器與注入方式沿用 tests/test_news_tab.py。
@@ -50,7 +54,15 @@ import test_news_tab as T     # noqa: E402
 ROOT = T.ROOT
 MIN_TEXT = 4.5
 BANDN, EVN = 10, 3            # 和 21-longview.js 的 LNG_BANDN／LNG_EVN 相同
-SORTS = ("loss", "gdp")
+SORTS = ("gdp", "loss", "dd")     # 和 21-longview.js 的 LNG_SORTS 同順序（2026-12-10 會議：預設占全球 GDP，另加跌幅）
+SORT_LAB = {"gdp": "占全球 GDP", "loss": "蒸發市值", "dd": "跌幅（%）"}
+MULTI = ("equity", "bond")        # 這兩張圖照資料的 on 預設畫兩條線（LNG_MULTI）
+BOND_NOTE = "債市這裡畫的是殖利率，不是價格：殖利率漲＝債券價格跌。股市跌時殖利率常常下降＝大家搶買債券，債券價格漲。"
+BOND_AXIS, BOND_AXIS_INV = "殖利率（%）— 線往上＝債券價格跌", "殖利率（%），上下顛倒 — 線往上＝殖利率降＝債券價格漲"
+SORT_WEAK = "三種排法各有缺點：蒸發市值會被市值本身變大（含借來的錢）灌水、偏向近年；占全球 GDP 修正了經濟規模，但市值裡仍有槓桿；跌幅只看指數跌了幾 %、不管規模。"
+RANK_SCOPE = "排名用全球股市（MSCI World／ACWI 算的全球市值）；上面 ① 與下面的圖只畫美股與台股。"
+ZM_IDS = ("spx", "twii", "us2y", "us10y", "dxy", "usdtwd", "brent", "gold", "copper", "foreign", "margin")
+ZM_PRE, ZM_POST = 6, 12
 BMIN = 2.5                    # 直帶最窄的寬度（px）
 
 PROBE = r"""<script>
@@ -150,7 +162,8 @@ PROBE = r"""<script>
     var p = plot(id);
     return { i0: Number(p.dataset.i0), i1: Number(p.dataset.i1), panels: panels(id).map(function (pn) {
       var svg = $("svg.lng-svg", pn), g = svg.firstElementChild, hit = $("rect.hit", svg), hb = hit.getBoundingClientRect();
-      return { id: pn.getAttribute("data-panel"), head: head(pn), hx: Number(hit.getAttribute("x")), hw: Number(hit.getAttribute("width")), hl: Math.round(hb.left * 10) / 10, hpw: Math.round(hb.width * 10) / 10,
+      return { id: pn.getAttribute("data-panel"), head: head(pn), pre: txt($(":scope > .lng-pre", pn)),
+        binv: $$(".lng-binv .chip", pn).map(function (c) { return [c.getAttribute("data-v"), c.getAttribute("aria-pressed"), c.textContent]; }), hx: Number(hit.getAttribute("x")), hw: Number(hit.getAttribute("width")), hl: Math.round(hb.left * 10) / 10, hpw: Math.round(hb.width * 10) / 10,
         vbw: Number((svg.getAttribute("viewBox") || "0 0 0 0").split(" ")[2]),
         cal: calib(g), lines: $$("path.lng-line", g).map(function (pa) { return { k: pa.getAttribute("data-k"), main: pa.classList.contains("lng-main"), pts: parseLine(pa.getAttribute("d") || "") }; }),
         bars: $$("path.lng-bars", g).map(function (pa) { return { k: pa.getAttribute("data-k"), sign: pa.classList.contains("lng-pos") ? "+" : pa.classList.contains("lng-neg") ? "-" : "?", segs: parseBars(pa.getAttribute("d") || "") }; }),
@@ -194,10 +207,25 @@ PROBE = r"""<script>
       tiles: $$(":scope > .stat-tiles .stat-tile", d).map(function (t) { return { l: txt($(".st-l", t)), v: txt($(".st-v", t)), s: txt($(".st-s", t)) }; }),
       f: f, evh: txt($(":scope > .lng-epc-evh", d)), evs: $$(":scope > .lng-epc-ev > li", d).map(function (li) { return { id: li.getAttribute("data-id"), t: li.textContent }; }),
       evMore: txt($(":scope > .lng-epc-more", d)), noev: txt($(":scope > .lng-noev", d)), go: !!$(":scope > .lng-d-act .lng-go", d), na: txt($(":scope > .lng-d-act .lng-d-na", d)),
-      more: more ? { sum: txt($("summary", more)), open: more.open } : null, row: (function () { var r = d.closest(".lng-rk-r"); return r ? r.getAttribute("data-id") : null; })(),
+      more: more ? { sum: txt($("summary", more)), open: more.open } : null, mv: $$(".lng-move", d).map(function (m) { return [m.getAttribute("data-m"), txt($("b", m))]; }), row: (function () { var r = d.closest(".lng-rk-r"); return r ? r.getAttribute("data-id") : null; })(),
       afterRow: !!d.previousElementSibling && d.previousElementSibling.classList.contains("lng-rk-b") };
   }
   function evd() { return $("#tab-long .lng-evd"); }
+  // ②½ 一段展開
+  function zm() {
+    var c = document.getElementById("lng-zoom");
+    if (!c) return null;
+    var ld = $(".lng-zm-lead", c);
+    return { h: txt($(".card-h h3", c)), sel: ($(".lng-zm-sel", c) || {}).value, opts: $$(".lng-zm-sel option", c).map(function (o) { return o.value; }),
+      sum: txt($(".lng-zm-sum", c)), leadId: ld ? ld.getAttribute("data-id") : null, why: txt($(".lng-zm-why", c)), go: !!$(".lng-zm-go", c),
+      afterEvents: !!c.previousElementSibling && c.previousElementSibling.id === "lng-events", beforeTw: !!c.nextElementSibling && c.nextElementSibling.id === "lng-tw",
+      cells: $$(".lng-zm-c", c).map(function (x) {
+        var svg = $("svg.lng-zm-svg", x), pa = svg ? $("path.lng-zm-line", svg) : null;
+        return { t: x.getAttribute("data-t"), h: txt($(".lng-zm-h", x)), s: txt($(".lng-zm-s", x)), v: txt($(".lng-zm-v", x)), empty: !!$(".lng-zm-empty", x), svg: !!svg,
+          yrs: svg ? $$("text.xtime", svg).map(txt) : [], marks: svg ? $$("text.lng-zm-mt", svg).map(txt) : [], nMark: svg ? $$("line.lng-zm-mark", svg).length : 0,
+          pts: pa ? parseLine(pa.getAttribute("d") || "").length : null, bars: svg ? $$("path.lng-zm-bars", svg).map(function (b) { return parseBars(b.getAttribute("d") || "").length; }) : [] };
+      }) };
+  }
   function layout() {
     var t = tab(), a = { wide: [], tblScroll: [], cover: [] };
     a.sw = Math.max(document.documentElement.scrollWidth, document.body.scrollWidth); a.cw = document.documentElement.clientWidth;
@@ -288,6 +316,8 @@ PROBE = r"""<script>
       out.rank0 = rank();
       out.chips0 = chips();
       out.sortChips = $$("#lng-events .lng-sort .chip").map(function (c) { return [c.getAttribute("data-s"), c.getAttribute("aria-pressed"), c.textContent]; });
+      out.gray2 = $$("#lng-events .lng-gray").map(txt);
+      out.zm0 = zm();
       var ob = $("#tab-long details.lng-others");
       out.others0 = ob ? { sum: txt($("summary", ob)), open: ob.open, inCard: !!ob.closest("#lng-events") } : null;
       var f = foot();
@@ -306,7 +336,7 @@ PROBE = r"""<script>
         f.open = true;
         out.foot = { lim: $$(".lng-f-lim > li", f).map(txt), rules: $$(".lng-f-rules > li", f).map(txt), basis: txt($(".lng-basis", f)), twNotes: $$(".lng-tw-notes > li", f).map(txt),
           recon: txt($(".lng-recon", f)), reconN: $$(".lng-recon-n", f).map(txt), srcRows: $$("table.lng-src tbody tr", f).length, ann: $$("table.lng-ann-tbl tbody tr", f).length,
-          annDetail: txt($(".lng-ann-detail", f)), heads: $$(".lng-f-h", f).map(txt), nums: $$("details.lng-nums", f).length, visible: vis($(".lng-f-lim", f)) };
+          annDetail: txt($(".lng-ann-detail", f)), xcheck: $$(".lng-xcheck", f).map(txt), heads: $$(".lng-f-h", f).map(txt), nums: $$("details.lng-nums", f).length, visible: vis($(".lng-f-lim", f)) };
         f.open = false;
       }
       next();
@@ -357,20 +387,38 @@ PROBE = r"""<script>
         });
       });
     },
-    function (next) {   // 3. 長條切換：占全球 GDP，再切回蒸發市值
-      $('#lng-events .lng-sort .chip[data-s="gdp"]').click();
-      waitFor("sort-gdp", function () { var r = rank(); return r.sort === "gdp"; }, function () {
-        out.rankGdp = rank();
-        out.sortGdp = { pressed: $$("#lng-events .lng-sort .chip").map(function (c) { return c.getAttribute("aria-pressed"); }), focus: document.activeElement && document.activeElement.getAttribute("data-s"),
-          stored: (function () { try { return JSON.parse(localStorage.getItem("gfd:lng:sort")); } catch (e) { return "?"; } })() };
-        $('#lng-events .lng-sort .chip[data-s="loss"]').click();
-        waitFor("sort-loss", function () { return rank().sort === "loss"; }, function () { out.rankBack = order(); next(); });
+    function (next) {   // 3. 排法切換：蒸發市值、跌幅，再切回占全球 GDP（預設）
+      $('#lng-events .lng-sort .chip[data-s="loss"]').click();
+      waitFor("sort-loss", function () { var r = rank(); return r.sort === "loss"; }, function () {
+        out.rankLoss = rank();
+        out.sortLoss = { pressed: $$("#lng-events .lng-sort .chip").map(function (c) { return c.getAttribute("aria-pressed"); }), focus: document.activeElement && document.activeElement.getAttribute("data-s"),
+          stored: (function () { try { return JSON.parse(localStorage.getItem("gfd:lng:rank")); } catch (e) { return "?"; } })() };
+        $('#lng-events .lng-sort .chip[data-s="dd"]').click();
+        waitFor("sort-dd", function () { return rank().sort === "dd"; }, function () {
+          out.rankDd = rank();
+          $('#lng-events .lng-sort .chip[data-s="gdp"]').click();
+          waitFor("sort-gdp", function () { return rank().sort === "gdp"; }, function () { out.rankBack = order(); next(); });
+        });
+      });
+    },
+    function (next) {   // 3b. 債市：看價格方向（縱軸上下顛倒、記在瀏覽器），再切回看殖利率
+      var b = $('#lng-markets .lng-binv .chip[data-v="p"]');
+      if (!b) { out.binv = { missing: true }; return next(); }
+      b.click();
+      waitFor("binv-on", function () { var c = $('#lng-markets .lng-binv .chip[data-v="p"]'); return c && c.getAttribute("aria-pressed") === "true"; }, function () {
+        out.binv = { chart: chart("markets"), focus: document.activeElement && document.activeElement.getAttribute("data-v"),
+          stored: (function () { try { return JSON.parse(localStorage.getItem("gfd:lng:binv")); } catch (e) { return "?"; } })() };
+        $('#lng-markets .lng-binv .chip[data-v="y"]').click();
+        waitFor("binv-off", function () { var c = $('#lng-markets .lng-binv .chip[data-v="y"]'); return c && c.getAttribute("aria-pressed") === "true"; }, function () {
+          out.binvOff = { stored: (function () { try { return JSON.parse(localStorage.getItem("gfd:lng:binv")); } catch (e) { return "?"; } })() };
+          next();
+        });
       });
     },
     function (next) {   // 4. 點一列：小卡＋八張圖那條直帶變色
       selectEp(CFG.sel.id, "select", function () {
         waitFor("select-chart", function () { var s = stateOf(); return s.markets.on.length === 4 && s.tw.on.length === 4; }, function () {
-          out.card = epc(); out.sel1 = stateOf(); out.rankSel = rank(); out.vis1 = visuals();
+          out.card = epc(); out.sel1 = stateOf(); out.rankSel = rank(); out.vis1 = visuals(); out.zmSel = zm();
           out.audit1 = audit();
           next();
         });
@@ -387,7 +435,17 @@ PROBE = r"""<script>
           waitFor("range-10", function () { return stateOf().markets.i0 === CFG.n - 120; }, function () {
             out.sel10 = stateOf();
             clickSel('#lng-markets .lng-range .chip[data-r="all"]');
-            waitFor("range-all-b", function () { return stateOf().markets.i0 === 0; }, next);
+            waitFor("range-all-b", function () { return stateOf().markets.i0 === 0; }, function () {
+              // ③ 提示列上的「只看這一段」：①③ 一起縮放到這一段；再按「回到原本的期間」
+              out.zoomBtn = $$("#tab-long .lng-selnote .lng-zoom").map(function (b) { return [b.closest(".lng-card").id, b.getAttribute("data-r"), b.textContent]; });
+              clickSel('#lng-tw .lng-selnote .lng-zoom[data-r="event"]');
+              waitFor("zoom-btn", function () { var s = stateOf(); return s.markets.i0 === CFG.sel.i0 && s.tw.i0 === CFG.sel.i0; }, function () {
+                out.zoomSel = stateOf();
+                out.zoomBack = $$("#tab-long .lng-selnote .lng-zoom").map(function (b) { return [b.closest(".lng-card").id, b.getAttribute("data-r"), b.textContent]; });
+                clickSel('#lng-markets .lng-selnote .lng-zoom[data-r="all"]');
+                waitFor("zoom-back", function () { return stateOf().markets.i0 === 0; }, next);
+              });
+            });
           });
         });
       });
@@ -437,7 +495,7 @@ PROBE = r"""<script>
           var lab2 = $('.lng-lab[data-id="' + CFG.lab.id + '"]', plot("markets"));
           lab2.focus(); press(lab2, "Enter");
           waitFor("lab-unpick", function () { return !epc(); }, function () {
-            out.labUnpick = { st: stateOf(), focus: document.activeElement && document.activeElement.getAttribute("data-id") };
+            out.labUnpick = { st: stateOf(), focus: document.activeElement && document.activeElement.getAttribute("data-id"), zm: (zm() || {}).sel };
             next();
           });
         });
@@ -466,12 +524,21 @@ PROBE = r"""<script>
       (function one() {
         if (i >= ks.length) return next();
         var k = ks[i++];
-        selectEp(CFG.kinds[k], "kind-" + k, function () { out.kinds[k] = { card: epc(), st: stateOf() }; one(); });
+        selectEp(CFG.kinds[k], "kind-" + k, function () { out.kinds[k] = { card: epc(), st: stateOf(), zm: zm() }; one(); });
       })();
+    },
+    function (next) {   // 9b. ②½ 的選單換一段：② 的小卡跟著換（雙向同步）
+      var sl = $("#lng-zoom .lng-zm-sel");
+      if (!sl) { out.zmPick = { missing: true }; return next(); }
+      sl.value = CFG.zmPick; sl.dispatchEvent(new Event("change", { bubbles: true }));
+      waitFor("zm-pick", function () { var d = epc(), z = zm(); return d && d.id === CFG.zmPick && z && z.leadId === CFG.zmPick; }, function () {
+        out.zmPick = { card: epc().id, zm: zm(), st: stateOf(), rowOn: $$("#tab-long .lng-rk-r.lng-on").map(function (r) { return r.getAttribute("data-id"); }) };
+        next();
+      });
     },
     function (next) {   // 10. 取消選取：圖上的標示全部消失
       clickSel("#lng-markets .lng-selnote .lng-clear");
-      waitFor("unselect", function () { var s = stateOf(); return !epc() && !s.markets.on.length && !s.tw.on.length; }, function () { out.unsel = stateOf(); next(); });
+      waitFor("unselect", function () { var s = stateOf(); return !epc() && !s.markets.on.length && !s.tw.on.length; }, function () { out.unsel = stateOf(); out.zmUnsel = zm(); next(); });
     },
     function (next) {   // 11. 所有點開處都打開之後：整頁不橫向捲動
       selectEp(CFG.sel.id, "select-2", function () {
@@ -487,7 +554,9 @@ PROBE = r"""<script>
   ];
   if (CFG.persist) steps = [function (next) {
     out.persist = { sort: rank().sort, order: order(), range: ["markets", "tw"].map(function (id) { var p = plot(id); return [Number(p.dataset.i0), Number(p.dataset.i1)]; }),
-      chips: chips(), lines: $$("#tab-long path.lng-line").map(function (p) { return p.getAttribute("data-k"); }) };
+      chips: chips(), lines: $$("#tab-long path.lng-line").map(function (p) { return p.getAttribute("data-k"); }),
+      binv: $$('#lng-markets .lng-binv .chip[aria-pressed="true"]').map(function (c) { return c.getAttribute("data-v"); }),
+      dirBond: $$('.lng-panel[data-panel="bond"] text.lng-dir', plot("markets")).map(txt) };
     next();
   }];
   if (CFG.sched) steps = [steps[0]];
@@ -642,6 +711,95 @@ def card_want(p):
     ]
 
 
+def yield_txt(pp):
+    """殖利率變動（百分點）的寫法（lngYieldTxt）：方向寫殖利率升／降，括號寫債券價格（2026-12-10 會議 T4）。"""
+    if _rnd(pp, 2) == 0:
+        return "殖利率幾乎沒變（±0.00 個百分點）"
+    return f"殖利率{'升' if pp > 0 else '降'} {fix(abs(pp), 2)} 個百分點（債券價格{'跌' if pp > 0 else '漲'}）"
+
+
+def move_want(m, v):
+    """② 小卡「更多」裡同期變動一格的字（lngMoves）：殖利率（bp）→ 百分點＋債券價格方向、不畫箭頭；其他照舊。"""
+    if not fin(v):
+        return "—"
+    if m["unit"] == "bp":
+        return yield_txt(v / 100)
+    return ("▲ " if v > 0 else "▼ " if v < 0 else "") + f"{sg(v, 2)}%"
+
+
+# ── ②½ 一段展開（和 lngZmTarget／lngZmLead 同一套規則；期望值由這支測試自己從 site.json 算） ──
+ZM_SRC = {"spx": ("equity", "spx", "pct", None), "twii": ("equity", "twii", "pct", None), "us2y": ("bond", "us2y", "yield", None), "us10y": ("bond", "us10y", "yield", None),
+          "dxy": ("fx", "dxy", "pct", ("美元走強", "美元走弱")), "usdtwd": ("fx", "usdtwd", "pct", ("新台幣貶", "新台幣升")), "brent": ("commodity", "brent", "pct", None),
+          "gold": ("commodity", "gold", "pct", None), "copper": ("commodity", "copper", "pct", None), "foreign": ("tw", "foreign", "flow", None), "margin": ("tw", "margin", "pct", None)}
+
+
+def zm_want(site, p):
+    """一段的 11 張小圖：[{id, name, has, first, txt, chg, kind, dir, i0, i1}]，順序＝ZM_IDS。"""
+    months = site["months"]
+    n = len(months)
+    y0, m0 = int(site["start"][:4]), int(site["start"][5:7])
+    mi = lambda ym: (int(ym[:4]) - y0) * 12 + int(ym[5:7]) - m0   # noqa: E731
+    pk, tr = mi(p["peak_date"][:7]), mi(p["trough_date"][:7])
+    i0, i1 = max(0, pk - ZM_PRE), min(n - 1, tr + ZM_POST)
+    has = lambda s_: any(fin(s_["values"][i]) for i in range(i0, i1 + 1))   # noqa: E731
+    out = []
+    for tid in ZM_IDS:
+        grp, sid, kind, dirs = ZM_SRC[tid]
+        if grp == "tw":
+            row = next(r for r in site["tw"]["rows"] if r["id"] == sid)
+            if sid == "margin":
+                cand = [x for x in (next((s_ for s_ in row["series"] if s_["id"] == k), None) for k in ("margin_twse", "margin_cbc")) if x]
+                s_ = cand[0] if has(cand[0]) or len(cand) < 2 else cand[1]
+            else:
+                s_ = row["series"][0]
+        else:
+            s_ = next(x for x in next(m for m in site["markets"] if m["id"] == grp)["series"] if x["id"] == sid)
+        name = f"{s_['name']}殖利率" if kind == "yield" else f"融資餘額（{re.sub(r'（[^）]*）$', '', s_['name'])}）" if tid == "margin" else "外資買賣超" if tid == "foreign" else s_["name"]
+        first = s_["first"][:4] if s_["first"].endswith("-01") else s_["first"]
+        v = s_["values"]
+        a, b = pk - 1, tr
+        va = v[a] if 0 <= a < n else None
+        vb = v[b] if 0 <= b < n else None
+        o = dict(id=tid, name=name, has=has(s_), first=first, kind=kind, txt=None, chg=None, dir=None, i0=i0, i1=i1)
+        if kind == "flow":
+            ok = pk >= 0 and tr < n and all(fin(v[i]) for i in range(pk, tr + 1))
+            if ok:
+                tot = 0
+                for i in range(pk, tr + 1):
+                    tot += v[i]
+                o["chg"] = tot
+                o["txt"] = f"高點那個月～谷底那個月：外資合計{'買超' if tot >= 0 else '賣超'} {twd(abs(tot))}"
+        elif fin(va) and fin(vb) and (kind == "yield" or va > 0):
+            o["chg"] = vb - va if kind == "yield" else (vb / va - 1) * 100
+            if kind == "yield":
+                o["txt"] = f"高點→低點：{name}{yield_txt(o['chg'])[len('殖利率'):]}"
+            else:
+                o["dir"] = dirs[0 if o["chg"] > 0 else 1] if dirs and _rnd(o["chg"], 1) != 0 else None
+                o["txt"] = f"高點→低點：{name} {sg(o['chg'], 1)}%" + (f"（{o['dir']}）" if o["dir"] else "")
+        out.append(o)
+    return out
+
+
+def zm_lead(site, p, items):
+    months = site["months"]
+    n = len(months)
+    y0, m0 = int(site["start"][:4]), int(site["start"][5:7])
+    pk = (int(p["peak_date"][:4]) - y0) * 12 + int(p["peak_date"][5:7]) - m0
+    tr = (int(p["trough_date"][:4]) - y0) * 12 + int(p["trough_date"][5:7]) - m0
+    if pk < 1 or tr >= n:
+        return f"這一段的高點在 {p['peak_date']}，時間軸的月資料從 {site['start']} 起，畫不出這一段。"
+    pc = [o for o in items if o["kind"] == "pct" and o["chg"] is not None]
+    one = lambda o: f"{o['name']} {sg(o['chg'], 1)}%" + (f"（{o['dir']}）" if o["dir"] else "")   # noqa: E731
+    up = sorted([o for o in pc if _rnd(o["chg"], 1) != 0 and o["chg"] > 0], key=lambda o: -o["chg"])[:3]
+    dn = sorted([o for o in pc if _rnd(o["chg"], 1) != 0 and o["chg"] < 0], key=lambda o: o["chg"])[:3]
+    parts = [f"漲最多的是 {'、'.join(map(one, up))}" if up else "沒有一個上漲", f"跌最多的是 {'、'.join(map(one, dn))}" if dn else "沒有一個下跌"]
+    out = f"高點前一個月 {months[pk - 1]} → 谷底那個月 {months[tr]}：{'；'.join(parts)}。"
+    yl = [o for o in items if o["kind"] == "yield" and o["chg"] is not None]
+    if yl:
+        out += "殖利率：" + "；".join(f"{re.sub('殖利率$', '', o['name'])}{yield_txt(o['chg'])}" for o in yl) + "。"
+    return out
+
+
 # ── 八張小圖畫什麼（和 lngMarketPanels／lngTwPanels 同一套規則） ──
 def build_panels(site):
     start = site["start"]
@@ -651,6 +809,7 @@ def build_panels(site):
     out = {"markets": [], "tw": []}
     for m in site["markets"]:
         main = m["series"][0]
+        bond = m["id"] == "bond"
         up = re.search(r"往上＝([^，。]+)", m["title"] or "")
         ser = []
         for s in m["series"]:
@@ -660,9 +819,11 @@ def build_panels(site):
                 if not fin(v):
                     return "—"
                 return fix(v, 1) if idx else f"{fix(v, 2)}{'%' if s['unit'] == '%' else ' ' + s['unit']}"
-            ser.append(dict(key=f"{m['id']}.{s['id']}", main=s is main, values=s["index"] if idx else s["values"], fmt=fmt,
-                            last=mi(s["last"]) if s.get("last") else len(months) - 1, name=s["name"]))
-        out["markets"].append(dict(id=m["id"], label=m["name"], nm=main["name"], note=re.sub(r"^[^：]*：", "", m["title"] or ""), scale=m["scale"], kind="line", zero=False, hint=None,
+            # dflt：沒有動過「加線」時開不開（股市、債市照資料的 on；其他只有主線）
+            ser.append(dict(key=f"{m['id']}.{s['id']}", main=s is main, values=s["index"] if idx else s["values"], fmt=fmt, dflt=s is main or (m["id"] in MULTI and bool(s.get("on"))),
+                            last=mi(s["last"]) if s.get("last") else len(months) - 1, name=f"{s['name']}殖利率" if bond else s["name"]))
+        out["markets"].append(dict(id=m["id"], label=m["name"], nm=f"{main['name']}殖利率" if bond else main["name"], note=BOND_AXIS if bond else re.sub(r"^[^：]*：", "", m["title"] or ""),
+                                   scale=m["scale"], kind="line", zero=False, hint=None, pre=BOND_NOTE if bond else None,
                                    up=up.group(1) if up else None, down=None, series=ser, annual=[], gaps=[], lead=None))
     for row in site["tw"]["rows"]:
         main = next((s for s in row["series"] if s["id"] == "margin_twse"), row["series"][0]) if row["id"] == "margin" else row["series"][0]
@@ -682,7 +843,7 @@ def build_panels(site):
             if not fin(v):
                 return "—"
             return sg(v, 0) if bar else fix(v, 2) if row["id"] == "fx" else fix(v, 0)
-        ser = [dict(key=f"tw.{s['id']}", main=s is main, values=s["values"], fmt=fmt, last=mi(s["last"]) if s.get("last") else len(months) - 1, name=s["name"]) for s in row["series"]]
+        ser = [dict(key=f"tw.{s['id']}", main=s is main, dflt=s is main, values=s["values"], fmt=fmt, last=mi(s["last"]) if s.get("last") else len(months) - 1, name=s["name"]) for s in row["series"]]
         gaps = []
         last_ann = max((a["y"] for a in ann), default=None)
         for g in row.get("gaps") or []:
@@ -746,7 +907,10 @@ def expect(site, strict=False):
         return (y - y0) * 12 + (m - m0) + (d - 1) / calendar.monthrange(y, m)[1]
 
     on_axis = lambda iso: 0 <= t_of(iso) < n   # noqa: E731
-    order = [eps[i] for i in ev["orders"]["loss"]]
+    rank_by = ev.get("rank_by") or "gdp"
+    if rank_by != "gdp":
+        raise NoData(f"名次的排法是 {rank_by}（2026-12-10 會議起應是占全球 GDP）")
+    order = [eps[i] for i in ev["orders"][rank_by]]
     sel = need(next((p for p in order if on_axis(p["peak_date"]) and p["events"] and p["tw"].get("ok") and p["rank"] <= BANDN and not p["open"]), None),
                "名次在前 10 名、高點在月份軸上、有段內事件的段")
     ev_in = opt(next((x["id"] for x in sel["events"] if not x["lead_in"] and by[x["id"]]["ok"] and on_axis(by[x["id"]]["date"])), None), f"可以點開的段內事件（{sel['id']}）")
@@ -760,8 +924,13 @@ def expect(site, strict=False):
         pre=opt(next((p["id"] for p in order if not on_axis(p["peak_date"])), None), "1990 年以前的段"),
         noev=opt(next((p["id"] for p in order if not p["events"] and not p["open"]), None), "沒有段內事件的段"))
     panels = build_panels(site)
-    add_panel = next(p for p in panels["markets"] if len(p["series"]) > 1)
-    add_key = next(s["key"] for s in add_panel["series"] if not s["main"])
+    # 加線測試：第一條預設沒開的線（股市的台灣加權預設就開著，所以會是那斯達克 100）
+    add_panel = next(p for p in panels["markets"] if any(not s["dflt"] for s in p["series"]))
+    add_key = next(s["key"] for s in add_panel["series"] if not s["dflt"])
+    # ②½：預設那一段（名次第 1）、選了的那一段、1990 年以前的那一段；改選單要換到的那一段（不是被選的、高點在月份軸上）
+    zm_def = order[0]
+    zm_pick = need(next((p for p in order if p["id"] not in (sel["id"], zm_def["id"]) and on_axis(p["peak_date"]) and not p["open"]), None), "②½ 可以改選的另一段")
+    zm = {p["id"]: (zm_want(site, p), zm_lead(site, p, zm_want(site, p))) for p in [zm_def, sel, zm_pick] + [eps[i] for i in kinds.values() if i]}
     foreign = next(r for r in site["tw"]["rows"] if r["id"] == "foreign")
     ann = foreign.get("annual") or []
     fp = next(p for p in panels["tw"] if p["id"] == "tw-foreign")
@@ -776,9 +945,9 @@ def expect(site, strict=False):
     cfg = dict(n=n, months=months, hoverI=hover_i, twIdx=tw_idx, addPanel=add_panel["id"], addKey=add_key, persist=False, sched=False,
                sel=dict(id=sel["id"], i0=max(0, mi(sel["peak_date"][:7]) - 12), i1=min(n - 1, mi(sel["trough_date"][:7]) + 24)),
                ev=ev_in, oth=(dict(id=oth["id"], i0=max(0, mi(oth["date"][:7]) - 12), i1=min(n - 1, mi(oth["date"][:7]) + 24)) if oth else None),
-               band=dict(id=band_pick["id"]), lab=dict(id=lab_pick["id"]), kinds=kinds)
+               band=dict(id=band_pick["id"]), lab=dict(id=lab_pick["id"]), kinds=kinds, zmPick=zm_pick["id"], zmDef=zm_def["id"])
     exp = dict(ev=ev, by=by, eps=eps, t_of=t_of, on_axis=on_axis, sel=sel, others=others, oth=oth, bands=bands, n=n, months=months,
-               panels=panels, ann=len(ann), ann_q=sum(1 for a in ann if a["sign_uncertain"]), site=site, foreign=foreign, skips=skips)
+               panels=panels, ann=len(ann), ann_q=sum(1 for a in ann if a["sign_uncertain"]), site=site, foreign=foreign, skips=skips, zm=zm, rank_by=rank_by)
     return cfg, exp
 
 
@@ -830,7 +999,8 @@ def band_want(exp, i0, i1, hx, hw, sel_id=None):
     return out
 
 
-def check_chart(f, tag, ch, exp, group, sel_id=None, add=None):
+def check_chart(f, tag, ch, exp, group, sel_id=None, add=None, inv=()):
+    """inv：縱軸上下顛倒的圖（債市「看價格方向」），刻度字往下變大。"""
     """一組四張圖：標題列、主線（逐點）、長條、年度估計、直帶、名次、對齊、年份。"""
     want = exp["panels"][group]
     if not ch or len(ch["panels"]) != len(want):
@@ -849,24 +1019,30 @@ def check_chart(f, tag, ch, exp, group, sel_id=None, add=None):
             continue
         main = next(s for s in wp["series"] if s["main"])
         hd = cp["head"]
-        on_keys = [main["key"]] + ([add] if add and any(s["key"] == add for s in wp["series"]) else [])
+        on_keys = [s["key"] for s in wp["series"] if s["dflt"]] + ([add] if add and any(s["key"] == add and not s["dflt"] for s in wp["series"]) else [])
         # 標題列：只有在沒有十字線（最新值）時才逐字比
         if i0 == 0 and i1 == exp["n"] - 1:
-            want_h = dict(mk=wp["label"], nm=wp["nm"], m=f"最新 {months[main['last']]}", n=panel_val(wp, main, main["last"]), note=wp["note"], hint=wp["hint"], vk=main["key"])
+            want_h = dict(mk=wp["label"], nm=wp["nm"], m=f"最新 {months[main['last']]}", n=panel_val(wp, main, main["last"]), note=BOND_AXIS_INV if wp["id"] in inv else wp["note"], hint=wp["hint"], vk=main["key"])
             got_h = {x: hd.get(x) for x in want_h}
             if got_h != want_h:
                 f.append(f"{pid}：標題列不對：{got_h} ≠ {want_h}")
             extras = [s for s in wp["series"] if not s["main"]]
             if bool(extras) != bool(hd.get("add")):
                 f.append(f"{pid}：「加線」鈕應{'有' if extras else '沒有'}：{hd.get('add')}")
+        # 債市：圖上方常駐一行灰字（畫的是殖利率、和價格反向）＋「看殖利率／看價格方向」切換（2026-12-10 會議 T4）
+        if cp.get("pre") != wp.get("pre"):
+            f.append(f"{pid}：圖上方的常駐灰字 {cp.get('pre')!r} ≠ {wp.get('pre')!r}")
+        want_bi = [["y", "false" if wp["id"] in inv else "true", "看殖利率"], ["p", "true" if wp["id"] in inv else "false", "看價格方向"]] if wp["id"] == "bond" else []
+        if cp.get("binv") != want_bi:
+            f.append(f"{pid}：看殖利率／看價格方向切換 {cp.get('binv')} ≠ {want_bi}")
         # 主線（加線）逐點
         fit = fit_axis(cp["cal"], wp["scale"])
         if not fit:
             f.append(f"{pid}：格線與刻度字配不起來（{cp['cal'][:3]}）")
             continue
         a, b, res_ = fit
-        if res_ > 0.15 or b >= 0:
-            f.append(f"{pid}：格線位置和刻度字的數值對不上（最大誤差 {res_:.2f}px、斜率 {b:.3f}）")
+        if res_ > 0.15 or (b <= 0 if wp["id"] in inv else b >= 0):
+            f.append(f"{pid}：格線位置和刻度字的數值對不上（最大誤差 {res_:.2f}px、斜率 {b:.3f}{'；這張圖應上下顛倒' if wp['id'] in inv else ''}）")
             continue
         fn = math.log if wp["scale"] == "log" else (lambda v: v)
         Y = lambda v: a + b * fn(v)   # noqa: E731
@@ -898,7 +1074,7 @@ def check_chart(f, tag, ch, exp, group, sel_id=None, add=None):
         else:
             lines = {x["k"]: x for x in cp["lines"]}
             if sorted(lines) != sorted(on_keys):
-                f.append(f"{pid}：畫的線 {sorted(lines)} ≠ 應有 {sorted(on_keys)}（預設只有一條主線）")
+                f.append(f"{pid}：畫的線 {sorted(lines)} ≠ 應有 {sorted(on_keys)}（股市預設 S&P 500＋台灣加權、債市預設美國 10 年＋2 年，其他只有主線）")
             if main["key"] in lines and not lines[main["key"]]["main"]:
                 f.append(f"{pid}：主線沒有標成主線（lng-main）")
             for key in on_keys:
@@ -932,7 +1108,8 @@ def check_chart(f, tag, ch, exp, group, sel_id=None, add=None):
             if cp["qs"] != sum(1 for w in want_est if w[1] and w[3][2] >= 6):
                 f.append(f"{pid}：正負號不確定的年份要標「？」（{cp['qs']} 個，應 {nq} 個）")
         # 方向寫在圖上
-        want_dir = ([f"↑ {wp['up']}"] if wp["up"] else []) + ([f"↓ {wp['down']}"] if wp["down"] else [])
+        up_ = "殖利率降＝債券價格漲" if wp["id"] in inv else wp["up"]
+        want_dir = ([f"↑ {up_}"] if up_ else []) + ([f"↓ {wp['down']}"] if wp["down"] else [])
         if cp["dir"] != want_dir:
             f.append(f"{pid}：圖上的方向說明 {cp['dir']} ≠ {want_dir}")
         if wp["lead"] and i0 == 0 and not any(t in wp["lead"]["labels"] for t in cp["gapT"]):
@@ -965,8 +1142,11 @@ def check_chart(f, tag, ch, exp, group, sel_id=None, add=None):
                 f.append(f"{pid}：全期的年份刻度要是 5 的倍數：{ys}")
 
 
-def check_rank(f, tag, rk, exp, key="loss", sel_id=None):
+def check_rank(f, tag, rk, exp, key=None, sel_id=None):
+    """② 排行：key＝排法（gdp／loss／dd；預設＝名次的排法 rank_by＝gdp）。"""
     E, eps = exp["ev"], exp["eps"]
+    rank_by = exp["rank_by"]
+    key = key or rank_by
     order = E["orders"][key]
     rows = rk.get("rows") or []
     if [r["id"] for r in rows] != order:
@@ -974,22 +1154,28 @@ def check_rank(f, tag, rk, exp, key="loss", sel_id=None):
         return
     if rk.get("sort") != key:
         f.append(f"{tag}：排行標的排序是 {rk.get('sort')}，應 {key}")
-    # 占全球 GDP 排時最左欄仍是蒸發市值名次（不連號）：表頭寫「蒸發市值名次」（2026-12-07：原本的「市值名次」容易讀成市值大小的名次）、列表上方一句說明；蒸發市值排時表頭「名次」、沒有說明
-    want_hd = ["蒸發市值名次" if key == "gdp" else "名次", "這一段", "占全球 GDP" if key == "gdp" else "蒸發市值", "跌幅"]
-    want_cap = ["依占全球 GDP 由大到小排。最左欄仍是蒸發市值名次（和圖上直帶的編號相同），所以不連號。"] if key == "gdp" else []
+    # 名次＝占全球 GDP（2026-12-10 會議）。依蒸發市值或跌幅排時最左欄仍是名次（不連號）：表頭「GDP 名次」、列表上方一句說明；
+    # 數字欄＝這種排法的數字；最右欄平常是跌幅，依跌幅排時改放占全球 GDP（表頭「占 GDP」），不重複
+    name = {"gdp": "占全球 GDP", "loss": "蒸發市值", "dd": "跌幅"}
+    want_hd = ["名次" if key == rank_by else "GDP 名次", "這一段", name[key], "占 GDP" if key == "dd" else "跌幅"]
+    want_cap = [] if key == rank_by else [f"依{name[key]}由大到小排。最左欄仍是占全球 GDP 的名次（和圖上直帶的編號、每週討論順序相同），所以不連號。"]
     if rk.get("hd") != want_hd or rk.get("cap") != want_cap:
         f.append(f"{tag}：排行表頭／說明 {rk.get('hd')} {rk.get('cap')} ≠ {want_hd} {want_cap}")
-    check_rank_head(f, tag, rk, key)
+    check_rank_head(f, tag, rk, key, rank_by)
     for r in rows:
         if re.match(r"^\d{4}", r.get("nm") or "") or (r.get("nm") or "").endswith("（進行中）"):
             f.append(f"{tag}：段名不該再帶開頭的年份或結尾的「（進行中）」：{r['nm']}")
             break
-    val = (lambda p: p["loss_bn"]) if key == "loss" else (lambda p: p["gdp_pct"])
+    val = {"loss": lambda p: p["loss_bn"], "gdp": lambda p: p["gdp_pct"], "dd": lambda p: p["dd_pct"]}[key]
+    txt = {"loss": ep_loss, "gdp": ep_gdp, "dd": ep_dd}[key]
+    tail = ep_gdp if key == "dd" else ep_dd
+    if [str(eps[i]["rank"]) for i in E["orders"][rank_by]] != [str(k) for k in range(1, len(order) + 1)]:
+        f.append(f"{tag}：名次要等於 orders.{rank_by} 的順序（1、2、3…）")
     mx = max(val(eps[i]) or 0 for i in order)
     bad, bars = [], []
     for r in rows:
         p = eps[r["id"]]
-        want = dict(n=str(p["rank"]), y=ep_years(p), nm=ep_short(p), v=ep_loss(p) if key == "loss" else ep_gdp(p), vk=key, dd=ep_dd(p), open=p["open"], tag="BUTTON",
+        want = dict(n=str(p["rank"]), y=ep_years(p), nm=ep_short(p), v=txt(p), vk=key, dd=tail(p), open=p["open"], tag="BUTTON",
                     exp="true" if r["id"] == sel_id else "false")
         got = {k: r[k] for k in want}
         if got != want:
@@ -999,24 +1185,24 @@ def check_rank(f, tag, rk, exp, key="loss", sel_id=None):
         f.append(f"{tag}：排行列的字不對（{len(bad)} 列，例：{bad[:2]}）")
     off = [(i, b, round(w, 2)) for i, b, w, _ in bars if b is None or abs(b - w) > 0.06]
     if off:
-        f.append(f"{tag}：長條長度要和{'蒸發市值' if key == 'loss' else '占全球 GDP'}成比例（{len(off)} 列，例：{off[:3]}）")
+        f.append(f"{tag}：長條長度要和{name[key]}成比例（{len(off)} 列，例：{off[:3]}）")
     px = [(b, p_) for _, b, _, p_ in bars if b and p_]
     if px and any(abs(p_ / px[0][1] - b / px[0][0]) > 0.02 for b, p_ in px if b > 5):
         f.append(f"{tag}：畫出來的長條像素寬度和數字不成比例")
 
 
 HD_SEG_OFF = 12      # 表頭「這一段」和下面段名欄左緣最多差幾 px（表頭的字 11.5px：一個字寬）
-HD_LINES_GDP = 2     # 依占全球 GDP 排時表頭第一格「蒸發市值名次」最多折幾行（2026-12-07 第二輪：原本在兩個字寬的名次欄裡折成三行）
+HD_LINES_GDP = 2     # 不依名次排（蒸發市值、跌幅）時表頭第一格「GDP 名次」最多折幾行（2026-12-07 第二輪起第一欄放寬到 3.2em）
 
 
-def check_rank_head(f, tag, rk, key):
-    """排行表頭的版面：第一格的行數（蒸發市值排＝1 行；占全球 GDP 排＝最多 HD_LINES_GDP 行），其餘每格 1 行；
+def check_rank_head(f, tag, rk, key, rank_by="gdp"):
+    """排行表頭的版面：第一格的行數（依名次的排法排＝1 行「名次」；其他排法＝「GDP 名次」最多 HD_LINES_GDP 行），其餘每格 1 行；
     每一格的字都在表頭的左右邊界內、相鄰兩格的字不相疊；整頁不橫捲。"""
     G, box, page = rk.get("hdG") or [], rk.get("hdBox") or {}, rk.get("page") or {}
     if len(G) != 4 or not box:
         f.append(f"{tag}：量不到排行表頭的四格（{len(G)} 格）")
         return
-    first_max = HD_LINES_GDP if key == "gdp" else 1
+    first_max = 1 if key == rank_by else HD_LINES_GDP
     if not (1 <= G[0]["lines"] <= first_max):
         f.append(f"{tag}：表頭第一格「{G[0]['t']}」折成 {G[0]['lines']} 行（最多 {first_max} 行）")
     more = [(g["t"], g["lines"]) for g in G[1:] if g["lines"] != 1]
@@ -1032,21 +1218,21 @@ def check_rank_head(f, tag, rk, key):
         f.append(f"{tag}：整頁橫捲了（頁寬 {page.get('sw')}／{page.get('cw')}）")
 
 
-def check_rank_cols(f, a, b):
-    """兩種排法（蒸發市值／占全球 GDP）之間：表頭右邊兩格的字右緣、每一列四欄的左右位置都要相同——放寬的只有表頭第一欄，別的欄沒有被擠到。"""
+def check_rank_cols(f, a, b, na="占全球 GDP", nb="蒸發市值"):
+    """兩種排法（a＝依名次排、b＝另一種）之間：表頭右邊兩格的字右緣、每一列四欄的左右位置都要相同——放寬的只有表頭第一欄，別的欄沒有被擠到。"""
     ga, gb, ca, cb = a.get("hdG") or [], b.get("hdG") or [], a.get("cols"), b.get("cols")
     if len(ga) != 4 or len(gb) != 4 or not ca or not cb:
-        f.append("② 排行：兩種排法的表頭或第一列量不到，無法比欄位位置")
+        f.append(f"② 排行：{na}／{nb}兩種排法的表頭或第一列量不到，無法比欄位位置")
         return
     moved = [(x["t"], y["t"], round(x["r"], 1), round(y["r"], 1)) for x, y in list(zip(ga, gb))[2:] if abs(x["r"] - y["r"]) > 0.6]
     if moved:
-        f.append(f"② 排行：切到占全球 GDP 後，表頭右邊兩格的位置變了（蒸發市值排的右緣 → 占全球 GDP 排的右緣）：{moved}")
+        f.append(f"② 排行：切到{nb}後，表頭右邊兩格的位置變了（{na}排的右緣 → {nb}排的右緣）：{moved}")
     off = [(x[0], [round(v, 1) for v in x[1:]], [round(v, 1) for v in y[1:]]) for x, y in zip(ca, cb)
            if None in x[1:] or None in y[1:] or abs(x[1] - y[1]) > 0.6 or abs(x[2] - y[2]) > 0.6]
     if off:
-        f.append(f"② 排行：切到占全球 GDP 後，每一列的欄位位置變了（欄, 蒸發市值排的左右, 占全球 GDP 排的左右）：{off}")
+        f.append(f"② 排行：切到{nb}後，每一列的欄位位置變了（欄, {na}排的左右, {nb}排的左右）：{off}")
     # 「這一段」那一格（彈性欄）讓出寬度給第一格之後，仍要對著下面的段名欄：左緣和段名欄的左緣差不超過一個表頭字寬（HD_SEG_OFF）
-    for name, g, c in (("蒸發市值", ga, ca), ("占全球 GDP", gb, cb)):
+    for name, g, c in ((na, ga, ca), (nb, gb, cb)):
         seg, col = g[1], next((x for x in c if x[0] == ".lng-rk-t"), None)
         if not col or col[1] is None or abs(seg["l"] - col[1]) > HD_SEG_OFF:
             f.append(f"② 排行（依{name}排）：表頭「這一段」沒有對著下面的段名欄（字的左緣 {round(seg['l'], 1)}、段名欄左緣 {col and col[1] and round(col[1], 1)}，最多差 {HD_SEG_OFF}px）")
@@ -1089,6 +1275,79 @@ def check_card(f, tag, d, p, exp):
         f.append(f"{tag}：高點早於時間軸的段要說標不出來：{d['na']!r}")
     if p["open"] and (not d["openNote"] or "之後都還會變" not in d["openNote"] or d["tags"].count("進行中") != 1):
         f.append(f"{tag}：進行中的段要常駐寫「之後都還會變」並標「進行中」：{d['openNote']!r} {d['tags']}")
+
+
+def xcheck_want(x):
+    over = f"（{'、'.join(o['m'] for o in x['over'][:6])}{'…' if len(x['over']) > 6 else ''}）" if x["n_over"] else ""
+    return (f"{x['name']}：{x['a']} 和 {x['b']} 每月核對 {fix(x['n'], 0)} 個月（{x['first']}～{x['last']}），最大差 {fix(x['max_abs'], 3)} 個百分點；"
+            f"差超過 {x['thr']} 個百分點的 {fix(x['n_over'], 0)} 個月{over}。")
+
+
+ZM_TITLE = "這一段下跌期間，股、債、匯、商品和台股各自怎麼動？"
+
+
+def check_zm(f, tag, z, exp, pid):
+    """②½：位置（② 與 ③ 之間）、選單（名次順序）、結論一句、11 張小圖（各自一句、沒有資料的寫從哪一年起、有資料的畫線＋高點低點＋時間）。"""
+    if not z:
+        f.append(f"{tag}：找不到「{ZM_TITLE}」那張卡")
+        return
+    p = exp["eps"][pid]
+    items, lead = exp["zm"][pid]
+    if z.get("h") != ZM_TITLE or not z.get("afterEvents") or not z.get("beforeTw"):
+        f.append(f"{tag}：標題 {z.get('h')!r}、要放在 ② 下面、③ 上面（{z.get('afterEvents')}／{z.get('beforeTw')}）")
+    if z.get("sel") != pid or z.get("leadId") != pid:
+        f.append(f"{tag}：選單與內容應是 {pid}：選單 {z.get('sel')}、內容 {z.get('leadId')}")
+    if z.get("opts") != exp["ev"]["orders"][exp["rank_by"]]:
+        f.append(f"{tag}：選單要列出 {exp['ev']['n_ep']} 段、照名次排")
+    if z.get("sum") != lead:
+        f.append(f"{tag}：最上面的結論 {z.get('sum')!r} ≠ {lead!r}")
+    if z.get("why") != "這裡只列各自漲跌多少，不代表彼此有因果關係。殖利率往上＝債券價格跌；美元兌新台幣數字變大＝新台幣貶值。":
+        f.append(f"{tag}：要常駐一句「不代表因果」與方向說明：{z.get('why')!r}")
+    if bool(z.get("go")) != exp["on_axis"](p["peak_date"]):
+        f.append(f"{tag}：「在 ① ③ 的時間軸上看這一段」鈕應{'有' if exp['on_axis'](p['peak_date']) else '沒有'}")
+    cells = z.get("cells") or []
+    if [c["t"] for c in cells] != list(ZM_IDS):
+        f.append(f"{tag}：小圖要依序是 {list(ZM_IDS)}：{[c['t'] for c in cells]}")
+        return
+    bad = []
+    for c, o in zip(cells, items):
+        if not (c["h"] or "").startswith(o["name"]):
+            bad.append((o["id"], "名稱", c["h"], o["name"]))
+        if not o["has"]:
+            if not c["empty"] or c["svg"] or c["s"] != f"這段期間沒有資料（資料從 {o['first']} 起）":
+                bad.append((o["id"], "沒有資料", c["s"], c["svg"]))
+            continue
+        if not c["svg"] or c["empty"]:
+            bad.append((o["id"], "有資料要畫圖", c["svg"]))
+            continue
+        if o["txt"] and c["v"] != o["txt"]:
+            bad.append((o["id"], "一句", c["v"], o["txt"]))
+        if not o["txt"] and not (c["s"] or "").startswith("高點→低點：算不出來"):
+            bad.append((o["id"], "算不出來", c["s"]))
+        if len(c["yrs"]) < 2:
+            bad.append((o["id"], "橫軸時間", c["yrs"]))
+        if c["marks"] != ["高點", "低點"] or c["nMark"] != 2:
+            bad.append((o["id"], "高點低點標示", c["marks"], c["nMark"]))
+        n_fin = sum(1 for i in range(o["i0"], o["i1"] + 1) if fin(zm_values(exp["site"], o["id"], p)[i]))
+        if o["kind"] == "flow":
+            if sum(c["bars"]) != n_fin:
+                bad.append((o["id"], "長條根數", c["bars"], n_fin))
+        elif c["pts"] != n_fin:
+            bad.append((o["id"], "折線點數", c["pts"], n_fin))
+    if bad:
+        f.append(f"{tag}：小圖不對（{len(bad)} 張，例：{bad[:3]}）")
+
+
+def zm_values(site, tid, p):
+    """②½ 那張小圖畫的序列（融資：證交所上市那條這段期間沒有資料時改用央行那條）。"""
+    grp, sid, _, _ = ZM_SRC[tid]
+    if grp != "tw":
+        return next(x for x in next(m for m in site["markets"] if m["id"] == grp)["series"] if x["id"] == sid)["values"]
+    row = next(r for r in site["tw"]["rows"] if r["id"] == sid)
+    if sid != "margin":
+        return row["series"][0]["values"]
+    it = next(o for o in zm_want(site, p) if o["id"] == "margin")
+    return next(s_ for s_ in row["series"] if f"融資餘額（{re.sub(r'（[^）]*）$', '', s_['name'])}）" == it["name"])["values"]
 
 
 def check_hover(f, res, exp, cfg):
@@ -1206,11 +1465,11 @@ def judge(res, exp, cfg, width):
         f.append(f"探針在第 {res['cut']} 步用完時間")
     E, site, n = exp["ev"], exp["site"], exp["n"]
     # 1. 版面與字
-    want_p = f"{site['start'][:4]} 年到現在，全球四大市場與台股放在同一條時間軸上；灰色直帶＝全球股市跌最兇的 {BANDN} 段，編號＝蒸發市值排名，也是每週討論的順序。"
+    want_p = f"{site['start'][:4]} 年到現在，全球四大市場與台股放在同一條時間軸上；灰色直帶＝全球股市跌最兇的 {BANDN} 段，編號＝占全球 GDP 排名，也是每週討論的順序。"
     if res.get("head") != {"h2": "時間軸：四大市場、重大事件、台股", "p": want_p}:
         f.append(f"分頁標題與說明：{res.get('head')}")
     titles = [(c or {}).get("h") for c in res.get("cards") or []]
-    want_t = ["① 四大市場：股市、債市、匯市、商品", f"② 近 50 年全球股市最大的 {E['n_ep']} 次下跌（依蒸發市值排名＝每週討論順序）",
+    want_t = ["① 四大市場：股市、債市、匯市、商品", f"② 近 50 年全球股市最大的 {E['n_ep']} 次下跌（依占全球 GDP 排名＝每週討論順序）",
               f"③ 台股 {site['start'][:4]} 年至今：加權指數、外資、新台幣、融資"]
     if titles != want_t:
         f.append(f"三張卡的標題：{titles} ≠ {want_t}")
@@ -1236,8 +1495,12 @@ def judge(res, exp, cfg, width):
     check_rank(f, "② 排行（預設）", res.get("rank0") or {}, exp)
     if len((res.get("rank0") or {}).get("rows") or []) != E["n_ep"]:
         f.append(f"② 預設要列出全部 {E['n_ep']} 段")
-    if res.get("sortChips") != [["loss", "true", "蒸發市值"], ["gdp", "false", "占全球 GDP"]]:
-        f.append(f"長條切換鈕：{res.get('sortChips')}")
+    if res.get("sortChips") != [[k, "true" if k == exp["rank_by"] else "false", SORT_LAB[k]] for k in SORTS]:
+        f.append(f"排法切換鈕（預設占全球 GDP，另有蒸發市值、跌幅）：{res.get('sortChips')}")
+    if res.get("gray2") != [SORT_WEAK, RANK_SCOPE]:
+        f.append(f"② 排法下方要常駐兩行灰字（三種排法各自的缺點、排名用全球股市而圖只畫美股與台股）：{res.get('gray2')}")
+    if "占全球 GDP＝蒸發市值 ÷ 前一年的全球 GDP" not in sub2:
+        f.append(f"② 的說明要寫占全球 GDP 怎麼算：{sub2!r}")
     oth0 = res.get("others0") or {}
     if oth0.get("sum") != f"另外 {len(E['others'])} 個事件不在這 {E['n_ep']} 段裡（點開看）" or oth0.get("open") or not oth0.get("inCard"):
         f.append(f"其他事件的點開處：{oth0}")
@@ -1259,27 +1522,66 @@ def judge(res, exp, cfg, width):
     check_hover(f, res, exp, cfg)
     al = res.get("addList") or []
     ap = next(p for p in exp["panels"]["markets"] if p["id"] == cfg["addPanel"])
-    if [a_[0] for a_ in al] != [s["key"] for s in ap["series"] if not s["main"]] or any(a_[1] != "false" for a_ in al):
-        f.append(f"加線清單要列出同一張圖的其他線、預設都關：{al}")
+    if [a_[:2] for a_ in al] != [[s["key"], "true" if s["dflt"] else "false"] for s in ap["series"] if not s["main"]]:
+        f.append(f"加線清單要列出同一張圖的其他線（股市的台灣加權預設開、那斯達克 100 預設關）：{al}")
+    dfl = [s["key"] for s in ap["series"] if s["dflt"]]
     ao = res.get("addOn") or {}
-    if sorted(ao.get("lines") or []) != sorted([next(s["key"] for s in ap["series"] if s["main"]), cfg["addKey"]]) or (ao.get("stored") or {}).get(cfg["addKey"]) is not True or ao.get("focus") != cfg["addKey"]:
+    if sorted(ao.get("lines") or []) != sorted(dfl + [cfg["addKey"]]) or (ao.get("stored") or {}).get(cfg["addKey"]) is not True or ao.get("focus") != cfg["addKey"]:
         f.append(f"加線：打開一條後要多畫那一條、記在瀏覽器、焦點留在那顆：{ao.get('lines')} {ao.get('stored')} {ao.get('focus')}")
     if ao.get("chart"):
         check_chart(f, "①（加一條線）", ao["chart"], exp, "markets", add=cfg["addKey"])
     xs = (ao.get("head") or {}).get("xs") or []
-    if [x["k"] for x in xs] != [cfg["addKey"]]:
-        f.append(f"加線後標題列下面要列出那條線與它的數字：{xs}")
-    if res.get("addOff") != [next(s["key"] for s in ap["series"] if s["main"])]:
-        f.append(f"加線再關掉後只剩主線：{res.get('addOff')}")
-    check_rank(f, "② 排行（占全球 GDP）", res.get("rankGdp") or {}, exp, key="gdp")
-    check_rank_cols(f, res.get("rank0") or {}, res.get("rankGdp") or {})
-    sgdp = res.get("sortGdp") or {}
-    if sgdp.get("pressed") != ["false", "true"] or sgdp.get("stored") != "gdp" or sgdp.get("focus") != "gdp":
-        f.append(f"長條切換：鈕的狀態、記住的值、焦點：{sgdp}")
-    if res.get("rankBack") != E["orders"]["loss"]:
-        f.append("切回蒸發市值後順序要回到名次")
+    if [x["k"] for x in xs] != [s["key"] for s in ap["series"] if not s["main"] and (s["dflt"] or s["key"] == cfg["addKey"])]:
+        f.append(f"加線後標題列下面要列出開著的線與它的數字：{xs}")
+    if sorted(res.get("addOff") or []) != sorted(dfl):
+        f.append(f"加線再關掉後回到預設的線：{res.get('addOff')}")
+    check_rank(f, "② 排行（蒸發市值）", res.get("rankLoss") or {}, exp, key="loss")
+    check_rank(f, "② 排行（跌幅）", res.get("rankDd") or {}, exp, key="dd")
+    check_rank_cols(f, res.get("rank0") or {}, res.get("rankLoss") or {}, "占全球 GDP", "蒸發市值")
+    check_rank_cols(f, res.get("rank0") or {}, res.get("rankDd") or {}, "占全球 GDP", "跌幅")
+    sl_ = res.get("sortLoss") or {}
+    if sl_.get("pressed") != ["false", "true", "false"] or sl_.get("stored") != "loss" or sl_.get("focus") != "loss":
+        f.append(f"排法切換：鈕的狀態、記住的值（lng:rank）、焦點：{sl_}")
+    if res.get("rankBack") != E["orders"][exp["rank_by"]]:
+        f.append("切回占全球 GDP 後順序要回到名次")
+    # 債市「看價格方向」：縱軸上下顛倒（刻度字仍是殖利率、往下變大）、標題列與圖上的方向字跟著換、記在瀏覽器；切回後記成 false
+    bi = res.get("binv") or {}
+    if bi.get("missing") or not bi.get("chart"):
+        f.append("債市沒有「看價格方向」切換鈕")
+    else:
+        check_chart(f, "①（債市看價格方向）", bi["chart"], exp, "markets", inv=("bond",))
+        if bi.get("stored") is not True or bi.get("focus") != "p":
+            f.append(f"看價格方向：要記在瀏覽器（lng:binv＝true）、焦點留在那顆：{bi.get('stored')} {bi.get('focus')}")
+    if (res.get("binvOff") or {}).get("stored") is not False:
+        f.append(f"切回看殖利率後要記成 false：{res.get('binvOff')}")
     sel = exp["sel"]
     check_card(f, f"小卡 {sel['id']}", res.get("card"), sel, exp)
+    # 同期變動：殖利率寫「殖利率升／降 x 個百分點（債券價格跌／漲）」（2026-12-10 會議 T4）；有美國 2 年
+    want_mv = [[m["id"], move_want(m, sel["moves"].get(m["id"]))] for m in E["moves"]]
+    if ((res.get("card") or {}).get("mv")) != want_mv:
+        f.append(f"小卡「更多」的同期變動：{(res.get('card') or {}).get('mv')} ≠ {want_mv}")
+    if not any(m["id"] == "us2y" for m in E["moves"]):
+        f.append("同期變動要有美國 2 年殖利率")
+    # 提示列「只看這一段」：①③ 都有；按 ③ 那顆 → 八張圖一起縮放；之後兩顆都變「回到原本的期間」
+    if res.get("zoomBtn") != [["lng-markets", "event", "只看這一段（高點前 1 年～谷底後 2 年）"], ["lng-tw", "event", "只看這一段（高點前 1 年～谷底後 2 年）"]]:
+        f.append(f"選了一段後，①③ 的提示列要有「只看這一段」：{res.get('zoomBtn')}")
+    if res.get("zoomSel"):
+        check_sel_state(f, "按「只看這一段」", res["zoomSel"], exp, sel["id"], cfg["sel"]["i0"], cfg["sel"]["i1"])
+    else:
+        f.append("按 ③ 的「只看這一段」之後 ①③ 沒有縮放到那一段")
+    if res.get("zoomBack") != [["lng-markets", "all", "回到原本的期間"], ["lng-tw", "all", "回到原本的期間"]]:
+        f.append(f"縮放後提示列要變「回到原本的期間」：{res.get('zoomBack')}")
+    # ②½ 一段展開
+    check_zm(f, "②½（預設＝第 1 名）", res.get("zm0"), exp, cfg["zmDef"])
+    check_zm(f, f"②½（② 選了 {sel['id']}）", res.get("zmSel"), exp, sel["id"])
+    zp = res.get("zmPick") or {}
+    if zp.get("card") != cfg["zmPick"] or zp.get("rowOn") != [cfg["zmPick"]]:
+        f.append(f"②½ 的選單換成 {cfg['zmPick']}：② 要跟著展開那一段的小卡：{zp.get('card')} {zp.get('rowOn')}")
+    check_zm(f, f"②½（選單換成 {cfg['zmPick']}）", zp.get("zm"), exp, cfg["zmPick"])
+    if (res.get("zmUnsel") or {}).get("sel") != cfg["zmPick"]:
+        f.append(f"取消選取後 ②½ 留在最後那一段：{(res.get('zmUnsel') or {}).get('sel')}")
+    if (ft.get("xcheck") or []) != [xcheck_want(x) for x in (site.get("quality") or {}).get("xcheck") or []] or not ft.get("xcheck"):
+        f.append(f"來源與資料品質要寫美國 10 年兩個來源的交叉核對：{ft.get('xcheck')}")
     check_rank(f, "② 排行（選了一段）", res.get("rankSel") or {}, exp, sel_id=sel["id"])
     if res.get("sel1"):
         check_sel_state(f, "選一段", res["sel1"], exp, sel["id"])
@@ -1328,6 +1630,9 @@ def judge(res, exp, cfg, width):
     lu = res.get("labUnpick") or {}
     if not lu.get("st") or lu["st"]["markets"]["on"] or lu.get("focus") != cfg["lab"]["id"]:
         f.append(f"再按一次同一個名次（Enter）要收起、焦點留在那個名次：{lu.get('focus')} {(lu.get('st') or {}).get('markets', {}).get('on')}")
+    # ②½ 跟著 ② 選的段；在 ② 收起之後仍留在最後選的那一段（不跳回第 1 名）
+    if lu.get("zm") != cfg["lab"]["id"]:
+        f.append(f"② 選了 {cfg['lab']['id']} 再收起後，②½ 要留在那一段：{lu.get('zm')}")
     if cfg["oth"]:
         o = res.get("oth") or {}
         e = exp["oth"]
@@ -1345,6 +1650,7 @@ def judge(res, exp, cfg, width):
             continue
         kd = (res.get("kinds") or {}).get(k) or {}
         check_card(f, f"小卡（{k}）{pid}", kd.get("card"), exp["eps"][pid], exp)
+        check_zm(f, f"②½（選 {k}）", kd.get("zm"), exp, pid)
         if kd.get("st") and exp["on_axis"](exp["eps"][pid]["peak_date"]):
             check_sel_state(f, f"選 {k}", kd["st"], exp, pid)
     if res.get("unsel"):
@@ -1415,8 +1721,10 @@ def check_persist(f, res, exp, cfg):
         f.append("沒有量到重新打開後的狀態")
         return
     n, E = exp["n"], exp["ev"]
-    if p["sort"] != "gdp" or p["order"] != E["orders"]["gdp"]:
-        f.append(f"記住的長條（占全球 GDP）沒有生效：{p['sort']} {p['order'][:3]}")
+    if p["sort"] != "loss" or p["order"] != E["orders"]["loss"]:
+        f.append(f"記住的排法（蒸發市值）沒有生效：{p['sort']} {p['order'][:3]}")
+    if p.get("binv") != ["p"] or p.get("dirBond") != ["↑ 殖利率降＝債券價格漲"]:
+        f.append(f"記住的「看價格方向」沒有生效：{p.get('binv')} {p.get('dirBond')}")
     if p["range"] != [[max(0, n - 240), n - 1]] * 2:
         f.append(f"記住的期間（近 20 年）沒有生效：{p['range']}")
     if p["chips"] != [["all", "false", "全部"], ["20", "true", "近 20 年"], ["10", "false", "近 10 年"]]:
@@ -1460,7 +1768,7 @@ def make_sched_site(site):
     s_ = copy.deepcopy(site)
     ev = s_["events"]
     eps = {p["id"]: p for p in ev["episodes"]}
-    order = ev["orders"]["loss"]
+    order = ev["orders"][ev.get("rank_by") or "gdp"]
     done_id = next(i for i in order if not eps[i]["open"])
     wk, weeks = 0, {}
     for i in order:
@@ -1561,6 +1869,12 @@ def main():
     if not FIXTURE.exists():
         print(f"FAIL：缺少固定樣本 {FIXTURE}")
         return 1
+    # 2026-12-10 會議 T2／T3：面板拿掉的線（全球股市、日經、恆生、日本 10 年）不可以在網頁程式裡留下顏色／虛線設定（孤兒）
+    js = (root / "web" / "js" / "21-longview.js").read_text(encoding="utf-8")
+    orphan = sorted(set(re.findall(r"\b(acwi|n225|hsi|jp10y)\s*:", js)))
+    if orphan:
+        print(f"FAIL：21-longview.js 還留著已拿掉的線的設定：{orphan}")
+        return 1
     site_json = json.loads(sitef.read_text(encoding="utf-8"))
     try:
         cfg, exp = expect(site_json)
@@ -1624,7 +1938,9 @@ def main():
             for theme in T.THEMES:
                 for w in T.WIDTHS:
                     jobs.append(cell(f"long {mode} {w}px {theme}", mode, theme, w, None, probe_main, "main", lambda r, w_: judge(r, exp, cfg, w_)))
-        seed = {"gfd:lng:sort": json.dumps("gdp"), "gfd:lng:range": json.dumps("20"), "gfd:lng:add": json.dumps({cfg["addKey"]: True})}
+        # 舊鍵 lng:sort 存著「gdp」也不該蓋掉新鍵：記住的排法只看 lng:rank（2026-12-10 換鍵）
+        seed = {"gfd:lng:sort": json.dumps("gdp"), "gfd:lng:rank": json.dumps("loss"), "gfd:lng:range": json.dumps("20"), "gfd:lng:add": json.dumps({cfg["addKey"]: True}),
+                "gfd:lng:binv": json.dumps(True)}
         probe_persist = mkprobe(dict(cfg, persist=True), seed=seed)
         for mode in ("file", "http"):
             for w in T.WIDTHS:
