@@ -2461,7 +2461,7 @@ button.linkish.viz-nm { color: var(--accent); }
 .lng-rk-hd .lng-rk-hn { white-space: normal; line-height: 1.2; }
 /* 依占全球 GDP 排時表頭第一格是「蒸發市值名次」六個字，名次那一欄只有兩個字寬，會折成三行。只把「表頭這一列」的第一欄放寬到三個字
    （表頭的字 11.5px，3.2em≈37px → 折成兩行），多出來的寬度由「這一段」那一欄（彈性欄）吸收；右邊兩欄與下面每一列的欄位都不動（2026-12-07 第二輪） */
-.lng-rank[data-sort="gdp"] .lng-rk-hd { --lng-rk-c1: 3.2em; }
+.lng-rank[data-sort="loss"] .lng-rk-hd, .lng-rank[data-sort="dd"] .lng-rk-hd { --lng-rk-c1: 3.2em; }   /* 2026-12-10：名次改依占全球 GDP；依蒸發市值或跌幅排時第一格是「GDP 名次」 */
 .lng-selnote .tool { margin-top: 4px; }
 /* ② 排行長條 */
 .lng-sort { margin-bottom: 8px; }
@@ -2557,6 +2557,35 @@ details.lng-foot > summary { font-size: 14px; font-weight: 500; }
 .lng-f-h:first-child { margin-top: 4px; }
 .card p.lng-ann-detail, p.lng-ann-detail { margin: 4px 0; font-size: 13px; color: var(--ink-2); max-width: 62em; }
 .lng-nums-t th .sub { font-size: 11px; }
+/* 2026-12-10 會議待辦：常駐的一行灰字（限制、債市是殖利率、排法的缺點） */
+.card p.lng-gray, p.lng-gray { margin: 2px 0 8px; font-size: 12.5px; line-height: 1.6; color: var(--ink-2); max-width: none; }
+.lng-panel > p.lng-pre { margin: 0 0 2px; }
+.lng-p-tl { margin: 2px 0 2px; }
+.lng-binv { gap: 4px; }
+.lng-binv .chip { padding: 2px 9px; font-size: 12px; }
+.lng-move b.lng-mv-y { font: 600 12.5px/1.45 var(--f-body); word-break: normal; }
+/* ②½ 一段展開 */
+.lng-zm-sel { max-width: min(100%, 26em); font: inherit; font-size: 13.5px; padding: 4px 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--ink); }
+.lng-zm-top { margin-bottom: 10px; }
+.card p.lng-zm-lead { margin: 0 0 4px; font-size: 14px; line-height: 1.7; color: var(--ink); max-width: none; }
+.lng-zm-lead > b { margin-right: 10px; font-weight: 600; }
+.lng-zm-per { font: 12.5px var(--f-mono); color: var(--ink-2); }
+.lng-zm-act { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.lng-zm-grid { display: grid; gap: 16px 14px; }
+.lng-zm-c { min-width: 0; }
+.lng-zm-h { margin: 0; font: 600 13.5px/1.45 var(--f-body); color: var(--ink); }
+.lng-zm-u { margin-left: 8px; font-weight: 400; font-size: 11.5px; color: var(--muted); }
+.card p.lng-zm-s, p.lng-zm-s { margin: 1px 0 2px; font-size: 12.5px; line-height: 1.5; color: var(--ink-2); max-width: none; }
+.lng-zm-s .lng-zm-v { font-weight: 600; }
+.lng-zm-part { margin-left: 4px; color: var(--ink-2); }
+.card p.lng-zm-empty { padding: 26px 8px; text-align: center; background: var(--surface-2); border-radius: 6px; }
+.lng-zm-svg { display: block; width: 100%; height: auto; overflow: visible; }
+.lng-zm-svg text { font: 10.5px var(--f-body); fill: var(--muted); }
+.lng-zm-svg text.lng-zm-tk, .lng-zm-svg text.lng-zm-yr { font: 10.5px var(--f-mono); }
+.lng-zm-svg text.lng-zm-mt { font: 600 10.5px var(--f-body); fill: var(--ink-2); }
+.lng-zm-band { fill: var(--accent); opacity: 0.14; }
+.lng-zm-mark { stroke: var(--ink-2); stroke-width: 1; stroke-dasharray: 3 2; }
+.lng-zm-line { fill: none; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
 @media (max-width: 720px) {
   /* 排行：一段兩行（名次｜年份＋段名／長條・數字・跌幅），不橫向捲動 */
   .lng-rk-hd, .lng-rk-b { grid-template-columns: var(--lng-rk-c1, 2.1em) minmax(0, 1fr) 6.4em 4.2em; gap: 3px 8px; }
