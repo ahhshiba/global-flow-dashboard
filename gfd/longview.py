@@ -8,13 +8,15 @@ analysis.run 呼叫 build()：失敗只記警告、記進 SOFT_FAILS（步驟名
 GFD_LONGVIEW_OFFLINE=1 時完全不連網，只用快取。
 
 三段內容
-  ① 四大市場（1990-01 起到最新完整月，月資料）：股市＝MSCI ACWI（Yahoo 日線取月底）、S&P 500、日經、台灣加權、那斯達克 100、恆生
-     （data/raw/daily_cascade.json 取月底）；債市＝美國 10 年、3 個月（daily_cascade 月底）、日本 10 年（日本財務省）；
+  ① 四大市場（1990-01 起到最新完整月，月資料）：股市＝S&P 500、台灣加權、那斯達克 100（加線）（data/raw/daily_cascade.json 取月底；
+     2026-12-10 會議：只留美股與台股，日經、恆生、全球股市不畫）；債市＝美國 10 年、3 個月（daily_cascade 月底）、美國 2 年（美國財政部
+     每日殖利率曲線，每月最後一個有值的日子；10 年期另外和財政部的值逐月交叉核對）；日本 10 年不放；
      匯市＝美元指數（daily_cascade 月底）、美元兌日圓／新台幣／歐元（央行 BP01M01 月平均）；商品＝布蘭特原油、黃金、銅（世界銀行 Pink Sheet 月均價）。
      月底值＝該月最後一個有收盤的交易日；還沒走完的月份不輸出。
   ② 重大事件（1980 起）：排名的單位是「段」——全球股市（MSCI World 與 MSCI ACWI 接起來的一條線）收盤從高點跌 10% 以上的一段，
      由規則算出（常數在下面，規則文字由常數產生）：高點、谷底、收回日、回升途中再跌的巢狀段；
-     蒸發市值＝高點全球市值（世界銀行全球上市公司總市值前一年年底 × 指數比例）× 跌幅，依蒸發市值排名、每週討論一段。
+     蒸發市值＝高點全球市值（世界銀行全球上市公司總市值前一年年底 × 指數比例）× 跌幅；占全球 GDP＝蒸發市值 ÷ 前一年全球 GDP。
+     依占全球 GDP 排名、每週討論一段（2026-12-10 會議：蒸發市值含借來的錢、偏向近年，不用它排名；orders 仍有蒸發市值、跌幅、日期三種排法）。
      事件庫 settings/knowledge/events.toml（唯讀）＋補充檔 settings/knowledge/long_events.toml 的事件歸入所在的那一段（高點前 30 天～谷底）；
      不在任何一段裡的事件另外列表、不排名。段名是人工命名（補充檔的 [[episode]]），數字都由規則算。
      每個事件自己「從事件日起算」的兩個窗（60 日內、到谷底）照舊保留在事件明細裡。
@@ -23,13 +25,14 @@ GFD_LONGVIEW_OFFLINE=1 時完全不連網，只用快取。
      外資 1991～2003 年另有年度估計（settings/knowledge/tw_foreign_annual.toml：證交所年報的交易比重 × 成交金額換算，不是官方金額；和月資料分開）。
 
 對外連線（都用一般瀏覽器 User-Agent，不帶任何個人或專案資訊）：Yahoo（2 個代碼，各一次請求、失敗不重試）、世界銀行 API、
-台灣央行 cpx、世界銀行 Pink Sheet、日本財務省。證交所只在手動 --backfill 時連，而且只經由 gfd/twmarket.py 的 Fetcher
+台灣央行 cpx、世界銀行 Pink Sheet、美國財政部（每年一個檔：每天只重抓今年，1 月上旬也重抓去年；過去的年份只有檔案不在或壞掉才抓）。證交所只在手動 --backfill 時連，而且只經由 gfd/twmarket.py 的 Fetcher
 （兩次請求至少隔 3.2 秒、遇 403／429／非 JSON 立刻停並寫 data/raw/twmarket/blocked.json、07:20–07:40 與 18:20–18:40 暫停）。
 
 python3 -m gfd.longview --build            只重算這個模組（會連網更新過期的快取；GFD_LONGVIEW_OFFLINE=1 就不連）
 python3 -m gfd.longview --selftest         封閉自我測試（合成資料、暫存目錄、不連網）
 python3 -m gfd.longview --check ep2009-03  印出這一段（或事件代碼，例 crash87）每一步的原始數字（給人手算核對）
-python3 -m gfd.longview --md [--top N]     給研究團隊貼的 Markdown 排名表（各段依蒸發市值；預設前 15 名；--top 0＝全部）
+python3 -m gfd.longview --md [--top N]     給研究團隊貼的 Markdown 排名表（各段依占全球 GDP；預設前 15 名；--top 0＝全部）
+python3 -m gfd.longview --import-ust-seed  一次性：把 data/raw/longview/ust_seed/yYYYY.csv 匯入成財政部年檔快取 ust_YYYY.csv（不連網）
 python3 -m gfd.longview --plan             證交所回補還要幾次請求（不連網）
 python3 -m gfd.longview --backfill         證交所回補（手動；可中斷續抓；被封鎖就停，不重試）
 """
@@ -73,6 +76,7 @@ EP_EPS = 1e-12                # 比門檻時容許的浮點誤差（不是放寬
 EP_LEAD_DAYS = 30             # 高點前幾個日曆天內的事件也歸入這一段
 EP_STALE_DAYS = 15            # 台股與四大市場取「那天或之前最後一個收盤」：那個收盤最多可以早幾個日曆天，再早就當成沒有資料
 EP_JUMP_WARN = 0.15           # 接起來那條線單日漲跌超過這麼多（1980 年以來真實資料最大約 10%）→ 寫進 quality.warnings，提醒核對來源（不擋整理）
+RANK_BY = "gdp"                # 名次與每週討論的順序：占全球 GDP 由大到小（2026-12-10 會議：蒸發市值含借來的錢、偏向近年，改用占 GDP）
 EP_ID = r"ep\d{4}-\d{2}[b-z]?"    # 段的代碼：ep＋谷底月份（同一個月有兩個谷底時，較晚的加 b、c…）
 BASE_BACK = 2                 # 前一年沒有世界銀行的值時，最多往前找幾年（同一條公式，會標出實際用的年份）
 TW_BASE_BACK = 3              # 事件前一個月沒有央行上市總市值時（公布落後），最多往前找幾個月
@@ -105,23 +109,23 @@ ANNUAL_PCT_HALF = 0.005       # 年報的比重只到小數 2 位：每個比重
 ANNUAL_BASIS = dict(stock="股票成交金額（證交所「歷年股票市場概況表」；1995 年以前沒有全體市場的數字）",
                     market_ex_bond="全體市場成交金額減債券（證交所「歷年證券交易量值總表」）")
 
-# 四大市場同期變動（段：全球高點日 → 全球谷底日；事件：事件後第 WIN 個交易日的收盤相對事件前收盤）：(鍵, daily_cascade 代碼, 單位, 名稱)
-MOVES = (("spx", "^GSPC", "pct", "S&P 500"), ("tnx", "^TNX", "bp", "美國 10 年殖利率"), ("dxy", "DX-Y.NYB", "pct", "美元指數"),
+# 四大市場同期變動（段：全球高點日 → 全球谷底日；事件：事件後第 WIN 個交易日的收盤相對事件前收盤）：(鍵, 日線代碼, 單位, 名稱)
+# 日線代碼：daily_cascade 的代碼；「ust:欄名」＝美國財政部每日殖利率曲線的那一欄（2026-12-10 會議：債券改看美國 2 年與 10 年）
+MOVES = (("spx", "^GSPC", "pct", "S&P 500"), ("us2y", "ust:2 Yr", "bp", "美國 2 年殖利率"), ("tnx", "^TNX", "bp", "美國 10 年殖利率"),
+         ("dxy", "DX-Y.NYB", "pct", "美元指數"),
          ("oil", "CL=F", "pct", "原油（WTI）"), ("gold", "GC=F", "pct", "黃金"))
 
-# ① 四大市場的序列。src：("yahoo", 快取鍵)｜("cascade", 代碼)｜("mof",)｜("cbc", 欄名開頭, 是否取倒數)｜("pink", 欄名)
+# ① 四大市場的序列。src：("yahoo", 快取鍵)｜("cascade", 代碼)｜("ust", 欄名)｜("cbc", 欄名開頭, 是否取倒數)｜("pink", 欄名)
+# 2026-12-10 會議：股市只留美股與台股（日經、恆生、全球股市 MSCI ACWI 不畫；② 的排名照舊用全球股市）；債市改美國 2 年＋10 年、日本 10 年不放
 MARKETS = (
     dict(id="equity", name="股市", mode="index", scale="log", series=(
-        dict(id="acwi", name="全球股市（MSCI ACWI）", src=("yahoo", "acwi"), on=True, dp=2),
         dict(id="spx", name="S&P 500", src=("cascade", "^GSPC"), on=True, dp=2, recon="eq_spx"),
-        dict(id="n225", name="日經 225", src=("cascade", "^N225"), on=True, dp=2, recon="eq_n225"),
         dict(id="twii", name="台灣加權", src=("cascade", "^TWII"), on=True, dp=2, recon="eq_twii"),
-        dict(id="ndx", name="那斯達克 100", src=("cascade", "^NDX"), on=False, dp=2, recon="eq_ndx"),
-        dict(id="hsi", name="恆生", src=("cascade", "^HSI"), on=False, dp=2, recon="eq_hsi"))),
+        dict(id="ndx", name="那斯達克 100", src=("cascade", "^NDX"), on=False, dp=2, recon="eq_ndx"))),
     dict(id="bond", name="債市", mode="level", scale="linear", series=(
         dict(id="us10y", name="美國 10 年", src=("cascade", "^TNX"), on=True, dp=3, recon="b_us10y"),
-        dict(id="us3m", name="美國 3 個月", src=("cascade", "^IRX"), on=True, dp=3, recon="b_us3m"),
-        dict(id="jp10y", name="日本 10 年", src=("mof",), on=True, dp=3, recon="b_jp10y"))),
+        dict(id="us2y", name="美國 2 年", src=("ust", "2 Yr"), on=True, dp=2),
+        dict(id="us3m", name="美國 3 個月", src=("cascade", "^IRX"), on=False, dp=3, recon="b_us3m"))),
     dict(id="fx", name="匯市", mode="index", scale="linear", series=(
         dict(id="dxy", name="美元指數", src=("cascade", "DX-Y.NYB"), on=True, dp=2, recon="fx_dxy"),
         dict(id="usdjpy", name="美元兌日圓", src=("cbc", "日圓JPY/USD", False), on=True, dp=2, recon="fx_usdjpy"),
@@ -132,7 +136,7 @@ MARKETS = (
         dict(id="gold", name="黃金", src=("pink", "Gold"), on=True, dp=2, recon="c_gold"),
         dict(id="copper", name="銅", src=("pink", "Copper"), on=True, dp=2, recon="c_copper"))),
 )
-SERIES_UNIT = dict(acwi="點", spx="點", n225="點", twii="點", ndx="點", hsi="點", us10y="%", us3m="%", jp10y="%", dxy="點",
+SERIES_UNIT = dict(spx="點", twii="點", ndx="點", us10y="%", us2y="%", us3m="%", dxy="點",
                    usdjpy="日圓／美元", usdtwd="新台幣／美元", usdeur="歐元／美元", brent="美元／桶", gold="美元／盎司", copper="美元／公噸")
 TW_SAT_UNTIL = "2000-12"      # 台股到這個月為止週六有交易（2001 年起週休二日）；日線缺週六的期間最晚算到這裡
 TWII_OTHER_BASIS = "月平均 × 1.0537"     # 對帳的另一邊（系統原有的月資料）在加權指數日線來源換手以前的算法（查證過的事實，寫在說明裡）
@@ -144,8 +148,21 @@ TW_COVER_MIN = 0.9            # 證交所回補檔（外資月報表、融資月
 YAHOO_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{sym}?period1=0&period2={p2}&interval=1d"
 CBC_URL = "https://cpx.cbc.gov.tw/API/DataAPI/Get?FileName={name}"
 WB_URL = "https://api.worldbank.org/v2/country/WLD/indicator/{ind}?format=json&date=1960:{year}&per_page=500"
-MOF_ALL = "https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/historical/jgbcme_all.csv"
-MOF_CUR = "https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/jgbcme.csv"
+# 美國財政部 Daily Treasury Par Yield Curve Rates：每年一個 CSV（1990 起每日）。欄位會變（2026 年起多了 1.5 Month 等），一律用欄名取
+UST_URL = ("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/{year}/all"
+           "?type=daily_treasury_yield_curve&field_tdr_date_value={year}&page&_format=csv")
+UST_FILE = "ust_{year}.csv"   # 原始快取：data/raw/longview/ust_YYYY.csv（一年一個檔；meta.json 的鍵是 ust_YYYY）
+UST_SEED = "ust_seed"         # 一次性匯入用的資料夾（檔名 yYYYY.csv）：--import-ust-seed 把它複製成正式快取
+UST_COLS = ("2 Yr", "10 Yr")  # 用到的欄：2 年（① 債市、同期變動）、10 年（和 Yahoo ^TNX 交叉核對）
+UST_FROM = 1990               # 第一個年份
+UST_MAX_AGE_H = 20            # 今年的檔超過幾小時就重抓（過去的年份不重抓；只有檔案不在或壞掉才抓）
+UST_JAN_DAYS = 10             # 1 月 1～10 日也重抓去年的檔（年底最後幾天的值）
+UST_MIN_ROWS = 200            # 已經走完的年份至少要有幾個交易日（真實資料每年 247～251 天）
+UST_OVERLAP_MAX = 0.25        # 新舊回應同一天的殖利率差超過幾個百分點 → 不取代舊快取
+UST_STALE_DAYS = 10           # 財政部最新一天距今超過幾天 → 回報「太久沒更新」
+UST_BUDGET = 60               # 一次更新財政部檔最多花幾秒
+XCHECK_THR = 0.15             # 10 年期交叉核對：Yahoo ^TNX 與財政部 10 Yr 同月月底值差超過幾個百分點就列出來
+XCHECK_LIST = 12              # 最多列幾個月
 PINK_FALLBACK = ("https://thedocs.worldbank.org/en/doc/74e8be41ceb20fa0da750cda2f6b9e4e-0050012026/"
                  "related/CMO-Historical-Data-Monthly.xlsx")
 SRC = dict(
@@ -165,10 +182,6 @@ SRC = dict(
                  name="台灣央行 EG27M01：上市股票總市值（月底，新台幣百萬元）"),
     pink=dict(file="pink_monthly.xlsx", kind="pink", max_age_h=24 * 5, stale_h=24 * 45,
               name="世界銀行 Pink Sheet 商品月均價（CMO-Historical-Data-Monthly.xlsx）"),
-    mof_all=dict(file="mof_jgbcme_all.csv", kind="mof", url=MOF_ALL, max_age_h=24 * 5, stale_h=24 * 45, min_rows=5000,
-                 name="日本財務省 國債金利情報（歷史檔，10 年期）"),
-    mof_cur=dict(file="mof_jgbcme.csv", kind="mof", url=MOF_CUR, max_age_h=24 * 5, stale_h=None, min_rows=1, optional=True, rolling=True,
-                 name="日本財務省 國債金利情報（當月檔，10 年期）"),
 )
 RETRY_H = 20                  # 某個來源抓失敗後，幾小時內不再試（同一天重跑 analyze 不重複打）
 FETCH_GAP = 1.0               # 兩次請求之間至少隔幾秒
@@ -176,7 +189,7 @@ STALE_DAYS_ACWI = 10          # MSCI ACWI 日線最後一筆距今超過幾天 �
 STALE_DAYS_CASCADE = 16       # 系統既有日線（每週更新一次）最後一筆距今超過幾天 → 寫進 quality.warnings
 FETCH_TIMEOUT = 30            # 單次請求逾時（秒）
 FETCH_BUDGET = 150            # 一次更新最多花幾秒；超過就停，剩下的來源下次再更新（排程不會被拖住）
-SHRINK_MAX = 0.02             # 央行／世界銀行／Pink Sheet／日本財務省：新回應的筆數最多可以比舊快取少這個比例，再少就不取代舊快取
+SHRINK_MAX = 0.02             # 央行／世界銀行／Pink Sheet／美國財政部：新回應的筆數最多可以比舊快取少這個比例，再少就不取代舊快取
 YH_OVERLAP_MAX = 0.05         # Yahoo：新舊回應都有的日期，收盤差超過這個比例 → 不取代舊快取（來源一個錯的收盤就會造出假的一段）
 YH_DONE_HOUR = 20             # Yahoo：最新報價時間已經是交易所當地（紐約）這個鐘點以後，那一天的日線列才當成已經收盤（美股 16:00 收盤後 4 小時）
 PINK_HOST = "worldbank.org"   # Pink Sheet 的檔案網址只認這個網域（含子網域）
@@ -475,6 +488,13 @@ def move_between(dates, closes, d1, d2, unit):
     return 100 * (b / a - 1), None, raw
 
 
+def move_series(ctx, sym):
+    """同期變動用的日線：「ust:欄名」＝財政部每日殖利率的那一欄（ctx["ust"]），其他＝系統既有日線（ctx["cascade"]）。沒有資料 → ([], [])。"""
+    if sym.startswith("ust:"):
+        return (ctx.get("ust") or {}).get(sym[4:]) or ([], [])
+    return ctx["cascade"].get(sym) or ([], [])
+
+
 def order_by(rows, key, desc=True):
     """依 key 排序的段代碼清單；None 排最後；同值依高點日、代碼。"""
     def k(x):
@@ -586,23 +606,45 @@ def parse_wb(body, country="WLD"):
         raise FormatError(f"世界銀行回應認不得：{e!r}") from None
 
 
-def parse_mof(body, tenor="10Y"):
-    """日本財務省國債金利情報 CSV → [(日期, 殖利率 %)]（依日期排序）。"""
-    text = body.decode("latin-1")
-    out, header = {}, None
-    for line in text.splitlines():
-        cells = [c.strip() for c in line.split(",")]
-        if cells and cells[0] == "Date":
-            header = cells
+def parse_ust(body, year=None, cols=UST_COLS):
+    """美國財政部 Daily Treasury Par Yield Curve Rates 的年檔 CSV → {欄名: [(日期, 殖利率 %)]}（依日期排序）。
+    欄位用標題的名字取，不用位置（2026 年起多了 1 Mo、1.5 Month、4 Mo 等，位置會變）；空白或 N/A＝那天沒有值（略過）。
+    year：給了就要求每一列都是那一年（檔案放錯年份或來源給錯檔 → FormatError）。標題缺 Date 或要用的欄 → FormatError。"""
+    import csv
+    import io
+    try:
+        text = body.decode("utf-8-sig")
+    except UnicodeDecodeError as e:
+        raise FormatError(f"財政部 CSV 不是 UTF-8：{e!r}") from None
+    rows = list(csv.reader(io.StringIO(text)))
+    if not rows:
+        raise FormatError("財政部 CSV 是空的")
+    head = [c.strip() for c in rows[0]]
+    miss = [c for c in ("Date",) + tuple(cols) if c not in head]
+    if miss:
+        raise FormatError(f"財政部 CSV 的標題缺欄位 {miss}（現有：{head[:8]}）")
+    di = head.index("Date")
+    out = {c: {} for c in cols}
+    for row in rows[1:]:
+        if not row or not "".join(row).strip():
             continue
-        if not header or tenor not in header or not re.fullmatch(r"\d{4}/\d{1,2}/\d{1,2}", cells[0]):
-            continue
-        i = header.index(tenor)
-        x = _num(cells[i]) if i < len(cells) else None
-        if x is not None:
-            y, m, d = map(int, cells[0].split("/"))
-            out[dt.date(y, m, d).isoformat()] = x
-    return sorted(out.items())
+        m = re.fullmatch(r"(\d{2})/(\d{2})/(\d{4})", row[di].strip()) if di < len(row) else None
+        if not m:
+            raise FormatError(f"財政部 CSV 的日期認不得：{row[:2]}")
+        try:
+            day = dt.date(int(m.group(3)), int(m.group(1)), int(m.group(2))).isoformat()
+        except ValueError:
+            raise FormatError(f"財政部 CSV 的日期不存在：{row[di]}") from None
+        if year is not None and int(day[:4]) != int(year):
+            raise FormatError(f"財政部 {year} 年的檔裡有別的年份的日期：{day}")
+        for c in cols:
+            i = head.index(c)
+            x = _num(row[i]) if i < len(row) and row[i].strip().upper() not in ("", "N/A") else None
+            if x is not None:
+                if not (-5 < x < 30):
+                    raise FormatError(f"財政部 CSV 的殖利率不合理：{day} {c}＝{x}")
+                out[c][day] = x
+    return {c: sorted(v.items()) for c, v in out.items()}
 
 
 def parse_pink(body):
@@ -673,7 +715,7 @@ def _coverage(key, body):
     if spec["kind"] == "pink":
         cols = parse_pink(body)
         return {name: span(cols.get(name) or {}) for name in PINK_COLS}
-    return {"10 年期": span([d for d, _v in parse_mof(body)])}
+    raise ValueError(key)
 
 
 def _validate(key, body, old=None, floors=True):
@@ -722,9 +764,6 @@ def _validate(key, body, old=None, floors=True):
         for name in PINK_COLS:
             if new[name] is None or (floors and new[name][2] < 600):
                 raise FormatError(f"Pink Sheet 缺「{name}」或筆數太少")
-    elif spec["kind"] == "mof":
-        if (new["10 年期"] or (0, 0, 0))[2] < (spec.get("min_rows", 1) if floors else 1):
-            raise FormatError("日本財務省 CSV 的 10 年期筆數太少")
     if any(v is None for v in new.values()):
         raise FormatError(f"{spec['name']} 的回應沒有資料")
     try:
@@ -855,6 +894,220 @@ def stale_problems(cache=CACHE, now=None):
         if age > spec["stale_h"]:
             out.append(f"{spec['name']} 已 {age / 24:.0f} 天沒有更新成功" + (f"（最後錯誤：{row['error']}）" if row.get("error") else ""))
     return out
+
+
+# ───────────────────────── 美國財政部每日殖利率（一年一個檔） ─────────────────────────
+
+def ust_path(cache, year):
+    return pathlib.Path(cache) / UST_FILE.format(year=year)
+
+
+def _ust_rows_min(year, now_year, floors):
+    """筆數下限：已經走完的年份 UST_MIN_ROWS；今年（可能才開始）至少 1 筆；自我測試的合成資料（floors=False）至少 1 筆。"""
+    return UST_MIN_ROWS if floors and year < now_year else 1
+
+
+def _validate_ust(year, body, old=None, floors=True, now_year=None):
+    """財政部年檔：解析得出來、每一列都是那一年、2 年與 10 年都有夠多筆，才取代舊快取。
+    和舊快取比（舊快取自己解析不了就當成沒有）：起始日不能變晚、最後一天不能倒退、筆數不能少超過 SHRINK_MAX、
+    同一天的殖利率差超過 UST_OVERLAP_MAX 個百分點 → Rejected（來源一個錯的值就會造出假的變動）。"""
+    now_year = now_year or dt.datetime.now(TPE).year
+    new = parse_ust(body, year)
+    need = _ust_rows_min(year, now_year, floors)
+    for c in UST_COLS:
+        if len(new[c]) < need:
+            raise FormatError(f"財政部 {year} 年「{c}」只有 {len(new[c])} 筆（至少要 {need} 筆）")
+    try:
+        prev = parse_ust(old, year) if old is not None else None
+    except FormatError:
+        prev = None
+    if not prev:
+        return new
+    for c in UST_COLS:
+        o, n = prev[c], new[c]
+        if not o:
+            continue
+        if n[-1][0] < o[-1][0] or n[0][0] > o[0][0] or len(n) < (1 - SHRINK_MAX) * len(o):
+            raise Rejected(f"財政部 {year} 年「{c}」新回應比舊快取短（{n[0][0]}～{n[-1][0]} {len(n)} 筆；舊 {o[0][0]}～{o[-1][0]} {len(o)} 筆）")
+        od = dict(o)
+        far = [(d, od[d], v) for d, v in n if d in od and abs(v - od[d]) > UST_OVERLAP_MAX + 1e-9]
+        if far:
+            raise Rejected(f"財政部 {year} 年「{c}」有 {len(far)} 天和舊快取差超過 {UST_OVERLAP_MAX:g} 個百分點"
+                           f"（例 {far[0][0]}：舊 {far[0][1]:.2f}、新 {far[0][2]:.2f}），可能是來源資料有錯")
+    return new
+
+
+def _ust_ok(year, path, row, floors, now_year):
+    try:
+        body = path.read_bytes()
+    except OSError:
+        return False
+    if row.get("sha256") and hashlib.sha256(body).hexdigest() == row["sha256"]:
+        return True
+    try:
+        _validate_ust(year, body, None, floors, now_year)
+        return True
+    except FormatError:
+        return False
+
+
+def ust_plan(cache=CACHE, now=None, meta=None, floors=True):
+    """這次要抓哪些年份 → [(年, 原因)]，新的年份在前（時間預算不夠時先顧今年）。
+    今年：檔案超過 UST_MAX_AGE_H 小時就重抓；1 月 1～UST_JAN_DAYS 日也重抓去年（年底最後幾天的值）；
+    其他過去的年份只有檔案不在或壞掉才抓（已經走完的年份不會再變，不重抓）。"""
+    cache = pathlib.Path(cache)
+    now = now or dt.datetime.now(TPE)
+    meta = _load_meta(cache) if meta is None else meta
+    out = []
+    for y in range(now.year, UST_FROM - 1, -1):
+        p, row = ust_path(cache, y), meta.get(f"ust_{y}") or {}
+        if not p.exists():
+            out.append((y, "missing"))
+        elif not _ust_ok(y, p, row, floors, now.year):
+            out.append((y, "broken"))
+        elif (y == now.year or (y == now.year - 1 and now.month == 1 and now.day <= UST_JAN_DAYS)) and _age_h(row, p, now) > UST_MAX_AGE_H:
+            out.append((y, "stale"))
+    return out
+
+
+def refresh_ust(cache=CACHE, getter=None, now=None, log=print, sleep=time.sleep, clock=time.monotonic, budget=UST_BUDGET, floors=True, rejected=None):
+    """更新財政部年檔（ust_plan 列出的年份）。每個年份最多一次請求、不重試；兩次請求之間 sleep(FETCH_GAP)；
+    失敗只記在 meta.json（ust_YYYY 的 tried_at、error），RETRY_H 小時內不再試；超過 budget 秒就停。回傳 [(鍵, 錯誤訊息)]。
+    抓不到就沿用快取，不讓整個時間軸失敗。"""
+    cache = pathlib.Path(cache)
+    getter = getter or _real_get
+    now = now or dt.datetime.now(TPE)
+    meta = _load_meta(cache)
+    errs, n, t0 = [], 0, clock()
+    for y, _why in ust_plan(cache, now, meta, floors):
+        if clock() - t0 > budget:
+            log(f"[longview] 更新財政部殖利率已超過 {budget} 秒，剩下的年份下次再更新")
+            break
+        key, p = f"ust_{y}", ust_path(cache, y)
+        row = meta.get(key) or {}
+        if row.get("tried_at") and row.get("error"):
+            try:
+                if (now - dt.datetime.fromisoformat(row["tried_at"])).total_seconds() < RETRY_H * 3600:
+                    continue
+            except (TypeError, ValueError):
+                pass
+        url = UST_URL.format(year=y)
+        if n:
+            sleep(FETCH_GAP)
+        n += 1
+        try:
+            body = getter(url)
+            _validate_ust(y, body, p.read_bytes() if p.exists() else None, floors, now.year)
+        except Exception as e:  # noqa: BLE001 - 單一年份失敗不擋其他年份
+            msg = f"{type(e).__name__}: {e}"[:300]
+            meta[key] = dict(row, tried_at=now.isoformat(timespec="seconds"), error=msg)
+            errs.append((key, msg))
+            if isinstance(e, Rejected) and rejected is not None:
+                rejected.append((key, str(e)[:300]))
+            log(f"[longview] 警告：財政部 {y} 年的殖利率更新失敗，沿用快取：{msg}")
+            _save_meta(cache, meta)
+            continue
+        _write_atomic(p, body)
+        meta[key] = dict(url=url, fetched_at=now.isoformat(timespec="seconds"), bytes=len(body), sha256=hashlib.sha256(body).hexdigest())
+        _save_meta(cache, meta)
+        log(f"[longview] 更新 {p.name}（{len(body):,} bytes）")
+    return errs
+
+
+def import_ust_seed(cache=CACHE, log=print, now=None):
+    """一次性：把 cache/ust_seed/yYYYY.csv（主 session 先抓好的財政部年檔）匯入成正式快取 ust_YYYY.csv。
+    每個檔先過 _validate_ust（和既有快取比）；已經一樣的跳過；比既有快取短或數值可疑的不匯入。meta 記下來源檔的修改時間當抓取時間。
+    回傳 (匯入幾個, [(檔名, 原因)] 沒有匯入的)。"""
+    cache = pathlib.Path(cache)
+    now = now or dt.datetime.now(TPE)
+    meta = _load_meta(cache)
+    done, skipped = 0, []
+    for f in sorted((cache / UST_SEED).glob("y*.csv")):
+        m = re.fullmatch(r"y(\d{4})\.csv", f.name)
+        if not m:
+            skipped.append((f.name, "檔名不是 yYYYY.csv"))
+            continue
+        y = int(m.group(1))
+        if not UST_FROM <= y <= now.year:
+            skipped.append((f.name, f"年份不在 {UST_FROM}～{now.year}"))
+            continue
+        body, dest = f.read_bytes(), ust_path(cache, y)
+        if dest.exists() and dest.read_bytes() == body:
+            skipped.append((f.name, "已經匯入過"))
+            continue
+        try:
+            _validate_ust(y, body, dest.read_bytes() if dest.exists() else None, True, now.year)
+        except FormatError as e:
+            skipped.append((f.name, str(e)[:200]))
+            continue
+        _write_atomic(dest, body)
+        at = dt.datetime.fromtimestamp(f.stat().st_mtime, TPE).isoformat(timespec="seconds")
+        meta[f"ust_{y}"] = dict(url=UST_URL.format(year=y), fetched_at=at, bytes=len(body), sha256=hashlib.sha256(body).hexdigest(), note="從 ust_seed 匯入")
+        done += 1
+    _save_meta(cache, meta)
+    log(f"[longview] 財政部殖利率：匯入 {done} 個年檔" + (f"；沒有匯入 {len(skipped)} 個（" + "；".join(f"{a} {b}" for a, b in skipped[:5]) + "）" if skipped else ""))
+    return done, skipped
+
+
+def load_ust(cache=CACHE, today=None):
+    """讀財政部年檔（只讀檔）→ ({欄名: (日期[], 殖利率[])}, 提醒[])。檔案不在或讀不了只寫提醒（那條線少一段），不拋例外。"""
+    cache = pathlib.Path(cache)
+    today = today or dt.datetime.now(TPE).date()
+    acc = {c: [] for c in UST_COLS}
+    missing, broken = [], []
+    for y in range(UST_FROM, today.year + 1):
+        p = ust_path(cache, y)
+        if not p.exists():
+            if not (y == today.year and today.month == 1):            # 1 月還沒有今年的檔是正常的
+                missing.append(y)
+            continue
+        try:
+            got = parse_ust(p.read_bytes(), y)
+        except (OSError, FormatError):
+            broken.append(y)
+            continue
+        for c in UST_COLS:
+            acc[c].extend(got[c])
+    warns = []
+    if missing:
+        span = f"{missing[0]}～{missing[-1]} 年（共 {len(missing)} 年）" if len(missing) > 1 else f"{missing[0]} 年"
+        warns.append(f"美國財政部的每日殖利率缺 {span} 的資料，美國 2 年殖利率與 10 年期交叉核對少了這幾年")
+    if broken:
+        warns.append(f"美國財政部 {'、'.join(map(str, broken))} 年的每日殖利率檔這次讀不了，美國 2 年殖利率少了這幾年")
+    out = {}
+    for c, rows in acc.items():
+        rows.sort()
+        out[c] = ([d for d, _v in rows], [v for _d, v in rows])
+    return out, warns
+
+
+def ust_stale(cache=CACHE, now=None):
+    """財政部最新一天距今超過 UST_STALE_DAYS 天 → [訊息]（看內容，不看抓取時間：抓得到但來源停更也算）。完全沒有年檔時不在這裡回報（load_ust 會寫提醒）。"""
+    now = now or dt.datetime.now(TPE)
+    have = sorted(int(m.group(1)) for f in pathlib.Path(cache).glob("ust_*.csv") if (m := re.fullmatch(r"ust_(\d{4})\.csv", f.name)))
+    if not have:
+        return []
+    try:
+        got = parse_ust(ust_path(cache, have[-1]).read_bytes(), have[-1])
+        last = max(d for c in UST_COLS for d, _v in got[c])
+    except (OSError, FormatError, ValueError):
+        return [f"美國財政部 {have[-1]} 年的每日殖利率檔讀不了"]
+    age = (now.date() - dt.date.fromisoformat(last)).days
+    return [f"美國財政部每日殖利率只到 {last}，已 {age} 天沒有更新"] if age > UST_STALE_DAYS else []
+
+
+def xcheck_10y(tnx, ust10, last_month, thr=XCHECK_THR):
+    """10 年期交叉核對：Yahoo ^TNX（① 債市畫的那條）和財政部 10 Yr，同月月底值（各取那個月最後一個有值的日子）差超過 thr 個百分點的月份列出來。
+    tnx、ust10＝(日期[], 殖利率[])。差＝Yahoo − 財政部（百分點）。"""
+    a = month_end(*tnx, last_month) if tnx and tnx[0] else {}
+    b = month_end(*ust10, last_month) if ust10 and ust10[0] else {}
+    rows = [(m, a[m][0], b[m][0], a[m][0] - b[m][0]) for m in sorted(set(a) & set(b))]
+    over = sorted((x for x in rows if abs(x[3]) > thr + 1e-9), key=lambda x: (-abs(x[3]), x[0]))
+    return dict(id="us10y", name="美國 10 年殖利率", a="Yahoo Finance ^TNX", b="美國財政部 10 Yr", thr=thr, n=len(rows),
+                first=rows[0][0] if rows else None, last=rows[-1][0] if rows else None,
+                max_abs=r(max((abs(x[3]) for x in rows), default=None), 3), n_over=len(over),
+                over=[dict(m=m, yahoo=r(x, 3), treasury=r(y, 3), diff=r(d, 3)) for m, x, y, d in over[:XCHECK_LIST]],
+                note=f"兩個來源的美國 10 年殖利率每月月底值互相核對：差超過 {thr:g} 個百分點的月份列出來。")
 
 
 # ───────────────────────── 補充事件檔與每週討論設定 ─────────────────────────
@@ -1291,7 +1544,7 @@ def event_row(ev, ctx):
     # 四大市場同期變動
     mv, mv_why, mv_raw = {}, {}, {}
     for key, sym, unit, _nm in MOVES:
-        sd, sc = ctx["cascade"].get(sym) or ([], [])
+        sd, sc = move_series(ctx, sym)
         v, why, raw = move_after(sd, sc, day, unit)
         mv[key] = rd(v, "bp" if unit == "bp" else "pct")
         if why:
@@ -1375,7 +1628,7 @@ def episode_row(ep, line, ctx):
     # 四大市場同期：全球高點日 → 全球谷底日
     mv, mv_why, mv_raw = {}, {}, {}
     for key, sym, unit, _nm in MOVES:
-        sd, sc = ctx["cascade"].get(sym) or ([], [])
+        sd, sc = move_series(ctx, sym)
         v, why, mraw = move_between(sd, sc, pday, tday, unit)
         mv[key] = rd(v, "bp" if unit == "bp" else "pct")
         if why:
@@ -1494,8 +1747,8 @@ def build_events(events, ctx, impacts, cs_impacts, has_table, schedule, names):
             warns.append(f"每週討論的設定把還在進行中的一段（高點 {by_ep[i]['peak_date']}、目前谷底 {by_ep[i]['trough_date']}）標成「已討論」："
                          "進行中的段，名次與谷底之後都還會變，這次不當成已討論、照名次排進每週。")
     done = [i for i in schedule["done"] if i in by_ep and not by_ep[i]["open"]]
-    weeks = assign_weeks(orders["loss"], schedule["start"], set(done))
-    for n, i in enumerate(orders["loss"], 1):
+    weeks = assign_weeks(orders[RANK_BY], schedule["start"], set(done))
+    for n, i in enumerate(orders[RANK_BY], 1):
         by_ep[i]["rank"] = n
         by_ep[i]["week"], by_ep[i]["week_start"] = weeks[i]
         by_ep[i]["done"] = i in done
@@ -1508,7 +1761,7 @@ def build_events(events, ctx, impacts, cs_impacts, has_table, schedule, names):
         cats=dict(ctx["cats"]), quality_label=dict(QUALITY_LABEL),
         n=len(rows), n_lib=n_lib, n_extra=len(rows) - n_lib, n_ep=len(erows),
         episodes=erows, orders=orders, others=[x["id"] for x in rows if x["episode"] is None], list=rows,
-        schedule=dict(start=schedule["start"] or None, done=done, weeks=sum(1 for i in orders["loss"] if i not in done)),
+        rank_by=RANK_BY, schedule=dict(start=schedule["start"] or None, done=done, weeks=sum(1 for i in orders[RANK_BY] if i not in done)),
         moves=[dict(id=k, name=nm, unit="bp" if u == "bp" else "%") for k, _s, u, nm in MOVES])
     return block, dbg, warns
 
@@ -1536,7 +1789,7 @@ def rules_text():
         f"前一個月沒有值時最多往前找 {TW_BASE_BACK} 個月，並標出實際用的月份。"
         "1990 年以前沒有加權指數日線，會標出原因。",
         "四大市場同期＝全球高點日的收盤 → 全球谷底日的收盤（各取那天或之前最後一個收盤）：S&P 500、美元指數、原油（WTI）、黃金是漲跌 %，"
-        f"美國 10 年殖利率是變動幾個基點。台股與四大市場取到的收盤如果比那天早超過 {EP_STALE_DAYS} 天，當成沒有資料。",
+        f"美國 2 年與 10 年殖利率是變動幾個基點（1 個基點＝0.01 個百分點；殖利率降＝債券價格漲）。台股與四大市場取到的收盤如果比那天早超過 {EP_STALE_DAYS} 天，當成沒有資料。",
         f"段內事件：事件日落在「高點前 {EP_LEAD_DAYS} 個日曆天 ～ 谷底日」的事件歸入這一段，每個事件列兩個數——"
         "「事件前已跌」＝高點收盤 → 事件前收盤跌了多少（事件在高點之前或當天就不算，標成「高點之前」）；"
         "「事件後到谷底再跌」＝事件前收盤 → 這一段谷底收盤再跌多少（負數＝事件前收盤比谷底還低）。"
@@ -1544,7 +1797,7 @@ def rules_text():
         f"{EP_LEAD_DAYS} 天內（同時符合兩段時歸高點比較早的那一段）。",
         "段名是人工命名（用谷底月份對上規則算出的段），不影響任何數字。"
         "沒有人工命名的段自動叫「高點月份～谷底月份 全球股市下跌 x%」，進行中的加「（進行中）」。",
-        "排名＝各段依蒸發市值（美元）由大到小；也可以改依占全球 GDP、跌幅、日期排。每週討論一段，週次＝名次；"
+        "排名＝各段依占全球 GDP（蒸發市值 ÷ 前一年全球 GDP）由大到小；也可以改依蒸發市值（美元）、跌幅、日期排。每週討論一段，週次＝名次；"
         "設了開始日（第 1 週的星期一）就列出每一週的日期，並依今天的日期標出「本週」。"
         "「已討論」只標開始日以前就已經討論過的段，它們不佔週次。進行中的段，名次與週次之後還會變。"
         "不在任何一段裡的事件不排名、不給週次，另外列表。",
@@ -1565,7 +1818,7 @@ def rules_event_text():
         "影響市值＝事件前全球市值 × 跌幅（兩個窗各算一個）；占全球 GDP＝影響市值 ÷ 前一年全球 GDP（世界銀行）。",
         "台股：同樣兩個窗，用台灣加權指數日線與央行統計的上市股票總市值（事件前一個月月底值 × 指數比例），單位是新台幣。",
         f"四大市場同期變動＝事件日起第 {WIN} 個交易日（事件日算第 1 個；各市場用自己的交易日）的收盤相對事件前收盤："
-        "S&P 500、美元指數、原油（WTI）、黃金是漲跌 %，美國 10 年殖利率是變動幾個基點。",
+        "S&P 500、美元指數、原油（WTI）、黃金是漲跌 %，美國 2 年與 10 年殖利率是變動幾個基點（殖利率降＝債券價格漲）。",
         "這些數字都從事件日起算，事件發生前已經跌掉的部分不算在內；排名不用它們，只放在事件明細裡參考。",
         f"當時離高點＝事件前收盤比「{EVENT_SINCE[:4]} 年第一個收盤起、到事件前收盤那天為止的最高收盤」低多少（用接起來的那條全球指數；事件前收盤剛好就是最高收盤時是 0）。"
         "每個事件都有這個數字；它只說明事件發生時全球股市離先前的高點多遠，不用來排名。",
@@ -1577,7 +1830,7 @@ def limits_text():
     return [
         "這些是估計值，不是精確數字：世界銀行只有每年年底的全球市值，系統用指數的漲跌比例推到高點那一天。",
         "只算股市，不含債市、房市、匯市的損失。",
-        "名目金額偏重近年（市場變大了），所以同時列出占全球 GDP 的比重。",
+        "名目金額偏重近年（市場變大了），所以排名用占全球 GDP 的比重，同時列出蒸發市值。",
         f"{ACWI_FROM[:4]} 年以前用的指數（MSCI World）只含已開發市場，震央在新興市場的下跌會被低估；世界銀行早年的全球市值涵蓋的國家也比較少。",
         "一段行情通常不只一個原因。系統只量這一段跌了多少；段名與段內列出的事件是幫助辨認，不代表整段跌幅由它們造成。",
         f"只有全球股市從高點跌 {EP_MIN * 100:g}% 以上才算一段。沒有落在任何一段裡的事件不排名，另外列表。",
@@ -1597,10 +1850,10 @@ def _series_map(spec, inp, last_month):
         d, c = inp["cascade"].get(s[1]) or ([], [])
         return ({m: v for m, (v, _d) in month_end(d, c, last_month).items()}, "月底",
                 f"系統原有的每日收盤（Yahoo Finance，代碼 {s[1]}），取每月最後一個收盤")
-    if s[0] == "mof":
-        d = [x[0] for x in inp["jgb"]]
-        c = [x[1] for x in inp["jgb"]]
-        return {m: v for m, (v, _d) in month_end(d, c, last_month).items()}, "月底", "日本財務省國債金利情報（10 年期），取每月最後一個有值的日子"
+    if s[0] == "ust":
+        d, c = (inp.get("ust") or {}).get(s[1]) or ([], [])
+        return ({m: v for m, (v, _d) in month_end(d, c, last_month).items()}, "月底",
+                f"美國財政部每日殖利率曲線（Daily Treasury Par Yield Curve Rates，「{s[1]}」欄），取每月最後一個有值的日子")
     if s[0] == "cbc":
         vals = cbc_col(inp["cbc_fx"], s[1])
         out = {m: (1 / v if s[2] else v) for m, v in vals.items() if m <= last_month and v > 0}
@@ -1706,8 +1959,9 @@ def build_markets(inp, months, last_month):
             cap = ("指數化：每條線第一個有值的月＝100。" + ("對數軸：同樣的垂直距離代表同樣的漲跌倍數。" if mk["scale"] == "log" else "線性軸。")
                    + ("往上＝美元升值（美元指數上升，或一美元換到更多日圓、新台幣、歐元）。" if mk["id"] == "fx" else ""))
         else:
-            title = f"{mk['name']}：殖利率 %"
-            cap = "殖利率（%），線性軸，不指數化。"
+            title = f"{mk['name']}：殖利率 %，往上＝殖利率升＝債券價格跌"
+            cap = ("殖利率（%），線性軸，不指數化。這裡畫的是殖利率，不是價格：殖利率和債券價格反向，線往上＝債券價格跌；"
+                   "股市跌時殖利率常常下降＝大家搶買債券，債券價格漲。")
         out.append(dict(id=mk["id"], name=mk["name"], mode=mk["mode"], scale=mk["scale"], title=title, caption=cap, series=ser))
     return out, recon
 
@@ -2157,19 +2411,14 @@ def load_inputs(cache=CACHE, raw=RAW, root=ROOT, today=None, events_toml=EVENTS_
     for k in ("acwi", "world"):
         d, c, _info = parse_yahoo(rawb(k))
         idx[k] = (d, c)
-    jgb = dict(parse_mof(rawb("mof_all")))
-    cur = rawb("mof_cur")
-    if cur:
-        try:
-            jgb.update(dict(parse_mof(cur)))
-        except Exception as e:  # noqa: BLE001 - 當月檔壞了不影響歷史檔
-            warnings.append(f"日本財務省當月的殖利率檔這次讀不了（{type(e).__name__}），只用歷史檔")
+    ust, w = load_ust(cache, today)
+    warnings.extend(w)
     p = raw / "daily_cascade.json"
     if not p.exists():
         raise MissingCache(f"{p} 不在（系統既有的日線快取）")
     cj = json.loads(p.read_text(encoding="utf-8"))
     cascade = {k: _daily(v) for k, v in (cj.get("series") or {}).items()
-               if k in {s["src"][1] for mk in MARKETS for s in mk["series"] if s["src"][0] == "cascade"} | {m[1] for m in MOVES}}
+               if k in {s["src"][1] for mk in MARKETS for s in mk["series"] if s["src"][0] == "cascade"} | {m[1] for m in MOVES if not m[1].startswith("ust:")}}
     sj, sj_at = None, None
     try:
         sd = json.loads((raw / "series.json").read_text(encoding="utf-8"))
@@ -2205,7 +2454,7 @@ def load_inputs(cache=CACHE, raw=RAW, root=ROOT, today=None, events_toml=EVENTS_
     return dict(
         today=today, idx=idx, wb_cap=parse_wb(rawb("wb_cap")), wb_gdp=parse_wb(rawb("wb_gdp")),
         cbc_fx=parse_cbc(rawb("cbc_fx"))[0], cbc_margin=cbc_col(parse_cbc(rawb("cbc_margin"))[0], SRC["cbc_margin"]["col"]),
-        cbc_cap=cbc_col(parse_cbc(rawb("cbc_cap"))[0], SRC["cbc_cap"]["col"]), pink=parse_pink(rawb("pink")), jgb=sorted(jgb.items()),
+        cbc_cap=cbc_col(parse_cbc(rawb("cbc_cap"))[0], SRC["cbc_cap"]["col"]), pink=parse_pink(rawb("pink")), ust=ust,
         cascade=cascade, cascade_fetched=cj.get("fetched_at"), series_json=sj, series_fetched=sj_at,
         events=events, cats=cats, impacts=impacts, cs_impacts=load_cs_impacts(root / "data" / "casestudy" / "impacts.json"),
         has_table=has_table, schedule=schedule, ep_names=ep_names, tw=load_tw(cache, raw, root, td, today, tw_cache=tw_cache), tw_annual=tw_annual,
@@ -2215,12 +2464,11 @@ def load_inputs(cache=CACHE, raw=RAW, root=ROOT, today=None, events_toml=EVENTS_
 def sources_table(inp):
     meta = inp.get("meta") or {}
     out = []
-    used = dict(acwi=f"① 全球股市月底；② {SPLICE_YEAR + 1} 年起各段與事件的日期、跌幅、市值",
+    used = dict(acwi=f"② {SPLICE_YEAR + 1} 年起各段與事件的日期、跌幅、市值（① 的股市圖只畫美股與台股，不畫全球股市）",
                 world=f"② {SPLICE_YEAR} 年底以前各段與事件的日期、跌幅、市值（為了和 MSCI ACWI 接成一條線，整條乘上一個固定的倍數，"
                       f"讓兩條線在 {SPLICE_YEAR} 年最後一個收盤相等；這個倍數叫「接軌常數」）",
                 wb_cap="② 高點全球市值、事件前全球市值的年底基準", wb_gdp="② 占全球 GDP 的分母", cbc_fx="①③ 美元兌日圓、新台幣、歐元（月平均）",
-                cbc_margin="③ 融資餘額（央行統計）", cbc_cap="② 台股市值的月底基準", pink="① 布蘭特原油、黃金、銅（月均價）",
-                mof_all="① 日本 10 年公債殖利率", mof_cur="① 日本 10 年公債殖利率（當月）")
+                cbc_margin="③ 融資餘額（央行統計）", cbc_cap="② 台股市值的月底基準", pink="① 布蘭特原油、黃金、銅（月均價）")
     for key, spec in SRC.items():
         row = meta.get(key) or {}
         if spec.get("optional") and not row.get("fetched_at"):
@@ -2228,8 +2476,13 @@ def sources_table(inp):
         at = str(row.get("fetched_at") or "")[:10] or None
         out.append(dict(id=key, name=spec["name"], used=used[key], url=row.get("url") and re.sub(r"[?&]period2=\d+", "", row["url"]), fetched=at,
                         note=row.get("note")))
+    urows = sorted((k, v) for k, v in meta.items() if re.fullmatch(r"ust_\d{4}", k) and isinstance(v, dict) and v.get("fetched_at"))
+    if urows:
+        out.append(dict(id="ust", name=f"美國財政部 Daily Treasury Par Yield Curve Rates（每日殖利率曲線，每年一個檔，{UST_FROM} 年起）",
+                        used="① 美國 2 年公債殖利率（月底）；② 各段與事件的美國 2 年殖利率同期變動；另外和 Yahoo 的美國 10 年殖利率逐月交叉核對",
+                        url=UST_URL.format(year=urows[-1][0][4:]), fetched=max(str(v["fetched_at"])[:10] for _k, v in urows), note=None))
     out.append(dict(id="cascade", name="系統原有的每日收盤（Yahoo Finance；台灣加權 1997-06 以前是證交所每日加權指數）",
-                    used="① S&P 500、日經、台灣加權、那斯達克 100、恆生、美國 10 年與 3 個月殖利率、美元指數的月底值；② 台股同期與四大市場同期；③ 加權指數",
+                    used="① S&P 500、台灣加權、那斯達克 100、美國 10 年與 3 個月殖利率、美元指數的月底值；② 台股同期與四大市場同期；③ 加權指數",
                     url=None, fetched=str(inp.get("cascade_fetched") or "")[:10] or None, note=None))
     out.append(dict(id="twse", name="證交所 三大法人買賣金額統計表 BFI82U、信用交易統計 MI_MARGN", used="③ 外資買賣超、融資餘額（證交所上市）",
                     url="https://www.twse.com.tw/zh/trading/foreign/bfi82u.html", fetched=None, note=None))
@@ -2248,7 +2501,7 @@ def make_site(inp):
     months = month_range(START_MONTH, last_month)
     markets, recon = build_markets(inp, months, last_month)
     ctx = dict(idx=inp["idx"], line=splice_line(inp["idx"]["world"], inp["idx"]["acwi"]), wb_cap=inp["wb_cap"], wb_gdp=inp["wb_gdp"],
-               twii=inp["cascade"].get("^TWII") or ([], []), tw_cap=inp["cbc_cap"], cascade=inp["cascade"], cats=inp["cats"])
+               twii=inp["cascade"].get("^TWII") or ([], []), tw_cap=inp["cbc_cap"], cascade=inp["cascade"], ust=inp.get("ust") or {}, cats=inp["cats"])
     events, dbg, ep_warns = build_events(inp["events"], ctx, inp["impacts"], inp["cs_impacts"], inp["has_table"], inp["schedule"],
                                          inp.get("ep_names") or {})
     tw, twq = build_tw(inp, months, last_month)
@@ -2272,7 +2525,8 @@ def make_site(inp):
         v=1, start=START_MONTH, end=months[-1] if months else None, months=months,
         basis_note="月底與月均混用：股市、殖利率、美元指數是每月最後一個交易日的收盤；美元兌日圓／新台幣／歐元（央行）與商品（世界銀行）是月平均。還沒走完的月份不列。",
         markets=markets, events=events, tw=tw, sources=sources_table(inp),
-        quality=dict(recon=recon, recon_thr=RECON_THR, recon_from=RECON_FROM, index=idxq, tw=twq, warnings=warnings))
+        quality=dict(recon=recon, recon_thr=RECON_THR, recon_from=RECON_FROM, index=idxq, tw=twq, warnings=warnings,
+                     xcheck=[xcheck_10y(inp["cascade"].get("^TNX") or ([], []), (inp.get("ust") or {}).get("10 Yr") or ([], []), last_month)]))
     return site, dbg
 
 
@@ -2298,7 +2552,11 @@ def build(log=print, out_dir=None, offline=None, today=None, cache=CACHE, raw=RA
             refresh(cache=cache, raw=raw, getter=getter, log=log, rejected=rejected)
         except Exception as exc:  # noqa: BLE001 - 更新失敗不擋整理（用快取）
             log(f"[longview] 警告：更新原始快取時出錯，這次用快取：{exc!r}")
-        stale = stale_problems(cache)
+        try:
+            refresh_ust(cache=cache, getter=getter, log=log, rejected=rejected)
+        except Exception as exc:  # noqa: BLE001 - 財政部更新失敗不擋整理（用快取）
+            log(f"[longview] 警告：更新財政部殖利率時出錯，這次用快取：{exc!r}")
+        stale = stale_problems(cache) + ust_stale(cache)
         parts = ((["時間軸有來源的新回應沒有採用、沿用舊快取（確認是來源自己修正了資料，就刪掉那個快取檔再跑一次）："
                    + "；".join(m for _k, m in rejected)] if rejected else [])
                  + (["時間軸的來源太久沒更新：" + "；".join(stale)] if stale else []))
@@ -2335,8 +2593,8 @@ def markdown(site, top=MD_TOP):
     ev = site["events"]
     eps = {x["id"]: x for x in ev["episodes"]}
     by = {x["id"]: x for x in ev["list"]}
-    ids = ev["orders"]["loss"][:top] if top else ev["orders"]["loss"]
-    out = [f"## 全球股市各段下跌依蒸發市值排序（{EVENT_SINCE[:4]} 年起，共 {ev['n_ep']} 段"
+    ids = ev["orders"][RANK_BY][:top] if top else ev["orders"][RANK_BY]
+    out = [f"## 全球股市各段下跌依占全球 GDP 排序（{EVENT_SINCE[:4]} 年起，共 {ev['n_ep']} 段"
            + (f"，列前 {len(ids)} 名" if top and ev["n_ep"] > len(ids) else "") + "）", "", ev["names_note"], ""]
     out += ["- " + s for s in ev["limits"]]
     out += ["", "| 名次 | 高點 → 谷底 | 段名 | 跌幅 | 蒸發市值 | 占全球 GDP | 收回 | 台股同期 | 段內事件 | 外部估計（最大的一筆） |",
@@ -2555,6 +2813,7 @@ def selftest():
     # ── 7～10 要用到暫存目錄 ──
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="gfd_longview_"))
     try:
+        part("美國財政部每日殖利率", _selftest_ust, tmp, chk)
         part("快取更新、證交所回補、整包整理、寫檔", _selftest_files, tmp, chk)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -2867,8 +3126,6 @@ def _selftest_parse(chk):
     wbody = json.dumps([dict(page=1), [dict(countryiso3code="WLD", date="1999", value=5e12), dict(countryiso3code="USA", date="1999", value=1.0),
                                        dict(countryiso3code="WLD", date="1974", value=None)]]).encode()
     chk(lambda: parse_wb(wbody) == {1999: 5e12}, "世界銀行：只取 WLD、沒有值的年份略過")
-    mbody = b"Interest Rate,,(Unit : %)\nDate,1Y,10Y\n1986/7/5,5.0,5.5\n1986/7/7,5.1,-\n2026/11/30,1.6,2.71\n"
-    chk(lambda: parse_mof(mbody) == [("1986-07-05", 5.5), ("2026-11-30", 2.71)], "日本財務省：取 10Y、「-」略過")
 
 
 def _selftest_extra(chk):
@@ -3039,7 +3296,10 @@ def _selftest_mini(chk):
         and o["dd"] == [x["id"] for x in sorted(rows, key=lambda x: (-x["dd_pct"], x["peak_date"]))]
         and o["date"] == [x["id"] for x in sorted(rows, key=lambda x: x["peak_date"])], f"四種排序各用獨立的 sorted() 重算都相同（{o}）")
     chk(lambda: len({tuple(v) for v in o.values()}) == 4 and len({x["loss_bn"] for x in rows}) == 5 and len({x["gdp_pct"] for x in rows}) == 5 and len({x["dd_pct"] for x in rows}) == 5
-        and [E[i]["rank"] for i in o["loss"]] == [1, 2, 3, 4, 5], "四種排序互不相同（排錯欄位一定看得出來）；名次＝依蒸發市值的順序")
+        and [E[i]["rank"] for i in o["gdp"]] == [1, 2, 3, 4, 5] and [E[i]["rank"] for i in o["loss"]] != [1, 2, 3, 4, 5] and blk["rank_by"] == "gdp",
+        "四種排序互不相同（排錯欄位一定看得出來）；名次＝依占全球 GDP 的順序（不是蒸發市值）")
+    wk = {x["id"]: x["week"] for x in rows}
+    chk(lambda: [wk[i] for i in o["gdp"]] == [1, 2, 3, 4, 5] and [wk[i] for i in o["loss"]] != [1, 2, 3, 4, 5], f"每週討論的順序＝占全球 GDP 的名次（{wk}）")
     e3 = E["ep2001-04"]
     got = {x["id"]: x for x in e3["events"]}
     t3 = days.index(e3["trough_date"])
@@ -3087,6 +3347,182 @@ def _selftest_notes(chk):
     chk(lambda: tw_coverage_warnings(q(245, 281), "2026-11") == [] and len(tw_coverage_warnings(q(244, 281), "2026-11")) == 1
         and len(tw_coverage_warnings(q(245, 280), "2026-11")) == 1 and tw_coverage_warnings(dict(bfi_month_expected=0, bfi_month_cached=0, margin_months=0), "2000-11") == [],
         "回補檔：份數不少於應有的 90% 不提醒；月報表還沒開始的年代不提醒")
+
+
+UST_HEAD_OLD = 'Date,"1 Mo","3 Mo","6 Mo","1 Yr","2 Yr","3 Yr","5 Yr","7 Yr","10 Yr","20 Yr","30 Yr"'
+UST_HEAD_2026 = 'Date,"1 Mo","1.5 Month","2 Mo","3 Mo","4 Mo","6 Mo","1 Yr","2 Yr","3 Yr","5 Yr","7 Yr","10 Yr","20 Yr","30 Yr"'
+
+
+def _ust_body(rows, head=UST_HEAD_OLD):
+    """自我測試用的財政部年檔：rows＝[(日期, 2 年, 10 年)]，和真的一樣新的日期在上面；其他欄填別的數字（取錯欄一定看得出來）。"""
+    cols = [c.strip('"') for c in head.split(",")]
+    out = [head]
+    for d, y2, y10 in sorted(rows, reverse=True):
+        cells = []
+        for c in cols:
+            if c == "Date":
+                cells.append(f"{d[5:7]}/{d[8:]}/{d[:4]}")
+            elif c == "2 Yr":
+                cells.append("" if y2 is None else f"{y2:g}")
+            elif c == "10 Yr":
+                cells.append("N/A" if y10 is None else f"{y10:g}")
+            else:
+                cells.append("9.99")
+        out.append(",".join(cells))
+    return ("\r\n".join(out) + "\r\n").encode()
+
+
+def _selftest_ust(tmp, chk):
+    """美國財政部每日殖利率：解析（舊欄位與 2026 年新欄位）、驗證下限、和舊快取比、每年只抓今年、請求間隔、User-Agent、不連網、匯入、提醒、10 年期交叉核對。"""
+    # ── 解析 ──
+    old = _ust_body([("2001-01-02", 5.11, 4.92), ("2001-01-03", 5.20, None), ("2001-01-04", None, 5.01)])
+    got = parse_ust(old, 2001)
+    chk(lambda: got == {"2 Yr": [("2001-01-02", 5.11), ("2001-01-03", 5.2)], "10 Yr": [("2001-01-02", 4.92), ("2001-01-04", 5.01)]},
+        f"財政部（舊欄位）：用欄名取 2 年與 10 年、依日期排序、空白與 N/A 略過（{got}）")
+    new = _ust_body([("2026-12-08", 4.83, 5.01), ("2026-12-09", 4.78, 4.92)], UST_HEAD_2026)
+    got26 = parse_ust(new, 2026)
+    chk(lambda: got26 == {"2 Yr": [("2026-12-08", 4.83), ("2026-12-09", 4.78)], "10 Yr": [("2026-12-08", 5.01), ("2026-12-09", 4.92)]},
+        f"財政部（2026 年起多了 1.5 Month 等欄位）：欄位位置變了照樣取對（{got26}）")
+    chk(lambda: parse_ust(b"\xef\xbb\xbf" + new, 2026) == got26, "財政部：檔頭有 BOM 也認得")
+    for body, yr, what in ((old, 2002, "檔裡的日期不是那一年"), (b'Date,"2 Yr"\r\n01/02/2001,5.11\r\n', 2001, "缺 10 Yr 欄"), (b"<html>busy</html>", 2001, "不是 CSV"),
+                           (b"", 2001, "空的"), (_ust_body([("2001-01-02", 5.11, 4.92)]).replace(b"01/02/2001", b"2001-01-02"), 2001, "日期格式不對"),
+                           (_ust_body([("2001-01-02", 5.11, 4.92)]).replace(b"5.11", b"511"), 2001, "殖利率不合理（511%）")):
+        try:
+            parse_ust(body, yr)
+            chk(False, f"財政部：{what} 要拋 FormatError")
+        except FormatError:
+            chk(True, f"財政部：{what} → FormatError")
+
+    # ── 驗證：下限、和舊快取比 ──
+    def vd(year, body, old_=None, floors=True, now_year=2026):
+        try:
+            _validate_ust(year, body, old_, floors, now_year)
+            return "ok"
+        except Rejected as e:
+            return "rejected:" + str(e)
+        except FormatError:
+            return "format"
+    d25 = _bdays("2025-01-02", 250)
+    full = [(d, 4.0 + i * 0.001, 4.5) for i, d in enumerate(d25) if d[:4] == "2025"]
+    chk(lambda: vd(2025, _ust_body(full)) == "ok" and vd(2025, _ust_body(full[:UST_MIN_ROWS - 1])) == "format" and vd(2025, _ust_body(full[:UST_MIN_ROWS])) == "ok",
+        f"驗證下限：已經走完的年份至少 {UST_MIN_ROWS} 筆（少一筆就擋）")
+    chk(lambda: vd(2026, _ust_body([("2026-01-02", 4.0, 4.5)], UST_HEAD_2026)) == "ok" and vd(2026, _ust_body([], UST_HEAD_2026)) == "format",
+        "驗證下限：今年（年初才幾天）1 筆就可以；0 筆不行")
+    chk(lambda: vd(2025, _ust_body(full[:-1]), _ust_body(full)).startswith("rejected") and vd(2025, _ust_body(full[3:]), _ust_body(full)).startswith("rejected")
+        and vd(2025, _ust_body(full[:100] + full[110:]), _ust_body(full)).startswith("rejected"), "和舊快取比：最後一天倒退、起始日變晚、中間少 4% → 不取代")
+    moved = [(d, a + (UST_OVERLAP_MAX + 0.01 if i == 50 else 0), b) for i, (d, a, b) in enumerate(full)]
+    small = [(d, a + (UST_OVERLAP_MAX - 0.05 if i == 50 else 0), b) for i, (d, a, b) in enumerate(full)]
+    v_far = vd(2025, _ust_body(moved), _ust_body(full))
+    chk(lambda: v_far.startswith("rejected") and full[50][0] in v_far and vd(2025, _ust_body(small), _ust_body(full)) == "ok"
+        and vd(2025, _ust_body(full), b"garbage") == "ok", f"和舊快取比：同一天差超過 {UST_OVERLAP_MAX:g} 個百分點 → 不取代；在門檻內、或舊快取壞掉 → 通過")
+
+    # ── 每天排程只抓今年；1 月上旬也抓去年；過去的年份只有不在或壞掉才抓 ──
+    cache = tmp / "ust"
+    cache.mkdir()
+    for y in range(UST_FROM, 2027):
+        ust_path(cache, y).write_bytes(_ust_body([(f"{y}-01-0{k}", 4.0, 4.5) for k in (2, 3, 4)]))
+    now = dt.datetime(2026, 12, 10, 8, 0, tzinfo=TPE)
+    _save_meta(cache, {f"ust_{y}": dict(fetched_at=(now - dt.timedelta(days=30 if y < 2026 else 2)).isoformat()) for y in range(UST_FROM, 2027)})
+    chk(lambda: ust_plan(cache, now, floors=False) == [(2026, "stale")], f"排程：過去的年份都在 → 只重抓今年（{ust_plan(cache, now, floors=False)[:3]}）")
+    chk(lambda: ust_plan(cache, now - dt.timedelta(days=1, hours=23), floors=False) == [], f"排程：今年的檔還不到 {UST_MAX_AGE_H} 小時 → 不抓")
+    jan = dt.datetime(2027, 1, UST_JAN_DAYS, 8, 0, tzinfo=TPE)
+    jan_late = dt.datetime(2027, 1, UST_JAN_DAYS + 1, 8, 0, tzinfo=TPE)
+    chk(lambda: ust_plan(cache, jan, floors=False) == [(2027, "missing"), (2026, "stale")] and ust_plan(cache, jan_late, floors=False) == [(2027, "missing")],
+        f"排程：1 月 1～{UST_JAN_DAYS} 日也重抓去年（年底最後幾天的值）；之後只抓今年")
+    ust_path(cache, 1999).unlink()
+    ust_path(cache, 2004).write_bytes(b"<html>")
+    chk(lambda: ust_plan(cache, now, floors=False) == [(2026, "stale"), (2004, "broken"), (1999, "missing")], "排程：過去的年份不在或壞掉才抓（新的年份在前）")
+    calls, slept = [], []
+
+    def g(url):
+        calls.append(url)
+        y = int(re.search(r"field_tdr_date_value=(\d{4})", url).group(1))
+        return _ust_body([(f"{y}-01-0{k}", 4.0, 4.5) for k in (2, 3, 4, 5)])
+    errs = refresh_ust(cache, getter=g, now=now, log=lambda *a: None, sleep=slept.append, floors=False)
+    chk(lambda: errs == [] and [re.search(r"value=(\d{4})", u).group(1) for u in calls] == ["2026", "2004", "1999"] and slept == [FETCH_GAP, FETCH_GAP]
+        and all(u == UST_URL.format(year=u.split("value=")[1][:4]) for u in calls) and parse_ust(ust_path(cache, 1999).read_bytes(), 1999)["2 Yr"][-1][0] == "1999-01-05",
+        f"更新：每個年份一次請求、請求之間 sleep {FETCH_GAP:g} 秒、網址照財政部格式、壞檔換掉（{calls}，{slept}）")
+    calls.clear()
+    chk(lambda: refresh_ust(cache, getter=g, now=now + dt.timedelta(hours=1), log=lambda *a: None, sleep=lambda s: None, floors=False) == [] and calls == [],
+        "更新：剛抓過 → 不連網")
+    before = ust_path(cache, 2026).read_bytes()
+
+    def bad(url):
+        calls.append(url)
+        raise urllib.error.HTTPError(url, 503, "Service Unavailable", {}, None)
+    t2 = now + dt.timedelta(hours=30)
+    errs = refresh_ust(cache, getter=bad, now=t2, log=lambda *a: None, sleep=lambda s: None, floors=False)
+    chk(lambda: [k for k, _m in errs] == ["ust_2026"] and len(calls) == 1 and ust_path(cache, 2026).read_bytes() == before, "抓不到（503）：只試一次、沿用快取")
+    calls.clear()
+    chk(lambda: refresh_ust(cache, getter=bad, now=t2 + dt.timedelta(hours=2), log=lambda *a: None, sleep=lambda s: None, floors=False) == [] and calls == [],
+        f"失敗後 {RETRY_H} 小時內不再試")
+    rej = []
+    errs = refresh_ust(cache, getter=lambda u: _ust_body([("2026-01-02", 4.0, 4.5)]), now=t2 + dt.timedelta(hours=25), log=lambda *a: None,
+                       sleep=lambda s: None, floors=False, rejected=rej)
+    chk(lambda: [k for k, _m in rej] == ["ust_2026"] and "比舊快取短" in rej[0][1] and ust_path(cache, 2026).read_bytes() == before,
+        "新回應比舊快取短：不取代，列進「沒有採用」")
+    tick = iter(range(0, 10000, 100))
+    for y in (2001, 2002, 2003):
+        ust_path(cache, y).unlink()
+    calls.clear()
+    refresh_ust(cache, getter=g, now=t2 + dt.timedelta(days=3), log=lambda *a: None, sleep=lambda s: None, clock=lambda: next(tick), budget=150, floors=False)
+    chk(lambda: len(calls) == 1, f"超過時間預算就停，剩下的年份下次再抓（{len(calls)} 次）")
+    # User-Agent：一般瀏覽器字串（不帶專案或個人資訊）；用假的 urlopen 檢查，不連網
+    seen = []
+
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return b"x"
+    real_open = urllib.request.urlopen
+    try:
+        urllib.request.urlopen = lambda req, timeout=None: (seen.append((req.full_url, req.get_header("User-agent"), timeout)), _Resp())[1]
+        _real_get(UST_URL.format(year=2026))
+    finally:
+        urllib.request.urlopen = real_open
+    chk(lambda: seen == [(UST_URL.format(year=2026), "Mozilla/5.0 (X11; Linux x86_64)", FETCH_TIMEOUT)], f"請求帶 User-Agent「Mozilla/5.0 (X11; Linux x86_64)」（{seen}）")
+
+    # ── 匯入 ust_seed ──
+    c2 = tmp / "ust_seed_case"
+    (c2 / UST_SEED).mkdir(parents=True)
+    for y in (1990, 1991):
+        (c2 / UST_SEED / f"y{y}.csv").write_bytes(_ust_body([(d, 7.0, 8.0) for d in _bdays(f"{y}-01-02", 262) if d[:4] == str(y)]))
+    (c2 / UST_SEED / "y1992.csv").write_bytes(_ust_body([("1992-01-02", 7.0, 8.0)]))
+    (c2 / UST_SEED / "notes.csv").write_bytes(b"x")
+    n, sk = import_ust_seed(c2, log=lambda *a: None, now=now)
+    m2 = _load_meta(c2)
+    chk(lambda: n == 2 and ust_path(c2, 1990).read_bytes() == (c2 / UST_SEED / "y1990.csv").read_bytes() and not ust_path(c2, 1992).exists()
+        and m2["ust_1990"]["note"] == "從 ust_seed 匯入" and m2["ust_1990"]["sha256"] == hashlib.sha256(ust_path(c2, 1990).read_bytes()).hexdigest()
+        and m2["ust_1990"]["url"] == UST_URL.format(year=1990) and [f for f, _w in sk] == ["y1992.csv"],
+        f"匯入：合格的年檔複製成正式快取、記下雜湊；筆數不夠的不匯入；檔名不是 yYYYY.csv 的不理（{n}，{sk}）")
+    n, sk = import_ust_seed(c2, log=lambda *a: None, now=now)
+    chk(lambda: n == 0 and sorted(f for f, w in sk if w == "已經匯入過") == ["y1990.csv", "y1991.csv"], "匯入：再跑一次不重寫")
+
+    # ── 讀檔的提醒、太久沒更新 ──
+    _u, w = load_ust(c2, dt.date(1993, 5, 1))
+    chk(lambda: len(w) == 1 and "1992～1993 年" in w[0] and _u["2 Yr"][0][0] == "1990-01-02", f"讀檔：缺的年份寫一則提醒（{w}）")
+    _u, w = load_ust(c2, dt.date(1992, 1, 5))
+    chk(lambda: w == [], "讀檔：1 月還沒有今年的檔是正常的，不提醒")
+    ust_path(c2, 1991).write_bytes(b"\xff")
+    _u, w = load_ust(c2, dt.date(1991, 6, 1))
+    chk(lambda: len(w) == 1 and "讀不了" in w[0] and "1991" in w[0], f"讀檔：壞掉的檔寫一則提醒、不拋例外（{w}）")
+    chk(lambda: "讀不了" in ust_stale(c2, dt.datetime(1991, 6, 1, tzinfo=TPE))[0] and ust_stale(tmp / "nothing") == [], "太久沒更新：最新一年的檔壞了要說；完全沒有年檔不在這裡報")
+    chk(lambda: ust_stale(cache, dt.datetime(2026, 1, 5 + UST_STALE_DAYS, tzinfo=TPE)) == []
+        and "已 11 天" in ust_stale(cache, dt.datetime(2026, 1, 16, tzinfo=TPE))[0], f"太久沒更新：最新一天距今超過 {UST_STALE_DAYS} 天才回報")
+
+    # ── 10 年期交叉核對（Yahoo ^TNX 對財政部 10 Yr，每月月底） ──
+    dd = [d for d in _bdays("2020-01-01", 70)]
+    tnx = (dd, [1.5 + i * 0.01 for i in range(len(dd))])
+    u10 = (dd, [1.5 + i * 0.01 + (0.2 if d == "2020-02-28" else 0.1 if d == "2020-01-31" else 0.3 if d == "2020-02-27" else 0) for i, d in enumerate(dd)])
+    xc = xcheck_10y(tnx, u10, "2020-03")
+    chk(lambda: xc["n"] == 3 and xc["n_over"] == 1 and xc["over"][0]["m"] == "2020-02" and abs(xc["over"][0]["diff"] + 0.2) < 1e-9 and xc["max_abs"] == 0.2
+        and xc["thr"] == XCHECK_THR, f"10 年期交叉核對：只比月底那一天（月中差 0.3 不算）、差 0.1 不列、差 0.2 列出（{xc}）")
+    chk(lambda: xcheck_10y(([], []), u10, "2020-03")["n"] == 0, "10 年期交叉核對：一邊沒有資料 → 0 個月")
 
 
 def _selftest_files(tmp, chk):
@@ -3168,9 +3604,7 @@ def _selftest_files(tmp, chk):
         cbc_fx=cbc(["新台幣NTD/USD", "日圓JPY/USD", "歐元USD/EUR"], [(m, [25 + i * 0.01, 120 + i * 0.1, 1.1 if m >= "1994-01" else "-"]) for i, m in enumerate(months)]),
         cbc_margin=cbc(["融資 / 餘額-金額 / 原始值"], [(m, [100000 + 100 * i]) for i, m in enumerate(months)]),
         cbc_cap=cbc(["上市股票-總市值 / 原始值"], [(m, [5000000 + 1000 * i]) for i, m in enumerate(months)]),
-        pink=xlsx(["Crude oil, Brent", "Gold", "Copper"], [(m, [20 + i * 0.1, 400 + i, 2000 + i]) for i, m in enumerate(months)]),
-        mof_all=("Date,1Y,10Y\n" + "".join(f"{int(d[:4])}/{int(d[5:7])}/{int(d[8:])},1.0,{2 + (i % 50) * 0.01:.3f}\n" for i, d in enumerate(days))).encode(),
-        mof_cur=b"Date,1Y,10Y\n2003/3/13,1.0,9.999\n")
+        pink=xlsx(["Crude oil, Brent", "Gold", "Copper"], [(m, [20 + i * 0.1, 400 + i, 2000 + i]) for i, m in enumerate(months)]))
 
     # ── 7. 原始快取的更新 ──
     calls = []
@@ -3179,8 +3613,7 @@ def _selftest_files(tmp, chk):
         calls.append(url)
         for key, spec in SRC.items():
             if (spec["kind"] == "yahoo" and urllib.parse.quote(spec["sym"]) in url) or (spec["kind"] == "wb" and spec["ind"] in url) \
-                    or (spec["kind"] == "cbc" and spec["table"] in url) or (spec["kind"] == "pink" and url.endswith(".xlsx")) \
-                    or (spec["kind"] == "mof" and url == spec["url"]):
+                    or (spec["kind"] == "cbc" and spec["table"] in url) or (spec["kind"] == "pink" and url.endswith(".xlsx")):
                 return bodies[key]
         raise RuntimeError("不認得的網址 " + url)
     logs = []
@@ -3229,11 +3662,11 @@ def _selftest_files(tmp, chk):
         except FormatError:
             return "format"
     for key, body, what in (("wb_cap", b"[{}]", "世界銀行回應太短"), ("acwi", ybody(acwi[:500], "^A"), "Yahoo 筆數太少"), ("cbc_fx", b"<html>", "央行回非 JSON"),
-                            ("pink", b"PK", "Pink Sheet 不是 xlsx"), ("mof_all", b"Date,10Y\n", "日本財務省沒有資料")):
+                            ("pink", b"PK", "Pink Sheet 不是 xlsx")):
         chk(lambda: verdict(key, body, None, True) == "format", f"_validate 應該擋下：{what}")
     chk(lambda: all(verdict(k, bodies[k], bodies[k]) == "ok" for k in SRC), "新回應和舊快取一樣：每一種來源都通過")
     # 壞掉的快取能自己好（舊檔被截斷）
-    chk(lambda: all(verdict(k, bodies[k], bodies[k][:len(bodies[k]) // 2]) == "ok" for k in SRC if k != "mof_cur"),
+    chk(lambda: all(verdict(k, bodies[k], bodies[k][:len(bodies[k]) // 2]) == "ok" for k in SRC),
         "舊快取被截斷（解析不了或變短）：當成沒有舊快取，完好的新回應照樣通過")
     wpath = cache / "yahoo_msciworld.json"
     wpath.write_bytes(bodies["world"][:len(bodies["world"]) // 2])
@@ -3261,12 +3694,7 @@ def _selftest_files(tmp, chk):
         and verdict("wb_gdp", wbb(1960, 2004), bodies["wb_gdp"]) == "ok", "世界銀行：少了最新一年、少了最早一年 → 不取代；多一年 → 通過")
     pk = lambda rows: xlsx(["Crude oil, Brent", "Gold", "Copper"], [(m, [20 + i * 0.1, 400 + i, 2000 + i]) for i, m in rows])  # noqa: E731
     chk(lambda: verdict("pink", pk(allm[:-1]), bodies["pink"]).startswith("rejected") and verdict("pink", pk(allm), bodies["pink"]) == "ok", "Pink Sheet：少了最新一個月 → 不取代")
-    mofb = lambda ds: ("Date,1Y,10Y\n" + "".join(f"{int(d[:4])}/{int(d[5:7])}/{int(d[8:])},1.0,2.000\n" for d in ds)).encode()  # noqa: E731
-    chk(lambda: verdict("mof_all", mofb(days[:-1]), bodies["mof_all"]).startswith("rejected") and verdict("mof_all", mofb(days[200:]), bodies["mof_all"]).startswith("rejected")
-        and verdict("mof_all", mofb(days), bodies["mof_all"]) == "ok", "日本財務省：最後一天倒退、起始日變晚 → 不取代")
-    chk(lambda: verdict("mof_cur", mofb(["2003-04-01"]), mofb(["2003-03-03", "2003-03-04", "2003-03-13"])) == "ok"
-        and verdict("mof_cur", mofb(["2003-03-03", "2003-03-04"]), mofb(["2003-03-03", "2003-03-04", "2003-03-13"])).startswith("rejected"),
-        "日本財務省當月檔：換月後筆數變少是正常的（通過）；最後一天倒退才不取代")
+    chk(lambda: not any(s_["kind"] == "mof" for s_ in SRC.values()) and "parse_mof" not in globals(), "日本 10 年不放（2026-12-10 會議）：不再抓日本財務省的殖利率")
     before_m = (cache / "cbc_EG25M01.json").read_bytes()
     rej = []
     errs = rf(getter=lambda u: ms(allm[:-3]), now=now + dt.timedelta(days=6), only=("cbc_margin",), rejected=rej)
@@ -3367,7 +3795,19 @@ def _selftest_files(tmp, chk):
             "^TNX": dict(dates=days, closes=[8 - i * 0.001 for i in range(len(days))]), "DX-Y.NYB": dict(dates=days, closes=[90.0] * len(days)),
             "GC=F": dict(dates=days, closes=[400.0 + (i % 7) for i in range(len(days))]),
             "CL=F": dict(dates=[d for d in days if d >= "1990-01-01"], closes=[20.0] * len([d for d in days if d >= "1990-01-01"])),
-            "^N225": dict(dates=days, closes=[None if i == 5 else 20000.0 + i for i in range(len(days))]), "^IRX": dict(dates=days, closes=[5.0] * len(days))}
+            "^NDX": dict(dates=days, closes=[None if i == 5 else 2000.0 + i for i in range(len(days))]), "^IRX": dict(dates=days, closes=[5.0] * len(days))}
+    # 財政部年檔（1990～2016）：2 年＝6 − 0.0005 × 第幾個交易日；10 年＝和 ^TNX 一樣，只有 1995-06 最後一個交易日故意多 0.3（交叉核對要列出來）
+    pos = {d: i for i, d in enumerate(days)}
+    jun95 = max(d for d in days if d[:7] == "1995-06")
+    y2 = lambda d: 6 - pos[d] * 0.0005 if d in pos else 3.0  # noqa: E731
+    y10 = lambda d: (8 - pos[d] * 0.001 + (0.3 if d == jun95 else 0)) if d in pos else 4.0  # noqa: E731
+    ust_days = [d for d in days if d >= "1990-01-01"] + [d for d in _bdays("2003-03-13", 3400) if d <= "2016-12-31"]
+    umeta = {}
+    for y in range(UST_FROM, 2017):
+        b_ = _ust_body([(d, round(y2(d), 4), round(y10(d), 4)) for d in ust_days if d[:4] == str(y)], UST_HEAD_2026 if y == 2016 else UST_HEAD_OLD)
+        ust_path(cache, y).write_bytes(b_)
+        umeta[f"ust_{y}"] = dict(url=UST_URL.format(year=y), fetched_at="2003-03-13T08:00:00+08:00", sha256=hashlib.sha256(b_).hexdigest())
+    _save_meta(cache, dict(_load_meta(cache), **umeta))
     (raw / "daily_cascade.json").write_text(json.dumps(dict(fetched_at="2003-03-13T07:00:00", series=casc)), encoding="utf-8")
     sjv = {"eq_spx": {m: v for m, (v, _d) in month_end(days, casc["^GSPC"]["closes"], "2003-02").items() if m >= "1995-01"}}
     sjv["eq_spx"]["1996-05"] *= 1.02                       # 故意差 2%：對帳要列出來
@@ -3450,7 +3890,7 @@ def _selftest_files(tmp, chk):
         and e87["peak_raw"] == round(wc[pi87], 2) and abs(e87["peak_close"] - wc[pi87] * sp["k"]) < 0.011 and e87["recover_days"] == wd.index("1988-06-01") - pi87,
         "1987 那一段：用 MSCI World（乘上接軌常數）、高點／谷底／收回日、跌幅、第幾個交易日")
     chk(lambda: e87["base_year"] is None and e87["cap_peak_bn"] is None and e87["loss_bn"] is None and e87["gdp_pct"] is None and e87["why"] and "cap" not in e87["calc"]
-        and ev["orders"]["loss"][-1] == "ep1987-10" and e87["rank"] == 5, "指數沒有前一年的收盤：跌幅照算、金額是 null 並寫原因、排名排最後")
+        and ev["orders"]["loss"][-1] == ev["orders"]["gdp"][-1] == "ep1987-10" and e87["rank"] == 5, "指數沒有前一年的收盤：跌幅照算、金額是 null 並寫原因、排名排最後")
     pi, ti = ad.index("1990-08-01"), ad.index(tr90)
     dd90 = 1 - ac[ti] / ac[pi]
     cap90 = 1e12 * (1989 - 1950) / 1e9 * ac[pi] / ac[ye]
@@ -3482,14 +3922,22 @@ def _selftest_files(tmp, chk):
     chk(lambda: e87["tw"]["ok"] is False and "1990-01-04" in e87["tw"]["why"] and e90["tw"]["ok"] and e90["tw"]["base_month"] == "1990-07" and e90["tw"]["chg_pct"] == round(100 * chg_tw, 2)
         and e90["tw"]["chg_pct"] < -20 and e90["tw"]["cap_peak_yi"] == round(capyi, 1) and e90["tw"]["chg_yi"] == round(capyi * chg_tw, 1)
         and e01["tw"]["chg_pct"] > 0 and e01["tw"]["chg_yi"] > 0, "台股同期：全球高點日 → 全球谷底日的漲跌 % × 高點那天的台股市值；可以是正的；1990 年以前標原因")
+    chk(lambda: abs(e90["moves"]["us2y"] + 0.05 * (ti - pi)) < 0.051 and e87["moves"]["us2y"] is None and e87["moves"]["why"]["us2y"]
+        and [m["id"] for m in ev["moves"]] == ["spx", "us2y", "tnx", "dxy", "oil", "gold"] and ev["moves"][1] == dict(id="us2y", name="美國 2 年殖利率", unit="bp"),
+        f"同期變動多了美國 2 年殖利率（基點，用財政部日線；1990 年以前沒有資料 → null 並寫原因）（{e90['moves']}）")
+    chk(lambda: not any(re.search(r"[{}]", s_) for s_ in ev["rules"] + ev["rules_event"] + ev["limits"])
+        and any(f"早超過 {EP_STALE_DAYS} 天" in s_ and "美國 2 年與 10 年殖利率" in s_ and "債券價格漲" in s_ for s_ in ev["rules"]),
+        "規則文字：常數都有代進去（沒有殘留的大括號）；同期變動那句寫出美國 2 年與 10 年、殖利率降＝債券價格漲")
     chk(lambda: e90["moves"]["oil"] == 0.0 and e87["moves"]["oil"] is None and "1990-01-01" in e87["moves"]["why"]["oil"] and abs(e90["moves"]["tnx"] + 0.1 * (ti - pi)) < 1e-6
         and e90["moves"]["spx"] == round(100 * ((100 + ti * 0.01) / (100 + pi * 0.01) - 1), 2), "四大市場同期：全球高點日收盤 → 全球谷底日收盤；沒有資料的給 null 並寫原因")
     chk(lambda: set(ev["orders"]) == {"loss", "gdp", "dd", "date"} and all(sorted(v) == sorted(E) for v in ev["orders"].values()) and ev["orders"]["date"] == list(E)
-        and [E[i]["rank"] for i in ev["orders"]["loss"]] == [1, 2, 3, 4, 5]
+        and [E[i]["rank"] for i in ev["orders"]["gdp"]] == [1, 2, 3, 4, 5] and ev["rank_by"] == "gdp"
+        and [E[i]["gdp_pct"] for i in ev["orders"]["gdp"][:-1]] == sorted((x["gdp_pct"] for x in ev["episodes"] if x["gdp_pct"] is not None), reverse=True)
         and [E[i]["loss_bn"] for i in ev["orders"]["loss"][:-1]] == sorted((x["loss_bn"] for x in ev["episodes"] if x["loss_bn"] is not None), reverse=True)
-        and [E[i]["dd_pct"] for i in ev["orders"]["dd"]] == sorted((x["dd_pct"] for x in ev["episodes"]), reverse=True), "四種排序都只含段；名次＝依蒸發市值的順序")
+        and [E[i]["dd_pct"] for i in ev["orders"]["dd"]] == sorted((x["dd_pct"] for x in ev["episodes"]), reverse=True), "四種排序都只含段；名次＝依占全球 GDP 的順序")
     chk(lambda: e01["done"] and e01["week"] is None and ev["schedule"] == dict(start="2026-12-07", done=["ep2001-09"], weeks=4)
-        and sorted(x["week"] for x in ev["episodes"] if x["week"]) == [1, 2, 3, 4] and E[ev["orders"]["loss"][0]]["week_start"] in ("2026-12-07", None)
+        and sorted(x["week"] for x in ev["episodes"] if x["week"]) == [1, 2, 3, 4] and E[ev["orders"]["gdp"][0]]["week_start"] == "2026-12-07"
+        and [E[i]["week"] for i in ev["orders"]["gdp"] if not E[i]["done"]] == [1, 2, 3, 4]
         and any("已討論" in w and "1999-01" in w and "對不上" in w for w in site["quality"]["warnings"]), "週次：已討論的段不佔週次；對不上任何一段的寫進提醒並略過")
     inp_open = dict(inp, schedule=dict(start="2026-12-07", done=["ep2001-09", "ep2003-03"]))
     site_o, _d = make_site(inp_open)
@@ -3521,11 +3969,27 @@ def _selftest_files(tmp, chk):
         "①：歐元取倒數（一美元換多少歐元）、1994-01 起、預設關閉")
     chk(lambda: mk["bond"]["mode"] == "level" and "index" not in mk["bond"]["series"][0] and mk["equity"]["scale"] == "log" and mk["fx"]["scale"] == "linear"
         and "美元升值" in mk["fx"]["title"], "①：債市不指數化、股市對數軸、匯市線性軸")
-    n225 = next(s for s in mk["equity"]["series"] if s["id"] == "n225")
-    chk(lambda: n225["n"] == len(site["months"]), "①：日線裡的空值不影響月底值")
+    ndx = next(s for s in mk["equity"]["series"] if s["id"] == "ndx")
+    chk(lambda: ndx["n"] == len(site["months"]), "①：日線裡的空值不影響月底值")
+    chk(lambda: [(s_["id"], s_["on"]) for s_ in mk["equity"]["series"]] == [("spx", True), ("twii", True), ("ndx", False)]
+        and not any(s_["id"] in ("acwi", "n225", "hsi") for m_ in site["markets"] for s_ in m_["series"]),
+        "①：股市只留美股與台股（S&P 500、台灣加權預設畫；那斯達克 100 是加線）；日經、恆生、全球股市不畫（2026-12-10 會議）")
+    bd = {s_["id"]: s_ for s_ in mk["bond"]["series"]}
+    M0 = site["months"]
+    chk(lambda: [(s_["id"], s_["on"]) for s_ in mk["bond"]["series"]] == [("us10y", True), ("us2y", True), ("us3m", False)] and "jp10y" not in bd
+        and bd["us2y"]["first"] == "1990-01" and bd["us2y"]["unit"] == "%" and "財政部" in bd["us2y"]["source"] and bd["us2y"]["basis"] == "月底"
+        and bd["us2y"]["values"][M0.index("1995-06")] == round(y2(jun95), 2) and bd["us2y"]["values"][M0.index("2003-02")] == round(y2(max(d for d in days if d[:7] == "2003-02")), 2),
+        "①：債市＝美國 10 年、美國 2 年（財政部，取每月最後一個有值的日子）預設畫，3 個月是加線；日本 10 年不放")
+    chk(lambda: "債券價格跌" in mk["bond"]["title"] and "往上＝" in mk["bond"]["title"] and "不是價格" in mk["bond"]["caption"] and "債券價格漲" in mk["bond"]["caption"],
+        "①：債市的標題與說明寫清楚畫的是殖利率、和價格反向")
+    xc = site["quality"]["xcheck"][0]
+    chk(lambda: xc["n"] == len(M0) and xc["n_over"] == 1 and xc["over"][0]["m"] == "1995-06" and abs(xc["over"][0]["diff"] + 0.3) < 1e-6,
+        f"10 年期交叉核對：Yahoo ^TNX 和財政部 10 Yr 每月比一次，差超過 {XCHECK_THR:g} 個百分點的月份列出來（{xc}）")
+    chk(lambda: any(x["id"] == "ust" and "2 年" in x["used"] for x in site["sources"]) and not any("日本" in x["name"] or "日經" in x["used"] or "恆生" in x["used"] for x in site["sources"]),
+        "來源表：多了財政部；不再列日本財務省，也不再寫日經、恆生")
     rc = {x["id"]: x for x in site["quality"]["recon"]}
-    chk(lambda: rc["spx"]["n_over"] == 1 and rc["spx"]["over"][0]["m"] == "1996-05" and abs(rc["spx"]["over"][0]["diff_pct"] + 1.96) < 0.01 and rc["n225"]["n"] == 0
-        and "沒有這條序列" in rc["n225"]["note"] and rc["spx"]["name"] == "S&P 500" and rc["twii"]["name"] == "台灣加權"
+    chk(lambda: rc["spx"]["n_over"] == 1 and rc["spx"]["over"][0]["m"] == "1996-05" and abs(rc["spx"]["over"][0]["diff_pct"] + 1.96) < 0.01 and rc["ndx"]["n"] == 0
+        and "沒有這條序列" in rc["ndx"]["note"] and "n225" not in rc and "jp10y" not in rc and rc["spx"]["name"] == "S&P 500" and rc["twii"]["name"] == "台灣加權"
         and all(x["name"] for x in site["quality"]["recon"]), "對帳：差超過 0.5% 的月份列出來；另一邊沒有的序列標出來；每一筆帶序列的中文名")
     chk(lambda: "1990-01～2000 年的月底值可能是那個月最後一個週五的收盤" in site["tw"]["notes"][-1] and not any("回補檔" in w for w in site["quality"]["warnings"]),
         "③：常駐說明寫出日線缺週六交易日的期間（由資料算）；回補檔齊全時沒有缺檔提醒")
@@ -3635,13 +4099,14 @@ def _selftest_files(tmp, chk):
     moved = [(raw / "series.json", raw / "series.json.away"), (root / "data" / "casestudy" / "site.json", root / "data" / "casestudy" / "site.json.away")]
     for a_, b_ in moved:
         a_.rename(b_)
-    (cache / "mof_jgbcme.csv").write_bytes(b"\xff\xfe")
+    good95 = ust_path(cache, 1995).read_bytes()
+    ust_path(cache, 1995).write_bytes(b"\xff\xfe")
     try:
         w_miss = load_inputs(**dict(kw16, events_toml=know / "none1.toml", schedule_toml=know / "none2.toml", annual_toml=know / "none3.toml"))["warnings"]
     finally:
         for a_, b_ in moved:
             b_.rename(a_)
-        (cache / "mof_jgbcme.csv").write_bytes(bodies["mof_cur"])
+        ust_path(cache, 1995).write_bytes(good95)
     chk(lambda: len(w_miss) >= 5 and [x for x in w_miss if odd_re.search(x)] == [] and all("讀不到" in x or "讀不了" in x for x in w_miss),
         f"讀不到的檔（補充事件、每週設定、年度估計、系統原有的月資料、事件研究表）各寫一則白話提醒，不帶檔名（{w_miss}）")
 
@@ -3677,10 +4142,17 @@ def _selftest_files(tmp, chk):
     try:
         acwi_file = (cache / "yahoo_acwi.json").read_bytes()
         out2 = tmp / "out_online"                       # 另外寫一份：來源表會帶新的抓取時間，不要動到上面那份
+        calls.clear()
+        u95 = ust_path(cache, 1995).read_bytes()
         err = build(log=logs.append, out_dir=out2, offline=False, getter=lambda u: short if "892400" in u else fake_get(u), **kw)
+        ucalls = [u for u in calls if "daily-treasury-rates.csv" in u]
         chk(lambda: err is not None and "沒有採用" in str(err) and "比舊快取短" in str(err) and SRC["acwi"]["sym"] in str(err)
             and (cache / "yahoo_acwi.json").read_bytes() == acwi_file and (out2 / "site.json").exists(),
             "build：新回應比舊快取短 → 沿用舊快取照常整理，並回報「沒有採用」（呼叫端記進 SOFT_FAILS）")
+        y_now = dt.datetime.now(TPE).year
+        chk(lambda: ucalls and ucalls[0] == UST_URL.format(year=y_now) and UST_URL.format(year=1995) not in ucalls and ust_path(cache, 1995).read_bytes() == u95
+            and "us2y" in {s_["id"] for m_ in json.loads((out2 / "site.json").read_text(encoding="utf-8"))["markets"] for s_ in m_["series"]},
+            f"build 連網：財政部先抓今年、已經有的過去年份不重抓；財政部抓不到（假來源不認得）照樣整理出 site.json（{ucalls[:3]}）")
         _save_meta(cache, {k: {x: y for x, y in v.items() if x not in ("tried_at", "error")} for k, v in _load_meta(cache).items()})
         err = build(log=logs.append, out_dir=out2, offline=False, getter=bad_get, **kw)
         chk(lambda: "沒有採用" not in str(err), "build：單純抓不到不回報「沒有採用」")
@@ -3741,12 +4213,13 @@ def _selftest_files(tmp, chk):
 # ───────────────────────── CLI ─────────────────────────
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="時間軸分頁（四大市場 1990 起、全球股市各段下跌的蒸發市值、台股 1990 至今）")
+    ap = argparse.ArgumentParser(description="時間軸分頁（四大市場 1990 起、全球股市各段下跌依占全球 GDP 排名、台股 1990 至今）")
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--build", action="store_true", help="只重算這個模組，寫 data/longview/site.json")
     g.add_argument("--selftest", action="store_true", help="封閉自我測試（不連網）")
     g.add_argument("--check", metavar="代碼", help="印出這一段（例 ep2009-03）或這個事件（例 crash87）每一步的原始數字")
-    g.add_argument("--md", action="store_true", help="Markdown 排名表（各段依蒸發市值）")
+    g.add_argument("--md", action="store_true", help="Markdown 排名表（各段依占全球 GDP）")
+    g.add_argument("--import-ust-seed", action="store_true", help="一次性：把原始快取 ust_seed/yYYYY.csv（財政部年檔）匯入成正式快取 ust_YYYY.csv（不連網）")
     g.add_argument("--plan", action="store_true", help="證交所回補還要幾次請求（不連網）")
     g.add_argument("--backfill", action="store_true", help="證交所回補（手動；被封鎖就停）")
     ap.add_argument("--top", type=int, default=MD_TOP, help=f"--md 列前幾名（預設 {MD_TOP}；0＝全部）")
@@ -3754,6 +4227,9 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.selftest:
         return selftest()
+    if a.import_ust_seed:
+        _n, skipped = import_ust_seed()
+        return 1 if any(not why.startswith("已經匯入過") for _f, why in skipped) else 0
     if a.build:
         err = build(offline=True if a.offline else None)
         return 3 if err is not None else 0
