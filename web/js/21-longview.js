@@ -342,7 +342,7 @@ function lngStack(host, cfg) {
   host._cur = () => cur;
 }
 
-/* 一張小圖的標題列：左邊「股市　全球股市（MSCI ACWI）　最新 2026-11 612.4　1990-01＝100，對數軸」；右邊「加線」（同一張圖有其他線才有） */
+/* 一張小圖的標題列：左邊「股市　S&P 500　最新 2026-11 …　1990-01＝100，對數軸」；右邊「加線」（同一張圖有其他線才有） */
 function lngPanelHead(p, cfg, host) {
   const main = p.series.find((s) => s.main) || p.series[0];
   const extras = p.series.filter((s) => !s.main);
@@ -490,14 +490,14 @@ const lngRangeLabel = (f) => (!f || f.kind === "ep" ? "所選這一段" : "所�
 
 /* ── ② 明細共用的小塊 ── */
 /* 四大市場同期變動（段與事件共用欄位定義 E.moves；mv＝那一段或那個事件的 moves） */
-/* 殖利率（單位 bp）一律寫「殖利率升／降 x 個百分點（債券價格跌／漲）」，紅綠跟著債券價格（紅綠只用在價格漲跌），不畫箭頭 */
+/* 殖利率（單位 bp）寫「升／降 x 個百分點（債券價格跌／漲）」（名稱已經是「…殖利率」，不再重複），紅綠跟著債券價格（紅綠只用在價格漲跌），不畫箭頭 */
 function lngMoves(E, mv) {
   mv = mv || {};
   return h("div", { class: "lng-moves" }, E.moves.map((m) => {
     const v = mv[m.id], bp = m.unit === "bp";
     return h("div", { class: "lng-move", "data-m": m.id, title: (mv.why || {})[m.id] || null },
       h("span", {}, m.name), !fin(v) ? h("b", { class: "flat" }, "—")
-        : bp ? h("b", { class: `${dirClass(-v)} lng-mv-y`, "data-f": "mv" }, LNG_F.move(v, m.unit))
+        : bp ? h("b", { class: `${dirClass(-v)} lng-mv-y`, "data-f": "mv" }, LNG_F.move(v, m.unit).replace(/^殖利率/, ""))
           : h("b", { class: dirClass(v), "data-f": "mv" }, `${arrow(v)} ${LNG_F.move(v, m.unit)}`.trim()),
       !fin(v) && (mv.why || {})[m.id] ? h("span", { class: "sub" }, mv.why[m.id]) : null);
   }));
@@ -712,67 +712,34 @@ function lngNums(S, panels, label) {
   return box;
 }
 
-/* ── ②½ 一段展開：這一段下跌期間，各標的怎麼動（2026-12-10 會議 T5） ──
-   期間＝高點那個月往前 6 個月～谷底那個月往後 12 個月；資料一律用 site.json 的月資料（時間軸只有月資料；日線只用在 ② 小卡「更多」的同期變動）。
-   每張小圖上方的一句＝「高點前一個月 → 谷底那個月」的變化（外資＝高點那個月～谷底那個月的合計），由資料組出，不加因果。 */
+/* ── ②½ 一段展開：這一段下跌期間，各標的怎麼動（2026-12-10 會議 T5；12-12 驗收退件後改） ──
+   圖＝高點那個月往前 6 個月～谷底那個月往後 12 個月的月資料（site.json 只有月資料）。
+   每張圖上方的一句：② 有日線同期變動的標的（S&P 500、美國 2 年／10 年殖利率、美元指數、原油 WTI、黃金；台灣加權用 ② 的「台股同期」）
+   一律直接用 ② 的那個數字（高點日 → 谷底日的收盤，同一個數字、同一種寫法）；沒有的才用月資料（高點前一個月 → 谷底那個月）。
+   最上面那句結論用同一批數字組出，不加因果。 */
 const LNG_ZM_PRE = 6, LNG_ZM_POST = 12;
 /* 11 個標的：src＝[markets 的市場 id, 序列 id] 或 [tw, 列 id]；kind：pct（漲跌 %）／yield（殖利率，百分點）／flow（外資買賣超，月合計）；
-   dir＝[數字變大的意思, 數字變小的意思]（匯率：美元兌新台幣變大＝新台幣貶） */
+   mv＝② 同期變動（events.moves）的鍵；twMv＝用 ② 的「台股同期」；dname＝用日線時的名稱（來源和圖不同時要寫清楚，例：原油 ② 是 WTI、圖是布蘭特）；
+   dir＝[數字變大的意思, 數字變小的意思]（匯率：美元兌新台幣變大＝新台幣貶）。顏色避開紅綠（紅綠只用在價格漲跌） */
 const LNG_ZM_T = [
-  { id: "spx", src: ["equity", "spx"], kind: "pct", color: "--s2" },
-  { id: "twii", src: ["equity", "twii"], kind: "pct", color: "--s10" },
-  { id: "us2y", src: ["bond", "us2y"], kind: "yield", color: "--s9" },
-  { id: "us10y", src: ["bond", "us10y"], kind: "yield", color: "--s3" },
-  { id: "dxy", src: ["fx", "dxy"], kind: "pct", color: "--s1", dir: ["美元走強", "美元走弱"] },
+  { id: "spx", src: ["equity", "spx"], kind: "pct", color: "--s2", mv: "spx" },
+  { id: "twii", src: ["equity", "twii"], kind: "pct", color: "--s10", twMv: true },
+  { id: "us2y", src: ["bond", "us2y"], kind: "yield", color: "--s9", mv: "us2y" },
+  { id: "us10y", src: ["bond", "us10y"], kind: "yield", color: "--s11", mv: "tnx" },
+  { id: "dxy", src: ["fx", "dxy"], kind: "pct", color: "--s1", dir: ["美元走強", "美元走弱"], mv: "dxy" },
   { id: "usdtwd", src: ["fx", "usdtwd"], kind: "pct", color: "--s9", dir: ["新台幣貶", "新台幣升"] },
-  { id: "brent", src: ["commodity", "brent"], kind: "pct", color: "--s7" },
-  { id: "gold", src: ["commodity", "gold"], kind: "pct", color: "--s9" },
+  { id: "brent", src: ["commodity", "brent"], kind: "pct", color: "--s7", mv: "oil", head: "原油", dname: "原油（WTI）" },
+  { id: "gold", src: ["commodity", "gold"], kind: "pct", color: "--s9", mv: "gold" },
   { id: "copper", src: ["commodity", "copper"], kind: "pct", color: "--s2" },
   { id: "foreign", src: ["tw", "foreign"], kind: "flow" },
-  { id: "margin", src: ["tw", "margin"], kind: "pct", color: "--s6" },
+  { id: "margin", src: ["tw", "margin"], kind: "pct", color: "--s12" },
 ];
+const LNG_ZM_DAILY = "高點日→谷底日（日線）";
+const LNG_ZM_MEND = "高點前一個月底→谷底那個月底（月資料）";
+const LNG_ZM_MAVG = "高點前一個月→谷底那個月（月平均）";
+const LNG_ZM_FLOW = "高點那個月～谷底那個月合計（月資料）";
+const LNG_ZM_HOW = "怎麼算：② 有日線同期變動的標的（S&P 500、台灣加權、美國 2 年與 10 年殖利率、美元指數、原油 WTI、黃金）用 ② 的同一個數字＝高點日→谷底日的收盤；其他標的（美元兌新台幣、銅、外資、融資）只有月資料：月底資料用高點前一個月底→谷底那個月底，月平均資料用高點前一個月→谷底那個月。小圖一律畫月資料。";
 const lngFirstYm = (s) => (s.first ? (s.first.endsWith("-01") ? s.first.slice(0, 4) : s.first) : "—");
-/* 一個標的在這一段的資料：{ t, name, unit, basis, values, first, i0, i1, pk, tr, a, b, has, chg, txt, dirTxt } */
-function lngZmTarget(S, t, p) {
-  let s = null, unit = "", basis = "";
-  if (t.src[0] === "tw") {
-    const row = (S.tw.rows || []).find((r) => r.id === t.src[1]);
-    if (row) {
-      // 融資：先用證交所上市那條（和 ③ 的主線相同）；這一段它沒有資料、央行那條有，才改用央行那條（名稱寫清楚是哪一條）
-      const cand = row.id === "margin" ? ["margin_twse", "margin_cbc"].map((id) => row.series.find((x) => x.id === id)).filter(Boolean) : [row.series[0]];
-      s = cand[0];
-      unit = row.unit; basis = s.basis;
-      const w = lngZmWin(S, p);
-      if (row.id === "margin" && cand[1] && !lngZmHas(s, w)) s = cand[1];
-      basis = s.basis;
-    }
-  } else {
-    const mk = S.markets.find((m) => m.id === t.src[0]);
-    s = mk ? mk.series.find((x) => x.id === t.src[1]) : null;
-    if (s) { unit = s.unit; basis = s.basis; }
-  }
-  if (!s) return null;
-  const name = t.kind === "yield" ? `${s.name}殖利率` : t.id === "margin" ? `融資餘額（${s.name.replace(/（[^）]*）$/, "")}）` : t.id === "foreign" ? "外資買賣超" : s.name;
-  const w = lngZmWin(S, p);
-  const o = { t, name, unit, basis, values: s.values, first: lngFirstYm(s), ...w, has: lngZmHas(s, w) };
-  const v = s.values, va = w.a >= 0 ? v[w.a] : null, vb = w.b >= 0 && w.b < S.months.length ? v[w.b] : null;
-  if (t.kind === "flow") {
-    let sum = 0, ok = w.pk >= 0 && w.tr < S.months.length;
-    for (let i = w.pk; ok && i <= w.tr; i++) { if (!fin(v[i])) ok = false; else sum += v[i]; }
-    o.chg = ok ? sum : null;
-    o.txt = ok ? `高點那個月～谷底那個月：外資合計${sum >= 0 ? "買超" : "賣超"} ${LNG_F.twd(Math.abs(sum))}` : null;
-  } else if (fin(va) && fin(vb) && (t.kind === "yield" || va > 0)) {
-    o.chg = t.kind === "yield" ? vb - va : (vb / va - 1) * 100;
-    if (t.kind === "yield") o.txt = `高點→低點：${name}${lngYieldTxt(o.chg).replace(/^殖利率/, "")}`;
-    else {
-      o.dirTxt = t.dir && Number(Math.abs(o.chg).toFixed(1)) !== 0 ? t.dir[o.chg > 0 ? 0 : 1] : null;
-      o.txt = `高點→低點：${name} ${lngSg(o.chg, 1)}%${o.dirTxt ? `（${o.dirTxt}）` : ""}`;
-    }
-  } else o.chg = null;
-  return o;
-}
-/* 一句的顏色：紅綠只用在價格漲跌（股、商品、融資）；殖利率跟著債券價格（殖利率降＝債券價格漲＝紅）；匯率與外資不上色 */
-const lngZmTone = (o) => (!fin(o.chg) || o.t.kind === "flow" || o.t.dir ? "" : o.t.kind === "yield" ? dirClass(-o.chg) : dirClass(o.chg));
 /* 這一段的期間（月份索引；可以超出月份軸，畫的時候再截） */
 function lngZmWin(S, p) {
   const pk = lngMi(S, p.peak_date.slice(0, 7)), tr = lngMi(S, p.trough_date.slice(0, 7)), n = S.months.length;
@@ -782,39 +749,112 @@ function lngZmHas(s, w) {
   for (let i = w.i0; i <= w.i1; i++) if (fin(s.values[i])) return true;
   return false;
 }
-/* 一句結論：漲最多的兩三個、跌最多的兩三個（只比漲跌 % 的標的）；殖利率另外一句。不寫因果 */
+/* 月資料的變化（高點前一個月 → 谷底那個月）：算不出來回 null */
+function lngZmMonthly(S, kind, s, w) {
+  const n = S.months.length, v = s.values;
+  const va = w.a >= 0 && w.a < n ? v[w.a] : null, vb = w.b >= 0 && w.b < n ? v[w.b] : null;
+  if (!fin(va) || !fin(vb) || (kind !== "yield" && !(va > 0))) return null;
+  return kind === "yield" ? vb - va : (vb / va - 1) * 100;
+}
+/* 一個標的在這一段的資料：{ t, head, name, unit, basis, values, color, first, i0, i1, has, chg, how（d 日線／m 月資料）, lab, txt, dirTxt, note } */
+function lngZmTarget(S, t, p) {
+  const w = lngZmWin(S, p), n = S.months.length;
+  let s = null, row = null;
+  if (t.src[0] === "tw") {
+    row = (S.tw.rows || []).find((r) => r.id === t.src[1]);
+    if (row && row.id === "margin") {
+      // 融資：先用證交所上市那條（和 ③ 的主線相同）；它算不出這一段的變化、央行那條算得出來，才改用央行那條（名稱寫清楚是哪一條）
+      const cand = ["margin_twse", "margin_cbc"].map((id) => row.series.find((x) => x.id === id)).filter(Boolean);
+      s = cand.find((x) => lngZmMonthly(S, t.kind, x, w) != null) || cand.find((x) => lngZmHas(x, w)) || cand[0];
+    } else if (row) s = row.series[0];
+  } else {
+    const mk = S.markets.find((m) => m.id === t.src[0]);
+    s = mk ? mk.series.find((x) => x.id === t.src[1]) : null;
+  }
+  if (!s) return null;
+  const name = t.kind === "yield" ? `${s.name}殖利率` : t.id === "margin" ? `融資餘額（${s.name.replace(/（[^）]*）$/, "")}）` : t.id === "foreign" ? "外資買賣超" : s.name;
+  const o = { t, head: t.head || name, name, unit: row ? row.unit : s.unit, basis: s.basis, values: s.values, first: lngFirstYm(s), ...w, has: lngZmHas(s, w), chg: null, how: null, note: null };
+  if (t.head) o.unit = `圖：${s.name.replace(/^.*（(.*)）$/, "$1")}・${o.unit}`;
+  const v = s.values;
+  if (t.kind === "flow") {
+    let sum = 0, ok = w.pk >= 0 && w.tr < n;
+    for (let i = w.pk; ok && i <= w.tr; i++) { if (!fin(v[i])) ok = false; else sum += v[i]; }
+    if (ok) { o.chg = sum; o.how = "m"; o.lab = LNG_ZM_FLOW; o.txt = `${LNG_ZM_FLOW}：外資${sum >= 0 ? "買超" : "賣超"} ${LNG_F.twd(Math.abs(sum))}`; }
+    const ann = (row && row.annual) || [], y0 = Number(S.months[Math.max(0, w.i0)].slice(0, 4)), y1 = Number((S.months[Math.min(n - 1, Math.max(0, w.i1))] || "").slice(0, 4));
+    const inAnn = ann.filter((a) => a.y >= y0 && a.y <= y1);
+    if (!ok && inAnn.length && w.i1 >= 0) o.note = `這段期間${o.has ? "沒有完整的" : "沒有"}月資料（月資料從 ${s.first} 起）；${ann[0].y}～${ann[ann.length - 1].y} 年只有年度推估，在下面 ③ 外資那張圖（淡色寬條，滑過看數字）。`;
+    return o;
+  }
+  const mv = t.mv ? (p.moves || {})[t.mv] : t.twMv && p.tw && p.tw.ok ? p.tw.chg_pct : null;
+  if (fin(mv)) { o.how = "d"; o.chg = t.kind === "yield" ? mv / 100 : mv; o.lab = LNG_ZM_DAILY; o.sname = t.dname || name; }
+  else {
+    const c = lngZmMonthly(S, t.kind, s, w);
+    if (c != null) { o.how = "m"; o.chg = c; o.lab = s.basis === "月均" ? LNG_ZM_MAVG : LNG_ZM_MEND; o.sname = name; }
+  }
+  if (!o.how) o.why = w.a < 0 ? `這一段的變化算不出來：高點前一個月早於月資料的第一個月（${S.start}）` : `這一段的變化算不出來（資料從 ${o.first} 起）`;
+  if (o.how) {
+    const d = o.how === "d" ? 2 : 1;
+    if (t.kind === "yield") o.txt = `${o.lab}：${o.sname}${lngYieldTxt(o.chg).replace(/^殖利率/, "")}`;
+    else {
+      o.dirTxt = t.dir && Number(Math.abs(o.chg).toFixed(d)) !== 0 ? t.dir[o.chg > 0 ? 0 : 1] : null;
+      o.txt = `${o.lab}：${o.sname} ${lngSg(o.chg, d)}%${o.dirTxt ? `（${o.dirTxt}）` : ""}`;
+    }
+  }
+  return o;
+}
+/* 一句的顏色：紅綠只用在價格漲跌（股、商品、融資）；殖利率跟著債券價格（殖利率降＝債券價格漲＝紅）；匯率與外資不上色 */
+const lngZmTone = (o) => (!fin(o.chg) || o.t.kind === "flow" || o.t.dir ? "" : o.t.kind === "yield" ? dirClass(-o.chg) : dirClass(o.chg));
+/* 結論一句的數字寫法（和各圖那一句同一個數字、同樣的小數位數） */
+const lngZmOne = (o) => `${o.sname} ${lngSg(o.chg, o.how === "d" ? 2 : 1)}%${o.dirTxt ? `（${o.dirTxt}）` : ""}`;
+/* 一句結論：漲最多的三個、跌最多的三個（只比漲跌 % 的標的）；殖利率另外一句。數字就是各圖那一句的數字。不寫因果 */
 function lngZmLead(S, p, items) {
-  const w = lngZmWin(S, p), M = S.months;
-  if (w.pk < 1 || w.tr >= M.length) return `這一段的高點在 ${p.peak_date}，時間軸的月資料從 ${S.start} 起，畫不出這一段。`;
   const pc = items.filter((o) => o && o.t.kind === "pct" && fin(o.chg));
-  const one = (o) => `${o.name} ${lngSg(o.chg, 1)}%${o.dirTxt ? `（${o.dirTxt}）` : ""}`;
-  const up = pc.filter((o) => Number(o.chg.toFixed(1)) > 0).sort((x, y) => y.chg - x.chg).slice(0, 3);
-  const dn = pc.filter((o) => Number(o.chg.toFixed(1)) < 0).sort((x, y) => x.chg - y.chg).slice(0, 3);
+  const d = (o) => (o.how === "d" ? 2 : 1);
+  const up = pc.filter((o) => Number(o.chg.toFixed(d(o))) > 0).sort((x, y) => y.chg - x.chg).slice(0, 3);
+  const dn = pc.filter((o) => Number(o.chg.toFixed(d(o))) < 0).sort((x, y) => x.chg - y.chg).slice(0, 3);
   const yl = items.filter((o) => o && o.t.kind === "yield" && fin(o.chg));
-  const parts = [
-    up.length ? `漲最多的是 ${up.map(one).join("、")}` : "沒有一個上漲",
-    dn.length ? `跌最多的是 ${dn.map(one).join("、")}` : "沒有一個下跌",
-  ];
-  let out = `高點前一個月 ${M[w.a]} → 谷底那個月 ${M[w.b]}：${parts.join("；")}。`;
-  if (yl.length) out += `殖利率：${yl.map((o) => `${o.name.replace(/殖利率$/, "")}${lngYieldTxt(o.chg)}`).join("；")}。`;
+  if (!pc.length && !yl.length) return "這一段算不出任何一個標的的變化。";
+  let out = `高點→谷底：${up.length ? `漲最多的是 ${up.map(lngZmOne).join("、")}` : "沒有一個上漲"}；${dn.length ? `跌最多的是 ${dn.map(lngZmOne).join("、")}` : "沒有一個下跌"}。`;
+  if (yl.length) out += `殖利率：${yl.map((o) => `${o.sname.replace(/殖利率$/, "")}${lngYieldTxt(o.chg)}`).join("；")}。`;
   return out;
+}
+/* 橫軸時間標籤的位置（和 xtText 同一套靠邊規則）；靠邊被往內移的頭尾標籤優先，太近的鄰居拿掉 */
+function lngZmXLabels(cands, W, lo, px) {
+  const box = (c) => {
+    const half = vzW(c.label, px + 1) / 2;
+    const anchor = c.x + half > W - 1 ? "end" : c.x - half < lo ? "start" : "middle";
+    const x = Math.max(1, Math.min(W - 1, c.x));
+    return anchor === "end" ? [x - 2 * half, x, anchor] : anchor === "start" ? [x, x + 2 * half, anchor] : [x - half, x + half, anchor];
+  };
+  const keep = [];
+  for (const c of cands) {
+    const b = box(c), it = { ...c, x0: b[0], x1: b[1], edge: b[2] !== "middle" };
+    const prev = keep[keep.length - 1];
+    if (prev && it.x0 < prev.x1 + 6) {
+      if (it.edge && keep.length > 1 && !prev.edge) { keep.pop(); const p2 = keep[keep.length - 1]; if (!p2 || it.x0 >= p2.x1 + 6) keep.push(it); }
+      continue;
+    }
+    keep.push(it);
+  }
+  return keep;
 }
 /* 一張小圖（月資料）：高點、谷底各一條細直線＋短字，兩條線之間淡色底；橫軸標年月（class xtime） */
 function lngZmChart(S, o, p, W) {
   const M = S.months, narrow = W < 300;
-  const PT = 16, PH = narrow ? 86 : 96, AX = 22, ml = 46, mr = 10, pw = W - ml - mr, H = PT + PH + AX;
   const i0 = o.i0, i1 = o.i1, span = i1 - i0 + 1, v = o.values, bar = o.t.kind === "flow";
-  const X = (t) => ml + ((t - i0) / span) * pw;
   let lo = Infinity, hi = -Infinity;
   for (let i = i0; i <= i1; i++) if (fin(v[i])) { lo = Math.min(lo, v[i]); hi = Math.max(hi, v[i]); }
   if (bar) { lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
   let tk = linTicks(lo, hi, 3);
   if (tk.ticks.length > 5) tk = linTicks(lo, hi, 2);
   const fa = lngAxisFmt(tk.ticks);
+  // 左邊留給縱軸數字的寬度跟著最長的那個數字（−2,000 這種會超出固定寬度）
+  const ml = Math.max(34, Math.ceil(Math.max(...tk.ticks.map((t) => vzW(fa(t), 11.5))) + 12));
+  const PT = 24, PH = narrow ? 86 : 96, AX = 22, mr = 10, pw = W - ml - mr, H = PT + PH + AX;
+  const X = (t) => ml + ((t - i0) / span) * pw;
   const Y = (val) => PT + (1 - (val - tk.min) / ((tk.max - tk.min) || 1)) * PH;
   const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: "lng-zm-svg", role: "img", "data-t": o.t.id,
-    "aria-label": `${o.name}：${M[i0]}～${M[i1]}，月資料。${o.txt || ""}` });
-  // 高點 → 谷底：淡色底＋兩條細直線
+    "aria-label": `${o.head}：${M[i0]}～${M[i1]}，月資料。${o.txt || ""}` });
   const tp = lngT(S, p.peak_date), tt = lngT(S, p.trough_date);
   const cx = (t) => Math.max(ml, Math.min(ml + pw, X(t)));
   svg.append(sv("rect", { x: cx(tp), y: PT, width: Math.max(1.5, cx(tt) - cx(tp)), height: PH, class: "lng-zm-band" }));
@@ -825,18 +865,16 @@ function lngZmChart(S, o, p, W) {
   }
   // 橫軸：每 1／2／3／6／12／24 個月一格，挑字不會擠在一起的最小間隔；不到 12 個月一格時寫年月
   const pxM = pw / span;
-  const steps = [1, 2, 3, 6, 12, 24];
-  let step = steps.find((s) => s * pxM >= (s >= 12 ? 40 : 58)) || 24;
-  const ticks = [];
+  const step = [1, 2, 3, 6, 12, 24].find((s) => s * pxM >= (s >= 12 ? 40 : 58)) || 24;
+  const cands = [];
   for (let i = i0; i <= i1 + 1; i++) {
     const ym = M[i] || null, mm = ym ? Number(ym.slice(5, 7)) : null;
     if (!ym) continue;
-    if (step >= 12 ? mm === 1 && Number(ym.slice(0, 4)) % (step / 12) === 0 : (mm - 1) % step === 0) ticks.push({ i, label: step >= 12 ? ym.slice(0, 4) : ym });
+    if (step >= 12 ? mm === 1 && Number(ym.slice(0, 4)) % (step / 12) === 0 : (mm - 1) % step === 0) cands.push({ i, x: X(i), label: step >= 12 ? ym.slice(0, 4) : ym });
   }
-  for (const t of ticks) {
-    const x = X(t.i);
-    svg.append(sv("line", { x1: x, x2: x, y1: PT + PH, y2: PT + PH + 4, class: "lng-axis" }));
-    svg.append(xtText(x, PT + PH + 16, t.label, W, { class: "lng-zm-yr", lo: ml - 4 }, 10.5));
+  for (const t of lngZmXLabels(cands, W, ml - 4, 10.5)) {
+    svg.append(sv("line", { x1: t.x, x2: t.x, y1: PT + PH, y2: PT + PH + 4, class: "lng-axis" }));
+    svg.append(xtText(t.x, PT + PH + 16, t.label, W, { class: "lng-zm-yr", lo: ml - 4 }, 10.5));
   }
   if (bar) {
     const bw = Math.max(1, pxM - (pxM > 6 ? 2 : 0.6)), y0 = Y(0);
@@ -857,12 +895,17 @@ function lngZmChart(S, o, p, W) {
     }
     if (d) svg.append(sv("path", { d, class: "lng-zm-line", style: `stroke:${lngVar(o.t.color || "--s12")}` }));
   }
-  // 高點／谷底：細直線＋短字（高點的字在線左邊、谷底的字在線右邊，兩段再近也不會疊在一起）
+  // 高點／谷底：細直線＋短字，字放在繪圖區上面那一條（不和縱軸最上面的數字同一排）；
+  // 高點的字在線左邊、谷底的字在線右邊；谷底的字會超出右邊就改放在線左邊，不被裁掉
+  const MW = vzW("高點", 11.5);
   for (const [t, lab, right] of [[tp, "高點", false], [tt, "低點", true]]) {
     if (t < i0 || t > i1 + 1) continue;
     const x = X(t);
-    svg.append(sv("line", { x1: x, x2: x, y1: PT - 2, y2: PT + PH, class: "lng-zm-mark" }));
-    svg.append(sv("text", { x: right ? x + 3 : x - 3, y: PT - 5, "text-anchor": right ? "start" : "end", class: "lng-zm-mt" }, lab));
+    svg.append(sv("line", { x1: x, x2: x, y1: PT - 4, y2: PT + PH, class: "lng-zm-mark" }));
+    const rr = right && x + 3 + MW <= W - 1, ll = !right && x - 3 - MW >= ml;   // 高點的字不跑進縱軸數字那一欄
+    const anchor = right ? (rr ? "start" : "end") : ll ? "end" : "start";
+    const tx = right ? (rr ? x + 3 : x - 3) : ll ? x - 3 : x + 3;
+    svg.append(sv("text", { x: tx, y: PT - 10, "text-anchor": anchor, class: "lng-zm-mt" }, lab));
   }
   svg.append(sv("line", { x1: ml, x2: ml + pw, y1: PT + PH, y2: PT + PH, class: "lng-axis" }));
   return svg;
@@ -1142,6 +1185,7 @@ TABS.long = lazyTab("long", (root) => {
     zmTop.replaceChildren(...[
       h("p", { class: "lng-zm-lead", "data-id": p.id }, h("b", {}, `第 ${p.rank} 名　${LNG_EP.title(p)}`), h("span", { class: "lng-zm-per" }, `高點 ${p.peak_date} → 谷底 ${p.trough_date}`), h("br"), h("span", { class: "lng-zm-sum" }, lngZmLead(S, p, items))),
       h("p", { class: "lng-gray lng-zm-why" }, "這裡只列各自漲跌多少，不代表彼此有因果關係。殖利率往上＝債券價格跌；美元兌新台幣數字變大＝新台幣貶值。"),
+      h("p", { class: "lng-gray lng-zm-how" }, LNG_ZM_HOW),
       w.w1 > S.months.length - 1 && inAx ? h("p", { class: "lng-gray lng-zm-end" }, `資料到 ${S.months[S.months.length - 1]}${p.open ? "（這一段還在進行中）" : ""}：谷底後 ${LNG_ZM_POST} 個月還沒走完。`) : null,
       h("div", { class: "lng-zm-act" },
         inAx ? h("button", { class: "tool lng-zm-go", type: "button", onclick: () => goAxis(p.id) }, "在 ① ③ 的時間軸上看這一段 ↑↓") : h("span", { class: "lng-d-na" }, `高點早於 ${S.start}，① ③ 的時間軸標不出來。`),
@@ -1156,12 +1200,23 @@ TABS.long = lazyTab("long", (root) => {
     const cols = Math.max(1, Math.min(3, Math.floor((W + gap) / (300 + gap))));
     const cw = Math.floor((W - gap * (cols - 1)) / cols);
     zmGrid.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
-    zmGrid.replaceChildren(...items.filter(Boolean).map((o) => {
-      const head = h("h5", { class: "lng-zm-h" }, o.name, h("span", { class: "lng-zm-u" }, [o.unit, o.basis, o.t.kind === "yield" ? "往上＝債券價格跌" : null].filter(Boolean).join("・")));
-      if (!o.has) return h("div", { class: "lng-zm-c lng-zm-na", "data-t": o.t.id }, head, h("p", { class: "lng-zm-s lng-zm-empty" }, `這段期間沒有資料（資料從 ${o.first} 起）`));
-      const part = o.i0 > o.w0 || !fin(o.values[o.i0]) ? (o.first !== "—" && lngMi(S, o.first.length === 4 ? `${o.first}-01` : o.first) > o.w0 ? `（資料從 ${o.first} 起）` : "") : "";
+    const live = items.filter(Boolean);
+    // 整段都在月資料開始之前（1990 年以前的那幾段）：一句話，不擺一排空框
+    if (!live.some((o) => o.has)) {
+      zmGrid.style.gridTemplateColumns = "";
+      zmGrid.replaceChildren(h("p", { class: "lng-zm-s lng-zm-none" }, `這一段（${p.peak_date.slice(0, 7)}～${p.trough_date.slice(0, 7)}）在月資料開始（${S.start}）之前，小圖畫不出來；上面那句是 ② 的日線數字。`));
+      return;
+    }
+    zmGrid.replaceChildren(...live.map((o) => {
+      const sw = o.t.color ? h("i", { class: "lng-zm-sw", style: `background:${lngVar(o.t.color)}`, "aria-hidden": "true" }) : null;
+      const head = h("h5", { class: "lng-zm-h" }, sw, o.head, h("span", { class: "lng-zm-u" }, [o.unit, o.basis, o.t.kind === "yield" ? "往上＝債券價格跌" : null].filter(Boolean).join("・")));
+      const val = o.txt ? h("span", { class: `lng-zm-v ${lngZmTone(o)}`.trim(), "data-how": o.how }, o.txt) : null;
+      if (!o.has) return h("div", { class: "lng-zm-c lng-zm-na", "data-t": o.t.id }, head,
+        val ? h("p", { class: "lng-zm-s" }, val) : null,
+        h("p", { class: "lng-zm-s lng-zm-empty" }, o.note || `這段期間沒有月資料可畫（月資料從 ${o.first} 起）`));
+      const part = o.i0 > o.w0 || !fin(o.values[o.i0]) ? (o.first !== "—" && lngMi(S, o.first.length === 4 ? `${o.first}-01` : o.first) > o.w0 ? `（圖的資料從 ${o.first} 起）` : "") : "";
       return h("div", { class: "lng-zm-c", "data-t": o.t.id }, head,
-        h("p", { class: "lng-zm-s" }, o.txt ? h("span", { class: `lng-zm-v ${lngZmTone(o)}`.trim() }, o.txt) : `高點→低點：算不出來（資料從 ${o.first} 起）`, part && o.txt ? h("span", { class: "lng-zm-part" }, part) : null),
+        h("p", { class: "lng-zm-s" }, val || (o.note ? h("span", { class: "lng-zm-note" }, o.note) : o.why || `這一段的變化算不出來（資料從 ${o.first} 起）`), part && val ? h("span", { class: "lng-zm-part" }, part) : null),
         lngZmChart(S, o, p, cw));
     }));
   }

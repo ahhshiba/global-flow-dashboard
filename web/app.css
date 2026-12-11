@@ -2459,7 +2459,7 @@ button.linkish.viz-nm { color: var(--accent); }
 .lng-selnote .lng-see { margin-right: 8px; }
 .lng-rk-cap { margin: 0 0 6px; font-size: 12.5px; color: var(--ink-2); }
 .lng-rk-hd .lng-rk-hn { white-space: normal; line-height: 1.2; }
-/* 依占全球 GDP 排時表頭第一格是「蒸發市值名次」六個字，名次那一欄只有兩個字寬，會折成三行。只把「表頭這一列」的第一欄放寬到三個字
+/* 依蒸發市值或跌幅排時表頭第一格是「GDP 名次」（舊版依 GDP 排時是「蒸發市值名次」），名次那一欄只有兩個字寬，會折成三行。只把「表頭這一列」的第一欄放寬到三個字
    （表頭的字 11.5px，3.2em≈37px → 折成兩行），多出來的寬度由「這一段」那一欄（彈性欄）吸收；右邊兩欄與下面每一列的欄位都不動（2026-12-07 第二輪） */
 .lng-rank[data-sort="loss"] .lng-rk-hd, .lng-rank[data-sort="dd"] .lng-rk-hd { --lng-rk-c1: 3.2em; }   /* 2026-12-10：名次改依占全球 GDP；依蒸發市值或跌幅排時第一格是「GDP 名次」 */
 .lng-selnote .tool { margin-top: 4px; }
@@ -2578,6 +2578,10 @@ details.lng-foot > summary { font-size: 14px; font-weight: 500; }
 .card p.lng-zm-s, p.lng-zm-s { margin: 1px 0 2px; font-size: 12.5px; line-height: 1.5; color: var(--ink-2); max-width: none; }
 .lng-zm-s .lng-zm-v { font-weight: 600; }
 .lng-zm-part { margin-left: 4px; color: var(--ink-2); }
+.lng-zm-per { white-space: nowrap; }
+.lng-zm-sw { display: inline-block; width: 14px; height: 3px; margin-right: 6px; vertical-align: 4px; border-radius: 2px; }
+.card p.lng-zm-none { padding: 18px 10px; text-align: center; background: var(--surface-2); border-radius: 6px; color: var(--ink-2); }
+.lng-zm-note { color: var(--ink-2); }
 .card p.lng-zm-empty { padding: 26px 8px; text-align: center; background: var(--surface-2); border-radius: 6px; }
 .lng-zm-svg { display: block; width: 100%; height: auto; overflow: visible; }
 .lng-zm-svg text { font: 10.5px var(--f-body); fill: var(--muted); }
