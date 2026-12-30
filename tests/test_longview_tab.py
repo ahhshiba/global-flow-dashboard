@@ -829,6 +829,9 @@ def zm_want(site, p):
             if not ok and any(ya <= x["y"] <= yb for x in ann):
                 o["note"] = (f"這段期間{'沒有完整的' if o['has'] else '沒有'}月資料（月資料從 {s_['first']} 起）；{ann[0]['y']}～{ann[-1]['y']} 年只有年度推估，"
                              "在下面 ③ 外資那張圖（淡色寬條，滑過看數字）。")
+            if not ok and not o["note"]:
+                o["why"] = (f"外資合計算不出來：谷底那個月（{p['trough_date'][:7]}）還沒有月資料" if tr >= n
+                            else "外資合計算不出來：這段期間有月份沒有資料")
             out.append(o)
             continue
         dv = zm_daily(p, tid)

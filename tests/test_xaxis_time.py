@@ -36,6 +36,15 @@ import test_news_tab as T     # noqa: E402
 
 ROOT = T.ROOT
 
+
+def _ongoing_ep():
+    """進行中那一段（排在最後、谷底就是最後一個月）的代碼會跟著每日資料變（2026-12 從 ep2026-11 變成 ep2026-12），從 site.json 讀。"""
+    try:
+        eps = json.loads((ROOT / "data" / "longview" / "site.json").read_text(encoding="utf-8"))["events"]["episodes"]
+        return max(eps, key=lambda e: e["trough_date"])["id"]
+    except Exception:   # noqa: BLE001
+        return "ep2026-12"
+
 # 每頁：(名稱, 網址 hash, 事先寫進 localStorage 的設定, [(選擇器, 至少幾張, 額外條件)][, ②½ 要選的那一段])
 # 額外條件 rows＝這張 SVG 裡至少要有幾排不同高度的標籤（一張 SVG 裡疊好幾列的小倍數）
 LC = "svg.line-chart"
@@ -46,7 +55,7 @@ PAGES = [
     ("long:2018", "long", {}, [("svg.lng-zm-svg", 11, {})], "ep2018-12"),
     ("long:1997", "long", {}, [("svg.lng-zm-svg", 10, {})], "ep1997-11"),      # 外資 2004-04 才有月資料，這段沒有圖
     ("long:2000", "long", {}, [("svg.lng-zm-svg", 10, {})], "ep2002-10"),
-    ("long:2026", "long", {}, [("svg.lng-zm-svg", 11, {})], "ep2026-11"),      # 進行中：谷底就是最後一個月
+    ("long:2026", "long", {}, [("svg.lng-zm-svg", 11, {})], _ongoing_ep()),      # 進行中：谷底就是最後一個月（代碼從 site.json 讀）
     ("long:1990", "long", {}, [("svg.lng-zm-svg", 10, {})], "ep1990-09"),      # 高點在月份軸第一個月
     ("cot", "cot", {}, [("svg.cot-mp", 4, {}), ("svg.cot-year-chart", 1, {}), ("svg.cot-seg-chart", 16, {}), ("svg.hf-chart", 12, {})]),
     ("profiles", "profiles", {}, [("svg.five-svg", 4, {}), ("svg.prof-lines", 2, {}), ("svg.prof-mini", 5, {})]),

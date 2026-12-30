@@ -2578,6 +2578,7 @@ details.lng-foot > summary { font-size: 14px; font-weight: 500; }
 .card p.lng-zm-s, p.lng-zm-s { margin: 1px 0 2px; font-size: 12.5px; line-height: 1.5; color: var(--ink-2); max-width: none; }
 .lng-zm-s .lng-zm-v { font-weight: 600; }
 .lng-zm-part { margin-left: 4px; color: var(--ink-2); }
+.lng-zm-dnote { display: block; margin-left: 0; margin-top: 2px; font-size: 0.86em; }
 .lng-zm-per { white-space: nowrap; }
 .lng-zm-sw { display: inline-block; width: 14px; height: 3px; margin-right: 6px; vertical-align: 4px; border-radius: 2px; }
 .card p.lng-zm-none { padding: 18px 10px; text-align: center; background: var(--surface-2); border-radius: 6px; color: var(--ink-2); }
