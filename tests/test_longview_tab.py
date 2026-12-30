@@ -236,7 +236,7 @@ PROBE = r"""<script>
         var svg = $("svg.lng-zm-svg", x), pa = svg ? $("path.lng-zm-line", svg) : null;
         return { t: x.getAttribute("data-t"), h: txt($(".lng-zm-h", x)), s: txt($(".lng-zm-s", x)), ss: $$(".lng-zm-s", x).map(txt), v: txt($(".lng-zm-v", x)),
           vh: ($(".lng-zm-v", x) || { getAttribute: function () { return null; } }).getAttribute("data-how"), empty: !!$(".lng-zm-empty", x), svg: !!svg, geo: svg ? zmGeo(svg) : null,
-          yrs: svg ? $$("text.xtime", svg).map(txt) : [], marks: svg ? $$("text.lng-zm-mt", svg).map(txt) : [], nMark: svg ? $$("line.lng-zm-mark", svg).length : 0,
+          dn: txt($(".lng-zm-dnote", x)), yrs: svg ? $$("text.xtime", svg).map(txt) : [], marks: svg ? $$("text.lng-zm-mt", svg).map(txt) : [], nMark: svg ? $$("line.lng-zm-mark", svg).length : 0,
           pts: pa ? parseLine(pa.getAttribute("d") || "").length : null, bars: svg ? $$("path.lng-zm-bars", svg).map(function (b) { return parseBars(b.getAttribute("d") || "").length; }) : [] };
       }) };
   }
@@ -765,6 +765,9 @@ ZM_MAVG = "高點前一個月→谷底那個月（月平均）"
 ZM_FLOW = "高點那個月～谷底那個月合計（月資料）"
 ZM_HOW = ("怎麼算：② 有日線同期變動的標的（S&P 500、台灣加權、美國 2 年與 10 年殖利率、美元指數、原油 WTI、黃金）用 ② 的同一個數字＝高點日→谷底日的收盤；"
           "其他標的（美元兌新台幣、銅、外資、融資）只有月資料：月底資料用高點前一個月底→谷底那個月底，月平均資料用高點前一個月→谷底那個月。小圖一律畫月資料。")
+
+
+ZM_DNOTE = "圖是布蘭特原油的月平均，數字是 WTI 原油的日線；兩種原油走勢相近，但漲跌幅不完全一樣。"
 
 
 def zm_daily(p, tid):
@@ -1409,6 +1412,17 @@ def check_zm(f, tag, z, exp, pid, items=None, lead=None, geo=True):
             bad.append((o["id"], "算不出來", c["s"], o["note"] or o["why"]))
         if len(c["yrs"]) < 2:
             bad.append((o["id"], "橫軸時間", c["yrs"]))
+        # 2026-12-31：橫軸標籤要等距（以月計）；拿掉擠在一起的標籤會變成「半年接一年」
+        try:
+            ms = [int(y[:4]) * 12 + (int(y[5:7]) - 1 if len(y) >= 7 else 0) for y in c["yrs"]]
+            if len({b_ - a_ for a_, b_ in zip(ms, ms[1:])}) > 1:
+                bad.append((o["id"], "橫軸間隔不一致", c["yrs"]))
+        except ValueError:
+            bad.append((o["id"], "橫軸標籤不是年月", c["yrs"]))
+        # 原油：圖是布蘭特月平均、數字是 WTI 日線時要有一行說明；其他卡片不該有
+        want_dn = ZM_DNOTE if o["id"] == "brent" and o["how"] == "d" else None
+        if (c.get("dn") or None) != want_dn:
+            bad.append((o["id"], "布蘭特／WTI 說明", c.get("dn"), want_dn))
         in_win = lambda d_: o["i0"] <= exp["t_of"](d_) <= o["i1"] + 1   # noqa: E731
         wm = [x for x, d_ in (("高點", p["peak_date"]), ("低點", p["trough_date"])) if in_win(d_)]
         if c["marks"] != wm or c["nMark"] != len(wm):
